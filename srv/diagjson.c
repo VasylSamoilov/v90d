@@ -384,11 +384,11 @@ static void modem(jw_t *w, const srv_t *s)
         S_HEX(w, got, v90m_phase2_t, p2, cp_up_rates, 4); S_INT(w, got, v90m_phase2_t, p2, cp_down_bps);
     }
     close_(w, '}');
-    /* what libv90modem 0.8.16 does not give: V.34's MP (received and sent),
+    /* what libv90modem does not give: V.34's MP (received and sent),
      * its trellis, nonlinear coding and precoding, and V.34's own Phase 2
      * (carriers, pre-emphasis) outside the V.90 / V.92 one above */
     j_str(w, "not_exposed", "V.34 MP received and sent (trellis, nonlinear coding, precoding), V.34 Phase 2 "
-                            "INFO0 and INFO1 (carriers, pre-emphasis) of a pure V.34 call: libv90modem 0.8.20 has "
+                            "INFO0 and INFO1 (carriers, pre-emphasis) of a pure V.34 call. libv90modem has "
                             "no getter for them");
     close_(w, '}');
 }
