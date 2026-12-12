@@ -379,7 +379,7 @@ static void modem(jw_t *w, const srv_t *s)
      * its trellis, nonlinear coding and precoding, and V.34's own Phase 2
      * (carriers, pre-emphasis) outside the V.90 / V.92 one above */
     j_str(w, "not_exposed", "V.34 MP received and sent (trellis, nonlinear coding, precoding), V.34 Phase 2 "
-                            "INFO0 and INFO1 (carriers, pre-emphasis) of a pure V.34 call: libv90modem 0.8.18 has "
+                            "INFO0 and INFO1 (carriers, pre-emphasis) of a pure V.34 call: libv90modem 0.8.19 has "
                             "no getter for them");
     close_(w, '}');
 }
