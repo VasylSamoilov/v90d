@@ -321,7 +321,7 @@ any other 4xx but 408 and 429 are final; 429 waits its `Retry-After` (an
 hour at most) within the three tries; 408, 5xx and a failed connection
 try again. `diag` holds the call's export (as the Call Log's, without the
 number dialed), the modem's set-up, where data mode began, and every
-libv90modem 0.8.20 getter's figures read by the size the library filled,
+libv90modem 0.8.21 getter's figures read by the size the library filled,
 and no user names, passwords or phone numbers. The TLS client is mbed TLS
 2.28 inside the daemon's own file (srv/capup.c, run as `v90capup`); the
 token goes to it in the request, never on a command line. The token is a
