@@ -130,6 +130,7 @@ daemon's decision.
 | radius | `timeout` | seconds to wait for an answer, 1..10 | `3` |
 | radius | `tries` | times a request is sent, 1..5 | `2` |
 | radius | `require_message_authenticator` | `on`, `off`: drop an answer without a Message-Authenticator (RFC 3579), the defence against BlastRADIUS (CVE-2024-3596); off only for an old server that cannot send one | `on` |
+| diag | `full_call` | Record continuous audio from answer through disconnect on lines with `startup_recording` enabled. Requires a non-default administrator password and `automatic` off. | `off` |
 | diag | `automatic` | Send future recorded failures to Netstalgia when all lines are idle. Applies to all ports. | `off` |
 | diag | `upload_url` | Manual report destination: `https://HOST[:PORT][/PATH]` (a DNS name; https only, the certificate checked against ISRG Root X1 and X2), at most 160 octets of printable ASCII without blanks, quotes, backslashes or `#`, or `""` for the built-in Netstalgia destination | empty |
 | diag | `token_header` | the request header the token goes in: 1..40 characters of a header name (RFC 9110 token), not one the request has of its own (Host, Content-Type, Content-Length, ...) | `X-Capture-Token` |
@@ -256,12 +257,42 @@ retrained at least twice and ended by caller hangup or PPP close, its recording
 is available for manual submission too. Open the recorded call
 and choose **Send once**. The manual destination can be customized.
 
-Authorized capture reviewers and ISP administrators can access reports
+Authorized capture reviewers and ISP administrators can access start-up reports
 at Netstalgia for 30 days. The JSON includes `submission_mode` (automatic
 or manual), the redacted `call`, `system_log` and `system_log_truncated`.
 The last ten modem events for this call come from selected message sites.
 The daemon excludes the general log ring, peer names, credentials, dialed
 numbers, addresses and other calls. Retries reuse the same snapshot.
+
+### Full call recording
+
+In Administration → Diagnostics, enable **Full Call Recording** and save.
+Obtain permission from everyone on the call first. The setting persists
+until disabled. The audio includes both directions and may reveal passwords
+and session contents. Automatic reporting is disabled in this mode.
+
+One shared RAM buffer holds the newest recorded call. It can miss an
+overlapping call. Status shows the limit in seconds. At allocation the
+recorder leaves at least half the available memory and at least 8 MiB
+for other work, using at most 32 MiB at 24,000 bytes per second plus
+an 8-byte header. If memory is insufficient it waits and tries again.
+The beginning is retained when the limit is reached. In Call Log, open
+the call and choose **Download**. A truncated capture is labeled as such.
+The authenticated download uses plain HTTP on the LAN. Use a trusted
+network and protect the downloaded V90DLIN1 file. Disabling full recording,
+a new recording or a restart makes the old download unavailable.
+
+Full-call sending is unavailable until separately provisioned. After ISP
+rollout, a build with a dedicated upload-only token in
+`~/.config/v90d/full-call-token` or `V90D_FULL_CALL_TOKEN` offers
+**Send once** after explicit confirmation for each upload. The only
+destination is `https://netstalgia.online/debug/full-call`. It requires
+a valid clock, certificate verification and a separate consent header.
+No automatic retries, redirects or fallback to the start-up receiver.
+The ISP design restricts decryption to designated operators and expires
+uploads after 24 hours. Cleanup runs every minute and on receiver startup.
+
+### Start-up report transport
 
 With every line free (including FXO), the box sends one TLS 1.2
 multipart/form-data request: the text fields `serial` (the LAN interface's

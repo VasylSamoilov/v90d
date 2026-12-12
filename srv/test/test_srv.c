@@ -3983,7 +3983,7 @@ static size_t noec_tx(void *ctx, uint8_t *b, size_t max)
     return n;
 }
 static void noec_rx(void *ctx, const uint8_t *b, size_t n) { (void)ctx; (void)b; (void)n; }
-static void test_startup_rec_no_ec(void)
+static void test_startup_rec_no_ec(int full)
 {
     cfg_t c;
     caller_cfg_t cc;
@@ -3992,6 +3992,7 @@ static void test_startup_rec_no_ec(void)
     int wiped = 1;
     rec_cfg(&c, CFG_MOD_V22BIS | CFG_MOD_V22 | CFG_MOD_V21);
     diagcap_init(&REC, rec_mem);
+    if (full) { c.diag_full = 1; REC.full_limit = DIAGCAP_SAMPLES; }
     line_init();
     srv_init(&S, &c, 47, lan_rx, NULL);
     srv_set_recorder(&S, &REC);
@@ -4008,6 +4009,16 @@ static void test_startup_rec_no_ec(void)
     CHECK(tap_data > 0 && tap_plain > tap_data);
     CHECK(noec_at > 0);                         /* it typed */
     CHECK_EQ_I(tap_ec, -1);
+    if (full) {
+        CHECK_EQ_I(REC.state, DIAGCAP_RECORDING);
+        CHECK(REC.n > (unsigned)tap_plain);
+        hang_up();
+        CHECK(rec_matches(&REC, REC.n)); /* final block padded at disconnect */
+        CHECK_EQ_I(REC.cut, DIAGCAP_CUT_END);
+        CHECK(REC.n > REC.data_at && !REC.rt.n);
+        tap_on = 0;
+        return;
+    }
     CHECK_EQ_I(REC.state, DIAGCAP_DONE); CHECK_EQ_I(REC.cut, DIAGCAP_CUT_NO_EC);
     CHECK_EQ_I(REC.data_at, tap_data);
     CHECK_EQ_I(REC.n, tap_data);                /* nothing from data mode on */
@@ -4109,7 +4120,8 @@ int main(void)
     test_startup_rec_v34_ec();
     test_startup_rec_v34_failed();
     test_startup_rec_vfc_failed();
-    test_startup_rec_no_ec();
+    test_startup_rec_no_ec(0);
+    test_startup_rec_no_ec(1);
     test_startup_rec_flag_chars();
     test_startup_rec_cap();
     test_lin_scale();

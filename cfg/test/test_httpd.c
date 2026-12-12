@@ -1879,6 +1879,15 @@ static const char *recording(int port, uint32_t number, const char *dest, size_t
     return "Queued.";
 }
 
+static uint8_t full_test[HTTPD_TX_MAX + 256];
+static const uint8_t *fake_audio(int port, uint32_t call, size_t *len, int *truncated)
+{
+    if (port != 1 || call != 7) return NULL;
+    *len = sizeof full_test;
+    *truncated = 1;
+    return full_test;
+}
+
 static void test_recording(void)
 {
 #define REC_PATH " /calls/recording?port=1&call=7 HTTP/1.0\r\nHost: 192.168.1.2\r\n"
@@ -1892,7 +1901,38 @@ static void test_recording(void)
     CHECK_EQ_I(requests, 0);
     CHECK_EQ_I(code_of("POST" REC_PATH DEST), 200);
     CHECK_EQ_I(requests, 1);
+    H.full_audio = fake_audio;
+    C.diag_full = 1;
+#define AUTH_AUDIO "Authorization: Basic YWRtaW46cHc=\r\n"
+#define AUDIO_REQ "GET /calls/audio?port=1&call=7 HTTP/1.0\r\nHost: 192.168.1.2\r\n"
+#define CONSENT "X-Full-Call-Consent: 1\r\n"
+    CHECK_EQ_I(code_of(AUDIO_REQ "\r\n"), 404);
+    strcpy(C.admin_password, "pw");
+    CHECK(code_of(AUDIO_REQ "\r\n") != 200);
+    CHECK_EQ_I(code_of("POST" REC_PATH AUTH_AUDIO DEST), 403);
+    CHECK_EQ_I(code_of("POST" REC_PATH AUTH_AUDIO CONSENT CONSENT DEST), 403);
+    CHECK_EQ_I(code_of("POST" REC_PATH AUTH_AUDIO CONSENT DEST), 200);
+    CHECK_EQ_I(requests, 2);
+    {
+        resp_t r;
+        int len = exchange("GET" REC_PATH AUTH_AUDIO "\r\n", resp, sizeof resp);
+        CHECK(parse_resp(resp, len, &r) && r.code == 200);
+        CHECK(strstr(resp, "X-Full-Call: truncated") != NULL);
+        memset(full_test, 0xa7, sizeof full_test);
+        len = exchange(AUDIO_REQ AUTH_AUDIO "\r\n", spec_big, sizeof spec_big);
+        CHECK(parse_resp(spec_big, len, &r) && r.code == 200);
+        CHECK(strstr(spec_big, "Cache-Control: no-store") != NULL);
+        CHECK(strstr(spec_big, "full-call-truncated.cap") != NULL);
+        CHECK(r.body_len == sizeof full_test && !memcmp(r.body, full_test, sizeof full_test));
+    }
+    C.diag_full = 0;
+    CHECK_EQ_I(code_of(AUDIO_REQ AUTH_AUDIO "\r\n"), 404);
+    C.admin_password[0] = 0;
+    H.full_audio = NULL;
     H.recording = NULL;
+#undef AUTH_AUDIO
+#undef AUDIO_REQ
+#undef CONSENT
 #undef REC_PATH
 #undef DEST
 }

@@ -126,7 +126,11 @@ static void recording(jw_t *w, const diagcap_t *r)
     j_str(w, "starts_at", "the answer: the modem's first sample, nothing dialed before it");
     j_int(w, "replay_start_sample", 0);
     j_str(w, "cut", diagcap_cut_name(r->cut));
-    j_int(w, "cap_s", DIAGCAP_MAX_S);
+    j_int(w, "cap_s", r->full_limit ? r->full_limit / DIAGCAP_RATE : DIAGCAP_MAX_S);
+    if (r->full_limit) {
+        j_bool(w, "full_call", 1);
+        j_bool(w, "truncated", r->cut == DIAGCAP_CUT_CAP);
+    }
     /* where data mode began (the modem connected), when the call got there */
     if (r->data_at != DIAGCAP_NO_DATA) j_u32(w, "data_mode_sample", r->data_at);
     else j_null(w, "data_mode_sample");
@@ -145,7 +149,9 @@ static void recording(jw_t *w, const diagcap_t *r)
         vfc_snapshot(w, r->rt.vf, r->rt.vf_result, r->rt.vs, r->rt.vs_result);
         close_(w, '}');
     }
-    j_str(w, "kept", r->rt.n ? "start-up and latest retrain only, no intervening data" : r->cut == DIAGCAP_CUT_EC
+    j_str(w, "kept", r->full_limit
+                     ? (r->cut == DIAGCAP_CUT_CAP ? "continuous audio from answer to RAM limit" : "continuous audio from answer to disconnect")
+                     : r->rt.n ? "start-up and latest retrain only, no intervening data" : r->cut == DIAGCAP_CUT_EC
                      ? "up to the sample in which error control came up (V.42's detection exchange after data mode"
                        " included); nothing after it was recorded"
                      : r->cut == DIAGCAP_CUT_NO_EC
@@ -416,7 +422,7 @@ int diagjson_build(const srv_t *s, int port, const diagcap_t *r, char *buf, size
     sb_init(&b, buf, cap);
     w.b = &b;
     open_(&w, NULL, '{');
-    j_str(&w, "kind", "v90d start-up recording");
+    j_str(&w, "kind", r->full_limit ? "v90d full call recording" : "v90d start-up recording");
     j_int(&w, "version", 1);
     j_str(&w, "firmware", V90D_VERSION);
     j_int(&w, "port", port);

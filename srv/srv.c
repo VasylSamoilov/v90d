@@ -1064,10 +1064,11 @@ static void call_start(srv_t *s)
     /* the start-up recorder, from the modem's first sample (our answer: no
      * dialing in it), when the owner turned it on for this port and no
      * other port's call is being recorded */
-    if (s->rec && CFG_ON(c, CFG_OPT_STARTUP_REC) && s->dce.modem && diagcap_begin(s->rec, s, silence(s)) == 0)
+    if (s->rec && CFG_ON(c, CFG_OPT_STARTUP_REC) && !!s->rec->full_limit == !!c->diag_full &&
+        s->dce.modem && diagcap_begin(s->rec, s, silence(s)) == 0)
     {
         s->rec_now = s->rec_call = 1;
-        s->rec->automatic = c->diag_auto;
+        s->rec->automatic = !s->rec->full_limit && c->diag_auto;
     }
     dce_get_status(&s->dce, &s->ds);
     s->in_call = 1; s->hangup_sent = 0;
@@ -1260,7 +1261,7 @@ uint8_t srv_tick_lin(srv_t *s, int offhook, int16_t lin)
             if (dce_forward_ppp(&s->dce, raw_from_caller)) srv_hangup(s);
             else s->link = SRV_LINK_L2TP;
         }
-        if (alive && !s->rec_now && s->rec_call && s->rec && s->rec->owner == s) {
+        if (alive && !s->rec_now && s->rec_call && s->rec && !s->rec->full_limit && s->rec->owner == s) {
             if (s->dce.stopped && s->dce.retraining && !s->dce.moving)
                 diagcap_retrain(s->rec, s->dce.modem, sample, lin, out);
             else if (s->rec->rt.active)
@@ -1274,10 +1275,10 @@ uint8_t srv_tick_lin(srv_t *s, int offhook, int16_t lin)
         if (s->rec_now) {
             int ph = alive ? dce_rec_phase(&s->dce) : DCE_REC_PLAIN;
             if (!alive) rec_stop(s, DIAGCAP_CUT_END);
-            else if (ph == DCE_REC_EC) rec_stop(s, DIAGCAP_CUT_EC);
-            else if (ph == DCE_REC_PLAIN) rec_stop(s, DIAGCAP_CUT_NO_EC);
+            else if (!s->rec->full_limit && ph == DCE_REC_EC) rec_stop(s, DIAGCAP_CUT_EC);
+            else if (!s->rec->full_limit && ph == DCE_REC_PLAIN) rec_stop(s, DIAGCAP_CUT_NO_EC);
             else {
-                if (ph == DCE_REC_DETECT) diagcap_mark_data(s->rec);
+                if (ph == DCE_REC_DETECT || ph == DCE_REC_EC || ph == DCE_REC_PLAIN) diagcap_mark_data(s->rec);
                 diagcap_put(s->rec, lin, out);
                 if (s->rec->state != DIAGCAP_RECORDING) s->rec_now = 0;    /* the cap */
             }

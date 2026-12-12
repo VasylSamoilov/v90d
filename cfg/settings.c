@@ -21,7 +21,7 @@ enum {
     F_V42, F_V42BIS, F_BELL103, F_BELL212A, F_V23, F_MNP, F_HST, F_V8,    /* the Modem page: error control, the older modulations, V.8 */
     F_TXLEVEL,                      /* the Modem page: the transmit level */
     F_DIAGURL, F_DIAGHDR, F_DIAGTOKEN, F_DIAGTOKCLR,   /* manual uploads */
-    F_AUTO, F_DIAGFORM, F_REC2, F_DAILY, F_DAILYFORM, F_LNS, F_TUNNEL, F_TUNCLEAR, F_REALM,
+    F_AUTO, F_FULL, F_DIAGFORM, F_REC2, F_DAILY, F_DAILYFORM, F_LNS, F_TUNNEL, F_TUNCLEAR, F_REALM,
     F_OPT, F_OPT_LAST = F_OPT + CFG_OPT_COUNT - 1,     /* the Modem page: the further switches, CFG_OPT_* (names: cfg_opt_key) */
     F_COUNT,
     F_USER = 128, F_PASS = 200,     /* plus the row */
@@ -54,7 +54,7 @@ static const struct { const char *name; const char *sec; } fields[F_COUNT] = {
     { "mod_v23", "modem" }, { "mnp", "modem" }, { "mod_hst", "modem" }, { "v8", "modem" },
     { "tx_level", "modem" },
     { "diag_upload_url", "diag" }, { "diag_token_header", "diag" }, { "diag_upload_token", "diag" },
-    { "diag_token_clear", "diag" }, { "diag_auto", "diag" }, { "diag_form", "diag" },
+    { "diag_token_clear", "diag" }, { "diag_auto", "diag" }, { "diag_full", "diag" }, { "diag_form", "diag" },
     { "startup_recording2", "modem2" }, { "daily", "system" }, { "daily_form", "system" },
     { "lns", "services" }, { "tunnel_secret", "services" }, { "tunnel_clear", "services" }, { "realm", "services" },
 };
@@ -811,12 +811,19 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
                                               : "Automatically send a diagnostic report to Netstalgia after each failed call.");
     sb_puts(&b, "</div><div class=report id=summary aria-live=polite>");
     sb_puts(&b, c->diag_auto ? "Enabled for future failed calls." : "Automatic reporting is off.");
-    sb_puts(&b, "</div></section><div class=actions><input class=action type=submit value=\"Save Settings\">"
+    sb_puts(&b, "</div></section><section class=wide><h2>Full Call Recording</h2>"
+                "<div class=permission>");
+    in_check(&b, F_FULL, c->diag_full, "Record full calls on enabled lines until I turn this off.");
+    sb_puts(&b, "</div><p>Use only with permission from everyone on the call. Audio can expose passwords and private traffic. "
+                "Change the factory administrator password and turn off automatic reports. Downloads use plain HTTP. Use a trusted LAN.</p>"
+                "<p>The next call replaces the last recording in RAM. Recording stops at hangup or when the buffer fills. "
+                "Open Call Log to download it. Full calls are never sent automatically or to a custom upload address. Turning this off discards the full recording.</p>"
+                "</section><div class=actions><input class=action type=submit value=\"Save Settings\">"
                 "<input class=secondary type=reset value=Cancel></div><details><summary>Local recording and manual uploads</summary>"
-                "<section><h2>Start-up recording</h2><table>");
+                "<section><h2>Recording by line</h2><table>");
     in_select(&b, "Line 1", F_OPT + CFG_OPT_STARTUP_REC, CFG_ON(c, CFG_OPT_STARTUP_REC), n_v92, rec_labels, 2);
     if (two_ports) in_select(&b, "Line 2", F_REC2, CFG_ON(&c->port2, CFG_OPT_STARTUP_REC), n_v92, rec_labels, 2);
-    sb_puts(&b, "</table><p>You can also send a recording manually if a call reached data mode, retrained at least twice and ended normally. The next recording replaces the previous one in memory.</p>"
+    sb_puts(&b, "</table><p>In start-up mode you can also send a recording manually if a call reached data mode, retrained at least twice and ended normally. The next recording replaces the previous one in memory.</p>"
                 "</section><section><h2>Manual uploads</h2><table>");
     row_open(&b, "Upload address");
     in_open(&b, "text", fields[F_DIAGURL].name, -1, 50, CFG_DIAG_URL_MAX);
@@ -837,7 +844,7 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
     row_open(&b, "Remove");
     in_check(&b, F_DIAGTOKCLR, 0, "remove the token");
     row_close(&b, "");
-    sb_puts(&b, "</table><p>Custom destinations apply only to Send once in the Call Log.</p></section></details>");
+    sb_puts(&b, "</table><p>Custom destinations apply only to manual start-up reports.</p></section></details>");
     }
     if (page == SETTINGS_PROFILES) profiles(&b, c);
     if (page == SETTINGS_PPP) {
@@ -1556,7 +1563,13 @@ int settings_apply(const cfg_t *cur, const char *body, size_t len, cfg_t *out,
     else if (f.admin_pw[0])
         memcpy(out->admin_password, f.admin_pw, sizeof f.admin_pw);
 
-    if (f.sw[F_DIAGFORM] == 1) out->diag_auto = f.sw[F_AUTO] == 1;
+    if (f.sw[F_DIAGFORM] == 1) {
+        out->diag_auto = f.sw[F_AUTO] == 1;
+        out->diag_full = f.sw[F_FULL] == 1;
+        if (out->diag_full && !CFG_ON(out, CFG_OPT_STARTUP_REC) &&
+            (!two_ports || !CFG_ON(&out->port2, CFG_OPT_STARTUP_REC)))
+            fail(&f, "Enable recording on at least one line.");
+    }
     if (f.sw[F_DAILYFORM] == 1) out->update_check = f.sw[F_DAILY] == 1;
     if (f.sw[F_TUNCLEAR] == 1 && f.tunnel_secret[0])
         fail(&f, "Choose either a new tunnel secret or removal");

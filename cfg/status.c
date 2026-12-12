@@ -1113,7 +1113,7 @@ void status_side(const status_t *port1, const status_t *port2)
     page_side = port1 ? side : NULL;
 }
 void status_model(const char *model) { page_model = model; }
-int page_auto_reports;
+int page_auto_reports, page_full_recording;
 static const char *diag_ports, *diag_upload;
 void status_diag(const char *ports, const char *upload) { diag_ports = ports; diag_upload = upload; }
 /* the page about line *s; ports: both lines of a two-port box, or NULL.
@@ -1151,11 +1151,11 @@ static int render(const status_t *s, const status_t *const *ports, int sel, char
     h_close(&b);
     /* the start-up recorder (srv/diagcap.h): on which lines, and what came
      * of sending the last recording */
-    h_open(&b, "Start-up recording");
+    h_open(&b, page_full_recording ? "Full call recording" : "Start-up recording");
     if (diag_ports && diag_ports[0]) {
         html_text(&b, diag_ports, 32);
         sb_puts(&b, " &middot; In memory");
-    } else sb_puts(&b, "Off");
+    } else sb_puts(&b, page_full_recording ? "Unavailable" : "Off");
     h_close(&b);
     h_open(&b, "Automatic reports");
     sb_puts(&b, page_auto_reports ? "On for failed calls" : "Off");

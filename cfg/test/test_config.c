@@ -1486,7 +1486,14 @@ static void test_diag(void)
     CHECK(cfg_write(&c, 0, text, sizeof text) > 0);
     CHECK(strstr(text, "\n[diag]\nautomatic = off\nupload_url = \"\"\ntoken_header = \"X-Capture-Token\"\nupload_token = \"\"\n") != NULL);
     CHECK(strstr(text, "\nstartup_recording = on\n") != NULL);
-    CHECK(!c.diag_auto);
+    CHECK(!c.diag_auto && !c.diag_full);
+    CHECK_EQ_I(parse(&d, "[diag]\nfull_call = on\n"), CFG_ERR);
+    CHECK_EQ_I(parse(&d, "[status]\nadmin_password = admin\n[diag]\nfull_call = on\n"), CFG_ERR);
+    CHECK_EQ_I(parse(&d, "[status]\nadmin_password = test\n[diag]\nfull_call = on\nautomatic = on\n"), CFG_ERR);
+    CHECK_EQ_I(parse(&d, "[status]\nadmin_password = test\n[diag]\nfull_call = on\n"), CFG_OK);
+    CHECK(d.diag_full && cfg_write(&d, 1, text, sizeof text) > 0);
+    CHECK_EQ_I(parse(&d, text), CFG_OK);
+    CHECK(d.diag_full && !d.diag_auto);
     CHECK_EQ_I(parse(&d, "[diag]\nautomatic = on\n"), CFG_OK);
     CHECK(d.diag_auto && cfg_write(&d, 1, text, sizeof text) > 0);
     CHECK_EQ_I(parse(&d, text), CFG_OK);

@@ -2,6 +2,10 @@
  * kept in memory for the owner to send for diagnosis (the [modem] switch
  * startup_recording, cfg/config.h; the daemon sends it, srv/diagsvc.h).
  *
+ * Explicit full-call mode (full_limit > 0) keeps continuous samples through
+ * data mode until disconnect or the RAM limit. It never appends retrain
+ * segments. The cutoff and erasure rules below describe start-up mode.
+ *
  * What it keeps, per sample at 8 kHz from the modem's first sample (our
  * answer: nothing of the dialing before it), both directions aligned to
  * the sample: the 16-bit linear value handed to libv90modem's receiver and
@@ -42,6 +46,9 @@
 #include <stdint.h>
 #include "v90modem.h"
 
+/* Full calls are opt-in. The daemon allocates only what the device can
+ * spare, up to the separate full-call receiver's limit, in whole seconds. */
+#define DIAGCAP_FULL_MAX (32u * 1024u * 1024u)
 #define DIAGCAP_RATE      8000
 #define DIAGCAP_MAX_S     40                            /* the cap, seconds */
 #define DIAGCAP_SAMPLES   (DIAGCAP_RATE * DIAGCAP_MAX_S)  /* 320000 */
@@ -71,6 +78,7 @@ typedef enum {
 
 typedef struct {
     uint8_t        *buf;        /* DIAGCAP_BYTES, the caller's; NULL: records nothing */
+    uint32_t       full_limit;  /* samples allocated for full calls, 0 for start-up mode */
     diagcap_state_t state;
     diagcap_cut_t   cut;
     uint32_t        n;          /* samples kept */
@@ -99,6 +107,8 @@ typedef struct {
  * data stopped. NULL modem closes the window before any resumed data. */
 void diagcap_retrain(diagcap_t *r, const v90m_t *modem, uint32_t sample, int16_t heard, uint8_t sent);
 
+/* Full call buffer size in bytes for available memory in KiB. */
+size_t diagcap_budget(unsigned long available_kib);
 /* An empty recorder over buf (DIAGCAP_BYTES octets; NULL: it never records). */
 void   diagcap_init(diagcap_t *r, uint8_t *buf);
 /* A new recording for owner's call, replacing what was kept. 0, or -1 when
