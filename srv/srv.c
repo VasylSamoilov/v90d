@@ -814,6 +814,7 @@ static void apply_route(srv_t *s, const cfg_service_t *e)
         const cfg_profile_t *p = &c->profiles[e->profile-1];
         if (p->rings) s->tel.cfg.rings = p->rings;
         if (p->mods) {
+            s->profile_v22 = p->mods == CFG_MOD_V22;
             c->modulations = p->mods;
             c->v92 = c->x2 = c->k56 = c->hst = c->v23 = c->bell103 = c->bell212a = 0;
             c->opts &= ~(CFG_OPT(CFG_OPT_VFC) | CFG_OPT(CFG_OPT_TERBO));
@@ -1048,8 +1049,10 @@ static void call_start(srv_t *s)
      * kept of the owner's (ACTS, a WebTV number) may have none left */
     if (!(d.modulations & (V90M_MOD_V32BIS | V90M_MOD_V22 | V90M_MOD_V21 | V90M_MOD_BELL103 | V90M_MOD_V23 | V90M_MOD_HST)))
         d.options &= ~V90M_OPT_NO_V8;
+    /* Only the exact profile. Line settings and ceilings negotiate as usual. */
+    d.force_v22 = s->profile_v22 && d.modulations == V90M_MOD_V22;
     dce_init(&s->dce, &d);
-    s->neg_offered = srv_offered_of(d.modulations);
+    s->neg_offered = d.force_v22 ? 1u << ST_MOD_V22 : srv_offered_of(d.modulations);
     callspec_begin(&s->spec, s->dce.modem);
     /* the start-up recorder, from the modem's first sample (our answer: no
      * dialing in it), when the owner turned it on for this port and no
@@ -1217,6 +1220,7 @@ uint8_t srv_tick_lin(srv_t *s, int offhook, int16_t lin)
     if (ts != s->last_tel) {
         if (ts == TEL_CONNECTING) {
             const cfg_service_t *e = select_route(s);
+            s->profile_v22 = 0;
             if (e) apply_route(s, e);
         }
         if (ts == TEL_ANSWERED) call_start(s);

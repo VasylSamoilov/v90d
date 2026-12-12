@@ -61,6 +61,7 @@
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include "srv.h"
+#include "v90modem.h"
 #include "httpd.h"
 #include "settings.h"
 #include "line.h"
@@ -166,7 +167,8 @@ static int diag_fill(void *ctx, char *buf, size_t cap)
     int n, k;
     (void)ctx;
     if (cap == 0) return 0;
-    n = snprintf(buf, cap, "v90d %s (built %s)\n\n=== daemon log ===\n", V90D_VERSION, __DATE__);
+    n = snprintf(buf, cap, "v90d %s (built %s)\nlibv90modem %s\n\n=== daemon log ===\n",
+                 V90D_VERSION, __DATE__, v90m_version());
     if (n < 0) n = 0;
     if ((size_t)n > cap - 1) n = (int)cap - 1;
     if (log_ring_len && (size_t)n + log_ring_len < cap) {

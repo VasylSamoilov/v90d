@@ -288,7 +288,7 @@ any other 4xx but 408 and 429 are final; 429 waits its `Retry-After` (an
 hour at most) within the three tries; 408, 5xx and a failed connection
 try again. `diag` holds the call's export (as the Call Log's, without the
 number dialed), the modem's set-up, where data mode began, and every
-libv90modem 0.8.17 getter's figures read by the size the library filled,
+libv90modem 0.8.19 getter's figures read by the size the library filled,
 and no user names, passwords or phone numbers. The TLS client is mbed TLS
 2.28 inside the daemon's own file (srv/capup.c, run as `v90capup`); the
 token goes to it in the request, never on a command line. The token is a
@@ -365,6 +365,8 @@ answering line's default modem settings.
 can override modulation, ring count, or both. Selecting a fixed mode or a
 ceiling uses the selected standard modes and disables additional protocols
 such as x2 and V.92 for that call. The line supplies the other settings.
+An exact V.22 profile answers at 1200 bit/s without V.22bis negotiation.
+The V.22 or lower profile and the line settings keep normal negotiation.
 Renaming a slot keeps its assignments. Reassign all numbers before clearing
 its name. Settings saved during a call take effect after hangup.
 
