@@ -104,6 +104,9 @@ static void vfc_snapshot(jw_t *w, v90m_vfc vf, int r, v90m_vfc_start vs, int vs_
     if (FILLED(got, v90m_vfc_start, rec)) {
         open_(w, "rec", '['); for (i = 0; i < 6; i++) { sep(w); sb_puts(w->b, "\"0x"); { char t[16]; snprintf(t, sizeof t, "%08lx", (unsigned long)vs.rec[i]); sb_puts(w->b, t); } sb_putc(w->b, '"'); } close_(w, ']');
     } else j_null(w, "rec");
+#ifdef V90M_HAS_VFC_R_REPEATED
+    S_INT(w, got, v90m_vfc_start, vs, post_ones); S_INT(w, got, v90m_vfc_start, vs, r_repeated);
+#endif
     S_INT(w, got, v90m_vfc_start, vs, clock_ppm); S_INT(w, got, v90m_vfc_start, vs, rockwell);
     close_(w, '}');
 
@@ -123,7 +126,11 @@ static void recording(jw_t *w, const diagcap_t *r)
     j_str(w, "starts_at", "the answer: the modem's first sample, nothing dialed before it");
     j_int(w, "replay_start_sample", 0);
     j_str(w, "cut", diagcap_cut_name(r->cut));
-    j_int(w, "cap_s", DIAGCAP_MAX_S);
+    j_int(w, "cap_s", r->full_limit ? r->full_limit / DIAGCAP_RATE : DIAGCAP_MAX_S);
+    if (r->full_limit) {
+        j_bool(w, "full_call", 1);
+        j_bool(w, "truncated", r->cut == DIAGCAP_CUT_CAP);
+    }
     /* where data mode began (the modem connected), when the call got there */
     if (r->data_at != DIAGCAP_NO_DATA) j_u32(w, "data_mode_sample", r->data_at);
     else j_null(w, "data_mode_sample");
@@ -142,7 +149,9 @@ static void recording(jw_t *w, const diagcap_t *r)
         vfc_snapshot(w, r->rt.vf, r->rt.vf_result, r->rt.vs, r->rt.vs_result);
         close_(w, '}');
     }
-    j_str(w, "kept", r->rt.n ? "start-up and latest retrain only, no intervening data" : r->cut == DIAGCAP_CUT_EC
+    j_str(w, "kept", r->full_limit
+                     ? (r->cut == DIAGCAP_CUT_CAP ? "continuous audio from answer to RAM limit" : "continuous audio from answer to disconnect")
+                     : r->rt.n ? "start-up and latest retrain only, no intervening data" : r->cut == DIAGCAP_CUT_EC
                      ? "up to the sample in which error control came up (V.42's detection exchange after data mode"
                        " included); nothing after it was recorded"
                      : r->cut == DIAGCAP_CUT_NO_EC
@@ -379,7 +388,7 @@ static void modem(jw_t *w, const srv_t *s)
      * its trellis, nonlinear coding and precoding, and V.34's own Phase 2
      * (carriers, pre-emphasis) outside the V.90 / V.92 one above */
     j_str(w, "not_exposed", "V.34 MP received and sent (trellis, nonlinear coding, precoding), V.34 Phase 2 "
-                            "INFO0 and INFO1 (carriers, pre-emphasis) of a pure V.34 call: libv90modem 0.8.19 has "
+                            "INFO0 and INFO1 (carriers, pre-emphasis) of a pure V.34 call: libv90modem 0.8.20 has "
                             "no getter for them");
     close_(w, '}');
 }
@@ -413,7 +422,7 @@ int diagjson_build(const srv_t *s, int port, const diagcap_t *r, char *buf, size
     sb_init(&b, buf, cap);
     w.b = &b;
     open_(&w, NULL, '{');
-    j_str(&w, "kind", "v90d start-up recording");
+    j_str(&w, "kind", r->full_limit ? "v90d full call recording" : "v90d start-up recording");
     j_int(&w, "version", 1);
     j_str(&w, "firmware", V90D_VERSION);
     j_int(&w, "port", port);

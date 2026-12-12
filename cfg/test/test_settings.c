@@ -953,6 +953,16 @@ static void test_diag_settings(void)
     CHECK(has(html, "Logs exclude dialed numbers, credentials and other calls."));
     CHECK_EQ_I(apply(&c, "diag_auto=1", &out), SETTINGS_OK);
     CHECK(!out.diag_auto);
+    {
+        cfg_t local = c;
+        strcpy(local.admin_password, "test");
+        CHECK_EQ_I(apply(&local, "diag_form=1&diag_full=1&diag_auto=1", &out), SETTINGS_INVALID);
+        CHECK_EQ_I(apply(&local, "diag_form=1&diag_full=1", &out), SETTINGS_OK);
+        CHECK(out.diag_full && !out.diag_auto);
+        local = out;
+        CHECK_EQ_I(apply(&local, "diag_form=1", &out), SETTINGS_OK);
+        CHECK(!out.diag_full && !out.diag_auto);
+    }
     CHECK_EQ_I(apply(&c, "diag_form=1&diag_auto=1&startup_recording2=off", &out), SETTINGS_OK);
     CHECK(out.diag_auto && !CFG_ON(&out.port2, CFG_OPT_STARTUP_REC));
     c = out;
@@ -981,7 +991,9 @@ static void test_diag_settings(void)
     CHECK(has(html, "<input type=\"text\" name=\"diag_token_header\" size=\"24\" maxlength=\"40\" value=\"X-Capture-Token\">"));
     CHECK(has(html, "<input type=\"password\" name=\"diag_upload_token\" size=\"24\" maxlength=\"64\" autocomplete=\"new-password\">"));
     CHECK(has(html, "The built-in token, if present, works only for Netstalgia."));
-    CHECK(has(html, "Custom destinations apply only to Send once in the Call Log."));
+    CHECK(has(html, "Only failed calls can be sent automatically."));
+    CHECK(has(html, "retrained at least twice and ended normally."));
+    CHECK(has(html, "Custom destinations apply only to manual start-up reports."));
 
     CHECK(!has(html, "does not check the server's certificate"));
     /* the untouched page posts back to the same config */

@@ -103,7 +103,7 @@ daemon's decision.
 | modem | `vfc_webtv` | `on`, `off`: with `vfc`, answering, the WebTV adaptations: our answer to every caller's 800 Hz timed to its phase reversal, to the sample, as a Courier answers; for a caller whose frames carry a WebTV's mark, our training 1 switch at 7936 where a WebTV's own is; for any caller that trains after us (a WebTV, D-Modem), longer waits for its late training 1 and its late E, and a failed lock on its training dropped and listened for again (the late-caller handling); a Courier keeps a Courier's waits. Off: a Courier's start-up (8191) for every caller, and the old, later answer timing | `on` |
 | modem | `v92_up_lc` | `on`, `off`: with `v92`, answering, V.92's upload design at most LC (42666), as up to libv90modem 0.8.11; off, up to 2 LC for a caller whose modem allows only faster upload rates. Either way a design that fits none gives V.92's upload up and retrains to V.90 (decision `v92_no_rate`) | `off` |
 | modem | `v23_early` | `on`, `off`: with `v23`, answering a caller without V.8, V.23 tried 8 s into V.22bis's wait (13 s after our answer tone began; a V.23 terminal connects at about 14 s, not 34 s). With `v21` in `modulations`, a 3 s V.23 trial there, then V.21 as before, 3 s later, and V.23 still last; a V.21 caller that answers our 1300 Hz with its 980 Hz ends the trial at once. With `v23_half`, `v23_caller_fwd`, or `bell103` on and `v21` off, V.23 stays last (libv90modem's `V90M_OPT_V23_EARLY`, 0.8.14) | `off` |
-| modem | `startup_recording` | `on`, `off`: record each call's start-up on this port for diagnosis (srv/diagcap.h): from our answer, both ways (the linear samples handed to libv90modem and the codewords it gave back), until error control comes up (V.42's detection after the connect kept), or to the connect itself for a call without error control, or 40 s at most; also captures the latest detected retrain for up to 15 s. Only the latest recording is available in RAM. Failed calls can be sent once or automatically with explicit consent | `on` |
+| modem | `startup_recording` | `on`, `off`: record each call's start-up on this port for diagnosis (srv/diagcap.h): from our answer, both ways (the linear samples handed to libv90modem and the codewords it gave back), until error control comes up (V.42's detection after the connect kept), or to the connect itself for a call without error control, or 40 s at most; also captures the latest detected retrain for up to 15 s. Only the latest recording is available in RAM. Send failed calls manually or opt in to automatic failure reports. Calls ending normally after two or more retrains in data mode are manual only | `on` |
 | modem | `rings` | rings of ringback before we answer, 1..10 | `1` |
 | modem | `law` | `ulaw`, `alaw` | `ulaw` |
 | line | `number` | the number callers must dial: 1..20 characters from `0-9 * #`, or `any` | `any` |
@@ -130,6 +130,7 @@ daemon's decision.
 | radius | `timeout` | seconds to wait for an answer, 1..10 | `3` |
 | radius | `tries` | times a request is sent, 1..5 | `2` |
 | radius | `require_message_authenticator` | `on`, `off`: drop an answer without a Message-Authenticator (RFC 3579), the defence against BlastRADIUS (CVE-2024-3596); off only for an old server that cannot send one | `on` |
+| diag | `full_call` | Record continuous audio from answer through disconnect on lines with `startup_recording` enabled. Requires a non-default administrator password and `automatic` off. | `off` |
 | diag | `automatic` | Send future recorded failures to Netstalgia when all lines are idle. Applies to all ports. | `off` |
 | diag | `upload_url` | Manual report destination: `https://HOST[:PORT][/PATH]` (a DNS name; https only, the certificate checked against ISRG Root X1 and X2), at most 160 octets of printable ASCII without blanks, quotes, backslashes or `#`, or `""` for the built-in Netstalgia destination | empty |
 | diag | `token_header` | the request header the token goes in: 1..40 characters of a header name (RFC 9110 token), not one the request has of its own (Host, Content-Type, Content-Length, ...) | `X-Capture-Token` |
@@ -251,15 +252,47 @@ call's. A new recording replaces it. In Administration → Diagnostics
 calls to Netstalgia. Consent must stay enabled from answer through upload.
 Disabling it cancels queued automatic attempts. The shared recorder can
 miss overlapping calls, and a newer recording supersedes a pending upload.
-A normal hangup never qualifies. For manual submission open a failed call
+Normal hangups never qualify for automatic submission. If a call reached data mode,
+retrained at least twice and ended by caller hangup or PPP close, its recording
+is available for manual submission too. Open the recorded call
 and choose **Send once**. The manual destination can be customized.
 
-Authorized capture reviewers and ISP administrators can access reports
+Authorized capture reviewers and ISP administrators can access start-up reports
 at Netstalgia for 30 days. The JSON includes `submission_mode` (automatic
 or manual), the redacted `call`, `system_log` and `system_log_truncated`.
 The last ten modem events for this call come from selected message sites.
 The daemon excludes the general log ring, peer names, credentials, dialed
 numbers, addresses and other calls. Retries reuse the same snapshot.
+
+### Full call recording
+
+In Administration → Diagnostics, enable **Full Call Recording** and save.
+Obtain permission from everyone on the call first. The setting persists
+until disabled. The audio includes both directions and may reveal passwords
+and session contents. Automatic reporting is disabled in this mode.
+
+One shared RAM buffer holds the newest recorded call. It can miss an
+overlapping call. Status shows the limit in seconds. At allocation the
+recorder leaves at least half the available memory and at least 8 MiB
+for other work, using at most 32 MiB at 24,000 bytes per second plus
+an 8-byte header. If memory is insufficient it waits and tries again.
+The beginning is retained when the limit is reached. In Call Log, open
+the call and choose **Download**. A truncated capture is labeled as such.
+The authenticated download uses plain HTTP on the LAN. Use a trusted
+network and protect the downloaded V90DLIN1 file. Disabling full recording,
+a new recording or a restart makes the old download unavailable.
+
+Full-call sending is unavailable until separately provisioned. After ISP
+rollout, a build with a dedicated upload-only token in
+`~/.config/v90d/full-call-token` or `V90D_FULL_CALL_TOKEN` offers
+**Send once** after explicit confirmation for each upload. The only
+destination is `https://netstalgia.online/debug/full-call`. It requires
+a valid clock, certificate verification and a separate consent header.
+No automatic retries, redirects or fallback to the start-up receiver.
+The ISP design restricts decryption to designated operators and expires
+uploads after 24 hours. Cleanup runs every minute and on receiver startup.
+
+### Start-up report transport
 
 With every line free (including FXO), the box sends one TLS 1.2
 multipart/form-data request: the text fields `serial` (the LAN interface's
@@ -288,7 +321,7 @@ any other 4xx but 408 and 429 are final; 429 waits its `Retry-After` (an
 hour at most) within the three tries; 408, 5xx and a failed connection
 try again. `diag` holds the call's export (as the Call Log's, without the
 number dialed), the modem's set-up, where data mode began, and every
-libv90modem 0.8.19 getter's figures read by the size the library filled,
+libv90modem 0.8.20 getter's figures read by the size the library filled,
 and no user names, passwords or phone numbers. The TLS client is mbed TLS
 2.28 inside the daemon's own file (srv/capup.c, run as `v90capup`); the
 token goes to it in the request, never on a command line. The token is a
@@ -714,6 +747,13 @@ family's: ours sent at our clock)"; before our sequence 2 began, "not
 measured". The JSON has `clock_ppm` (null when not measured) and
 `rockwell` (true or false). A library before 0.8.16 fills neither: no
 line, and both null.
+
+With libv90modem 0.8.20 or later, a V.FC call with six caller records
+also shows how many consecutive one bits followed the sixth record
+(up to 4096) and whether the answerer repeated the rate delimiter R.
+The call log JSON includes the count in `post_ones` and a boolean
+`r_repeated`. Both fields are null if the library lacks these measurements.
+Repeating R during start-up does not count as a data-mode retrain.
 
 When V.92's answerer gives its PCM upload up because no upload rate the
 caller's modem allows fits its design (libv90modem's decision

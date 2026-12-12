@@ -139,6 +139,9 @@ typedef struct {
     size_t   tx_off, tx_end;     /* unsent response is tx[tx_off..tx_end) */
     size_t   body_len, body_want;  /* posted body so far and in all; it is
                                     collected in tx[] */
+    int audio_port;
+    uint32_t audio_call;
+    size_t audio_len, audio_off;
     int      file_fd;            /* a file sent after the head in pieces of tx[], or -1 */
     size_t   file_left;          /* its octets not yet read */
     int      post_firmware;      /* return to Firmware after saving the daily check */
@@ -196,6 +199,8 @@ typedef struct httpd {
     const status_t *status2;        /* port 2, or NULL */
     const status_t *status_fxo;     /* the dial-out modem's calls, or NULL */
     /* GET reports availability. POST supplies the destination shown to the operator. */
+    /* Revalidate each chunk. Never keep a pointer into recorder memory. */
+    const uint8_t *(*full_audio)(int port, uint32_t number, size_t *len, int *truncated);
     const char *(*recording)(int port, uint32_t number, const char *dest, size_t len, uint32_t now);
     const char     *spec_dir;       /* the calls' start-up pictures, or NULL (httpd_spec_dir) */
     int           (*save)(void *ctx, const cfg_t *newcfg);

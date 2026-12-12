@@ -161,7 +161,7 @@
  *                             detection, which is kept), or to the connect
  *                             only when the call goes on without error
  *                             control, or 40 s, whichever is first, and
- *                             sent on request for a failed call for
+ *                             sent on request after failure or repeated retrains for
  *                             diagnosis (srv/diagcap.h)
  *   rings = 1               rings before answer, 1..10
  *   law = ulaw                ulaw | alaw
@@ -267,6 +267,7 @@
  *   is on hook, as one multipart POST over https with the server's
  *   certificate checked (srv/diagsvc.h), tried a few times and then
  *   dropped. A firmware token is only used for Netstalgia.
+ *   full_call = off           continuous audio on enabled lines, manual only
  *   automatic = off           on: report new failures to Netstalgia
  *   upload_url = ""           https://HOST[:PORT][/PATH], at most
  *                             CFG_DIAG_URL_MAX octets: HOST a name of
@@ -375,7 +376,7 @@ enum {
     CFG_OPT_STARTUP_REC,    /* startup_recording: not the library's: each call's start-up recorded
                                in memory for diagnosis, until error control comes up (or to the
                                connect without it) or 40 s, and
-                               sent on request for failed calls (srv/diagcap.h); on */
+                               sent on request after failure or repeated retrains (srv/diagcap.h); on */
     CFG_OPT_COUNT
 };
 #define CFG_OPT(i)         (1u << (i))
@@ -538,6 +539,7 @@ typedef struct {
     int        radius_tries;    /* times a request is sent, 1..5 */
     int        radius_require_ma;   /* 1 = a reply without a Message-Authenticator is dropped (BlastRADIUS) */
     /* [diag] */
+    int        diag_full;       /* retain session audio in RAM, manual only */
     int        diag_auto;       /* explicit consent for future failures at Netstalgia */
     char       diag_url[CFG_DIAG_URL_MAX + 1];     /* manual destination, "" = Netstalgia */
     char       diag_header[CFG_DIAG_HEADER_MAX + 1];    /* the header the token goes in */

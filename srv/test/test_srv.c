@@ -415,6 +415,9 @@ static int vfc_run(unsigned options, int webtv, int no_e, int32_t late)
     if (webtv) vfccall_webtv(&VC);
     if (no_e) VC.s2.e_reps = 0;
     if (late) { vfccall_late(&VC, late); VC.tx_gain = 2053; }
+#ifdef V90M_HAS_VFC_R_REPEATED
+    if (webtv && late == 2174) { VC.s2.ones2 = 8; VC.wait_sync = 2; }
+#endif
     VC.rev800 = vc_rev800;
     VC.t1_wait = vc_t1_wait;
     for (k = 0; k < 8000L * 25; k++) {
@@ -580,6 +583,12 @@ static void test_vfc_start(void)
     h.tel_result = ST_TEL_ANSWERED;
     srv_neg_record(&VD, 1u << ST_MOD_VFC, &h.neg);
     CHECK(h.neg.vfc.valid && h.neg.vfc.n_rec == 6);
+#ifdef V90M_HAS_VFC_R_REPEATED
+    CHECK(h.neg.vfc.have_repeat && !h.neg.vfc.r_repeated);
+    CHECK(h.neg.vfc.post_ones >= 0 && h.neg.vfc.post_ones <= 4096);
+#else
+    CHECK(!h.neg.vfc.have_repeat);
+#endif
     status_add_call(&st, &h);
     CHECK(status_render_call_log(only, 1, 3, 0, text, sizeof text) > 0);
     CHECK(strstr(text, "\n  Caller records (6): 0x") != NULL && strstr(text, "; S late yes, S drops 0\n  Caller clock: ") != NULL);
@@ -635,6 +644,19 @@ static void test_vfc_start(void)
     CHECK(v.valid && v.have_clock);
     CHECK_EQ_I(v.rockwell, 0);
     CHECK(!v.r_ours || (v.clock_ppm > 1755 && v.clock_ppm < 1955));
+#ifdef V90M_HAS_VFC_R_REPEATED
+    /* A WebTV waiting for a second delimiter, as in libv90modem's SD_RETRY. */
+    CHECK(vfc_run(0, 1, 0, 2174));
+    srv_neg_record(&VD, 1u << ST_MOD_VFC, &h.neg);
+    CHECK(h.neg.data_reached && h.neg.vfc.have_repeat && h.neg.vfc.r_repeated);
+    CHECK_EQ_I(h.neg.vfc.post_ones, 4096);
+    CHECK_EQ_I(h.neg.retrains, 0);
+    status_add_call(&st, &h);
+    CHECK(status_render_call_log(only, 1, 5, 0, text, sizeof text) > 0);
+    CHECK(strstr(text, "Ones after record 6: 4096, R repeated yes") != NULL);
+    CHECK(status_render_call_log(only, 1, 5, 1, text, sizeof text) > 0);
+    CHECK(strstr(text, "\"post_ones\":4096,\"r_repeated\":true") != NULL);
+#endif
     /* any other call: nothing (V.22bis here, from srv's own test call) */
     srv_vfc_record(&S.dce, &v);
     CHECK_EQ_I(v.valid, 0);
@@ -3935,6 +3957,9 @@ static void test_startup_rec_vfc_failed(void)
     s_tx = 0xFF; c_tx = 0; hook = 0; run_ms(800);
     rec_json_check(&c, "\"cut\":\"call_end\"");
     CHECK(strstr(rec_json, "VFCA_ERR_NO_E") != NULL);
+#ifdef V90M_HAS_VFC_R_REPEATED
+    CHECK(strstr(rec_json, "\"post_ones\":0,\"r_repeated\":0") != NULL);
+#endif
     CHECK(strstr(rec_json, "\"clock_ppm\":") != NULL);
     tap_on = 0;
 }
@@ -3958,7 +3983,7 @@ static size_t noec_tx(void *ctx, uint8_t *b, size_t max)
     return n;
 }
 static void noec_rx(void *ctx, const uint8_t *b, size_t n) { (void)ctx; (void)b; (void)n; }
-static void test_startup_rec_no_ec(void)
+static void test_startup_rec_no_ec(int full)
 {
     cfg_t c;
     caller_cfg_t cc;
@@ -3967,6 +3992,7 @@ static void test_startup_rec_no_ec(void)
     int wiped = 1;
     rec_cfg(&c, CFG_MOD_V22BIS | CFG_MOD_V22 | CFG_MOD_V21);
     diagcap_init(&REC, rec_mem);
+    if (full) { c.diag_full = 1; REC.full_limit = DIAGCAP_SAMPLES; }
     line_init();
     srv_init(&S, &c, 47, lan_rx, NULL);
     srv_set_recorder(&S, &REC);
@@ -3983,6 +4009,16 @@ static void test_startup_rec_no_ec(void)
     CHECK(tap_data > 0 && tap_plain > tap_data);
     CHECK(noec_at > 0);                         /* it typed */
     CHECK_EQ_I(tap_ec, -1);
+    if (full) {
+        CHECK_EQ_I(REC.state, DIAGCAP_RECORDING);
+        CHECK(REC.n > (unsigned)tap_plain);
+        hang_up();
+        CHECK(rec_matches(&REC, REC.n)); /* final block padded at disconnect */
+        CHECK_EQ_I(REC.cut, DIAGCAP_CUT_END);
+        CHECK(REC.n > REC.data_at && !REC.rt.n);
+        tap_on = 0;
+        return;
+    }
     CHECK_EQ_I(REC.state, DIAGCAP_DONE); CHECK_EQ_I(REC.cut, DIAGCAP_CUT_NO_EC);
     CHECK_EQ_I(REC.data_at, tap_data);
     CHECK_EQ_I(REC.n, tap_data);                /* nothing from data mode on */
@@ -4084,7 +4120,8 @@ int main(void)
     test_startup_rec_v34_ec();
     test_startup_rec_v34_failed();
     test_startup_rec_vfc_failed();
-    test_startup_rec_no_ec();
+    test_startup_rec_no_ec(0);
+    test_startup_rec_no_ec(1);
     test_startup_rec_flag_chars();
     test_startup_rec_cap();
     test_lin_scale();

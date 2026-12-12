@@ -253,11 +253,7 @@ static int all_onhook(void)
     return !dialsvc_in_use();       /* the dial-out modem's line too */
 }
 
-/* ---- the start-up recorder (diagcap.h): enabled by default per port, for diagnosis ----
- * One recording for the box, the newest call's: DIAGCAP_BYTES of memory
- * (40 s startup and 15 s retrain, both ways), taken only while some port has the switch on and
- * given back when none has. In memory only: nothing of it is written to
- * flash. Sent by diagsvc with all lines free, manually or with opt-in. */
+/* One RAM recorder shared by both lines. Change allocation only while idle. */
 #include "diagtoken.h"
 #define DIAG_ISP "https://netstalgia.online/debug/capture"
 static diagcap_t rec;
@@ -268,10 +264,23 @@ static struct {
 static char rec_json[DIAGJSON_MAX];
 static char rec_ports[32];          /* "line 1", "line 1 and line 2", ...: for the status page */
 
-/* the memory and the ports' recorder as the settings in force want them;
- * changed only with every line on hook (a call keeps what it began with) */
+static size_t full_budget(void)
+{
+    char line[128];
+    unsigned long kib = 0;
+    FILE *f = fopen("/proc/meminfo", "r");
+    if (!f) return 0;
+    while (fgets(line, sizeof line, f)) {
+        if (sscanf(line, "MemAvailable: %lu", &kib) == 1) break;
+        if (!kib) (void)sscanf(line, "MemFree: %lu", &kib);
+    }
+    fclose(f);
+    return diagcap_budget(kib);
+}
+
 static void rec_apply(void)
 {
+    static unsigned retry;
     int i, want = 0;
     char *w = rec_ports;
     rec_ports[0] = '\0';
@@ -284,29 +293,44 @@ static void rec_apply(void)
         saved.port = 0;
         diagsvc_drop();
     }
-    if (want && !rec.buf) {
-        uint8_t *m = malloc(DIAGCAP_BYTES);
+    if (rec.buf && (!want || !!rec.full_limit != live.diag_full)) {
+        saved.port = 0;
+        diagsvc_drop();
+        for (i = 0; i < n_ports; i++) srv_set_recorder(&S[i], NULL);
+        if (rec.full_limit) {
+            volatile uint8_t *p = rec.buf;
+            size_t n = DIAGCAP_HDR + 3u * rec.full_limit;
+            while (n--) *p++ = 0;
+        }
+        free(rec.buf);
+        diagcap_init(&rec, NULL);
+    }
+    if (!want) { retry = 0; return; }
+    if (!rec.buf) {
+        size_t bytes;
+        uint8_t *m;
+        if (retry) { retry--; rec_ports[0] = '\0'; return; }
+        bytes = live.diag_full ? full_budget() : DIAGCAP_BYTES;
+        m = bytes ? malloc(bytes) : NULL;
         if (!m) {
-            static int warned;
-            if (!warned) logf_(CFG_LOG_WARN, "start-up recording: no memory for it (%u octets)", (unsigned)DIAGCAP_BYTES);
-            warned = 1;
+            rec_ports[0] = '\0';
+            retry = 3000;  /* avoid polling procfs every 10 ms under memory pressure */
+            logf_(CFG_LOG_WARN, "recording unavailable: insufficient memory");
             return;
         }
         diagcap_init(&rec, m);
+        if (live.diag_full) rec.full_limit = (uint32_t)((bytes - DIAGCAP_HDR) / 3);
         for (i = 0; i < n_ports; i++) srv_set_recorder(&S[i], &rec);
-        logf_(CFG_LOG_INFO, "start-up recording on (%s): %u octets of memory for it", rec_ports, (unsigned)DIAGCAP_BYTES);
-    } else if (!want && rec.buf) {
-        for (i = 0; i < n_ports; i++) srv_set_recorder(&S[i], NULL);
-        diagsvc_drop();
-        free(rec.buf);
-        diagcap_init(&rec, NULL);
-        logf_(CFG_LOG_INFO, "start-up recording off: its memory given back");
+        logf_(CFG_LOG_INFO, "%s recording on (%s): %u octets of memory",
+              live.diag_full ? "full call" : "start-up", rec_ports, (unsigned)bytes);
     }
+    if (rec.full_limit)
+        snprintf(w, (size_t)(rec_ports + sizeof rec_ports - w), ", max %u s", rec.full_limit / DIAGCAP_RATE);
 }
 
 static const char *rec_submit(int port, uint32_t number, const char *dest, size_t len, uint32_t now, int automatic);
 
-/* Only a failed call can become available. The capture and JSON share
+/* Recovered calls with repeated retrains are manual only. The capture and JSON share
  * the recorder generation. Automatic reports require continuous consent. */
 static void rec_save(int port, uint32_t now_ms)
 {
@@ -315,13 +339,23 @@ static void rec_save(int port, uint32_t now_ms)
     saved.port = 0;
     diagsvc_drop();
     if (!c || c->tel_result != ST_TEL_ANSWERED) return;
-    switch (c->end) {
+    if (rec.full_limit) {
+        if (!live.diag_full || !live.admin_password[0] || !diagcap_size(&rec)) return;
+        rec.automatic = 0;
+    } else switch (c->end) {
     case ST_END_TRAIN_FAILED: case ST_END_RETRAIN_FAILED: case ST_END_CARRIER_LOST:
     case ST_END_AUTH_FAILED: case ST_END_ECHO_TIMEOUT: case ST_END_ERROR: break;
+    case ST_END_CALLER_HANGUP: case ST_END_PPP_CLOSED:
+        if (!c->neg.valid || !c->neg.data_reached || c->neg.retrains < 2) return;
+        rec.automatic = 0;
+        break;
     default: return;
     }
     rec.automatic = rec.automatic && live.diag_auto;
-    if (diagjson_build(&S[port], port + 1, &rec, rec_json, sizeof rec_json) < 0) return;
+    if (diagjson_build(&S[port], port + 1, &rec, rec_json, sizeof rec_json) < 0) {
+        rec_json[0] = 0;
+        if (!rec.full_limit) return; /* still allow a local download */
+    }
     saved.port = port + 1;
     saved.number = c->number;
     saved.seq = rec.seq;
@@ -341,6 +375,13 @@ static const char *rec_submit(int port, uint32_t number, const char *dest, size_
     char serial[24] = "unknown", call[24];
     if (port != saved.port || !saved.port || number != saved.number || saved.seq != rec.seq ||
         rec.state != DIAGCAP_DONE || !CFG_ON(&S[port - 1].cfg, CFG_OPT_STARTUP_REC)) return NULL;
+    if (rec.full_limit) {
+        if (automatic || !live.diag_full || !live.admin_password[0]) return NULL;
+        url = DIAGSVC_FULL_URL;
+        token = FULL_CALL_TOKEN;
+        header = CFG_DIAG_HEADER_DEFAULT;
+        if (!*token || !rec_json[0]) return dest ? NULL : "Local download only.";
+    }
     if (saved.offered && diagsvc_pending()) return "Queued. Waiting for upload.";
     if (saved.offered && diagsvc_delivered()) return "Recording sent.";
     if (!*token && !strcmp(url, DIAG_ISP) && !strcmp(header, CFG_DIAG_HEADER_DEFAULT))
@@ -361,7 +402,9 @@ static const char *rec_submit(int port, uint32_t number, const char *dest, size_
         saved.automatic = 0;
     }
     snprintf(call, sizeof call, "%d-%lu", port, (unsigned long)number);
-    diagsvc_offer(rec.buf, diagcap_size(&rec), rec_json, strlen(rec_json), rec.seq, call, saved.ended, now);
+    if (rec.full_limit)
+        diagsvc_offer_full(rec.buf, diagcap_size(&rec), rec_json, strlen(rec_json), rec.seq, call, saved.ended, now);
+    else diagsvc_offer(rec.buf, diagcap_size(&rec), rec_json, strlen(rec_json), rec.seq, call, saved.ended, now);
     saved.offered = 1;
     return "Queued. Waiting for upload.";
 }
@@ -369,6 +412,16 @@ static const char *rec_submit(int port, uint32_t number, const char *dest, size_
 static const char *rec_request(int port, uint32_t number, const char *dest, size_t len, uint32_t now)
 {
     return rec_submit(port, number, dest, len, now, 0);
+}
+
+/* Borrowed for one send() only. Recheck identity before every chunk. */
+static const uint8_t *full_audio(int port, uint32_t number, size_t *len, int *truncated)
+{
+    if (!live.diag_full || !live.admin_password[0] || !rec.full_limit ||
+        !saved.port || saved.port != port || saved.number != number || saved.seq != rec.seq ||
+        !CFG_ON(&S[port - 1].cfg, CFG_OPT_STARTUP_REC) || !(*len = diagcap_size(&rec))) return NULL;
+    *truncated = rec.cut == DIAGCAP_CUT_CAP;
+    return rec.buf;
 }
 
 static void rec_consent(int enabled)
@@ -479,6 +532,17 @@ static void adopt(const cfg_t *n)
     static cfg_t view;
     int i;
     rec_consent(n->diag_auto);
+    if (rec.full_limit) {
+        for (i = 0; i < n_ports; i++) {
+            if (rec.owner != &S[i]) continue;
+            if (!n->diag_full || !(i ? CFG_ON(&n->port2, CFG_OPT_STARTUP_REC) : CFG_ON(n, CFG_OPT_STARTUP_REC))) {
+                S[i].rec_now = S[i].rec_call = 0;
+                diagcap_drop(&rec);
+                saved.port = 0;
+                diagsvc_drop();
+            }
+        }
+    }
     if (!force_debug) log_level = n->log_level;
     for (i = 0; i < n_ports; i++) {
         cfg_for_port(n, i, &view);
@@ -1017,6 +1081,7 @@ int main(int argc, char **argv)
     radsvc_set_nas(if_address(lan_if));
     radsvc_apply(&live);
     H.recording = rec_request;
+    H.full_audio = full_audio;
 
     /* The line gives us 10 ms blocks and wants each answered in time; a late
      * one costs the caller's modem its training. So: ahead of everything

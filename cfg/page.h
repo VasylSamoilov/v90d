@@ -387,7 +387,7 @@ extern void (*page_side)(sbuf_t *b);
 extern const char *page_model;
 /* the look the viewer chose with the switch in the header (its cookie,
  * httpd.c): 0 the browser's, 1 light, 2 dark; set before each page */
-extern int page_auto_reports;
+extern int page_auto_reports, page_full_recording;
 extern int page_theme;
 /* a mark of the style sheet's text for its address (/ui.css?v=), so a
  * browser that keeps it fetches a changed one at once; set by httpd_init,
@@ -584,7 +584,7 @@ static inline void page_rail(sbuf_t *b, const char *help)
     "  for(i=0;i<2;i++)tb[i].setAttribute('aria-selected',i===k?'true':'false');\n" \
     "  pn[0].className=k?'off':'';pn[0].setAttribute('aria-hidden',k?'true':'false');\n" \
     "  if(k)pn[1].removeAttribute('hidden');else pn[1].setAttribute('hidden','');\n" \
-    "  pop.at=k;c.hidden=!!k;pop.stops=[x,tb[0],tb[1]];if(!k)pop.stops.push(c);pop.stops.push(k?pn[1]:t);if(settings)pop.stops.push(settings);if(send&&!send.disabled)pop.stops.push(send);\n" \
+    "  pop.at=k;c.hidden=!!k;pop.stops=[x,tb[0],tb[1]];if(!k)pop.stops.push(c);pop.stops.push(k?pn[1]:t);if(download&&!download.hidden)pop.stops.push(download);if(settings)pop.stops.push(settings);if(send&&!send.disabled)pop.stops.push(send);\n" \
     " }\n" \
     " l.onkeydown=function(e){\n" \
     "  e=e||window.event;var k=e.keyCode,j=e.target===tb[1]?1:0;\n" \
@@ -600,22 +600,26 @@ static inline void page_rail(sbuf_t *b, const char *help)
     "  if(k&&!ok){pick(0);t.focus();t.select();}else if(k)c.focus();\n" \
     "  s.innerHTML='';s.appendChild(d.createTextNode(ok?'Copied':'Press Ctrl+C to copy'));\n" \
     " };\n" \
-    " var dialog=pop,send,note,waiting=false;\n" \
+    " var dialog=pop,send,note,download,full,waiting=false;\n" \
     " function recording(dest){\n" \
     "  if(dialog!==pop)return;\n" \
     "  var r=new XMLHttpRequest();\n" \
     "  r.open(dest?'POST':'GET','/calls/recording?'+q,true);\n" \
+    "  if(dest&&full){if(!window.confirm('Send this recording, diagnostics, logs and device ID to '+dest+'? Passwords and private session traffic may be recoverable. Only authorized ISP operators can review it. It expires after 24 hours. Confirm you have permission from everyone on the call.'))return;r.setRequestHeader('X-Full-Call-Consent','1');}\n" \
     "  if(dest){send.disabled=true;r.setRequestHeader('X-Send-Recording',dest);}\n" \
     "  r.onloadend=function(){\n" \
     "   if(dialog!==pop)return;\n" \
     "   var msg=r.responseText||'',ok=r.status===200&&/^text\\/plain/.test(r.getResponseHeader('Content-Type')||'');\n" \
+    "   full=ok&&r.getResponseHeader('X-Full-Call');\n" \
+    "   if(full){if(!download){download=make('a','','',p);download.href='/calls/audio?'+q;}download.textContent='Download '+(full==='truncated'?'truncated':'full')+' call ('+((+r.getResponseHeader('X-Capture-Bytes')-8)/24000).toFixed(2)+' s)';}\n" \
+    "   if(download)download.hidden=!full;\n" \
     "   if(!ok&&!note)return;\n" \
     "   if(!note){note=make('span','sendnote','',p);settings=make('a','','Diagnostics settings',p);settings.href='/diagnostics';note.setAttribute('role','status');}\n" \
     "   if(!ok)msg=r.status===404?'Recording no longer available.':'Could not check upload. Reopen the call log.';\n" \
     "   if(ok&&msg.indexOf('https://')===0){\n" \
     "    if(!send){send=button('Send once',p);send.title='Send recording';}\n" \
     "    send.disabled=false;send.onclick=function(){recording(msg);};\n" \
-    "    note.textContent=(waiting?'Upload failed. Try again. ':'')+'Send start-up and retrain audio, redacted call and system logs, modem diagnostics and device ID to '+msg;\n" \
+    "    note.textContent=full?'Manual upload only. Audio can expose passwords and private traffic.':(waiting?'Upload failed. Try again. ':'')+'Send start-up and retrain audio, redacted call and system logs, modem diagnostics and device ID to '+msg;\n" \
     "   }else{\n" \
     "    if(send)send.disabled=true;\n" \
     "    note.textContent=msg;\n" \
@@ -834,7 +838,7 @@ static inline void page_rail(sbuf_t *b, const char *help)
     " }\n" \
     " panes();controls();\n" \
     " window.addEventListener('hashchange',panes);\n" \
-    " d.addEventListener('change',controls);\n" \
+    " d.addEventListener('change',function(e){var f=e.target;if(f.checked&&(f.name==='diag_full'||f.name==='diag_auto'))f.form.elements[f.name==='diag_full'?'diag_auto':'diag_full'].checked=false;controls();});\n" \
     " d.addEventListener('reset',function(e){\n" \
     "  if(e.target.querySelector('#urows,#srows')){e.preventDefault();location.reload();}\n" \
     "  else setTimeout(controls,0);\n" \

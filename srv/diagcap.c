@@ -2,6 +2,18 @@
 #include <string.h>
 #include "diagcap.h"
 
+size_t diagcap_budget(unsigned long available_kib)
+{
+    /* Leave at least 8 MiB and at least half the available memory for the
+     * second modem, firmware maintenance, kernel, network and TLS client. */
+    unsigned long kib, seconds;
+    if (available_kib <= 8192) return 0;
+    kib = available_kib > 16384 ? available_kib / 2 : available_kib - 8192;
+    if (kib > DIAGCAP_FULL_MAX / 1024) kib = DIAGCAP_FULL_MAX / 1024;
+    seconds = (kib * 1024 - DIAGCAP_HDR) / (3 * DIAGCAP_RATE);
+    return seconds ? DIAGCAP_HDR + seconds * 3 * DIAGCAP_RATE : 0;
+}
+
 void diagcap_init(diagcap_t *r, uint8_t *buf)
 {
     memset(r, 0, sizeof *r);
@@ -43,7 +55,7 @@ void diagcap_put(diagcap_t *r, int16_t heard, uint8_t sent)
 {
     if (r->state != DIAGCAP_RECORDING) return;
     store(r->buf, r->n++, heard, sent);
-    if (r->n >= DIAGCAP_SAMPLES) diagcap_cut(r, DIAGCAP_CUT_CAP);
+    if (r->n >= (r->full_limit ? r->full_limit : DIAGCAP_SAMPLES)) diagcap_cut(r, DIAGCAP_CUT_CAP);
 }
 
 void diagcap_mark_data(diagcap_t *r)
@@ -57,7 +69,7 @@ void diagcap_cut(diagcap_t *r, diagcap_cut_t why)
     if (r->state != DIAGCAP_RECORDING) return;
     end = r->n;
     /* back to data mode: what came after it may be the caller's data */
-    if (why != DIAGCAP_CUT_EC && r->data_at < r->n) r->n = r->data_at;
+    if (!r->full_limit && why != DIAGCAP_CUT_EC && r->data_at < r->n) r->n = r->data_at;
     /* the erased samples overwritten, and the last block kept made whole:
      * silence from the last real sample to the end of the last block used */
     if (end % DIAGCAP_BLOCK) end += DIAGCAP_BLOCK - end % DIAGCAP_BLOCK;
@@ -86,7 +98,7 @@ void diagcap_note_decision(diagcap_t *r, const v90m_decision *d)
 
 void diagcap_retrain(diagcap_t *r, const v90m_t *modem, uint32_t sample, int16_t heard, uint8_t sent)
 {
-    if (r->state != DIAGCAP_DONE) return;
+    if (r->full_limit || r->state != DIAGCAP_DONE) return;
     if (!modem) {
         r->rt.active = 0;
         r->rt.resumed = 1;

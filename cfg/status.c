@@ -644,6 +644,10 @@ static void vfc_text(sbuf_t *b, const st_vfc_start_t *v)
     if (v->r_ours) put_hex(b, (uint32_t)v->r_ours & 0xffffu, 4); else sb_puts(b, "none");
     sb_puts(b, ", line estimate ");
     if (v->line_db10 >= 0) { sb_fix1(b, v->line_db10); sb_puts(b, " dB"); } else sb_puts(b, "none");
+    if (v->have_repeat && v->n_rec == 6) {
+        sb_puts(b, "\n  Ones after record 6: "); sb_i32(b, v->post_ones);
+        sb_puts(b, ", R repeated "); sb_puts(b, v->r_repeated ? "yes" : "no");
+    }
     sb_puts(b, "\n  Known symbols missed: "); sb_i32(b, v->known_bad);
     sb_puts(b, "; last bits: ");
     if (v->win_bits) {
@@ -696,6 +700,8 @@ static void vfc_json(sbuf_t *b, const st_vfc_start_t *v)
         }
         sb_puts(b, "],");
     } else sb_puts(b, "null,");
+    j_int_or_null(b, "post_ones", v->have_repeat ? v->post_ones : -1, -1, ",");
+    j_key(b, "r_repeated"); sb_puts(b, !v->have_repeat ? "null," : v->r_repeated ? "true," : "false,");
     /* (0.8.16) null each from a library without them; clock_ppm null too
      * before our sequence 2 began */
     j_key(b, "clock_ppm");
@@ -1107,7 +1113,7 @@ void status_side(const status_t *port1, const status_t *port2)
     page_side = port1 ? side : NULL;
 }
 void status_model(const char *model) { page_model = model; }
-int page_auto_reports;
+int page_auto_reports, page_full_recording;
 static const char *diag_ports, *diag_upload;
 void status_diag(const char *ports, const char *upload) { diag_ports = ports; diag_upload = upload; }
 /* the page about line *s; ports: both lines of a two-port box, or NULL.
@@ -1145,11 +1151,11 @@ static int render(const status_t *s, const status_t *const *ports, int sel, char
     h_close(&b);
     /* the start-up recorder (srv/diagcap.h): on which lines, and what came
      * of sending the last recording */
-    h_open(&b, "Start-up recording");
+    h_open(&b, page_full_recording ? "Full call recording" : "Start-up recording");
     if (diag_ports && diag_ports[0]) {
         html_text(&b, diag_ports, 32);
         sb_puts(&b, " &middot; In memory");
-    } else sb_puts(&b, "Off");
+    } else sb_puts(&b, page_full_recording ? "Unavailable" : "Off");
     h_close(&b);
     h_open(&b, "Automatic reports");
     sb_puts(&b, page_auto_reports ? "On for failed calls" : "Off");

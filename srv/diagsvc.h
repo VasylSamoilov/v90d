@@ -77,7 +77,10 @@ void diagsvc_set_box(const char *serial, const char *fw);
  * the caller's and unchanged until it is sent or dropped (seq names it,
  * diagcap_t.seq). call is its "call" field, end_ms when the call ended on
  * the now_ms clock. Replaces any not yet sent. */
+#define DIAGSVC_FULL_URL "https://netstalgia.online/debug/full-call"
 void diagsvc_offer(const uint8_t *cap, size_t cap_len, const char *json, size_t json_len,
+                   uint32_t seq, const char *call, uint32_t end_ms, uint32_t now_ms);
+void diagsvc_offer_full(const uint8_t *cap, size_t cap_len, const char *json, size_t json_len,
                    uint32_t seq, const char *call, uint32_t end_ms, uint32_t now_ms);
 /* Call often (every 10 ms block is fine): lines_free 0 stops a send under
  * way; current_seq is the recorder's diagcap_t.seq: a recording with

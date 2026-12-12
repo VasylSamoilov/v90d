@@ -13,7 +13,10 @@ def inspect(diag, cap, output):
         raise ValueError("capture header or length does not match the diagnostics")
     if record["rate_hz"] != 8000 or record["block_samples"] != 80:
         raise ValueError("unsupported sample layout")
-    segments = [("startup", 0, record["samples"])]
+    full = record.get("full_call", False)
+    segments = [("full-call" if full else "startup", 0, record["samples"])]
+    if full and record["truncated"]:
+        print("Full call recording stopped at its RAM limit.")
     rt = record.get("retrain")
     if rt:
         segments.append(("retrain", rt["file_sample"], rt["samples"]))

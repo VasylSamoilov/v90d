@@ -86,6 +86,7 @@ static void conn_close(httpd_conn_t *c)
     if (c->fd >= 0) close(c->fd);
     c->fd = -1;
     if (c->file_fd >= 0) close(c->file_fd);
+    c->audio_port = 0;
     c->file_fd = -1; c->file_left = 0;
     c->state = HC_FREE;
     c->rx_len = c->tx_off = c->tx_end = 0;
@@ -123,7 +124,8 @@ static int error_body(int code, const char *note, char *buf, size_t cap)
 
 static void do_send(httpd_t *h, httpd_conn_t *c, uint32_t now)
 {
-    ssize_t r = send(c->fd, c->tx + c->tx_off, c->tx_end - c->tx_off, MSG_NOSIGNAL);
+    ssize_t r = c->tx_off == c->tx_end ? 0 :
+                send(c->fd, c->tx + c->tx_off, c->tx_end - c->tx_off, MSG_NOSIGNAL);
     if (r < 0) {
         if (errno == EAGAIN || errno == EWOULDBLOCK) h->stats.tx_stalls++;
         else if (errno != EINTR) conn_close(c);
@@ -131,6 +133,20 @@ static void do_send(httpd_t *h, httpd_conn_t *c, uint32_t now)
     }
     c->tx_off += (size_t)r;
     if (c->tx_off < c->tx_end) { h->stats.tx_stalls++; return; }
+    if (c->audio_port) {
+        size_t n = 0, left = c->audio_len - c->audio_off;
+        int truncated;
+        const uint8_t *data = h->full_audio && h->cfg->admin_password[0] && h->cfg->diag_full ?
+            h->full_audio(c->audio_port, c->audio_call, &n, &truncated) : NULL;
+        if (!data || n != c->audio_len) { conn_close(c); return; }
+        r = send(c->fd, data + c->audio_off, left < HTTPD_TX_MAX ? left : HTTPD_TX_MAX, MSG_NOSIGNAL);
+        if (r < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) return;
+        if (r <= 0) { conn_close(c); return; }
+        c->deadline = now + h->tx_timeout_ms;
+        c->audio_off += (size_t)r;
+        if (c->audio_off < n) return;
+        c->audio_port = 0;
+    }
     if (c->file_fd >= 0) {
         /* a file after the head (/calls/spec): its next piece, sent at the next poll */
         ssize_t k = 0;
@@ -1078,6 +1094,7 @@ static void handle(httpd_t *h, httpd_conn_t *c, size_t n, uint32_t now)
     settings_set_two_ports(h->status2 != NULL);    /* one port (HT801): no port-2 pages */
     status_side(h->status, h->status2);            /* the left side of every page */
     page_auto_reports = h->cfg->diag_auto;
+    page_full_recording = h->cfg->diag_full;
     page_theme = theme_of(c->rx, n);               /* and its look */
     if (plen >= 9 && memcmp(uri, "/firmware", 9) == 0) {
         int sub = plen == 9 ? 0 : plen == 16 && memcmp(uri + 9, "/upload", 7) == 0 ? 1
@@ -1099,7 +1116,14 @@ static void handle(httpd_t *h, httpd_conn_t *c, size_t n, uint32_t now)
         take_body(h, c, n, VPN_PROFILE_MAX + 12, 2, now);
         return;
     }
-    if (plen == 16 && memcmp(uri, "/calls/recording", 16) == 0) {
+    if ((plen == 16 && memcmp(uri, "/calls/recording", 16) == 0) ||
+        (plen == 12 && memcmp(uri, "/calls/audio", 12) == 0)) {
+        char info[96] = "";
+        size_t bytes = 0;
+        int truncated = 0, full;
+        if (plen == 12 && method != M_GET) {
+            respond_text(h, c, 405, "Allow: GET\r\n", NULL, method == M_HEAD, now); return;
+        }
         int a, port = 0;
         uint32_t number = 0;
         hdr_t dest = {0};
@@ -1120,10 +1144,30 @@ static void handle(httpd_t *h, httpd_conn_t *c, size_t n, uint32_t now)
         if (!q || !call_query(q + 1, ulen - plen - 1, &port, &number) || !number || port < 1 || port > 2) {
             respond_text(h, c, 400, NULL, NULL, 0, now); return;
         }
+        full = h->full_audio && h->cfg->diag_full && h->cfg->admin_password[0] &&
+               h->full_audio(port, number, &bytes, &truncated);
+        if (plen == 12) {
+            if (!full) { respond_text(h, c, 404, NULL, NULL, 0, now); return; }
+            if (cross_site(h, c, c->rx, n, now)) return;
+            c->audio_port = port; c->audio_call = number; c->audio_len = bytes; c->audio_off = 0;
+            finish_len(h, c, 200, CT_BIN, truncated ?
+                "Content-Disposition: attachment; filename=\"full-call-truncated.cap\"\r\n" :
+                "Content-Disposition: attachment; filename=\"full-call.cap\"\r\n", 0, bytes, 0, now);
+            return;
+        }
+        if (method == M_POST && h->cfg->diag_full) {
+            hdr_t consent;
+            hdr_find(c->rx, n, "x-full-call-consent", &consent);
+            if (!full || consent.count != 1 || consent.len != 1 || consent.v[0] != '1') {
+                respond_text(h, c, 403, NULL, NULL, 0, now); return;
+            }
+        }
+        if (full) snprintf(info, sizeof info, "X-Full-Call: %s\r\nX-Capture-Bytes: %lu\r\n",
+                           truncated ? "truncated" : "complete", (unsigned long)bytes);
         state = h->recording ? h->recording(port, number, dest.v, dest.len, now) : NULL;
         if (!state) { respond_text(h, c, 404, NULL, NULL, 0, now); return; }
         memcpy(c->tx + HTTPD_HDR_RESERVE, state, strlen(state));
-        finish(h, c, 200, CT_TEXT, NULL, (int)strlen(state), 0, now);
+        finish(h, c, 200, CT_TEXT, info, (int)strlen(state), 0, now);
         return;
     }
     if (plen == 8 && memcmp(uri, "/restart", 8) == 0) {

@@ -41,6 +41,7 @@ static uint32_t ntp_kick_ms;
 #define CLOCK_RECHECK_MS 5000u
 
 static struct {
+    int         full;
     int         have;                   /* a recording waits or is being sent */
     const uint8_t *cap; size_t cap_len;
     const char *json; size_t json_len;
@@ -56,7 +57,7 @@ static struct {
     int         err_fd;                 /* its standard error, -1 none */
     char        err[200];               /* the last line it wrote there */
     size_t      err_n;
-} q = { 0, NULL, 0, NULL, 0, 0, "", 0, "", 0, 0, 0, 0, 0, -1, "", 0 };
+} q = { .err_fd = -1 };
 static char result[STATUS_DIAG_UPLOAD_MAX + 1];
 static int  have_result, delivered;
 int diagsvc_delivered(void) { return delivered; }
@@ -174,11 +175,19 @@ void diagsvc_offer(const uint8_t *cap, size_t cap_len, const char *json, size_t 
 {
     diagsvc_drop();
     delivered = 0;
+    q.full = 0; q.no_dates = 0;
     q.have = 1; q.cap = cap; q.cap_len = cap_len; q.json = json; q.json_len = json_len; q.seq = seq;
     (void)diagsvc_field(q.call, call);
     q.end_ms = end_ms;
     q.tries = 0; q.next_ms = now_ms + waits[0]; q.err[0] = '\0'; q.err_n = 0;
     say("a recording waits to be sent (the lines must be free)");
+}
+
+void diagsvc_offer_full(const uint8_t *cap, size_t cap_len, const char *json, size_t json_len,
+                   uint32_t seq, const char *call, uint32_t end_ms, uint32_t now_ms)
+{
+    diagsvc_offer(cap, cap_len, json, json_len, seq, call, end_ms, now_ms);
+    q.full = 1;
 }
 
 /* ---- the server's answer ---------------------------------------------------- */
@@ -387,7 +396,7 @@ static void child(int err_w, const char *host, unsigned port, const char *path)
     lc = part_head(p_call, sizeof p_call, bnd, "call", NULL, NULL);
     le = part_head(p_ended, sizeof p_ended, bnd, "ended", NULL, NULL);
     ld = part_head(p_diag, sizeof p_diag, bnd, "diag", "diag.json", "application/json");
-    lp = part_head(p_cap, sizeof p_cap, bnd, "cap", "startup.cap", "application/octet-stream");
+    lp = part_head(p_cap, sizeof p_cap, bnd, "cap", q.full ? "full-call.cap" : "startup.cap", "application/octet-stream");
     lt = (size_t)snprintf(tail, sizeof tail, "--%s--\r\n", bnd);
     /* every part's value is followed by CRLF before the next boundary */
     body = ls + fs + 2 + lf + ff + 2 + lc + fc + 2 + le + fe + 2 + ld + q.json_len + 2 + lp + q.cap_len + 2 + lt;
@@ -396,9 +405,9 @@ static void child(int err_w, const char *host, unsigned port, const char *path)
     {
         int k = snprintf(hd, sizeof hd,
                          "POST %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: v90d/%s\r\n%s: %s\r\n"
-                         "Content-Type: multipart/form-data; boundary=%s\r\nContent-Length: %lu\r\n"
+                         "%sContent-Type: multipart/form-data; boundary=%s\r\nContent-Length: %lu\r\n"
                          "Connection: close\r\n\r\n",
-                         path, host_h, box_fw, header, token, bnd, (unsigned long)body);
+                         path, host_h, box_fw, header, token, q.full ? "X-Full-Call-Consent: 1\r\n" : "", bnd, (unsigned long)body);
         if (k <= 0 || (size_t)k >= sizeof hd) { fprintf(stderr, "the request's head is too long\n"); _exit(X_SETUP); }
         lh = (size_t)k;
     }
@@ -460,11 +469,12 @@ static void make_ended(uint32_t now_ms)
     if (!gmtime_r(&t, &tm) || !strftime(q.ended, sizeof q.ended, "%Y-%m-%dT%H:%M:%SZ", &tm)) q.ended[0] = '\0';
 }
 
+static void final(const char *text);
 static void start_try(uint32_t now_ms, const char *host, unsigned port, const char *path, int no_dates)
 {
     q.no_dates = no_dates;
     int e[2];
-    if (pipe(e) < 0) { q.next_ms = now_ms + waits[1]; return; }
+    if (pipe(e) < 0) { if (q.full) final("Sender unavailable."); else q.next_ms = now_ms + waits[1]; return; }
     (void)fcntl(e[0], F_SETFD, FD_CLOEXEC);
     (void)fcntl(e[1], F_SETFD, FD_CLOEXEC);
     (void)fcntl(e[0], F_SETFL, O_NONBLOCK);
@@ -474,7 +484,7 @@ static void start_try(uint32_t now_ms, const char *host, unsigned port, const ch
     if (q.pid == 0) child(e[1], host, port, path);
     if (q.pid > 0) (void)setpgid(q.pid, q.pid);     /* (the child does the same: whichever runs first) */
     close(e[1]);
-    if (q.pid < 0) { q.pid = 0; close(e[0]); q.next_ms = now_ms + waits[1]; return; }
+    if (q.pid < 0) { q.pid = 0; close(e[0]); if (q.full) final("Sender unavailable."); else q.next_ms = now_ms + waits[1]; return; }
     q.err_fd = e[0];
     q.started_ms = now_ms;
     logf_(CFG_LOG_INFO, "start-up recording: sending it to %s (try %d of %d%s)", host, q.tries + 1, DIAGSVC_TRIES,
@@ -502,6 +512,7 @@ static void failed(const char *why, uint32_t now_ms, uint32_t min_ms)
 {
     char t[24];
     uint32_t w;
+    if (q.full) { final(why); return; }
     q.tries++;
     if (q.tries >= DIAGSVC_TRIES) {
         snprintf(result, sizeof result, "dropped%s after %d tries: %s", now_text(t), DIAGSVC_TRIES, why);
@@ -524,6 +535,14 @@ static void failed(const char *why, uint32_t now_ms, uint32_t min_ms)
 static void answered(int code, long retry_after, const char *name, uint32_t now_ms)
 {
     char t[24], line[STATUS_DIAG_UPLOAD_MAX + 1], why[64];
+    if (q.full) {
+        if (code == 201) { delivered = 1; final("Full call sent."); return; }
+        if (code == 429 && retry_after > 0)
+            snprintf(line, sizeof line, "Rate limited. Wait %ld seconds before sending again.", retry_after);
+        else snprintf(line, sizeof line, "Full call upload failed (HTTP %d).", code);
+        final(line);
+        return;
+    }
     if (code >= 200 && code <= 299) {
         if (strcmp(name, "-") != 0)
             snprintf(line, sizeof line, "sent%s, try %d of %d: stored as %s", now_text(t), q.tries + 1, DIAGSVC_TRIES, name);
@@ -573,6 +592,7 @@ static void ended(int st, uint32_t now_ms)
         return;
     }
     if (code == CAPUP_CLOCK) {
+        if (q.full) { final("Set the clock before sending."); return; }
         /* the clock went back under the client: waiting, not a try (the
          * next poll's clock_waits starts or goes on with the wait) */
         q.next_ms = now_ms;
@@ -648,6 +668,7 @@ void diagsvc_poll(uint32_t now_ms, int lines_free, uint32_t current_seq)
         if (!lines_free) {
             /* never during a call: stopped, tried again after it, not counted */
             end_try();
+            if (q.full) { final("Upload interrupted by a call."); return; }
             q.next_ms = now_ms + waits[0];
             say("a recording waits to be sent (the lines must be free)");
             logf_(CFG_LOG_INFO, "start-up recording: sending stopped, a line is in use");
@@ -666,16 +687,24 @@ void diagsvc_poll(uint32_t now_ms, int lines_free, uint32_t current_seq)
         return;
     }
     if (!lines_free || (int32_t)(now_ms - q.next_ms) < 0) return;
+    if (q.full && (strcmp(url, DIAGSVC_FULL_URL) || strcmp(header, CFG_DIAG_HEADER_DEFAULT) ||
+                   !token[0] || !q.cap_len || q.cap_len > 33554432u || q.json_len > 65536u - 2048u)) {
+        final("Invalid full call upload.");
+        return;
+    }
     if (!url[0]) { say("a recording waits: no upload address is set (System page)"); return; }
     if (!token[0]) { say("a recording waits: no upload token is set (System page)"); return; }
     if (cfg_diag_url_parts(url, host, sizeof host, &port, &path) != 0) {
         say("a recording waits: the upload address is not https://HOST[:PORT][/PATH]");
         return;
     }
-    if (clock_waits(now_ms, &no_dates)) return;
+    if (q.full) {
+        if (wall() < CAPUP_CLOCK_FLOOR) { final("Set the clock before sending."); return; }
+        no_dates = 0;
+    } else if (clock_waits(now_ms, &no_dates)) return;
     /* the body's size, its part heads at their longest */
     est = q.cap_len + q.json_len + 6 * 200 + 4 * DIAGSVC_FIELD_MAX + 64;
-    if (est > DIAGSVC_BODY_MAX) {
+    if (!q.full && est > DIAGSVC_BODY_MAX) {
         char t[24];
         snprintf(result, sizeof result, "dropped%s: some %lu octets, more than the %lu the server takes", now_text(t),
                  (unsigned long)est, (unsigned long)DIAGSVC_BODY_MAX);
