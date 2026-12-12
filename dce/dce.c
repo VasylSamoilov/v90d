@@ -193,7 +193,8 @@ void dce_init(dce_t *d, const dce_cfg_t *cfg)
     mc.on_event = modem_event;
     d->modem = v90m_init(d->modem_mem.b, sizeof d->modem_mem.b, &mc, NULL);
     d->v42 = v90m_ec_init(d->v42_mem.b, sizeof d->v42_mem.b, &d->cfg.v42, NULL);
-    if (!d->modem || !d->v42) {
+    if (!d->modem || !d->v42 ||
+        (cfg->force_v22 && v90m_set_legacy(d->modem, V90M_CONN_V22) != V90M_OK)) {
         d->state = DCE_ENDED;           /* a configuration the modem refuses */
         d->end_reason = DCE_END_NO_CARRIER;
         return;

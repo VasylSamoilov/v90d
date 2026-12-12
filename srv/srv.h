@@ -76,6 +76,7 @@ typedef struct srv {
                           const uint8_t *pkt, size_t pn, size_t len);   /* srv_set_ppp_trace */
     int       *heavy_slot;      /* shared across ports: calls now offering a heavy modulation, x2 or K56flex (NULL = no guard) */
     int        heavy_held;      /* 1 = this call reserved the heavy slot */
+    int        profile_v22;  /* exact 1200 bit/s profile on this number */
     int        radius_route, tunnel_call, forward_login;
     int        in_call;         /* the call object is running */
     int        episode;         /* the line is off hook and not yet in the history */
