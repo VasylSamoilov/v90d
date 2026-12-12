@@ -782,6 +782,13 @@ void srv_vfc_record(const dce_t *d, st_vfc_start_t *o)
         o->clock_ppm = v.clock_ppm;
         o->rockwell = v.rockwell != 0;
     }
+#ifdef V90M_HAS_VFC_R_REPEATED
+    if (v.size >= offsetof(v90m_vfc_start, r_repeated) + sizeof v.r_repeated) {
+        o->have_repeat = 1;
+        o->post_ones = v.post_ones;
+        o->r_repeated = v.r_repeated != 0;
+    }
+#endif
 }
 
 /* Select once, before ringback. Pending settings always win on hook. */

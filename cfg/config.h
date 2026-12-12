@@ -161,7 +161,7 @@
  *                             detection, which is kept), or to the connect
  *                             only when the call goes on without error
  *                             control, or 40 s, whichever is first, and
- *                             sent on request for a failed call for
+ *                             sent on request after failure or repeated retrains for
  *                             diagnosis (srv/diagcap.h)
  *   rings = 1               rings before answer, 1..10
  *   law = ulaw                ulaw | alaw
@@ -375,7 +375,7 @@ enum {
     CFG_OPT_STARTUP_REC,    /* startup_recording: not the library's: each call's start-up recorded
                                in memory for diagnosis, until error control comes up (or to the
                                connect without it) or 40 s, and
-                               sent on request for failed calls (srv/diagcap.h); on */
+                               sent on request after failure or repeated retrains (srv/diagcap.h); on */
     CFG_OPT_COUNT
 };
 #define CFG_OPT(i)         (1u << (i))

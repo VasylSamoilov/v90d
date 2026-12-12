@@ -644,6 +644,10 @@ static void vfc_text(sbuf_t *b, const st_vfc_start_t *v)
     if (v->r_ours) put_hex(b, (uint32_t)v->r_ours & 0xffffu, 4); else sb_puts(b, "none");
     sb_puts(b, ", line estimate ");
     if (v->line_db10 >= 0) { sb_fix1(b, v->line_db10); sb_puts(b, " dB"); } else sb_puts(b, "none");
+    if (v->have_repeat && v->n_rec == 6) {
+        sb_puts(b, "\n  Ones after record 6: "); sb_i32(b, v->post_ones);
+        sb_puts(b, ", R repeated "); sb_puts(b, v->r_repeated ? "yes" : "no");
+    }
     sb_puts(b, "\n  Known symbols missed: "); sb_i32(b, v->known_bad);
     sb_puts(b, "; last bits: ");
     if (v->win_bits) {
@@ -696,6 +700,8 @@ static void vfc_json(sbuf_t *b, const st_vfc_start_t *v)
         }
         sb_puts(b, "],");
     } else sb_puts(b, "null,");
+    j_int_or_null(b, "post_ones", v->have_repeat ? v->post_ones : -1, -1, ",");
+    j_key(b, "r_repeated"); sb_puts(b, !v->have_repeat ? "null," : v->r_repeated ? "true," : "false,");
     /* (0.8.16) null each from a library without them; clock_ppm null too
      * before our sequence 2 began */
     j_key(b, "clock_ppm");

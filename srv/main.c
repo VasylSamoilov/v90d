@@ -306,7 +306,7 @@ static void rec_apply(void)
 
 static const char *rec_submit(int port, uint32_t number, const char *dest, size_t len, uint32_t now, int automatic);
 
-/* Only a failed call can become available. The capture and JSON share
+/* Recovered calls with repeated retrains are manual only. The capture and JSON share
  * the recorder generation. Automatic reports require continuous consent. */
 static void rec_save(int port, uint32_t now_ms)
 {
@@ -318,6 +318,10 @@ static void rec_save(int port, uint32_t now_ms)
     switch (c->end) {
     case ST_END_TRAIN_FAILED: case ST_END_RETRAIN_FAILED: case ST_END_CARRIER_LOST:
     case ST_END_AUTH_FAILED: case ST_END_ECHO_TIMEOUT: case ST_END_ERROR: break;
+    case ST_END_CALLER_HANGUP: case ST_END_PPP_CLOSED:
+        if (!c->neg.valid || !c->neg.data_reached || c->neg.retrains < 2) return;
+        rec.automatic = 0;
+        break;
     default: return;
     }
     rec.automatic = rec.automatic && live.diag_auto;

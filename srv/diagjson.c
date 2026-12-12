@@ -104,6 +104,9 @@ static void vfc_snapshot(jw_t *w, v90m_vfc vf, int r, v90m_vfc_start vs, int vs_
     if (FILLED(got, v90m_vfc_start, rec)) {
         open_(w, "rec", '['); for (i = 0; i < 6; i++) { sep(w); sb_puts(w->b, "\"0x"); { char t[16]; snprintf(t, sizeof t, "%08lx", (unsigned long)vs.rec[i]); sb_puts(w->b, t); } sb_putc(w->b, '"'); } close_(w, ']');
     } else j_null(w, "rec");
+#ifdef V90M_HAS_VFC_R_REPEATED
+    S_INT(w, got, v90m_vfc_start, vs, post_ones); S_INT(w, got, v90m_vfc_start, vs, r_repeated);
+#endif
     S_INT(w, got, v90m_vfc_start, vs, clock_ppm); S_INT(w, got, v90m_vfc_start, vs, rockwell);
     close_(w, '}');
 

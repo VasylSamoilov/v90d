@@ -800,11 +800,11 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
     static const char *const rec_labels[] = { "Off", "On" };
     sb_puts(&b, "<section class=wide><h2>Failed Call Reports<span class=state>");
     sb_puts(&b, c->diag_auto ? "On" : "Off");
-    sb_puts(&b, "</span></h2><div class=help>Netstalgia support can use these reports to investigate connection failures. Successful calls are never sent.</div><table>"
+    sb_puts(&b, "</span></h2><div class=help>Netstalgia support can use these reports to investigate connection failures. Only failed calls can be sent automatically.</div><table>"
                 "<tr><th>Destination</th><td>Netstalgia &middot; HTTPS</td></tr>"
                 "<tr><th>Recording</th><td>Up to 40 seconds of start-up and up to 15 seconds of the latest detected retrain.</td></tr>"
-                "<tr><th>Call log</th><td>The failed call&rsquo;s negotiation timeline and modem error.</td></tr>"
-                "<tr><th>System logs</th><td>Redacted device events around the failure.</td></tr>"
+                "<tr><th>Call log</th><td>Negotiation timeline, retrains and any modem error.</td></tr>"
+                "<tr><th>System logs</th><td>Redacted modem events for this call.</td></tr>"
                 "<tr><th>Device details</th><td>Device ID, firmware version, line and call time.</td></tr></table>"
                 "<div class=permission><input type=\"hidden\" name=\"diag_form\" value=\"1\">");
     in_check(&b, F_AUTO, c->diag_auto, two_ports ? "Automatically send a diagnostic report to Netstalgia after each failed call on either line."
@@ -816,7 +816,7 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
                 "<section><h2>Start-up recording</h2><table>");
     in_select(&b, "Line 1", F_OPT + CFG_OPT_STARTUP_REC, CFG_ON(c, CFG_OPT_STARTUP_REC), n_v92, rec_labels, 2);
     if (two_ports) in_select(&b, "Line 2", F_REC2, CFG_ON(&c->port2, CFG_OPT_STARTUP_REC), n_v92, rec_labels, 2);
-    sb_puts(&b, "</table><p>Only recorded failures can be reported. The next recording replaces the previous one in memory.</p>"
+    sb_puts(&b, "</table><p>You can also send a recording manually if a call reached data mode, retrained at least twice and ended normally. The next recording replaces the previous one in memory.</p>"
                 "</section><section><h2>Manual uploads</h2><table>");
     row_open(&b, "Upload address");
     in_open(&b, "text", fields[F_DIAGURL].name, -1, 50, CFG_DIAG_URL_MAX);

@@ -981,6 +981,8 @@ static void test_diag_settings(void)
     CHECK(has(html, "<input type=\"text\" name=\"diag_token_header\" size=\"24\" maxlength=\"40\" value=\"X-Capture-Token\">"));
     CHECK(has(html, "<input type=\"password\" name=\"diag_upload_token\" size=\"24\" maxlength=\"64\" autocomplete=\"new-password\">"));
     CHECK(has(html, "The built-in token, if present, works only for Netstalgia."));
+    CHECK(has(html, "Only failed calls can be sent automatically."));
+    CHECK(has(html, "retrained at least twice and ended normally."));
     CHECK(has(html, "Custom destinations apply only to Send once in the Call Log."));
 
     CHECK(!has(html, "does not check the server's certificate"));

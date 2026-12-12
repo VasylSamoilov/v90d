@@ -121,7 +121,7 @@ typedef struct {
     int         basis;          /* why: ST_BASIS_* */
 } st_neg_event_t;
 /* V.FC's start-up as our answering receiver saw it (libv90modem's
- * v90m_vfc_start, 0.8.11 to 0.8.16): kept with a V.FC call's log. Symbols are our
+ * v90m_vfc_start, 0.8.11 to 0.8.20): kept with a V.FC call's log. Symbols are our
  * receiver's, 0 the caller's first 2-point symbol (a Courier switches at
  * 8191, a WebTV at 7936). */
 typedef struct {
@@ -164,6 +164,9 @@ typedef struct {
     int         have_clock;
     int         clock_ppm;      /* its symbols against ours, ppm, positive: its longer */
     int         rockwell;       /* 1: taken for a Rockwell's, our sequence 2 and data at it */
+    int         have_repeat;    /* library provided both WebTV fields */
+    int         post_ones;      /* consecutive ones after the sixth record, at most 4096 */
+    int         r_repeated;     /* repeated rate delimiter during start-up */
 } st_vfc_start_t;
 #define ST_VFC_NO_DB    (-999)  /* a level of st_vfc_start_t not measured */
 /* the clock_ppm libv90modem takes for a Rockwell's (its VFC_RW_PPM_MIN/MAX,

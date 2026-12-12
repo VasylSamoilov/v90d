@@ -20,13 +20,21 @@ static void begin(int consent)
     diagcap_put(&rec, 1, 2);
     diagcap_cut(&rec, DIAGCAP_CUT_EC);
 }
-static void finish_call(st_end_t reason)
+static void finish_retrains(st_end_t reason, unsigned retrains, int reached)
 {
     st_call_t call = {0};
     call.end = reason;
+    call.neg.valid = 1;
+    call.neg.data_reached = reached;
+    call.neg.retrains = retrains;
     strcpy(call.dialed, "5551234");
     status_add_call(&S[0].status, &call);
     rec_save(0, 200);
+}
+
+static void finish_call(st_end_t reason)
+{
+    finish_retrains(reason, 0, 0);
 }
 
 int main(void)
@@ -81,6 +89,31 @@ int main(void)
     assert(!rec_request(1, 4, DIAG_ISP, strlen(DIAG_ISP), 270));
     finish_call(ST_END_ERROR);
     assert(!strstr(rec_json, "decision 10") && !diagsvc_pending());
+    begin(1);
+    finish_retrains(ST_END_PPP_CLOSED, 2, 0);
+    assert(!saved.port && !diagsvc_pending());
+    begin(1);
+    finish_retrains(ST_END_LOCAL, 3, 1);
+    assert(!saved.port && !diagsvc_pending());
+    begin(1);
+    finish_retrains(ST_END_PPP_CLOSED, 1, 1);
+    assert(!saved.port && !diagsvc_pending());
+    begin(1);
+    finish_retrains(ST_END_PPP_CLOSED, 5, 1);
+    assert(saved.port == 1 && !saved.automatic && !diagsvc_pending());
+    assert(!strcmp(rec_request(1, saved.number, NULL, 0, 220), DIAG_ISP));
+    assert(!strncmp(rec_request(1, saved.number, DIAG_ISP, strlen(DIAG_ISP), 260), "Queued", 6));
+    assert(strstr(rec_json, "\"submission_mode\":\"manual\""));
+    diagsvc_drop();
+    begin(0);
+    finish_retrains(ST_END_CALLER_HANGUP, 2, 1);
+    assert(saved.port == 1 && !saved.automatic && !diagsvc_pending());
+    assert(strstr(rec_json, "\"retrains\":2") && !strstr(rec_json, "5551234"));
+    assert(!rec_request(1, saved.number, "https://example.org", 19, 260));
+    assert(!diagsvc_pending());
+    S[0].cfg.opts &= ~CFG_OPT(CFG_OPT_STARTUP_REC);
+    assert(!rec_request(1, saved.number, DIAG_ISP, strlen(DIAG_ISP), 270));
+    assert(!diagsvc_pending());
     puts("reports: consent, failure filter, log isolation, cancellation and manual retry passed");
     return 0;
 }
