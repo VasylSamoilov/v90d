@@ -1925,6 +1925,17 @@ static void test_recording(void)
         CHECK(strstr(spec_big, "full-call-truncated.cap") != NULL);
         CHECK(r.body_len == sizeof full_test && !memcmp(r.body, full_test, sizeof full_test));
     }
+    {
+        int client, other;
+        CHECK(open_conn(&client) >= 0);
+        CHECK(cputs(client, AUDIO_REQ AUTH_AUDIO "\r\n") > 0);
+        step(1);
+        CHECK(open_conn(&other) >= 0);
+        CHECK_EQ_I(httpd_active(&H), 2);
+        httpd_close_recordings(&H);
+        CHECK_EQ_I(httpd_active(&H), 1);
+        close(client); close(other); step(3);
+    }
     C.diag_full = 0;
     CHECK_EQ_I(code_of(AUDIO_REQ AUTH_AUDIO "\r\n"), 404);
     C.admin_password[0] = 0;
@@ -1990,6 +2001,15 @@ static void test_call_spec(void)
     CHECK_EQ_I(code_of("GET /calls/spec?port=2&call=../4 HTTP/1.0\r\n\r\n"), 400);
     CHECK_EQ_I(code_of("GET /calls/spec?port=2&port=2&call=4 HTTP/1.0\r\n\r\n"), 400);
     CHECK_EQ_I(code_of("POST /calls/spec?port=2&call=4 HTTP/1.0\r\nContent-Length: 0\r\n\r\n"), 405);
+    /* The update must release file-backed pictures before unlinking them. */
+    if (open_conn(&c) >= 0) {
+        cputs(c, "GET /calls/spec?port=2&call=4 HTTP/1.0\r\n\r\n");
+        step(1);
+        CHECK_EQ_I(httpd_active(&H), 1);
+        httpd_close_recordings(&H);
+        CHECK_EQ_I(httpd_active(&H), 0);
+        close(c);
+    } else CHECK(0);
     /* a reader that goes away half way: the file is let go of (the count
      * of descriptors at the end of the run says so) */
     if (open_conn(&c) >= 0) {

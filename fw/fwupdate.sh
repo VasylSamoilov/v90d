@@ -17,6 +17,7 @@ model=$("$v90nv" where 2>/dev/null | sed -n 's/^model=//p')
 case "$model" in ht801 | ht802 | ht813) ;; *) model=ht802 ;; esac
 url="https://github.com/$repo/releases/download/v$ver/v90d-${model}fw.bin"
 tmp="/tmp/v90d-update.bin"
+trap 'rm -f "$tmp"' EXIT
 rm -f "$tmp"
 echo "fwupdate: fetching $url"
 wget -q -T 60 -O "$tmp" "$url"

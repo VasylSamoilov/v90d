@@ -42,7 +42,24 @@ The same two actions are on the "Firmware" page of the web interface. The
 older commands that name an MTD device (`env-get`, `env-set`,
 `blob-load`, `blob-save`) are still there for the stock shell.
 
-Programs the image needs besides the kernel: busybox (sh, mount, ifconfig,
+### Memory during firmware updates
+
+Download any recordings you need before choosing **Upload and write** or
+**Download and install**. Once the box accepts the request on idle lines,
+it stops recording downloads and pending reports, releases the audio buffer
+and removes the call pictures in RAM. This happens before the updater reads
+the image, so a failed download or invalid image also discards that data.
+Checking for updates does not clear recordings. Recording settings survive.
+If installation fails, recording resumes on idle lines with an empty buffer.
+
+On Grandstream boxes, the writer reads back one 4 KiB sector at a time.
+It still compares the entire image before erasing and verifies every byte
+before committing the signatures. These changes take effect once the
+updated firmware is running and apply to subsequent upgrades.
+
+### Runtime requirements
+
+Programs the image needs besides the kernel include busybox (sh, mount, ifconfig,
 route, udhcpc, ntpd, syslogd optional) and `srv/build/v90d-arm` (static,
 about 360 kB). NAT needs no user-space tool: the daemon installs its one
 nftables rule over netlink.

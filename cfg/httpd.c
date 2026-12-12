@@ -1478,6 +1478,15 @@ int httpd_active(const httpd_t *h)
     return n;
 }
 
+void httpd_close_recordings(httpd_t *h)
+{
+    int i;
+    for (i = 0; i < HTTPD_MAX_CONN; i++) {
+        httpd_conn_t *c = &h->conn[i];
+        if (c->state == HC_SEND && (c->audio_port || c->file_fd >= 0)) conn_close(c);
+    }
+}
+
 void httpd_close(httpd_t *h)
 {
     int i;

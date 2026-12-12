@@ -168,6 +168,12 @@ void diagsvc_cancel(void)
     say("automatic report cancelled");
 }
 
+void diagsvc_cancel_for_update(void)
+{
+    diagsvc_drop();
+    say("recording upload cancelled for firmware update");
+}
+
 void diagsvc_stop(void) { end_try(); }
 
 void diagsvc_offer(const uint8_t *cap, size_t cap_len, const char *json, size_t json_len,

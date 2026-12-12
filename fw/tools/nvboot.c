@@ -254,15 +254,32 @@ int nv_upgrade_check(nvflash *f, const nv_where *w, uint8_t *p, size_t n, const 
     return 0;
 }
 
+/* Compare the whole target before erasing, then again before committing its
+ * signatures. Keep just one sector of readback alongside the staged image.
+ * A difference must not hide a read error later in the target. */
+static int compare_flash(nvflash *f, uint32_t off, const uint8_t *image, uint32_t len, uint8_t *back)
+{
+    int differs = 0;
+    while (len) {
+        uint32_t part = len < NV_SECTOR ? len : NV_SECTOR;
+        if (nf_read(f, off, back, part) != NV_OK) return -1;
+        if (memcmp(image, back, part)) differs = 1;
+        off += part;
+        image += part;
+        len -= part;
+    }
+    return differs;
+}
+
 int nv_upgrade_write(nvflash *f, const nv_where *w, const uint8_t *hdr, const uint8_t *img, size_t len, char *msg, size_t cap)
 {
-    uint8_t *buf, *back, cur[LD_GS_HDR], core[LD_GS_HDR], prog[LD_GS_HDR], b[4];
+    uint8_t *buf, back[NV_SECTOR], cur[LD_GS_HDR], core[LD_GS_HDR], prog[LD_GS_HDR], b[4];
     uint32_t t = w->target, tlen, magic2 = 0, first, k;
     const uint8_t *m1; int r = NV_E_IO;
 
     if (w->scheme == NV_NONE || len < NV_UI_HDR || len > NV_UI_HDR + NV_IMAGE_MAX) return NV_E_RANGE;
-    buf = calloc(1, LD_BASE_SIZE); back = malloc(LD_BASE_SIZE);
-    if (!buf || !back) { free(buf); free(back); return NV_E_IO; }
+    buf = calloc(1, LD_BASE_SIZE);
+    if (!buf) return NV_E_IO;
     if (w->scheme == NV_LOADER) {
         uint32_t used = (uint32_t)((len + 31) & ~(size_t)31), counter;
         /* The stock boot loader starts our set as long as all three parts
@@ -290,8 +307,9 @@ int nv_upgrade_write(nvflash *f, const nv_where *w, const uint8_t *hdr, const ui
         tlen = (uint32_t)len;
         m1 = UI_MAGIC_OCTETS;
     }
-    if (nf_read(f, t, back, tlen) != NV_OK) goto out;
-    if (!memcmp(back, buf, tlen)) { say(msg, cap, "this image is already there: nothing written"); r = 0; goto out; }
+    int diff = compare_flash(f, t, buf, tlen, back);
+    if (diff < 0) goto out;
+    if (!diff) { say(msg, cap, "this image is already there: nothing written"); r = 0; goto out; }
 
     /* 1. what is there stops being an image: zeros over its signatures.
      * From here to the last step a start of the box finds no image of ours
@@ -319,14 +337,14 @@ int nv_upgrade_write(nvflash *f, const nv_where *w, const uint8_t *hdr, const ui
     memset(buf, 0xFF, 4);
     if (magic2) memset(buf + magic2, 0xFF, 4);
     r = NV_E_VERIFY;
-    if (nf_read(f, t, back, tlen) != NV_OK || memcmp(back, buf, tlen)) goto out;
+    if (compare_flash(f, t, buf, tlen, back) != 0) goto out;
     /* 5. the signatures: the inner one, then the one the boot loader goes by */
     if (magic2 && (r = nf_program(f, t + magic2, UI_MAGIC_OCTETS, 4)) != NV_OK) goto out;
     if ((r = nf_program(f, t, m1, 4)) != NV_OK) goto out;
     if (cap) snprintf(msg, cap, "written: %s, %lu octets at 0x%06lx", (const char *)img + 32, (unsigned long)len, (unsigned long)(t + magic2));
     r = 0;
 out:
-    free(buf); free(back);
+    free(buf);
     return r;
 }
 

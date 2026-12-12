@@ -11,6 +11,14 @@ int if_mac(const char *dev, uint8_t mac[6])
     return 0;
 }
 
+int dialsvc_in_use(void) { return 0; }
+static int available;
+int update_available(char *ver, size_t cap)
+{
+    snprintf(ver, cap, "1.2.3");
+    return available;
+}
+
 static time_t no_clock(void) { return 0; }
 static uint8_t audio[DIAGCAP_BYTES];
 static void begin(int consent)
@@ -62,6 +70,84 @@ static int check_request(int argc, char **argv)
     puts(getenv("REPORT_503") ? "HTTP/1.1 503 Disabled\r\n\r\n" :
          "HTTP/1.1 201 Created\r\n\r\n{\"stored\":\"test.cap\"}");
     return 0;
+}
+
+static void test_flash(void)
+{
+    char dir[] = "/tmp/v90d-flash-XXXXXX", pic[96], note[96];
+    struct timespec nap = {0, 10000000};
+    int i, fd;
+    assert(mkdtemp(dir));
+    spec_dir = dir;
+    snprintf(pic, sizeof pic, "%s/1-7.bin", dir);
+    snprintf(note, sizeof note, "%s/restart", dir);
+    assert(!setenv("V90NV_RESTART_NOTE", note, 1));
+    assert(!setenv("V90NV_STATE", "/dev/null", 1));
+    fw_tool = "/bin/false"; /* simulate a rejected upload */
+    fw_update_cmd = "false";
+    n_ports = 2;
+    cfg_default(&live);
+    S[0].cfg = S[1].cfg = live;
+    diagcap_init(&rec, NULL); /* discard the static test fixture */
+    rec_apply();
+    assert(rec.buf && !rec.full_limit);
+    S[0].rec_call = 1;
+    begin(1);
+    finish_call(ST_END_TRAIN_FAILED);
+    assert(saved.port && diagsvc_pending());
+    fd = open(pic, O_CREAT | O_RDWR, 0600);
+    assert(fd >= 0);
+    assert(fw_install(NULL)); /* no release offered */
+    assert(fw_take(NULL, HTTPD_FW_UPLOAD, fd, "", 0, 0, "application/octet-stream"));
+    S[1].tel.state = TEL_ANSWERED;
+    assert(fw_take(NULL, HTTPD_FW_UPLOAD, fd, "", 0, 50, "application/octet-stream"));
+    assert(rec.buf && saved.port && diagsvc_pending() && !access(pic, F_OK));
+    S[1].tel.state = TEL_ONHOOK;
+    assert(!fw_take(NULL, HTTPD_FW_UPLOAD, fd, "", 0, 50, "application/octet-stream"));
+    close(fd);
+    assert(!diagsvc_pending() && !saved.port && !rec_json[0] && !rec_ports[0]);
+    assert(!S[0].rec && !S[1].rec && !rec.buf && access(pic, F_OK) < 0);
+    rec_apply();
+    assert(!rec.buf);
+    for (i = 0; i < 200 && fw_busy(); i++) nanosleep(&nap, NULL);
+    assert(!fw_busy());
+    rec_apply();
+    assert(rec.buf && S[0].rec == &rec && S[1].rec == &rec && !diagsvc_pending());
+    live.diag_auto = 0;
+    live.diag_full = 1;
+    strcpy(live.admin_password, "test");
+    rec_apply();
+    assert(rec.buf && rec.full_limit);
+    uint8_t *mapping = rec.buf;
+    size_t page = (size_t)sysconf(_SC_PAGESIZE);
+    uint8_t *last = mapping + ((DIAGCAP_HDR + 3u * rec.full_limit - 1) / page) * page;
+    unsigned char resident;
+    assert(!mincore(mapping, 1, &resident));
+    S[0].rec_call = 1;
+    assert(!diagcap_begin(&rec, S, 0xff));
+    /* Dirty every page, including the last block, before installation. */
+    while (rec.state == DIAGCAP_RECORDING) diagcap_put(&rec, 123, 45);
+    assert(rec.cut == DIAGCAP_CUT_CAP && rec.n == rec.full_limit);
+    finish_call(ST_END_CALLER_HANGUP);
+    assert(saved.port);
+    available = 1;
+    assert(!fw_install(NULL));
+    assert(!rec.buf && !rec.full_limit && !saved.port && !rec_json[0]);
+    assert(mincore(mapping, 1, &resident) < 0 && errno == ENOMEM);
+    assert(mincore(last, 1, &resident) < 0 && errno == ENOMEM);
+    rec_apply();
+    assert(!rec.buf);
+    for (i = 0; i < 200 && fw_busy(); i++) nanosleep(&nap, NULL);
+    assert(!fw_busy());
+    rec_apply();
+    assert(rec.buf && rec.full_limit && live.diag_full && rec.state == DIAGCAP_EMPTY);
+    fw_update_cmd = "touch \"$V90NV_RESTART_NOTE\" && true";
+    assert(!fw_install(NULL));
+    for (i = 0; i < 200 && fw_pid; i++) { nanosleep(&nap, NULL); (void)fw_busy(); }
+    rec_apply();
+    assert(!fw_pid && fw_restarting && !rec.buf);
+    assert(!unlink(note) && !rmdir(dir));
+    puts("flash: idle guard, recording disposal, failed update recovery and restart passed");
 }
 
 int main(int argc, char **argv)
@@ -195,6 +281,7 @@ int main(int argc, char **argv)
         live.diag_full = 0;
         assert(!full_audio(1, saved.number, &len, &truncated));
     }
+    test_flash();
     puts("reports: consent, failure filter, log isolation, cancellation and manual retry passed");
     return 0;
 }
