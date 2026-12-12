@@ -117,6 +117,10 @@ int firmware_render_settings(const char *version, const char *where, const char 
     sb_puts(&b, "</table></section>\n");
 
     page_updates(&b, daily);
+    if (can_write && scheme)
+        sb_puts(&b, "<div class=report>Save any recordings you need first. Starting an upload or installation "
+                    "clears recordings and call pictures from memory and cancels pending reports, even if the "
+                    "update fails. Recording settings are kept.</div>\n");
     if (firmware_value(where, "update_avail", v, sizeof v) && v[0]) {
         sb_puts(&b, "<section><h2>Update available</h2>\n<p>Version ");
         sb_html(&b, v, sizeof v, 0);

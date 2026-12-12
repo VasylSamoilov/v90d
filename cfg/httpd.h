@@ -316,5 +316,7 @@ int httpd_active(const httpd_t *h);
 
 /* Close the listening socket and every connection. */
 void httpd_close(httpd_t *h);
+/* Stop streaming call audio and release open picture files before flashing. */
+void httpd_close_recordings(httpd_t *h);
 
 #endif

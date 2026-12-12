@@ -15,6 +15,7 @@ case "$ver" in
 esac
 url="https://github.com/$repo/releases/download/v$ver/v90d-obi200.fw"
 tmp="/tmp/v90d-update.fw"
+trap 'rm -f "$tmp"' EXIT
 rm -f "$tmp"
 echo "fwupdate: fetching $url"
 wget -q -T 60 -O "$tmp" "$url"

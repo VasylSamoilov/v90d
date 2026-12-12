@@ -59,6 +59,7 @@
 #include <sys/stat.h>
 #include <netdb.h>
 #include <sys/socket.h>
+#include <sys/mman.h>
 #include <netinet/in.h>
 #include "srv.h"
 #include "v90modem.h"
@@ -118,6 +119,7 @@ static volatile sig_atomic_t stop;
 static const char *fw_tool = "/usr/sbin/v90nv";
 static const char *fw_update_cmd = "sh /etc/fwupdate.sh";    /* run as CMD VERSION to install an update */
 static pid_t    fw_pid;
+static int      fw_restarting;
 
 /* The recent daemon log, kept in memory so the owner can read it on the /log
  * page without a serial console. The newest LOG_RING octets at most, oldest
@@ -278,43 +280,58 @@ static size_t full_budget(void)
     return diagcap_budget(kib);
 }
 
+static unsigned rec_retry;
+
+/* The uploader forks with borrowed audio and JSON. Reap it first. The
+ * anonymous mapping lets us release every page without first faulting in
+ * the unused tail of a full-call buffer on a memory-constrained box. */
+static void rec_release(int updating)
+{
+    int i;
+    if (updating && diagsvc_pending()) diagsvc_cancel_for_update();
+    else diagsvc_drop();
+    for (i = 0; i < n_ports; i++) srv_set_recorder(&S[i], NULL);
+    if (rec.buf) {
+        size_t bytes = rec.full_limit ? DIAGCAP_HDR + 3u * rec.full_limit : DIAGCAP_BYTES;
+        (void)munmap(rec.buf, bytes);
+    }
+    diagcap_init(&rec, NULL);
+    memset(&saved, 0, sizeof saved);
+    memset(rec_json, 0, sizeof rec_json);
+    rec_ports[0] = '\0';
+    rec_retry = 0;
+}
+
 static void rec_apply(void)
 {
-    static unsigned retry;
     int i, want = 0;
     char *w = rec_ports;
+    if (fw_pid > 0 || fw_restarting) return;
+    if (rec.buf && !!rec.full_limit != live.diag_full) rec_release(0);
     rec_ports[0] = '\0';
     for (i = 0; i < n_ports; i++) {
         if (!CFG_ON(&S[i].cfg, CFG_OPT_STARTUP_REC)) continue;
         w += snprintf(w, (size_t)(rec_ports + sizeof rec_ports - w), "%sline %d", want ? " and " : "", i + 1);
         want = 1;
     }
+    if (!want) {
+        if (rec.buf) rec_release(0);
+        rec_retry = 0;
+        return;
+    }
     if (saved.port && (saved.seq != rec.seq || !CFG_ON(&S[saved.port - 1].cfg, CFG_OPT_STARTUP_REC))) {
         saved.port = 0;
         diagsvc_drop();
     }
-    if (rec.buf && (!want || !!rec.full_limit != live.diag_full)) {
-        saved.port = 0;
-        diagsvc_drop();
-        for (i = 0; i < n_ports; i++) srv_set_recorder(&S[i], NULL);
-        if (rec.full_limit) {
-            volatile uint8_t *p = rec.buf;
-            size_t n = DIAGCAP_HDR + 3u * rec.full_limit;
-            while (n--) *p++ = 0;
-        }
-        free(rec.buf);
-        diagcap_init(&rec, NULL);
-    }
-    if (!want) { retry = 0; return; }
     if (!rec.buf) {
         size_t bytes;
         uint8_t *m;
-        if (retry) { retry--; rec_ports[0] = '\0'; return; }
+        if (rec_retry) { rec_retry--; rec_ports[0] = '\0'; return; }
         bytes = live.diag_full ? full_budget() : DIAGCAP_BYTES;
-        m = bytes ? malloc(bytes) : NULL;
-        if (!m) {
+        m = bytes ? mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) : MAP_FAILED;
+        if (m == MAP_FAILED) {
             rec_ports[0] = '\0';
-            retry = 3000;  /* avoid polling procfs every 10 ms under memory pressure */
+            rec_retry = 3000;  /* avoid polling procfs every 10 ms under memory pressure */
             logf_(CFG_LOG_WARN, "recording unavailable: insufficient memory");
             return;
         }
@@ -462,6 +479,28 @@ static int fw_text(void *ctx, int which, char *buf, size_t cap)
     return (int)n;
 }
 
+/* Do not recreate the recorder while the helper is downloading, checking
+ * or writing an image. A failed helper leaves no restart note. */
+static int fw_busy(void)
+{
+    if (fw_pid > 0) {
+        pid_t done = waitpid(fw_pid, NULL, WNOHANG);
+        if (!done || (done < 0 && errno != ECHILD)) return 1;
+        fw_pid = 0;
+        const char *note = getenv("V90NV_RESTART_NOTE");
+        fw_restarting = access(note && *note ? note : RESTART_NOTE, F_OK) == 0;
+    }
+    return fw_restarting;
+}
+
+static void fw_clear_recordings(void)
+{
+    httpd_close_recordings(&H);
+    rec_release(1);
+    callspec_clear(spec_dir);
+    logf_(CFG_LOG_INFO, "firmware update: cleared recordings and call pictures");
+}
+
 static const char *fw_take(void *ctx, int what, int fd, const char *early, size_t early_len, size_t content_length, const char *ctype)
 {
     char len[24];
@@ -469,13 +508,14 @@ static const char *fw_take(void *ctx, int what, int fd, const char *early, size_
     (void)ctx;
     /* flash writes hold the processor in bursts: not under a call */
     if (!all_onhook()) return "A call is in progress. Try again when the lines are free.";
-    if (fw_pid > 0 && waitpid(fw_pid, NULL, WNOHANG) == 0) return "The flash is being written already. Wait until that is done.";
-    fw_pid = 0;
+    if (fw_busy()) return "The flash is being written already. Wait until that is done.";
+    if (what == HTTPD_FW_UPLOAD && !content_length) return "The firmware upload is empty.";
     /* what we have of the body goes ahead through a pipe (it holds 64 kB,
      * the request buffer is two) */
     if (pipe(pfd) < 0) return "The box cannot start its flash tool just now.";
     if (early_len && write(pfd[1], early, early_len) != (ssize_t)early_len) { close(pfd[0]); close(pfd[1]); return "The box cannot start its flash tool just now."; }
     snprintf(len, sizeof len, "%lu", (unsigned long)content_length);
+    if (what == HTTPD_FW_UPLOAD) fw_clear_recordings();
     fw_pid = fork();
     if (fw_pid == 0) {
         child_plain(-1, -1, 0);
@@ -504,10 +544,10 @@ static const char *fw_install(void *ctx)
     (void)ctx;
     if (!update_available(ver, sizeof ver)) return "There is no update to install.";
     if (!all_onhook()) return "A call is in progress. Try again when the lines are free.";
-    if (fw_pid > 0 && waitpid(fw_pid, NULL, WNOHANG) == 0) return "The flash is being written already. Wait until that is done.";
-    fw_pid = 0;
+    if (fw_busy()) return "The flash is being written already. Wait until that is done.";
     /* ver is digits and dots only (update_available checks), so the command is safe to build */
     if (snprintf(cmd, sizeof cmd, "%s %s", fw_update_cmd, ver) >= (int)sizeof cmd) return "The box cannot start the update just now.";
+    fw_clear_recordings();
     fw_pid = fork();
     if (fw_pid == 0) {
         const char *st = getenv("V90NV_STATE"); int fd;
@@ -1191,7 +1231,7 @@ int main(int argc, char **argv)
                 diagsvc_poll(now_ms, free_, rec.seq);
                 status_diag(rec_ports, diagsvc_result());
             }
-            if (fw_pid > 0 && blocks == 50 && waitpid(fw_pid, NULL, WNOHANG) == fw_pid) fw_pid = 0;   /* once a second (blocks counts to 100 and starts again) */
+            if (fw_pid > 0 && blocks == 50) (void)fw_busy();
             /* the Restart button, once its answer has gone out */
             if (H.restart_asked && httpd_active(&H) == 0) {
                 int fd;
