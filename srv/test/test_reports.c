@@ -72,6 +72,35 @@ static int check_request(int argc, char **argv)
     return 0;
 }
 
+static void test_phone_light(void)
+{
+    static srv_t port;
+    unsigned phase = 0;
+    assert(!phone_light(&port, 0, &phase));
+    port.tel.state = TEL_DIALTONE;
+    for (int i = 0; i < 150; i++) {
+        if (i == 30) port.tel.state = TEL_DIALING;
+        if (i == 55) port.tel.state = TEL_CONNECTING;
+        if (i == 80) { port.tel.state = TEL_ANSWERED; port.in_call = 1; }
+        if (i == 120) port.dce.state = DCE_NEGOTIATING;
+        assert(phone_light(&port, 1, &phase) == (i % 50 < 25));
+    }
+    port.dce.state = DCE_ONLINE;
+    for (int i = 0; i < 100; i++) assert(phone_light(&port, 1, &phase));
+    port.dce.retraining = 1;
+    for (int i = 0; i < 40; i++) assert(phone_light(&port, 1, &phase) == (i < 25));
+    port.dce.retraining = 0;
+    assert(phone_light(&port, 1, &phase));
+    port.dce.state = DCE_CLOSING;
+    assert(!phone_light(&port, 1, &phase));
+    port.tel.state = TEL_BUSY;
+    assert(!phone_light(&port, 1, &phase));
+    port.tel.state = TEL_DIALING;
+    assert(phone_light(&port, 1, &phase));
+    assert(!phone_light(&port, 0, &phase) && !phase);
+    puts("phone light: dialing, training, error control, data, retrain and hangup passed");
+}
+
 static void test_flash(void)
 {
     char dir[] = "/tmp/v90d-flash-XXXXXX", pic[96], note[96];
@@ -281,6 +310,7 @@ int main(int argc, char **argv)
         live.diag_full = 0;
         assert(!full_audio(1, saved.number, &len, &truncated));
     }
+    test_phone_light();
     test_flash();
     puts("reports: consent, failure filter, log isolation, cancellation and manual retry passed");
     return 0;

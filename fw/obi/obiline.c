@@ -146,11 +146,8 @@ static void power_led(void)
     (void)ioctl(led_fd, LED_OFF, &arg);
 }
 
-/* The phone light: the module's light 1 (the first telephone port of the
- * maker's two-port boards, channel 0 of the SLIC; light 2 is the second),
- * on (command 1) while the telephone is off hook, off (command 2) on hook,
- * as the maker documents it. (Its ringing blink has no use here: v90d does
- * not ring the telephone.) */
+/* Light 1 is the phone. Apply daemon requests in the hook thread so
+ * the audio and socket loops never wait for an LED operation. */
 #define LED_ON 1
 static void phone_led(int on)
 {
@@ -164,7 +161,7 @@ static void phone_led(int on)
 
 static pthread_mutex_t lk = PTHREAD_MUTEX_INITIALIZER;
 static pump_t pump;
-static int hook, fresh, law, lin = 1, want_law, want_lin = 1;
+static int hook, want_phone, fresh, law, lin = 1, want_law, want_lin = 1;
 static int16_t lin16[2][256];
 static pump_meter meter;
 static int notify[2] = { -1, -1 };      /* the audio loop tells the server a block is ready */
@@ -347,11 +344,11 @@ static void helper_prio(const char *who)
 
 static void *slic_loop(void *arg)
 {
-    int seen = 0, run = 0, tick = 0, fails = 0;
+    int seen = 0, run = 0, tick = 0, fails = 0, shown = -1;
     (void)arg;
     helper_prio("hook");
     for (;;) {
-        int h, wl, wn, changed;
+        int h, wl, wn, changed, light;
         if (!slic_up) {
             if (bring_up()) {
                 fails++;
@@ -380,20 +377,23 @@ static void *slic_loop(void *arg)
         if (h == seen) {
             if (run < 3 && ++run == 3 && h != hook) {
                 pthread_mutex_lock(&lk); pump_restart_locked(h); pthread_mutex_unlock(&lk);
-                phone_led(h);
                 if (verbose) logm("%s hook", h ? "off" : "on");
             }
         } else {
             seen = h;
             run = 1;
         }
+        pthread_mutex_lock(&lk);
+        light = hook && want_phone;
+        pthread_mutex_unlock(&lk);
+        if (shown != light) { phone_led(light); shown = light; }
         if (++tick >= 100) {
             tick = 0;
             vbat_mv = slic_vbat_mv(&bus0);
             if (ps_rd(&bus0, PS_PCMMODE) != (0x10 | SLIC_PCM_LINEAR)) {
                 logm("the SLIC lost its settings, starting it again");
                 slic_up = 0;
-                phone_led(0);
+                phone_led(0); shown = 0;
                 pthread_mutex_lock(&lk); pump_restart_locked(0); pthread_mutex_unlock(&lk);
             }
             write_stats();
@@ -433,7 +433,8 @@ static void serve(int cl)
             if (n <= 0) return;
             if (n == 1) {
                 pthread_mutex_lock(&lk);
-                if (msg[0] == 'u' || msg[0] == 'a') want_law = msg[0] == 'a';
+                if (msg[0] == '0' || msg[0] == '1') want_phone = msg[0] == '1';
+                else if (msg[0] == 'u' || msg[0] == 'a') want_law = msg[0] == 'a';
                 else if (msg[0] == 'l' || msg[0] == 'c') want_lin = msg[0] == 'l';
                 pthread_mutex_unlock(&lk);
             } else if (n == PUMP_BLOCK) {
@@ -525,6 +526,7 @@ int main(int argc, char **argv)
         fcntl(cl, F_SETFD, FD_CLOEXEC);
         if (verbose) logm("daemon connected");
         serve(cl);
+        pthread_mutex_lock(&lk); want_phone = 0; pthread_mutex_unlock(&lk);
         close(cl);
         if (verbose) logm("daemon gone");
     }

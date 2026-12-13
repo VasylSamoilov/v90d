@@ -767,7 +767,11 @@ int main(int argc, char **argv)
         CHECK(c_rx_pw > 100.0 * 100.0);
         hang_up();
         /* port 2's own number: a V.34 call */
-        hook = 1; run_ms(500); dial("777"); run_ms(3000 + 2000 + 300);
+        hook = 1; run_ms(150);
+        CHECK(file_has(led[1], "1")); CHECK(file_has(led[0], "0"));
+        run_ms(250);
+        CHECK(file_has(led[1], "0"));
+        run_ms(100); dial("777"); run_ms(3000 + 2000 + 300);
         start_modem(2);
         ms = wait_ip(40000);
         printf("  port 2, V.34 call through the daemon: IP up after %.2f s, %d bit/s down, %d bit/s up\n", ms / 1000.0, C.rx_rate, C.tx_rate);

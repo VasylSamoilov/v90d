@@ -14,7 +14,8 @@
  *            (SOCK_SEQPACKET) we connect to: one message per block or
  *            command, as one read or write of the device would carry. The
  *            line helper of boxes whose telephony driver is not ours
- *            serves it (fw/obi/obiline, the OBi200).
+ *            serves it (fw/obi/obiline, the OBi200). With -L seq the
+ *            daemon also sends '1' or '0' when the phone light changes.
  *
  *   dev:PATH   the same over a character device: the SLIC driver of the box
  *            (fw/drv). One read gives the 81 octets of the next block and

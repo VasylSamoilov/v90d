@@ -143,7 +143,7 @@ sleep 2
 # The 1-800-BBS-DIAL list and the numbers of services: the ones in the
 # image, then Netstalgia's signed ones, fetched daily (fw/bbsfetch.sh); the
 # board details for the terminal menu's directory (none in the image).
-( while :; do /usr/sbin/v90d -c $CONF -l seq:/var/run/v90line -i $LAN -t ppp0 -N /usr/sbin/obinv \
+( while :; do /usr/sbin/v90d -c $CONF -l seq:/var/run/v90line -L seq -i $LAN -t ppp0 -N /usr/sbin/obinv \
     -V /scratch/v90d/vpn.ovpn -B $D/bbs.txt -b "sh $D/bbsfetch.sh" \
     -F $D/services.txt -f "sh $D/bbsfetch.sh http://api.netstalgia.online/v1/services.txt 'v90d-svc 1'" \
     -z "sh $D/bbsfetch.sh http://api.netstalgia.online/v1/bbsinfo.txt 'v90d-bbsinfo 1' 524288" \

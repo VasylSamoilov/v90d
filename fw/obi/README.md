@@ -25,7 +25,8 @@ Verified on a unit (OBi200 hardware 1.4, community firmware arrynrob13, build
 - updates through v90d's own Firmware page under either kernel, and back
   again (see below)
 - the power light blinks while the box starts and is steady once the line
-  is up; the phone light is on while the telephone is off hook
+  is up. The phone light blinks during dialing, training and negotiation,
+  stays on in data mode and blinks again during retraining.
 
 Not tried: the OBi202 (two ports), other OBi models, other base firmware
 files.
