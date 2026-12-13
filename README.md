@@ -40,7 +40,11 @@ the stock firmware stays in the box, one click away.
   - **Internet**: the plain connection.
   - **Archive**: web names are steered to Protoweb, so period browsers get
     period sites.
-  - **Dreamcast**: what a Dreamcast's built-in modem needs: no compression,
+  - **Dreamcast**. Choose Dreamcast Live (default), DC-Net or a custom
+    raw PPP server per line under **Consoles → Dreamcast**. Optional dialing
+    prefixes select DC-Net (`*69`) or Dreamcast Live (`*68`) for one call.
+    See the [setup and login instructions](cfg/README.md) before using remote PPP.
+    Dreamcast Live disables PPP compression and supplies
     the DNS servers of the Dreamcast Live community, the packet fixes, the
     games' dead server addresses turned to today's, the games' ports let
     in. Optional switches (per port, off unless you turn them on): the
@@ -200,7 +204,7 @@ connection, but the box logs in with its own built-in name and password,
 so any is taken, with no encryption and no terminal menu. For that call
 the box's old service addresses (10.0.0.1, 10.0.0.2, 10.0.128.1 and
 10.0.1.129) go to the **WebTV server** and its fixed name server to the
-port's. A Dreamcast port sends 10.0.1.129, the address of WebTV for
+port's. A Dreamcast Live port sends 10.0.1.129, the address of WebTV for
 Dreamcast (the Japanese WebTV client for the console), to the same server.
 
 The WebTV server is chosen on the Services page (`[services]
@@ -252,7 +256,7 @@ answers a question for IPv6 addresses (AAAA) itself, with none: the dial-up
 link carries IPv4 only, and a caller with an IPv6 stack (Windows XP with
 IPv6 installed, on a network that is mostly IPv6) would otherwise be handed
 addresses it cannot reach. With it off the callers are given the two
-servers to ask themselves, as before. A Dreamcast port keeps its own name
+servers to ask themselves, as before. A Dreamcast Live port keeps its own name
 servers, and a call in archive mode keeps the archive's.
 
 ## IPv6

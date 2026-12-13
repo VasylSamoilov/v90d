@@ -20,6 +20,31 @@ static int parse(cfg_t *c, const char *text)
     return cfg_parse(c, "t.conf", text, strlen(text), err, sizeof err);
 }
 
+static void test_dc_servers(void)
+{
+    static char text[CFG_TEXT_MAX];
+    cfg_t c, d;
+    cfg_default(&c);
+    CHECK_EQ_I(c.dc.server, CFG_DC_LIVE);
+    CHECK_EQ_I(c.port2.dc.port, CFG_DC_PORT);
+    CHECK_EQ_I(c.dc.prefixes, 0);
+    CHECK_EQ_I(parse(&c, "[line]\nservice=dreamcast\ndreamcast_server=dcnet\n"
+                         "[line2]\nservice=dreamcast\ndreamcast_server=other\ndreamcast_host=games.example\n"
+                         "dreamcast_port=7788\ndreamcast_prefixes=on\n"), CFG_OK);
+    CHECK(cfg_write(&c, 1, text, sizeof text) > 0);
+    CHECK_EQ_I(parse(&d, text), CFG_OK);
+    CHECK_EQ_I(d.dc.server, CFG_DC_NET);
+    CHECK(!cfg_dc_live(&d));
+    CHECK_EQ_I(d.port2.dc.server, CFG_DC_OTHER);
+    CHECK_EQ_S(d.port2.dc.host, "games.example");
+    CHECK_EQ_I(d.port2.dc.port, 7788);
+    CHECK_EQ_I(d.port2.dc.prefixes, 1);
+    CHECK(parse(&c, "[line]\ndreamcast_server=other\n") != CFG_OK);
+    CHECK(parse(&c, "[line2]\ndreamcast_host=-bad\n") != CFG_OK);
+    CHECK(parse(&c, "[line]\ndreamcast_port=65536\n") != CFG_OK);
+    CHECK(parse(&c, "[line]\ndreamcast_prefixes=on\nnumber=123456789012345678\n") != CFG_OK);
+}
+
 /* the default route of static mode */
 static void test_gateway(void)
 {
@@ -1573,6 +1598,7 @@ int main(void)
     test_diag();
     test_radius();
     test_dialout();
+    test_dc_servers();
     test_gateway();
     test_more_mods();
     test_port2();

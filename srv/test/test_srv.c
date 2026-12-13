@@ -1784,6 +1784,51 @@ static void test_console_packets(void)
     CHECK_EQ_I(console_from_caller(&k, p, 40, 0x00000300u), 1);
 }
 
+static void test_dc_routes(void)
+{
+    cfg_t c;
+    base_cfg(&c); c.rings = 0; c.service = CFG_SERVICE_DREAMCAST; c.v92 = 1;
+    line_init();
+    srv_init(&S, &c, 77, lan_rx, NULL);
+    place_call("*695551234", 6000);
+    CHECK(S.tel.state != TEL_ANSWERED);
+    hang_up();
+    c.dc.prefixes = 1;
+    srv_init(&S, &c, 77, lan_rx, NULL);
+    place_call("*695551235", 6000);
+    CHECK(S.tel.state != TEL_ANSWERED);
+    hang_up();
+    place_call("*695551234", 6000);
+    CHECK_EQ_I(S.tel.state, TEL_ANSWERED);
+    CHECK_EQ_I(S.link, SRV_LINK_SVC);
+    CHECK_EQ_I(S.dc_remote, CFG_DC_NET);
+    CHECK(S.dce.cfg.raw_rx && S.dce.cfg.raw_ec && !(S.dce.cfg.modulations & V90M_MOD_V92));
+    hang_up();
+    place_call("5551234", 6000);
+    CHECK_EQ_I(S.tel.state, TEL_ANSWERED);
+    CHECK(!S.dce.cfg.raw_rx && !S.dc_remote);
+    hang_up();
+    c.dc.server = CFG_DC_NET;
+    strcpy(c.line_number, "2125551234");
+    srv_init(&S, &c, 77, lan_rx, NULL);
+    place_call("*6812125551234", 6000);
+    CHECK_EQ_I(S.tel.state, TEL_ANSWERED);
+    CHECK(!S.dce.cfg.raw_rx && !S.dc_remote);
+    hang_up();
+    c.line_number[0] = 0;
+    srv_init(&S, &c, 77, lan_rx, NULL);
+    place_call("5551234#", 6000);
+    CHECK_EQ_I(S.dc_remote, CFG_DC_NET);
+    hang_up();
+    place_call("*68#", 6000);
+    CHECK(!S.in_call && !S.dc_remote);
+    hang_up();
+    place_call("*685551234#", 6000);
+    CHECK_EQ_I(S.tel.state, TEL_ANSWERED);
+    CHECK(!S.dce.cfg.raw_rx && !S.dc_remote);
+    hang_up();
+}
+
 /* service = dreamcast: the port keeps its number and the PPP login, like
  * the other services. What it adds for the console: no PPP compression and
  * no V.92 whatever the settings say, the name servers of the game revival
@@ -4154,6 +4199,7 @@ int main(void)
     test_upnp_words();
     test_saturn_words();
     test_stun();
+    test_dc_routes();
     test_dreamcast_call();
     test_saturn_call();
     test_bbs_words();

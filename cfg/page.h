@@ -825,6 +825,8 @@ static inline void page_rail(sbuf_t *b, const char *help)
     "function controls(){\n" \
     " var service=d.querySelector('[name=service]'),note=d.getElementById('serviceNote'),server=d.querySelector('[name=webtv_server]'),addr=d.querySelector('[name=webtv_addr]'),agree=d.querySelector('[name=diag_auto]');\n" \
     " if(service&&note)note.hidden=service.value!=='webtv';\n" \
+    " var dc=d.querySelector('[name=dreamcast_server]');\n" \
+    " if(dc)['dreamcast_host','dreamcast_port'].forEach(function(n){var f=d.querySelector('[name='+n+']');f.disabled=f.parentNode.parentNode.hidden=dc.value!=='other';});\n" \
     " if(server&&addr)addr.parentNode.parentNode.hidden=server.value!=='other';\n" \
     " if(agree)d.getElementById('summary').textContent=agree.checked===agree.defaultChecked?(agree.checked?'Enabled for future failed calls.':'Automatic reporting is off.'):agree.checked?'Save to enable reports for future failed calls.':'Save to stop future reports and cancel queued uploads.';\n" \
     " accounts();routes();\n" \

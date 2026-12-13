@@ -20,7 +20,7 @@ enum {
     K_MODS, K_MAXDOWN, K_MAXUP, K_TXLEVEL, K_V42, K_V42BIS, K_V92, K_X2, K_K56, K_BELL103, K_BELL212A, K_V23, K_MNP, K_HST, K_V8,
     K_OPT, K_OPT_LAST = K_OPT + CFG_OPT_COUNT - 1,     /* the further switches, CFG_OPT_* */
     K_RINGS, K_LAW,
-    K_NUMBER, K_TONES, K_BUSY, K_DROP, K_SESSION, K_IDLE, K_SERVICE, K_DCNOW, K_DCLAN, K_DCUPNP, K_DCIWANGO, K_SATMATCH,
+    K_NUMBER, K_TONES, K_BUSY, K_DROP, K_SESSION, K_IDLE, K_SERVICE, K_DCSERVER, K_DCHOST, K_DCPORT, K_DCPREFIX, K_DCNOW, K_DCLAN, K_DCUPNP, K_DCIWANGO, K_SATMATCH,
     K_LISTEN, K_PORT, K_ADMINPW,
     K_LEVEL,
     K_PPP_PEER2, K_ARCHIVE, K_COMPRESSION, K_ENCRYPTION, K_ENCRYPTION2, K_UPDATE_CHECK, K_DNS_RELAY, K_IPV6,
@@ -32,7 +32,7 @@ enum {
     K2_MODS, K2_MAXDOWN, K2_MAXUP, K2_TXLEVEL, K2_V42, K2_V42BIS, K2_V92, K2_X2, K2_K56, K2_BELL103, K2_BELL212A, K2_V23, K2_MNP, K2_HST, K2_V8,
     K2_OPT, K2_OPT_LAST = K2_OPT + CFG_OPT_COUNT - 1,
     K2_RINGS, K2_LAW,
-    K2_NUMBER, K2_TONES, K2_BUSY, K2_DROP, K2_SESSION, K2_IDLE, K2_SERVICE, K2_DCNOW, K2_DCLAN, K2_DCUPNP, K2_DCIWANGO, K2_SATMATCH,
+    K2_NUMBER, K2_TONES, K2_BUSY, K2_DROP, K2_SESSION, K2_IDLE, K2_SERVICE, K2_DCSERVER, K2_DCHOST, K2_DCPORT, K2_DCPREFIX, K2_DCNOW, K2_DCLAN, K2_DCUPNP, K2_DCIWANGO, K2_SATMATCH,
     K_COUNT
 };
 #define K2_OFF (K2_MODS - K_MODS)
@@ -57,7 +57,8 @@ static const keydef_t keydefs[K_COUNT] = {
     { S_MODEM, "rings" }, { S_MODEM, "law" },
     { S_LINE, "number" }, { S_LINE, "tones" }, { S_LINE, "busy_chance" },
     { S_LINE, "drop_mean" }, { S_LINE, "session_limit" }, { S_LINE, "idle_timeout" },
-    { S_LINE, "service" }, { S_LINE, "dreamcast_now" }, { S_LINE, "dreamcast_lan" }, { S_LINE, "dreamcast_upnp" }, { S_LINE, "dreamcast_iwango" }, { S_LINE, "saturn_matchmaking" },
+    { S_LINE, "service" }, { S_LINE, "dreamcast_server" }, { S_LINE, "dreamcast_host" }, { S_LINE, "dreamcast_port" }, { S_LINE, "dreamcast_prefixes" },
+    { S_LINE, "dreamcast_now" }, { S_LINE, "dreamcast_lan" }, { S_LINE, "dreamcast_upnp" }, { S_LINE, "dreamcast_iwango" }, { S_LINE, "saturn_matchmaking" },
     { S_STATUS, "listen" }, { S_STATUS, "port" }, { S_STATUS, "admin_password" },
     { S_LOG, "level" },
     { S_NETWORK, "ppp_peer2" }, { S_NETWORK, "archive" }, { S_PPP, "compression" }, { S_PPP, "encryption" }, { S_PPP, "encryption2" }, { S_SYSTEM, "update_check" }, { S_NETWORK, "dns_relay" }, { S_NETWORK, "ipv6" },
@@ -74,7 +75,8 @@ static const keydef_t keydefs[K_COUNT] = {
     { S_MODEM2, "rings" }, { S_MODEM2, "law" },
     { S_LINE2, "number" }, { S_LINE2, "tones" }, { S_LINE2, "busy_chance" },
     { S_LINE2, "drop_mean" }, { S_LINE2, "session_limit" }, { S_LINE2, "idle_timeout" },
-    { S_LINE2, "service" }, { S_LINE2, "dreamcast_now" }, { S_LINE2, "dreamcast_lan" }, { S_LINE2, "dreamcast_upnp" }, { S_LINE2, "dreamcast_iwango" }, { S_LINE2, "saturn_matchmaking" },
+    { S_LINE2, "service" }, { S_LINE2, "dreamcast_server" }, { S_LINE2, "dreamcast_host" }, { S_LINE2, "dreamcast_port" }, { S_LINE2, "dreamcast_prefixes" },
+    { S_LINE2, "dreamcast_now" }, { S_LINE2, "dreamcast_lan" }, { S_LINE2, "dreamcast_upnp" }, { S_LINE2, "dreamcast_iwango" }, { S_LINE2, "saturn_matchmaking" },
 };
 
 /* value names; the index is the stored value */
@@ -83,6 +85,7 @@ static const char *const n_onoff[]  = { "off", "on" };
 static const char *const n_auth[]   = { "none", "pap", "chap" };
 static const char *const n_law[]    = { "ulaw", "alaw" };
 static const char *const n_tones[]  = { "us", "eu" };
+const char *const cfg_dc_servers[CFG_DC_COUNT] = { "live", "dcnet", "other" };
 static const char *const n_service[] = { "internet", "archive", "dreamcast", "saturn", "webtv" };
 static const char *const n_listen[] = { "off", "lan" };
 static const char *const n_level[]  = { "error", "warn", "info", "debug" };
@@ -109,6 +112,7 @@ static void port_take(cfg_port_t *p, const cfg_t *c)
     memcpy(p->line_number, c->line_number, sizeof p->line_number);
     p->line_tones = c->line_tones; p->busy_chance = c->busy_chance; p->drop_mean_min = c->drop_mean_min;
     p->session_limit_min = c->session_limit_min; p->idle_timeout_min = c->idle_timeout_min;
+    p->dc = c->dc;
     p->service = c->service; p->dc_now = c->dc_now; p->dc_lan = c->dc_lan; p->dc_upnp = c->dc_upnp; p->dc_iwango = c->dc_iwango; p->sat_match = c->sat_match;
 }
 
@@ -122,6 +126,7 @@ static void port_give(const cfg_port_t *p, cfg_t *c)
     memcpy(c->line_number, p->line_number, sizeof c->line_number);
     c->line_tones = p->line_tones; c->busy_chance = p->busy_chance; c->drop_mean_min = p->drop_mean_min;
     c->session_limit_min = p->session_limit_min; c->idle_timeout_min = p->idle_timeout_min;
+    c->dc = p->dc;
     c->service = p->service; c->dc_now = p->dc_now; c->dc_lan = p->dc_lan; c->dc_upnp = p->dc_upnp; c->dc_iwango = p->dc_iwango; c->sat_match = p->sat_match;
 }
 
@@ -186,6 +191,7 @@ void cfg_default(cfg_t *c)
     c->radius_tries  = 2;
     c->radius_require_ma = 1;          /* BlastRADIUS: only an old server needs it off */
     snprintf(c->diag_header, sizeof c->diag_header, "%s", CFG_DIAG_HEADER_DEFAULT);
+    c->dc.port = CFG_DC_PORT;
     port_take(&c->port2, c);            /* the same modem and line settings */
     c->port2.ppp_peer = 0x0A404003u;    /* 10.64.64.3 */
 }
@@ -446,6 +452,25 @@ static int validate_port(const cfg_t *c, int o, char *msg, int *k1)
     *k1 = K_SESSION + o;   if (rng(msg, K_SESSION + o, c->session_limit_min, 0, 10080)) return -1;
     *k1 = K_IDLE + o;      if (rng(msg, K_IDLE + o, c->idle_timeout_min, 0, 10080)) return -1;
     *k1 = K_SERVICE + o;   if (en(msg, K_SERVICE + o, c->service, CFG_SERVICE_COUNT)) return -1;
+    *k1 = K_DCSERVER + o; if (en(msg, *k1, c->dc.server, CFG_DC_COUNT)) return -1;
+    *k1 = K_DCPORT + o;   if (rng(msg, *k1, c->dc.port, 1, 65535)) return -1;
+    *k1 = K_DCPREFIX + o; if (en(msg, *k1, c->dc.prefixes, 2)) return -1;
+    if (c->dc.prefixes && strlen(c->line_number) + 3 > CFG_NUMBER_MAX)
+        return kerr(msg, *k1, "leave three digits for the Dreamcast prefix");
+    *k1 = K_DCHOST + o;
+    if (!memchr(c->dc.host, 0, sizeof c->dc.host) ||
+        (c->dc.server == CFG_DC_OTHER && !c->dc.host[0]))
+        return kerr(msg, *k1, "enter a server name or IPv4 address");
+    if (c->dc.host[0]) {
+        const char *h = c->dc.host;
+        uint32_t ip;
+        if (strspn(h, "0123456789.") == strlen(h) && (cfg_parse_ip(h, &ip) || !host_ok(ip)))
+            return kerr(msg, *k1, "invalid IPv4 address");
+        if (h[strspn(h, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-")] ||
+            h[0] == '-' || h[0] == '.' || h[strlen(h)-1] == '-' || h[strlen(h)-1] == '.' ||
+            strstr(h, "..") || strstr(h, ".-") || strstr(h, "-."))
+            return kerr(msg, *k1, "invalid server name");
+    }
     *k1 = K_DCNOW + o;     if (en(msg, K_DCNOW + o, c->dc_now, 2)) return -1;
     *k1 = K_DCLAN + o;     if (en(msg, K_DCLAN + o, c->dc_lan, 2)) return -1;
     *k1 = K_DCUPNP + o;    if (en(msg, K_DCUPNP + o, c->dc_upnp, 2)) return -1;
@@ -1235,6 +1260,13 @@ static int set_value(cfg_t *c, pctx_t *px, int k, int mk, int line, const char *
     case K_SESSION:   return set_int(&c->session_limit_min, mk, v, msg);
     case K_IDLE:      return set_int(&c->idle_timeout_min, mk, v, msg);
     case K_SERVICE:   return set_enum(&c->service, mk, v, n_service, CFG_SERVICE_COUNT, l_service, msg);
+    case K_DCSERVER:  return set_enum(&c->dc.server, mk, v, cfg_dc_servers, CFG_DC_COUNT, "live, dcnet, other", msg);
+    case K_DCPORT:    return set_int(&c->dc.port, mk, v, msg);
+    case K_DCPREFIX:  return set_enum(&c->dc.prefixes, mk, v, n_onoff, 2, l_onoff, msg);
+    case K_DCHOST:
+        if (strlen(v) >= sizeof c->dc.host) return kerr(msg, mk, "server name too long");
+        strcpy(c->dc.host, v);
+        return 0;
     case K_DCNOW:     return set_enum(&c->dc_now, mk, v, n_onoff, 2, l_onoff, msg);
     case K_DCLAN:     return set_enum(&c->dc_lan, mk, v, n_onoff, 2, l_onoff, msg);
     case K_DCUPNP:    return set_enum(&c->dc_upnp, mk, v, n_onoff, 2, l_onoff, msg);
@@ -1512,6 +1544,14 @@ static void w_port(sbuf_t *s, const cfg_t *c, int o)
     w_int(s, K_SESSION + o, c->session_limit_min);
     w_int(s, K_IDLE + o, c->idle_timeout_min);
     w_str(s, K_SERVICE + o, nm(n_service, CFG_SERVICE_COUNT, c->service));
+    if (c->dc.server) w_str(s, K_DCSERVER + o, nm(cfg_dc_servers, CFG_DC_COUNT, c->dc.server));
+    if (c->dc.host[0]) {
+        w_key(s, K_DCHOST + o);
+        for (i = 0; i < CFG_SVC_HOST_MAX && c->dc.host[i]; i++) sb_putc(s, c->dc.host[i]);
+        sb_putc(s, '\n');
+    }
+    if (c->dc.port != CFG_DC_PORT) w_int(s, K_DCPORT + o, c->dc.port);
+    if (c->dc.prefixes) w_str(s, K_DCPREFIX + o, "on");
     w_str(s, K_DCNOW + o, nm(n_onoff, 2, c->dc_now));
     w_str(s, K_DCLAN + o, nm(n_onoff, 2, c->dc_lan));
     w_str(s, K_DCUPNP + o, nm(n_onoff, 2, c->dc_upnp));

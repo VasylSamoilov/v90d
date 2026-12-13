@@ -1591,7 +1591,7 @@ int main(int argc, char **argv)
         f = fopen(board, "w");
         if (f) {
             fprintf(f, "#!/bin/sh\ncase \"$1\" in\n"
-                       "lan.example|nwn.example) x=$(dd bs=1 count=5 2>/dev/null); printf 'RAW[%%s:%%s]' \"$2\" \"$x\"; exit 0;;\n"
+                       "lan.example|nwn.example|dcnet.flyca.st|dc.example) x=$(dd bs=1 count=5 2>/dev/null); printf 'RAW[%%s:%%s]' \"$2\" \"$x\"; exit 0;;\n"
                        "esac\n"
                        "printf '\\377\\373\\001Welcome to %%s port %%s\\r\\n' \"$1\" \"$2\"\n"
                        "x=$(dd bs=1 count=5 2>/dev/null | tail -c 2)\nprintf 'you said %%s\\r\\n' \"$x\"\n");
@@ -1609,6 +1609,9 @@ int main(int argc, char **argv)
         unlink(live);
         cfg_default(&c);
         strcpy(c.line_number, "5551234"); c.rings = 1; c.status_port = 8080;
+        c.service = CFG_SERVICE_DREAMCAST;
+        c.dc.server = CFG_DC_OTHER; c.dc.prefixes = 1;
+        strcpy(c.dc.host, "dc.example"); c.dc.port = 7777;
         c.n_services = 2;
         strcpy(c.services[0].number, "5550001"); strcpy(c.services[0].host, "lan.example"); c.services[0].port = 4000;
         c.services[0].mode = CFG_SVC_RAW; strcpy(c.services[0].name, "Game");
@@ -1633,6 +1636,18 @@ int main(int argc, char **argv)
         channel_init(&CH, &cc);
         memset(prev_tx, 0xFF, sizeof prev_tx);
         run_ms(2000);
+        /* Prefix overrides the custom server for one call. The first PPP
+         * flag reaches the raw peer, with no greeting or local login. */
+        CHECK_EQ_I(bt_call("*695551234"), 1);
+        bt_type("~abcd");
+        CHECK(bt_wait("RAW[7654:~abcd]", 5000));
+        CHECK(file_has(lanlog, "svc: calling dcnet.flyca.st:7654 (raw)"));
+        hang_up();
+        CHECK_EQ_I(bt_call("5551234"), 1);
+        bt_type("~efgh");
+        CHECK(bt_wait("RAW[7777:~efgh]", 5000));
+        CHECK(file_has(lanlog, "svc: calling dc.example:7777 (raw)"));
+        hang_up();
         /* (a) the owner's raw number: what the caller sends at once waits for the service */
         CHECK_EQ_I(bt_call("5550001"), 1);
         bt_type("hello");

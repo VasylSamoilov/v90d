@@ -435,6 +435,15 @@ typedef struct {
     char secret[CFG_SECRET_MAX + 1];  /* NUL terminated, may be empty */
 } cfg_user_t;
 
+enum { CFG_DC_LIVE, CFG_DC_NET, CFG_DC_OTHER, CFG_DC_COUNT };
+extern const char *const cfg_dc_servers[CFG_DC_COUNT];
+#define CFG_DC_HOST "dcnet.flyca.st"
+#define CFG_DC_PORT 7654
+typedef struct {
+    int server, port, prefixes;
+    char host[CFG_SVC_HOST_MAX + 1];
+} cfg_dc_t;
+
 /* what port 2 has of its own: [modem2], [line2] and ppp_peer2 */
 typedef struct {
     uint32_t   ppp_peer;
@@ -445,6 +454,7 @@ typedef struct {
     char       line_number[CFG_NUMBER_MAX + 1];
     int        line_tones, busy_chance, drop_mean_min, session_limit_min, idle_timeout_min;
     int        service;
+    cfg_dc_t   dc;
     int        dc_iwango;       /* 0/1, for the dreamcast service: the VPN that the IWANGO games' servers are behind (srv/main.c, OpenVPN) */
     int        sat_match;       /* 0/1, for the saturn service: pair players through the match server (srv/saturn.h); off = direct only */
     int        dc_now, dc_lan, dc_upnp;    /* 0/1, for the dreamcast service: report to Dreamcast Now; the console
@@ -503,6 +513,7 @@ typedef struct {
     int        session_limit_min;   /* minutes, 0 = none */
     int        idle_timeout_min;    /* minutes, 0 = none */
     int        service;         /* CFG_SERVICE_* */
+    cfg_dc_t   dc;
     int        dc_iwango;       /* 0/1, for the dreamcast service: the VPN that the IWANGO games' servers are behind (srv/main.c, OpenVPN) */
     int        sat_match;       /* 0/1, for the saturn service: pair players through the match server (srv/saturn.h); off = direct only */
     int        dc_now, dc_lan, dc_upnp;    /* 0/1, for the dreamcast service: report to Dreamcast Now; the console
@@ -547,6 +558,12 @@ typedef struct {
     /* port 2; the [modem] and [line] fields above and ppp_peer are port 1 */
     cfg_port_t port2;
 } cfg_t;
+
+/* Live can still be dialled with *68 when the default is remote. */
+static inline int cfg_dc_live(const cfg_t *c)
+{
+    return c->service == CFG_SERVICE_DREAMCAST && (c->dc.server == CFG_DC_LIVE || c->dc.prefixes);
+}
 
 int cfg_route_parse(const char *v, size_t n, cfg_service_t *e, const char **why);
 const cfg_service_t *cfg_route(const cfg_t *c, const char *number, int *progress);

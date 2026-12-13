@@ -14,6 +14,7 @@ enum {
     F_NUMBER, F_TONES, F_RINGS, F_BUSY, F_DROP, F_SESSION, F_IDLE, F_AUTH,
     F_MODS, F_V90, F_V34, F_V32BIS, F_V22BIS, F_V22, F_V21, F_DOWN, F_UP, F_ADMINPW, F_ADMINCLR,
     F_LAN, F_ADDRESS, F_NETMASK, F_GATEWAY, F_DNS1, F_DNS2, F_PORT, F_SERVICE, F_V92, F_COMPRESSION,
+    F_DCSERVER, F_DCHOST, F_DCPORT, F_DCPREFIX,
     F_DCNOW, F_DCLAN, F_DCUPNP, F_DCIWANGO, F_SATMATCH, F_UPDATE_CHECK, F_X2, F_K56,
     F_SVCNET, F_ADD, F_SVCMENU, F_DNSRELAY, F_IPV6, F_WTV, F_WTVADDR,
     F_DO_RAW, F_DO_RFC2217,         /* the dial-out modem (Modem (FXO)) */
@@ -43,6 +44,7 @@ static const struct { const char *name; const char *sec; } fields[F_COUNT] = {
     { "lan", "network" }, { "address", "network" }, { "netmask", "network" },
     { "gateway", "network" }, { "dns1", "network" }, { "dns2", "network" },
     { "port", "line" }, { "service", "line" }, { "mod_v92", "modem" }, { "compression", "ppp" },
+    { "dreamcast_server", "line" }, { "dreamcast_host", "line" }, { "dreamcast_port", "line" }, { "dreamcast_prefixes", "line" },
     { "dreamcast_now", "line" }, { "dreamcast_lan", "line" }, { "dreamcast_upnp", "line" }, { "dreamcast_iwango", "line" }, { "saturn_matchmaking", "line" },
     { "update_check", "system" }, { "mod_x2", "modem" }, { "mod_k56", "modem" },
     { "netstalgia", "services" }, { "add", "status" }, { "menu", "services" }, { "dns_relay", "network" }, { "ipv6", "network" }, { "webtv_server", "services" }, { "webtv_addr", "services" },
@@ -615,13 +617,29 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
     }
     if (ON(SETTINGS_CONSOLES)) {
     sb_puts(&b, "<section data-pane=dreamcast><h2>Dreamcast</h2>\n<table>\n");
+    {
+        static const char *const servers[] = { "Dreamcast Live", "DC-Net", "Other (raw PPP over TCP)" };
+        static const char *const prefixes[] = { "Off", "On" };
+        in_select(&b, "Dreamcast server", F_DCSERVER, c->dc.server, cfg_dc_servers, servers, CFG_DC_COUNT);
+        row_open(&b, "Server address");
+        in_open(&b, "text", fields[F_DCHOST].name, -1, 28, CFG_SVC_HOST_MAX);
+        sb_puts(&b, " value=\""); sb_html(&b, c->dc.host, sizeof c->dc.host, 0); sb_puts(&b, "\">");
+        row_close(&b, "host name or IPv4 address");
+        in_int(&b, "TCP port", F_DCPORT, c->dc.port, "1 to 65535");
+        in_select(&b, "Dialing prefixes", F_DCPREFIX, c->dc.prefixes, n_v92, prefixes, 2);
+    }
+    sb_puts(&b, "</table><p>Dial the usual number for the selected server. With prefixes on, add <b>*69</b> for DC-Net"
+                " or <b>*68</b> for Dreamcast Live for one call.</p>"
+                "<p>DC-Net (" CFG_DC_HOST ":7654) requires a patched game and the ISP password <b>password</b>."
+                " DC-Net and Other send PPP login and game traffic directly to the server over unencrypted TCP."
+                " Only use trusted servers. Never reuse a personal password.</p><h2>Dreamcast Live</h2><table>\n");
     in_select(&b, "Dreamcast Now", F_DCNOW, c->dc_now, n_v92, t_dcnow, 2);
     in_select(&b, "Console on the network", F_DCLAN, c->dc_lan, n_v92, t_dclan, 2);
     in_select(&b, "Game ports from the router", F_DCUPNP, c->dc_upnp, n_v92, t_dcupnp, 2);
     in_select(&b, "IWANGO games", F_DCIWANGO, c->dc_iwango, n_v92, t_dciwango, 2);
     sb_puts(&b, "</table>\n<p>");
     if (page == SETTINGS_CONSOLES)
-        sb_puts(&b, c->service == CFG_SERVICE_DREAMCAST ? "The service of this port is Dreamcast: these switches are in force. "
+        sb_puts(&b, c->service == CFG_SERVICE_DREAMCAST ? "The service of this port is Dreamcast: these switches apply to Dreamcast Live. "
                                                          : "The service of this port is not Dreamcast (Line tab): these switches do nothing until it is. ");
     sb_puts(&b, "They only act on a port whose service is Dreamcast. Dreamcast Now sends a report to"
                 " dcnow-2016.appspot.com every 15 seconds during a call (a hash of this box's hardware address"
@@ -1238,6 +1256,14 @@ static void set_field(form_t *f, int fi, const char *v, size_t len)
     case F_V42BIS:  set_enum(f, fi, &c->v42bis, v, n_v92, 2, "on, off"); break;
     case F_MNP:     set_enum(f, fi, &c->mnp, v, n_v92, 2, "on, off"); break;
     case F_V8:      set_enum(f, fi, &c->v8, v, n_v92, 2, "on, off"); break;
+    case F_DCSERVER: set_enum(f, fi, &c->dc.server, v, cfg_dc_servers, CFG_DC_COUNT, "live, dcnet, other"); break;
+    case F_DCPORT:   set_num(f, fi, &c->dc.port, v); break;
+    case F_DCPREFIX: set_enum(f, fi, &c->dc.prefixes, v, n_v92, 2, "on, off"); break;
+    case F_DCHOST:
+        if (len >= sizeof c->dc.host) { fail(f, "[%s] dreamcast_host: server name too long", sec_of(f, fi)); break; }
+        memset(c->dc.host, 0, sizeof c->dc.host);
+        memcpy(c->dc.host, v, len);
+        break;
     case F_DCNOW:   set_enum(f, fi, &c->dc_now, v, n_v92, 2, "on, off"); break;
     case F_DCLAN:   set_enum(f, fi, &c->dc_lan, v, n_v92, 2, "on, off"); break;
     case F_DCUPNP:  set_enum(f, fi, &c->dc_upnp, v, n_v92, 2, "on, off"); break;

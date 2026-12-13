@@ -322,6 +322,33 @@ static int protoweb_here(const srv_t *s)
 /* the time service answers: the box knows the time (srv_set_clock) */
 static int acts_here(const srv_t *s) { return s->clock >= 1600000000u; }
 
+/* the port's own number as the telephony layer takes it (tel.c, dialed_is):
+ * a ten-digit one with the long distance 1 in front as well */
+static int own_number(const cfg_t *c, const char *dialed)
+{
+    if (strcmp(dialed, c->line_number) == 0) return 1;
+    return strlen(c->line_number) == 10 && c->line_number[0] != '1' && dialed[0] == '1' && strcmp(dialed + 1, c->line_number) == 0;
+}
+
+/* Return a server only for a complete line number. Any-number lines
+ * wait for # or pause. Keep the original dial string for the call log. */
+enum { DC_BAD_NUMBER = -2, DC_DEFAULT = -1 };
+static int dc_override(const cfg_t *c, const char *d, int *progress)
+{
+    size_t n;
+    if (!for_console(c) || !c->dc.prefixes || d[0] != '*' || own_number(c, d)) return DC_DEFAULT;
+    n = strlen(d);
+    if (strncmp("*69", d, n < 3 ? n : 3) && strncmp("*68", d, n < 3 ? n : 3)) return DC_DEFAULT;
+    if (!c->line_number[0]) {
+        if (n < 3) return DC_DEFAULT;
+        if (!d[3] || strspn(d + 3, "0123456789") != n - 3) return DC_BAD_NUMBER;
+    } else if (n <= 3 || !own_number(c, d + 3)) {
+        if (progress && !*progress && (n <= 3 || cfg_svc_number_begins(c->line_number, d + 3))) *progress = 1;
+        return DC_DEFAULT;
+    }
+    return d[2] == '9' ? CFG_DC_NET : CFG_DC_LIVE;
+}
+
 /* the telephony layer's question while digits come in (tel_cfg.more) */
 static int tel_more(void *ctx, const char *dialed)
 {
@@ -335,6 +362,7 @@ static int tel_more(void *ctx, const char *dialed)
     }
     if (c->service == CFG_SERVICE_SATURN || !c->line_number[0]) return 0;
     cfg_route(c, dialed, &best);
+    if (dc_override(c, dialed, &best) >= 0) return 2;
     if (best == 3) {
         if ((c->svc_netstalgia && s->svc_known && s->svc_known(dialed) == 2) ||
             (acts_here(s) && cfg_svc_number_match(SRV_ACTS, dialed)) ||
@@ -569,14 +597,6 @@ int srv_send_ip(srv_t *s, const uint8_t *pkt, size_t len)
     return r;
 }
 
-/* the port's own number as the telephony layer takes it (tel.c, dialed_is):
- * a ten-digit one with the long distance 1 in front as well */
-static int own_number(const cfg_t *c, const char *dialed)
-{
-    if (strcmp(dialed, c->line_number) == 0) return 1;
-    return strlen(c->line_number) == 10 && c->line_number[0] != '1' && dialed[0] == '1' && strcmp(dialed + 1, c->line_number) == 0;
-}
-
 /* The port's further switches as libv90modem's options (v90m_cfg.options):
  * each on sets its bit; echo_search, quick_connect, v34_3429 and vfc_webtv
  * are on by default in the library, so theirs set the bit that turns them
@@ -798,7 +818,7 @@ static const cfg_service_t *select_route(srv_t *s)
     const char *d = s->tel.dialed;
     const cfg_service_t *e;
     char board[BBS_NUMBER_LEN + 1];
-    if (s->originate || webtv_here(s) || own_number(c, d) ||
+    if (s->originate || webtv_here(s) || own_number(c, d) || dc_override(c, d, NULL) >= 0 ||
         bbs_number(d, board) != BBS_NUM_NONE) return NULL;
     e = cfg_route(c, d, NULL);
     if (!e || (for_link(c) && e->number[0] == '_')) return NULL;
@@ -831,12 +851,23 @@ static void apply_route(srv_t *s, const cfg_service_t *e)
     }
 }
 
+/* An any-number line may still receive an incomplete console command. */
+static void reject_console_call(srv_t *s)
+{
+    memset(&s->ds, 0, sizeof s->ds);
+    s->ds.state = DCE_ENDED; s->ds.end_reason = DCE_END_LOCAL;
+    s->in_call = 0;
+    tel_call_ended(&s->tel);
+}
+
 static void call_start(srv_t *s)
 {
     dce_cfg_t d;
     const cfg_t *c = &s->cfg;
     const cfg_service_t *route = s->originate ? NULL : cfg_route(c, s->tel.dialed, NULL);
+    int override = s->originate ? DC_DEFAULT : dc_override(c, s->tel.dialed, NULL);
     int bbs, svc, acts, enc, webtv_tf, other, hst; char board[BBS_NUMBER_LEN + 1];
+    s->dc_remote = 0;
     s->link = SATURN_NONE;
     s->neg_offered = 0;                 /* until a modem runs for this call */
     s->spec.kept = 0; s->spec_last = 0;    /* nor a picture */
@@ -845,7 +876,7 @@ static void call_start(srv_t *s)
     /* a WebTV port: every call is the box's, whatever it dialled */
     s->webtv = webtv_here(s);
     /* a number of something else than the port's own service */
-    other = !s->webtv && !own_number(c, s->tel.dialed);
+    other = override < 0 && !s->webtv && !own_number(c, s->tel.dialed);
     /* a terminal program for a bulletin board (bbs.h) */
     bbs = other && bbs_number(s->tel.dialed, board) != BBS_NUM_NONE;
     /* a number that connects straight to a service ([services]) */
@@ -865,18 +896,14 @@ static void call_start(srv_t *s)
     if (bbs) s->link = SRV_LINK_BBS;
     else if (svc) s->link = SRV_LINK_SVC;
     else if (acts) s->link = SRV_LINK_ACTS;
-    else if (for_link(c)) {
+    else if (!s->originate && for_console(c)) {
+        if (override == DC_BAD_NUMBER) { reject_console_call(s); return; }
+        s->dc_remote = override == DC_DEFAULT ? c->dc.server : override;
+        if (s->dc_remote) s->link = SRV_LINK_SVC;
+    } else if (for_link(c)) {
         s->link = saturn_number(s->tel.dialed, &s->link_addr, s->link_game);
         if ((s->link == SATURN_MATCH_WAIT || s->link == SATURN_MATCH_CALL) && !c->sat_match) s->link = SATURN_NONE;
-        if (s->link == SATURN_NONE) {
-            /* not a number of this service: no call. (The telephony layer
-             * takes any number on such a port; it cannot know them.) */
-            memset(&s->ds, 0, sizeof s->ds);
-            s->ds.state = DCE_ENDED; s->ds.end_reason = DCE_END_LOCAL;
-            s->in_call = 0;
-            tel_call_ended(&s->tel);
-            return;
-        }
+        if (s->link == SATURN_NONE) { reject_console_call(s); return; }
     }
     bbs |= svc;             /* from here on: a call that carries octets */
     dce_cfg_default(&d);
@@ -1012,7 +1039,7 @@ static void call_start(srv_t *s)
     /* [ppp] compression: CCP with Deflate and MPPC; off, CCP only for a
      * caller that asks for MPPE */
     d.ppp.comp = !c->compression ? PPP_COMP_NONE : (PPP_COMP_DEFLATE | PPP_COMP_MPPC);
-    if (for_console(c) && !bbs) {
+    if (for_console(c) && !bbs && !s->dc_remote) {
         /* The number and the login are the port's, as for every service.
          * Whatever [ppp] and [network] say: no CCP (one game is known to
          * get it wrong, and the console has no use for it), and the name
@@ -1032,8 +1059,8 @@ static void call_start(srv_t *s)
      * box's built-in one, which any name and password pass */
     if (!s->webtv) d.ppp.check_cb = login_check;
     d.ppp.trace = s->ppp_trace;
-    if (for_link(c) || bbs || acts || s->link == SRV_LINK_L2TP) d.raw_rx = raw_from_caller;
-    d.raw_ec = bbs || s->link == SRV_LINK_L2TP;
+    if (for_link(c) || bbs || acts || s->dc_remote || s->link == SRV_LINK_L2TP) d.raw_rx = raw_from_caller;
+    d.raw_ec = bbs || s->dc_remote || s->link == SRV_LINK_L2TP;
     /* The terminal menu on a PPP service's own number: the call starts as
      * octets with V.42 kept; a Dial-Up Networking caller's first PPP frame
      * takes it to PPP at once (dce.h, ppp_detect), anyone else gets the
