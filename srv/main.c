@@ -943,6 +943,30 @@ static void read_model(void)
     fclose(f);
 }
 
+/* One tick per 10 ms audio block on this port. Wait for error control
+ * (or its fallback), independent of the service or PPP login. */
+static int phone_light(const srv_t *s, int offhook, unsigned *phase)
+{
+    if (!offhook || (s->tel.state != TEL_DIALTONE && s->tel.state != TEL_DIALING &&
+                     s->tel.state != TEL_CONNECTING && s->tel.state != TEL_ANSWERED)) {
+        *phase = 0;
+        return 0;
+    }
+    if (s->tel.state == TEL_ANSWERED && s->in_call) {
+        if (s->dce.state == DCE_ONLINE && !s->dce.retraining) {
+            *phase = 0;
+            return 1;
+        }
+        if (s->dce.state == DCE_CLOSING || s->dce.state == DCE_ENDED) {
+            *phase = 0;
+            return 0;
+        }
+    }
+    int on = *phase < 25;
+    if (++*phase == 50) *phase = 0;
+    return on;
+}
+
 int main(int argc, char **argv)
 {
     static uint8_t pending[PORTS][1600]; static ssize_t pending_n[PORTS];
@@ -959,7 +983,9 @@ int main(int argc, char **argv)
     struct sigaction sa;
     const char *cap_path = NULL; int cap_fd = -1, cap_port = 0; long cap_n = 0;
     const char *fxo_path = NULL; int n_fds;      /* -x: the dial-out modem */
-    /* the telephone lights: <prefix><port>/brightness, lit while the port is off hook */
+    /* Each phone light uses sysfs or the OBi line helper. */
+    unsigned led_phase[PORTS] = { 0 };
+    int led_socket[PORTS] = { 0 };
     const char *led_prefix = "/sys/class/leds/ht802:phone"; int led_fd[PORTS] = { -1, -1 }, led_on[PORTS] = { -1, -1 };
 
     /* the start-up recording's TLS client is this same file under
@@ -1135,6 +1161,10 @@ int main(int argc, char **argv)
 
     for (p = 0; p < n_ports; p++) {
         char path[300];
+        if (!strcmp(led_prefix, "seq") && !strncmp(line_spec[p], "seq:", 4)) {
+            led_socket[p] = 1;
+            continue;
+        }
         snprintf(path, sizeof path, "%s%d/brightness", led_prefix, p + 1);
         led_fd[p] = open(path, O_WRONLY | O_CLOEXEC);       /* no such light: nothing is shown */
     }
@@ -1153,10 +1183,6 @@ int main(int argc, char **argv)
             r = line_read2(&line[p], rx, lin, &is_lin, &offhook);
             if (r == 0) { logf_(CFG_LOG_INFO, "line closed"); stop = 1; break; }
             if (r < 0) { logf_(CFG_LOG_ERROR, "line: %s", strerror(errno)); stop = 1; break; }
-            if (led_fd[p] >= 0 && (offhook != 0) != led_on[p]) {
-                led_on[p] = offhook != 0;
-                if (pwrite(led_fd[p], led_on[p] ? "1\n" : "0\n", 2, 0) < 0) { close(led_fd[p]); led_fd[p] = -1; }
-            }
             if (is_lin != blk_lin[p]) {
                 blk_lin[p] = is_lin;
                 srv_set_rx_linear(&S[p], is_lin);      /* from the next call on */
@@ -1185,6 +1211,17 @@ int main(int argc, char **argv)
                 if (!offhook && cap_n && access(cap_path, F_OK) != 0) cap_n = 0;   /* file taken away: record the next call */
             }
             if (line_write(&line[p], tx) < 0) { logf_(CFG_LOG_ERROR, "line: %s", strerror(errno)); stop = 1; break; }
+            if (led_fd[p] >= 0 || led_socket[p]) {
+                int on = phone_light(&S[p], offhook, &led_phase[p]);
+                if (on != led_on[p]) {
+                    const char *value = on ? "1\n" : "0\n";
+                    /* Audio goes first. Retry a busy socket on the next block. */
+                    if (led_socket[p]) {
+                        if (send(line[p].fd, value, 1, MSG_DONTWAIT | MSG_NOSIGNAL) == 1) led_on[p] = on;
+                    } else if (pwrite(led_fd[p], value, 2, 0) == 2) led_on[p] = on;
+                    else { close(led_fd[p]); led_fd[p] = -1; }
+                }
+            }
             /* packets for the caller; one that does not fit yet is kept */
             if (tun_fd[p] >= 0) {
                 for (i = 0; i < 16; i++) {
@@ -1287,7 +1324,13 @@ int main(int argc, char **argv)
     netsvc_stop();
     bbslink_stop();
     update_stop();
-    for (p = 0; p < n_ports; p++) line_close(&line[p]);
+    for (p = 0; p < n_ports; p++) {
+        if (led_fd[p] >= 0) {
+            if (led_on[p] == 1 && pwrite(led_fd[p], "0\n", 2, 0) < 0) { }
+            close(led_fd[p]);
+        }
+        line_close(&line[p]);
+    }
     logf_(CFG_LOG_INFO, "stopped");
     return 0;
 }

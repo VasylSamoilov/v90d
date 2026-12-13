@@ -94,7 +94,7 @@ ifconfig $LAN allmulti 2>/dev/null || ip link set $LAN allmulticast on 2>/dev/nu
 # The lights show state and nothing else: the socket light follows the
 # Ethernet link and its traffic, the network light is on while the LAN side
 # has its address (udhcpc.script, or below for a fixed one), and each
-# telephone light is lit by the daemon while that port is off hook.
+# telephone light blinks during setup and stays on in data mode.
 L=/sys/class/leds/ht802
 if [ -d $L:rj45 ]; then
     echo netdev > $L:rj45/trigger 2>/dev/null && {

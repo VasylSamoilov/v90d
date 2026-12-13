@@ -3,6 +3,10 @@
 Runs on the HT802 from flash since 2026-11-15 (bring-up build; evidence in
 PROGRESS.md, hardware facts in HARDWARE.md, boot scheme in DESIGN.md).
 
+The phone light for each port blinks twice a second from dial tone through
+dialing, training and error-control negotiation. It stays on in data mode,
+blinks during retraining and goes out when the call ends.
+
 - `Makefile`: `make` builds `build/v90d.zimage` (kernel, device tree,
   initramfs); `make DEBUG=1 [KARGS='...']` adds a telnet root shell and
   /dev/mem tools; `make uimage` wraps it for U-Boot (pass the same DEBUG and
