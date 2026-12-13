@@ -585,7 +585,12 @@ static void ms_step(dce_t *d, int retraining)
         if (d->hangup_req) end_now(d, DCE_END_LOCAL);
         return;
     }
-    if (d->v42_on) v90m_ec_tick(d->v42, 1);
+    if (d->v42_on) {
+        /* Supply physical feedback even without an HST pairing. A rejected
+         * modem tick leaves timers untouched, so advance them once here. */
+        if (v90m_ec_tick_modem(d->v42, d->modem, 1) != V90M_OK)
+            v90m_ec_tick(d->v42, 1);
+    }
     ppp_tick(&d->ppp, 1);
 
     switch (d->state) {
