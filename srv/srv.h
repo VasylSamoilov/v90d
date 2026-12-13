@@ -97,6 +97,7 @@ typedef struct srv {
     int        rec_now;         /* this call's start-up is being recorded */
     int        rec_call;        /* the recorder's recording is this port's current or last call */
     srv_raw_fn raw_out;         /* service = saturn: octets from the caller's modem */
+    int        dc_remote;                 /* CFG_DC_NET or CFG_DC_OTHER for a raw Dreamcast call */
     int        link; uint32_t link_addr;   /* the call in progress there: SATURN_*, whom to call */
     char       link_game[3];                /* matchmaking: the two-character game id */
     console_t  console;         /* service = dreamcast: the packets on their way out */

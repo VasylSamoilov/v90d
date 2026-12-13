@@ -323,7 +323,17 @@ static int svc_entry(int k, struct bbs_link *l)
     const char *d = srv_dialed(&S[k]);
     const cfg_t *c = &S[k].cfg;
     const cfg_service_t *e = NULL;
-    int whose = srv_svc_number(&S[k], d);
+    int whose;
+    if (S[k].dc_remote) {
+        int preset = S[k].dc_remote == CFG_DC_NET;
+        memset(&l->to, 0, sizeof l->to);
+        snprintf(l->to.host, sizeof l->to.host, "%s", preset ? CFG_DC_HOST : c->dc.host);
+        l->to.port = preset ? CFG_DC_PORT : c->dc.port;
+        l->raw = 1;
+        l->policy = preset ? BBSDIAL_PUBLIC : 0;
+        return 1;
+    }
+    whose = srv_svc_number(&S[k], d);
     if (whose == SRV_SVC_OWN) e = cfg_route(c, d, NULL);
     if (whose == SRV_SVC_LIST) e = svc_find(d);
     if (!e) return 0;

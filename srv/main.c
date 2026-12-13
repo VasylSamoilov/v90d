@@ -587,8 +587,8 @@ static void adopt(const cfg_t *n)
     for (i = 0; i < n_ports; i++) {
         cfg_for_port(n, i, &view);
         netsvc_set_peer_conf(i, view.ppp_peer);
-        if (view.service == CFG_SERVICE_DREAMCAST && view.dc_lan && netsvc_lan_ip(i)) view.ppp_peer = netsvc_lan_ip(i);
-        if (view.dc_lan != S[i].cfg.dc_lan) net_dirty = 1;
+        if (cfg_dc_live(&view) && view.dc_lan && netsvc_lan_ip(i)) view.ppp_peer = netsvc_lan_ip(i);
+        if (view.dc_lan != S[i].cfg.dc_lan || cfg_dc_live(&view) != cfg_dc_live(&S[i].cfg)) net_dirty = 1;
         if (view.webtv_server != S[i].cfg.webtv_server || view.webtv_addr != S[i].cfg.webtv_addr) net_dirty = 1;   /* a Dreamcast's 10.0.1.129 */
         if (view.ppp_local != S[i].cfg.ppp_local || view.ppp_peer != S[i].cfg.ppp_peer || view.nat != S[i].cfg.nat || view.service != S[i].cfg.service || view.mru != S[i].cfg.mru
             || (view.auth != CFG_AUTH_NONE) != (S[i].cfg.auth != CFG_AUTH_NONE))  /* the tun MTU follows it: MPPE possible (netsvc.c) */

@@ -90,7 +90,7 @@ static int any_archive(void)
 static int any_console(void)
 {
     int i;
-    for (i = 0; i < n_ports; i++) if (S[i].cfg.service == CFG_SERVICE_DREAMCAST) return 1;
+    for (i = 0; i < n_ports; i++) if (cfg_dc_live(&S[i].cfg)) return 1;
     return 0;
 }
 static const char *dc_cmd = "wget -q -T 8 -O - " DCLIST_URL;
@@ -164,7 +164,7 @@ static void dn_poll(uint32_t now_ms)
 {
     int i;
     for (i = 0; i < n_ports; i++) {
-        int up = S[i].cfg.service == CFG_SERVICE_DREAMCAST && S[i].cfg.dc_now && srv_ip_up(&S[i]);
+        int up = cfg_dc_live(&S[i].cfg) && S[i].cfg.dc_now && srv_ip_up(&S[i]);
         if (dn[i].pid > 0 && waitpid(dn[i].pid, NULL, WNOHANG) == dn[i].pid) dn[i].pid = 0;
         if (!up) { dn[i].on = 0; continue; }
         if (!dn[i].on) {
@@ -201,7 +201,7 @@ static const char *la_cmd;              /* -E; null = udhcpc on lan_if */
 static uint32_t peer_conf[PORTS];       /* the caller's address as the settings have it */
 static struct { uint32_t ip; pid_t pid; int fd; uint32_t next_ms; int started; char text[64]; size_t len;
                 uint32_t until_ms; int timed; } la[PORTS];     /* timed: the lease ends at until_ms */
-static int lan_wanted(int i) { return S[i].cfg.service == CFG_SERVICE_DREAMCAST && S[i].cfg.dc_lan; }
+static int lan_wanted(int i) { return cfg_dc_live(&S[i].cfg) && S[i].cfg.dc_lan; }
 static int any_lan(void)
 {
     int i;
@@ -308,7 +308,7 @@ static void up_poll(uint32_t now_ms)
     uint32_t want = 0; int i;
     if (up_pid > 0) { if (waitpid(up_pid, NULL, WNOHANG) != up_pid) return; up_pid = 0; }
     for (i = 0; i < n_ports && !want; i++)
-        if (S[i].cfg.service == CFG_SERVICE_DREAMCAST && S[i].cfg.dc_upnp)
+        if (cfg_dc_live(&S[i].cfg) && S[i].cfg.dc_upnp)
             want = lan_wanted(i) && la[i].ip ? la[i].ip : if_address(lan_if);
     if (want == up_ip && !(want && (up_dirty || (int32_t)(now_ms - up_next_ms) >= 0))) return;
     if (!want && !up_ip) return;
@@ -333,7 +333,7 @@ static pid_t    vp_pid; static uint32_t vp_next; static int vp_dirty, vp_stoppin
 static int vp_switch(void)
 {
     int i;
-    for (i = 0; i < n_ports; i++) if (S[i].cfg.service == CFG_SERVICE_DREAMCAST && S[i].cfg.dc_iwango) return 1;
+    for (i = 0; i < n_ports; i++) if (cfg_dc_live(&S[i].cfg) && S[i].cfg.dc_iwango) return 1;
     return 0;
 }
 static int vp_routes;       /* route lines in the stored profile */
@@ -476,13 +476,13 @@ static int build_plan(nat_plan *p)
     p->peer[0] = S[0].cfg.ppp_peer; p->peer[1] = n_ports > 1 ? S[1].cfg.ppp_peer : 0;
     p->masquerade = S[0].cfg.nat;
     for (i = 0; i < n_ports; i++) p->archive[i] = port_archive(i);
-    for (i = 0; i < n_ports; i++) p->console[i] = S[i].cfg.service == CFG_SERVICE_DREAMCAST;
+    for (i = 0; i < n_ports; i++) p->console[i] = cfg_dc_live(&S[i].cfg);
     for (i = 0; i < n_ports; i++) p->lan[i] = lan_wanted(i) && la[i].ip;
     /* a WebTV call, a Dreamcast port: the WebTV server (nat.h); a box's
      * names to the server the port gives its callers ([network] is the
      * same for both ports) */
     for (i = 0; i < n_ports; i++)
-        p->webtv[i] = srv_webtv(&S[i]) ? NAT_WEBTV_BOX : S[i].cfg.service == CFG_SERVICE_DREAMCAST ? NAT_WEBTV_DC : 0;
+        p->webtv[i] = srv_webtv(&S[i]) ? NAT_WEBTV_BOX : cfg_dc_live(&S[i].cfg) ? NAT_WEBTV_DC : 0;
     p->webtv_to = wt_target();
     p->webtv_dns = S[0].cfg.dns_relay ? S[0].cfg.ppp_local : S[0].cfg.dns[0];
     p->rewrite = dc_rw; p->n_rewrite = dc_n;
@@ -551,7 +551,7 @@ static void wt_poll(uint32_t now_ms)
     }
     if (wt_fixed || S[0].cfg.webtv_server != CFG_WTV_REDIALED) return;       /* nothing to look up */
     for (i = 0; i < n_ports; i++)
-        if (S[i].cfg.service == CFG_SERVICE_WEBTV || S[i].cfg.service == CFG_SERVICE_DREAMCAST) can = 1;
+        if (S[i].cfg.service == CFG_SERVICE_WEBTV || cfg_dc_live(&S[i].cfg)) can = 1;
     if (!can) return;
     if (wt_started && (int32_t)(now_ms - wt_next_ms) < 0) return;
     wt_started = 1; wt_next_ms = now_ms + WEBTV_EVERY_MS;

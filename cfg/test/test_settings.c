@@ -319,6 +319,7 @@ static void test_escaping(void)
 
     /* fields outside their range do not index anything */
     base(&c);
+    c.dc.server = c.dc.prefixes = 9;
     c.line_tones = 7; c.auth = -3; c.lan_dhcp = 5; c.service = 9; c.dc_now = c.dc_lan = c.dc_upnp = c.dc_iwango = c.sat_match = 9; c.v92 = 9; c.x2 = 9; c.k56 = 9; c.v42 = 9; c.v42bis = 9; c.bell103 = 9; c.bell212a = 9; c.v23 = 9; c.mnp = 9; c.hst = 9; c.v8 = 9; c.compression = 9; c.update_check = 9; c.dns_relay = 9; c.ipv6 = 9; c.n_users = 1000; c.modulations = 0xffffffffu;
     c.rings = -2147483647 - 1; c.max_down = 2147483647;
     CHECK(settings_render_html(&c, 0, NULL, html, sizeof html) > 0);
@@ -557,6 +558,18 @@ static void test_consoles_page(void)
     CHECK(has(html, "<input type=\"hidden\" name=\"port\" value=\"2\">"));
     CHECK(has(html, "The service of this port is Saturn"));
     CHECK(has(html, "The service of this port is not Dreamcast"));
+    CHECK(has(html, "name=\"dreamcast_server\"") && has(html, "value=\"live\" selected>Dreamcast Live"));
+    CHECK(has(html, "value=\"dcnet\">DC-Net") && has(html, "name=\"dreamcast_host\""));
+    CHECK_EQ_I(apply(&c, "port=2&dreamcast_server=other&dreamcast_host=lan.example&dreamcast_port=4567&dreamcast_prefixes=on", &out), SETTINGS_OK);
+    CHECK_EQ_I(out.dc.server, CFG_DC_LIVE);
+    CHECK_EQ_I(out.port2.dc.server, CFG_DC_OTHER);
+    CHECK_EQ_I(out.port2.dc.port, 4567);
+    CHECK_EQ_I(out.port2.dc.prefixes, 1);
+    CHECK(!strcmp(out.port2.dc.host, "lan.example"));
+    CHECK_EQ_I(apply(&c, "dreamcast_server=dcnet&dreamcast_host=&dreamcast_port=7654", &out), SETTINGS_OK);
+    CHECK_EQ_I(out.dc.server, CFG_DC_NET);
+    CHECK_EQ_I(apply(&c, "dreamcast_server=other&dreamcast_host=http://example", &out), SETTINGS_INVALID);
+    CHECK_EQ_I(apply(&c, "dreamcast_server=other&dreamcast_host=", &out), SETTINGS_INVALID);
     /* posts change only their own switches */
     CHECK_EQ_I(apply(&c, "dreamcast_now=on&dreamcast_upnp=on", &out), SETTINGS_OK);
     CHECK_EQ_I(out.dc_now, 1); CHECK_EQ_I(out.dc_upnp, 1); CHECK_EQ_I(out.service, CFG_SERVICE_DREAMCAST);
@@ -1658,7 +1671,7 @@ static void test_round_trip(void)
     cfg_default(&c);
     CHECK(settings_render_html(&c, 0, NULL, html, sizeof html) > 0);
     n = submit(html, body, sizeof body);
-    CHECK_EQ_I(n, 7 + 1 + 1 + 6 + 2 + 2 * 1 + 6 + 1 + 1 + 1 + 1 + 5 + 1 + 1 + 1 + 1 + 1 + 4);     /* no user: the new row only; + the Modem page's v42, v42bis, bell103, bell212a, v23, mnp, hst, and tx_level */     /* service, v92, x2, k56, compression, the four Dreamcast switches, the Saturn one, dns_relay, ipv6 */
+    CHECK_EQ_I(n, 7 + 1 + 1 + 6 + 2 + 2 * 1 + 6 + 1 + 1 + 1 + 1 + 5 + 1 + 1 + 1 + 1 + 1 + 4 + 4);     /* no user: the new row only; + the Modem page's v42, v42bis, bell103, bell212a, v23, mnp, hst, and tx_level */     /* service, v92, x2, k56, compression, the Dreamcast server fields and switches, the Saturn one, dns_relay, ipv6 */
     CHECK_EQ_I(apply(&c, body, &out), SETTINGS_OK);
     CHECK(memcmp(&c, &out, sizeof c) == 0);
 
@@ -1680,7 +1693,7 @@ static void test_round_trip(void)
     strcpy(c.users[1].name, "caf\xe9\x01");
     CHECK(settings_render_html(&c, 0, NULL, html, sizeof html) > 0);
     n = submit(html, body, sizeof body);
-    CHECK_EQ_I(n, 7 + 1 + 1 + 1 + 2 + 2 * 3 - 1 + 6 + 1 + 1 + 1 + 1 + 5 + 1 + 1 + 1 + 1 + 1 + 4);     /* the three users; + the Modem page's seven, and tx_level */     /* + x2, k56, dns_relay, ipv6 */
+    CHECK_EQ_I(n, 7 + 1 + 1 + 1 + 2 + 2 * 3 - 1 + 6 + 1 + 1 + 1 + 1 + 5 + 1 + 1 + 1 + 1 + 1 + 4 + 4);     /* the three users; + the Modem page's seven, and tx_level */     /* + x2, k56, dns_relay, ipv6 */
     CHECK_EQ_I(apply(&c, body, &out), SETTINGS_OK);
     CHECK(memcmp(&c, &out, sizeof c) == 0);
 

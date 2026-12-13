@@ -86,7 +86,15 @@ idle_timeout = 0
 # encryption, and its WebTV service sent to the WebTV server
 # ([services] webtv_server).
 service = internet
-# for service = dreamcast, all off unless asked for: tell the "Dreamcast
+# Each Dreamcast line can use live, dcnet or other (raw PPP over TCP).
+# DC-Net uses dcnet.flyca.st TCP 7654. Use a patched game and ISP password
+# "password". Remote PPP traffic is unencrypted. Never reuse a password.
+#dreamcast_server = live
+#dreamcast_host = games.example
+#dreamcast_port = 7654
+# Optional one-call overrides before the line number (*69 DC-Net, *68 Live).
+#dreamcast_prefixes = off
+# for Dreamcast Live, all off unless asked for: tell the "Dreamcast
 # Now" site which game is being played; make the console a host of its own
 # on the network (an address by DHCP) instead of hiding it behind the box;
 # ask the network's router to pass the games' ports on (UPnP); keep an

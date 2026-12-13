@@ -113,6 +113,10 @@ daemon's decision.
 | line | `session_limit` | 0..10080 minutes, hard limit of one call, 0 = none | `0` |
 | line | `idle_timeout` | 0..10080 minutes without IP traffic before we hang up, 0 = none | `0` |
 | line | `service` | `internet`, `archive`, `dreamcast`, `saturn`: what a caller on this port gets (below) | `internet` |
+| line | `dreamcast_server` | `live` for Dreamcast Live, `dcnet` for DC-Net or `other` for a custom raw PPP server | `live` |
+| line | `dreamcast_host` | Hostname or IPv4 address for `other` | empty |
+| line | `dreamcast_port` | TCP port for `other`, 1 to 65535 | `7654` |
+| line | `dreamcast_prefixes` | Enable `*69` for DC-Net and `*68` for Dreamcast Live | `off` |
 | line | `dreamcast_now` | `on`, `off`: with `service = dreamcast`, report the game being played to the Dreamcast Now site | `off` |
 | line | `dreamcast_lan` | `on`, `off`: with `service = dreamcast`, the console is a host on the network with an address of its own (DHCP) | `off` |
 | line | `dreamcast_upnp` | `on`, `off`: with `service = dreamcast`, ask the network's router to pass the games' ports on (UPnP) | `off` |
@@ -339,8 +343,28 @@ settings page asks for the user name `admin` and this password.
 - `archive`: the caller's web (HTTP), FTP and name questions go to the
   gateway on the box (`arch/`), which fetches them from Protoweb, the web as
   it was. Mail, chat and secure sites do not work for that port.
-- `dreamcast`: for a Sega Dreamcast. The console dials the port's `number`
-  and logs in as one of the `user`s, like any caller. PPP compression and
+- **Dreamcast**. Set the line service to `dreamcast`. Under **Consoles → Dreamcast**,
+  choose the line and save its **Dreamcast server**. Each line has its own choice.
+  Dial the usual ISP number to use it. Existing service numbers still work.
+
+  Turn on **Dialing prefixes** to choose a network for one call. For example,
+  if the line number is `5551234`, dial `*695551234` for DC-Net or `*685551234`
+  for Dreamcast Live. On an any-number line, use digits after the prefix
+  and finish with a pause or `#`. The next unprefixed call uses the saved choice.
+
+  **DC-Net** requires a DC-Net patched game and the literal ISP password
+  `password` on the console. Allow outbound TCP to `dcnet.flyca.st` port
+  `7654`. The box uses the main server directly and skips access point discovery.
+  There is no local PPP account, VPN profile or inbound port mapping to set up for DC-Net.
+
+  **Other** takes a host and TCP port for a server that accepts raw PPP.
+  Use its operator's login instructions. Both remote choices forward login
+  and game traffic over unencrypted TCP. Only use a trusted server and never
+  reuse a personal password. A failed connection ends the call.
+  Leave dialing prefixes off on remote-only lines to keep optional Live
+  services such as UPnP and IWANGO inactive.
+
+  **Dreamcast Live** is the default. The console logs in as one of the local `user`s. PPP compression and
   V.92 are not offered, whatever `compression` and `v92` say; the console
   is given the name servers of the game revival projects (46.101.91.123 and
   209.50.50.129) instead of `dns1` and `dns2`; and its packets leave with a
@@ -543,7 +567,15 @@ idle_timeout = 0
 # to wait, #a*b*c*d# to call the player at that address). The last two have
 # not been tried with a real console.
 service = internet
-# for service = dreamcast, all off unless asked for: tell the "Dreamcast
+# Each Dreamcast line can use live, dcnet or other (raw PPP over TCP).
+# DC-Net uses dcnet.flyca.st TCP 7654. Use a patched game and ISP password
+# "password". Remote PPP traffic is unencrypted. Never reuse a password.
+#dreamcast_server = live
+#dreamcast_host = games.example
+#dreamcast_port = 7654
+# Optional one-call overrides before the line number (*69 DC-Net, *68 Live).
+#dreamcast_prefixes = off
+# for Dreamcast Live, all off unless asked for: tell the "Dreamcast
 # Now" site which game is being played; make the console a host of its own
 # on the network (an address by DHCP) instead of hiding it behind the box;
 # ask the network's router to pass the games' ports on (UPnP); keep an
