@@ -56,4 +56,21 @@ if runs > "$d/out" 2>/dev/null; then echo "  FAIL a list of boards taken for the
 grep -q "sh /etc/bbsfetch.sh http://api.netstalgia.online/v1/services.txt 'v90d-svc 1'" "$fw/../srv/bbslink.c" \
     || { echo "  FAIL srv/bbslink.c asks for something else"; fail=1; }
 
+# the list in the image: gzipped (the initramfs is RAM), the same octets
+# from every build, and the daemon's default is where the image has it
+# (srv/test/test_lfile.c reads such a file through zcat)
+grep -q '^file /etc/v90d.bbs.gz \$fw/build/v90d.bbs.gz 644 0 0$' "$fw/mkinitramfs.sh" \
+    || { echo "  FAIL the image does not carry the gzipped list"; fail=1; }
+! grep -q '^file /etc/v90d.bbs ' "$fw/mkinitramfs.sh" || { echo "  FAIL the image carries the plain list too"; fail=1; }
+grep -q '"/etc/v90d.bbs.gz"' "$fw/../srv/bbslink.c" || { echo "  FAIL the daemon looks for the list elsewhere"; fail=1; }
+! grep -q -- '-B ' "$fw/rcS" || { echo "  FAIL rcS names another list"; fail=1; }
+if make -s -C "$fw" build/v90d.bbs.gz >/dev/null && [ -f "$fw/build/v90d.bbs.gz" ]; then
+    gzip -dc "$fw/build/v90d.bbs.gz" | cmp -s - "$fw/../lists/bbs.txt" || { echo "  FAIL the gzipped list is not the list"; fail=1; }
+    mv "$fw/build/v90d.bbs.gz" "$d/first.gz"
+    make -s -C "$fw" build/v90d.bbs.gz >/dev/null
+    cmp -s "$fw/build/v90d.bbs.gz" "$d/first.gz" || { echo "  FAIL two builds of the gzipped list differ"; fail=1; }
+    big=$(wc -c < "$fw/../lists/bbs.txt"); small=$(wc -c < "$fw/build/v90d.bbs.gz")
+    [ $((small * 2)) -lt "$big" ] || { echo "  FAIL the gzipped list is $small octets of $big"; fail=1; }
+else echo "  FAIL make build/v90d.bbs.gz"; fail=1; fi
+
 [ $fail = 0 ] && echo "bbsfetch: all checks pass" || { echo "bbsfetch: FAILED"; exit 1; }

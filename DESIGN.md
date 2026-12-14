@@ -305,9 +305,12 @@ front. A port whose own number looks like one of them keeps its number.
   255 is doubled towards the board; CR is CR NUL while we are not binary.
   A board that speaks no telnet at all (raw TCP) works the same.
 - **The list** (format in `srv/bbs.h`). The image carries Netstalgia's
-  signed list as it was at the release, `lists/bbs.txt` as
-  `/etc/v90d.bbs` (`/obi/bbs.txt` on the OBi200; `make -C fw
-  bbs-snapshot` takes it and checks its signature). The first call to the
+  signed list as it was at the release, `lists/bbs.txt` gzipped as
+  `/etc/v90d.bbs.gz` (the initramfs is RAM: 26 KB in place of 68; the
+  daemon reads it through zcat, `srv/lfile.h`, never unpacked to a file),
+  or as it is as `/obi/bbs.txt` on the OBi200, whose squashfs is
+  compressed already (`make -C fw bbs-snapshot` takes it and checks its
+  signature). The first call to the
   number or the first look at the BBS page makes the box fetch the
   current one, then once a day (`fw/bbsfetch.sh`): plain http from
   `http://api.netstalgia.online/v1/bbs.txt`, Netstalgia's copy of the

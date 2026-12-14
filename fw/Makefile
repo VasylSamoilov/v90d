@@ -57,9 +57,16 @@ tools: tools/v90nv.host tools/v90nv.arm
 # what goes into the image besides the kernel: built first, so that an image
 # never carries a flash tool or a daemon older than its sources
 .PHONY: parts
-parts: tools/v90nv.arm
+parts: tools/v90nv.arm build/v90d.bbs.gz
 	$(MAKE) -s -C ../srv v90d-arm
 	$(MAKE) -s -C ../arch v90arch-arm
+
+# the list of boards in the image, gzipped (the initramfs is RAM; the daemon
+# reads it through zcat): -9 -n, no name and no time, the same octets from
+# every build of the same list
+build/v90d.bbs.gz: ../lists/bbs.txt
+	@mkdir -p build
+	gzip -9 -n -c $< > $@.part && mv $@.part $@
 
 kernel: parts
 	./kernel/apply.sh $(LINUX)

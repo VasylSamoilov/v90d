@@ -133,7 +133,8 @@ static int info_check_line(lister_t *L, const char *line, size_t n)
     return kind == BI_HEAD_LINE ? LK_HEAD : kind == BI_BOARD ? LK_OK : kind == BI_BAD ? LK_BAD : LK_NONE;
 }
 
-static lister_t bbs_list = { "bbs", "/etc/v90d.bbs", "/tmp/v90d.bbs", "sh /etc/bbsfetch.sh", 1, bbs_check_line, gen_taken,
+/* the image's list of boards is gzipped (fw/mkinitramfs.sh): read through zcat */
+static lister_t bbs_list = { "bbs", "/etc/v90d.bbs.gz", "/tmp/v90d.bbs", "sh /etc/bbsfetch.sh", 1, bbs_check_line, gen_taken,
                              .sc = { .fd = -1 } };
 /* none in the image (there is no room for it); up to 512 KB, what a signature is checked over */
 static lister_t info_list = { "bbsinfo", "", "/tmp/v90d.bbsinfo",
