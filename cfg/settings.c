@@ -6,6 +6,7 @@
 #include <string.h>
 #include "settings.h"
 #include "cfg_util.h"
+#include "cfg_key.h"
 #include "sbuf.h"
 #include "page.h"
 
@@ -32,34 +33,42 @@ enum {
 /* the columns of the service rows */
 enum { S_NUM, S_HOST, S_PORT, S_MODE, S_NAME, S_PROFILE, P_NAME, P_MODS, P_RINGS, S_COLS };
 static const char *const svc_col[S_COLS] = { "snum", "shost", "sport", "smode", "sname", "sprofile", "pname", "pmods", "prings" };
-/* name on the wire, and the config section for messages */
+/* Name on the wire, and the key of the config file that the field sets,
+ * whose row (cfg_key.h) says how to read it and names it in messages; a
+ * field of the form's own (or one read by code of its own, in set_field)
+ * has no key but the section that its messages name. */
 typedef char fields_fit_the_seen_bits[F_COUNT <= F_USER ? 1 : -1];
-static const struct { const char *name; const char *sec; } fields[F_COUNT] = {
-    { "number", "line" }, { "tones", "line" }, { "rings", "modem" }, { "busy_chance", "line" },
-    { "drop_mean", "line" }, { "session_limit", "line" }, { "idle_timeout", "line" },
-    { "auth", "ppp" },
-    { "mods", "modem" }, { "mod_v90", "modem" }, { "mod_v34", "modem" }, { "mod_v32bis", "modem" },
-    { "mod_v22bis", "modem" }, { "mod_v22", "modem" },
-    { "mod_v21", "modem" }, { "max_downstream", "modem" }, { "max_upstream", "modem" },
-    { "admin_password", "status" }, { "admin_clear", "status" },
-    { "lan", "network" }, { "address", "network" }, { "netmask", "network" },
-    { "gateway", "network" }, { "dns1", "network" }, { "dns2", "network" },
-    { "port", "line" }, { "service", "line" }, { "mod_v92", "modem" }, { "compression", "ppp" },
-    { "dreamcast_server", "line" }, { "dreamcast_host", "line" }, { "dreamcast_port", "line" }, { "dreamcast_prefixes", "line" },
-    { "dreamcast_now", "line" }, { "dreamcast_lan", "line" }, { "dreamcast_upnp", "line" }, { "dreamcast_iwango", "line" }, { "saturn_matchmaking", "line" },
-    { "update_check", "system" }, { "mod_x2", "modem" }, { "mod_k56", "modem" },
-    { "netstalgia", "services" }, { "add", "status" }, { "menu", "services" }, { "dns_relay", "network" }, { "ipv6", "network" }, { "webtv_server", "services" }, { "webtv_addr", "services" },
-    { "fxo_raw_port", "dialout" }, { "fxo_rfc2217_port", "dialout" },
-    { "radius", "radius" }, { "radius_server", "radius" }, { "radius_port", "radius" },
-    { "radius_secret", "radius" }, { "radius_timeout", "radius" }, { "radius_tries", "radius" },
-    { "radius_require_message_authenticator", "radius" },
-    { "v42", "modem" }, { "v42bis", "modem" }, { "mod_bell103", "modem" }, { "mod_bell212a", "modem" },
-    { "mod_v23", "modem" }, { "mnp", "modem" }, { "mod_hst", "modem" }, { "v8", "modem" },
-    { "tx_level", "modem" },
-    { "diag_upload_url", "diag" }, { "diag_token_header", "diag" }, { "diag_upload_token", "diag" },
-    { "diag_token_clear", "diag" }, { "diag_auto", "diag" }, { "diag_full", "diag" }, { "diag_form", "diag" },
-    { "startup_recording2", "modem2" }, { "daily", "system" }, { "daily_form", "system" },
-    { "lns", "services" }, { "tunnel_secret", "services" }, { "tunnel_clear", "services" }, { "realm", "services" },
+typedef struct { const char *name; const char *sec; short key; } field_t;     /* key: K_ + 1, 0 = none */
+#define FK(n, k) { n, NULL, (k) + 1 }
+#define FS(n, s) { n, s, 0 }
+static const field_t fields[F_COUNT] = {
+    FS("number", "line"), FK("tones", K_TONES), FK("rings", K_RINGS), FK("busy_chance", K_BUSY),
+    FK("drop_mean", K_DROP), FK("session_limit", K_SESSION), FK("idle_timeout", K_IDLE),
+    FK("auth", K_AUTH),
+    FS("mods", "modem"), FS("mod_v90", "modem"), FS("mod_v34", "modem"), FS("mod_v32bis", "modem"),
+    FS("mod_v22bis", "modem"), FS("mod_v22", "modem"),
+    FS("mod_v21", "modem"), FK("max_downstream", K_MAXDOWN), FK("max_upstream", K_MAXUP),
+    FS("admin_password", "status"), FS("admin_clear", "status"),
+    FK("lan", K_LAN), FK("address", K_ADDRESS), FK("netmask", K_NETMASK),
+    FK("gateway", K_GATEWAY), FK("dns1", K_DNS1), FK("dns2", K_DNS2),
+    FS("port", "line"), FK("service", K_SERVICE), FS("mod_v92", "modem"), FK("compression", K_COMPRESSION),
+    FK("dreamcast_server", K_DCSERVER), FS("dreamcast_host", "line"), FK("dreamcast_port", K_DCPORT), FK("dreamcast_prefixes", K_DCPREFIX),
+    FK("dreamcast_now", K_DCNOW), FK("dreamcast_lan", K_DCLAN), FK("dreamcast_upnp", K_DCUPNP), FK("dreamcast_iwango", K_DCIWANGO),
+    FK("saturn_matchmaking", K_SATMATCH),
+    FK("update_check", K_UPDATE_CHECK), FS("mod_x2", "modem"), FS("mod_k56", "modem"),
+    FK("netstalgia", K_SVC_NETSTALGIA), FS("add", "status"), FK("menu", K_SVC_MENU), FK("dns_relay", K_DNS_RELAY), FK("ipv6", K_IPV6),
+    FS("webtv_server", "services"), FS("webtv_addr", "services"),
+    FK("fxo_raw_port", K_DO_RAW), FK("fxo_rfc2217_port", K_DO_RFC2217),
+    FK("radius", K_RAD_ON), FK("radius_server", K_RAD_SERVER), FK("radius_port", K_RAD_PORT),
+    FS("radius_secret", "radius"), FK("radius_timeout", K_RAD_TIMEOUT), FK("radius_tries", K_RAD_TRIES),
+    FK("radius_require_message_authenticator", K_RAD_REQMA),
+    FK("v42", K_V42), FK("v42bis", K_V42BIS), FS("mod_bell103", "modem"), FS("mod_bell212a", "modem"),
+    FS("mod_v23", "modem"), FK("mnp", K_MNP), FS("mod_hst", "modem"), FK("v8", K_V8),
+    FK("tx_level", K_TXLEVEL),
+    FS("diag_upload_url", "diag"), FS("diag_token_header", "diag"), FS("diag_upload_token", "diag"),
+    FS("diag_token_clear", "diag"), FS("diag_auto", "diag"), FS("diag_full", "diag"), FS("diag_form", "diag"),
+    FS("startup_recording2", "modem2"), FS("daily", "system"), FS("daily_form", "system"),
+    FK("lns", K_LNS), FS("tunnel_secret", "services"), FS("tunnel_clear", "services"), FS("realm", "services"),
 };
 
 static const char *const t_tones[] = { "North America", "Europe" };
@@ -147,7 +156,8 @@ static const char *fname(int f)
 }
 static const char *fsec(int f)
 {
-    return f >= F_OPT && f <= F_OPT_LAST ? "modem" : fields[f].sec;
+    if (f >= F_OPT && f <= F_OPT_LAST) return "modem";
+    return fields[f].key ? cfg_key_sec(fields[f].key - 1) : fields[f].sec;
 }
 
 /* the modulations with a config key of their own (not in the modulations
@@ -1208,6 +1218,18 @@ static void set_field(form_t *f, int fi, const char *v, size_t len)
         c->opts = on ? c->opts | CFG_OPT(fi - F_OPT) : c->opts & ~CFG_OPT(fi - F_OPT);
         return;
     }
+    if (fields[fi].key) {
+        /* a field that mirrors a key of the file: read as its row says */
+        const cfg_key_t *d = &cfg_keys[fields[fi].key - 1];
+        void *p = (char *)c + d->off;
+        switch (d->type & T_MASK) {
+        case T_INT:    if (d->lo < 0) set_snum(f, fi, p, v); else set_num(f, fi, p, v); return;
+        case T_ENUM:   set_enum(f, fi, p, v, cfg_enums[d->lo].names, cfg_enums[d->lo].count, cfg_enums[d->lo].list); return;
+        case T_IP:     set_addr(f, fi, p, v, 0); return;
+        case T_IPNONE: set_addr(f, fi, p, v, 1); return;
+        default:       break;
+        }
+    }
     switch (fi) {
     case F_REC2: {
         int on = CFG_ON(&c->port2, CFG_OPT_STARTUP_REC);
@@ -1225,64 +1247,22 @@ static void set_field(form_t *f, int fi, const char *v, size_t len)
         memset(c->line_number, 0, sizeof c->line_number);
         if (strcmp(v, "any") != 0) memcpy(c->line_number, v, len);
         break;
-    case F_TONES:   set_enum(f, fi, &c->line_tones, v, cfg_n_tones, 2, "us, eu"); break;
-    case F_AUTH:    set_enum(f, fi, &c->auth, v, cfg_n_auth, 3, "none, pap, chap"); break;
-    case F_LAN:     set_enum(f, fi, &c->lan_dhcp, v, cfg_n_lan, 2, "dhcp, static"); break;
-    case F_SERVICE: set_enum(f, fi, &c->service, v, cfg_n_service, CFG_SERVICE_COUNT, "internet, archive, dreamcast, saturn, webtv"); break;
-    case F_V42:     set_enum(f, fi, &c->v42, v, cfg_n_onoff, 2, "on, off"); break;
-    case F_V42BIS:  set_enum(f, fi, &c->v42bis, v, cfg_n_onoff, 2, "on, off"); break;
-    case F_MNP:     set_enum(f, fi, &c->mnp, v, cfg_n_onoff, 2, "on, off"); break;
-    case F_V8:      set_enum(f, fi, &c->v8, v, cfg_n_onoff, 2, "on, off"); break;
-    case F_DCSERVER: set_enum(f, fi, &c->dc.server, v, cfg_dc_servers, CFG_DC_COUNT, "live, dcnet, other"); break;
-    case F_DCPORT:   set_num(f, fi, &c->dc.port, v); break;
-    case F_DCPREFIX: set_enum(f, fi, &c->dc.prefixes, v, cfg_n_onoff, 2, "on, off"); break;
     case F_DCHOST:
         if (len >= sizeof c->dc.host) { fail(f, "[%s] dreamcast_host: server name too long", sec_of(f, fi)); break; }
         memset(c->dc.host, 0, sizeof c->dc.host);
         memcpy(c->dc.host, v, len);
         break;
-    case F_DCNOW:   set_enum(f, fi, &c->dc_now, v, cfg_n_onoff, 2, "on, off"); break;
-    case F_DCLAN:   set_enum(f, fi, &c->dc_lan, v, cfg_n_onoff, 2, "on, off"); break;
-    case F_DCUPNP:  set_enum(f, fi, &c->dc_upnp, v, cfg_n_onoff, 2, "on, off"); break;
-    case F_DCIWANGO: set_enum(f, fi, &c->dc_iwango, v, cfg_n_onoff, 2, "on, off"); break;
-    case F_SATMATCH: set_enum(f, fi, &c->sat_match, v, cfg_n_onoff, 2, "on, off"); break;
-    case F_COMPRESSION: set_enum(f, fi, &c->compression, v, cfg_n_onoff, 2, "on, off"); break;
-    case F_UPDATE_CHECK: set_enum(f, fi, &c->update_check, v, cfg_n_onoff, 2, "on, off"); break;
-    case F_SVCNET:  set_enum(f, fi, &c->svc_netstalgia, v, cfg_n_onoff, 2, "on, off"); break;
-    case F_SVCMENU: set_enum(f, fi, &c->svc_menu, v, cfg_n_onoff, 2, "on, off"); break;
     case F_WTV:     set_enum(f, fi, &c->webtv_server, v, n_wtv, CFG_WTV_COUNT, "redialed, hacktv, zefie, other"); break;
     case F_WTVADDR: snprintf(f->wtv_addr, sizeof f->wtv_addr, "%.*s", VAL_MAX, v); break;
-    case F_DNSRELAY: set_enum(f, fi, &c->dns_relay, v, cfg_n_onoff, 2, "on, off"); break;
-    case F_IPV6:    set_enum(f, fi, &c->ipv6, v, cfg_n_onoff, 2, "on, off"); break;
     case F_ADD:     f->add = 1; break;          /* the button's label, whatever it is */
-    case F_ADDRESS: set_addr(f, fi, &c->lan_addr, v, 0); break;
-    case F_NETMASK: set_addr(f, fi, &c->lan_netmask, v, 0); break;
-    case F_GATEWAY: set_addr(f, fi, &c->lan_gateway, v, 1); break;
-    case F_DNS1:    set_addr(f, fi, &c->dns[0], v, 1); break;
-    case F_DNS2:    set_addr(f, fi, &c->dns[1], v, 1); break;
-    case F_RINGS:   set_num(f, fi, &c->rings, v); break;
-    case F_BUSY:    set_num(f, fi, &c->busy_chance, v); break;
-    case F_DROP:    set_num(f, fi, &c->drop_mean_min, v); break;
-    case F_SESSION: set_num(f, fi, &c->session_limit_min, v); break;
-    case F_IDLE:    set_num(f, fi, &c->idle_timeout_min, v); break;
-    case F_DOWN:    set_num(f, fi, &c->max_down, v); break;
-    case F_DO_RAW:  set_num(f, fi, &c->do_raw_port, v); break;
-    case F_DO_RFC2217: set_num(f, fi, &c->do_rfc2217_port, v); break;
     case F_REALM:
         if (len > CFG_NAME_MAX) fail(f, "Domain too long");
         else { memset(c->realm, 0, sizeof c->realm); memcpy(c->realm, v, len); }
         break;
-    case F_LNS: set_addr(f, fi, &c->lns, v, 1); break;
     case F_TUNNEL:
         if (len > CFG_SECRET_MAX) fail(f, "Tunnel secret is too long");
         else if (len) memcpy(f->tunnel_secret, v, len);
         break;
-    case F_RADON:   set_enum(f, fi, &c->radius_on, v, cfg_n_onoff, 2, "on, off"); break;
-    case F_RADSERVER: set_addr(f, fi, &c->radius_addr, v, 1); break;
-    case F_RADPORT: set_num(f, fi, &c->radius_port, v); break;
-    case F_RADTIMEOUT: set_num(f, fi, &c->radius_timeout, v); break;
-    case F_RADTRIES: set_num(f, fi, &c->radius_tries, v); break;
-    case F_RADREQMA: set_enum(f, fi, &c->radius_require_ma, v, cfg_n_onoff, 2, "on, off"); break;
     case F_RADSECRET:
         if (len > CFG_SECRET_MAX)
             fail(f, "[radius] secret: longer than %d octets", CFG_SECRET_MAX);
@@ -1317,8 +1297,6 @@ static void set_field(form_t *f, int fi, const char *v, size_t len)
         else
             memcpy(f->diag_token, v, len + 1);
         break;
-    case F_UP:      set_num(f, fi, &c->max_up, v); break;
-    case F_TXLEVEL: set_snum(f, fi, &c->tx_level, v); break;
     case F_PORT:
         /* the pass before took port 2 from the literal pair "port=2" only:
          * the field must say the same however it was written */

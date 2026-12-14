@@ -12,7 +12,7 @@ QEMU    ?= qemu-arm-static
 
 INC     := -I. -I../test -I$(BUILD)
 LIB_SRC := config.c status.c settings.c firmware.c httpd.c vpn.c sbuf.c pagetop.c
-LIB_HDR := config.h status.h settings.h firmware.h httpd.h sbuf.h page.h vpn.h cfg_util.h
+LIB_HDR := config.h status.h settings.h firmware.h httpd.h sbuf.h page.h vpn.h cfg_util.h cfg_key.h
 SUP_HDR := ../test/test.h
 # the pages' style sheet and script, gzipped, for httpd.c (mkpagegz.sh);
 # made with the build machine's compiler, also for the ARM tests

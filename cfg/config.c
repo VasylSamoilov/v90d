@@ -9,40 +9,13 @@
 #include <unistd.h>
 #include "config.h"
 #include "cfg_util.h"
+#include "cfg_key.h"
 #include "sbuf.h"
 
 #define MSG_MAX 128     /* message without the "file:line: " prefix */
 
 enum { S_NETWORK, S_PPP, S_MODEM, S_LINE, S_STATUS, S_LOG, S_MODEM2, S_LINE2, S_SYSTEM, S_SERVICES, S_DIALOUT, S_RADIUS, S_DIAG, S_COUNT };
 static const char *const sec_names[S_COUNT] = { "network", "ppp", "modem", "line", "status", "log", "modem2", "line2", "system", "services", "dialout", "radius", "diag" };
-
-/* The keys, in the order cfg_validate checks them (validate walks the
- * table in runs of it), then the ones it never checks. Port 2's keys come
- * after all of these: the keys of [modem] and [line] again, numbered as
- * port 1's plus K2_OFF, with port 1's rows in keydefs[]. */
-enum {
-    K_LAN, K_ADDRESS, K_NETMASK, K_GATEWAY, K_PPP_LOCAL, K_PPP_PEER, K_PPP_PEER2, K_DNS1, K_DNS2,
-    K_NAT, K_DNS_RELAY, K_IPV6,                                 /* [network] */
-    K_AUTH, K_MRU, K_ECHO, K_COMPRESSION,                       /* [ppp] */
-    /* [modem] and [line]: what each port has of its own */
-    K_MODS, K_MAXDOWN, K_MAXUP, K_TXLEVEL, K_V42, K_V42BIS, K_V92, K_X2, K_K56, K_BELL103, K_BELL212A, K_V23, K_MNP, K_HST, K_V8,
-    K_OPT, K_OPT_LAST = K_OPT + CFG_OPT_COUNT - 1,     /* the further switches, CFG_OPT_* */
-    K_RINGS, K_LAW,
-    K_NUMBER, K_TONES, K_BUSY, K_DROP, K_SESSION, K_IDLE, K_SERVICE, K_DCSERVER, K_DCPORT, K_DCPREFIX, K_DCHOST,
-    K_DCNOW, K_DCLAN, K_DCUPNP, K_DCIWANGO, K_SATMATCH,
-    K_LISTEN, K_PORT, K_ADMINPW,                                /* [status] */
-    K_LEVEL,                                                    /* [log] */
-    K_USER,                                                     /* [ppp] */
-    K_SVC_NETSTALGIA, K_SVC_MENU, K_SVC_WTV, K_PROFILE, K_LNS, K_REALM, K_TUNNEL, K_SVC,      /* [services] */
-    K_DO_RAW, K_DO_RFC2217,                                     /* [dialout] */
-    K_RAD_ON, K_RAD_SERVER, K_RAD_PORT, K_RAD_SECRET, K_RAD_TIMEOUT, K_RAD_TRIES, K_RAD_REQMA,   /* [radius] */
-    K_DIAG_FULL, K_DIAG_AUTO, K_DIAG_URL, K_DIAG_HDR, K_DIAG_TOKEN,     /* [diag] */
-    /* never checked */
-    K_UPDATE_CHECK, K_ARCHIVE, K_ENCRYPTION, K_ENCRYPTION2,
-    K_ROWS,                                                     /* the rows of keydefs[] */
-    K_COUNT = K_ROWS + K_SATMATCH + 1 - K_MODS                  /* and port 2's keys */
-};
-#define K2_OFF (K_ROWS - K_MODS)
 
 /* value names; the index is the stored value */
 const char *const cfg_n_lan[2]   = { "static", "dhcp" };
@@ -58,9 +31,9 @@ static const char *const n_mods[]   = { "v90", "v34", "v32bis", "v22bis", "v22",
 /* the same lists in the order the messages and the docs give them */
 static const char l_onoff[]  = "on, off";
 static const char l_mods[]   = "v90, v34, v32bis, v22bis, v22, v21";
-/* the value names of the T_ENUM keys */
+/* the value names of the T_ENUM keys (cfg_key.h) */
 enum { E_ONOFF, E_LAN, E_AUTH, E_LAW, E_TONES, E_SERVICE, E_DC, E_LISTEN, E_LEVEL };
-static const struct { const char *const *names; int count; const char *list; } enums[] = {
+const cfg_names_t cfg_enums[] = {
     { cfg_n_onoff, 2, l_onoff }, { cfg_n_lan, 2, "dhcp, static" }, { cfg_n_auth, 3, "none, pap, chap" },
     { n_law, 2, "ulaw, alaw" }, { cfg_n_tones, 2, "us, eu" },
     { cfg_n_service, CFG_SERVICE_COUNT, "internet, archive, dreamcast, saturn, webtv" },
@@ -68,27 +41,8 @@ static const struct { const char *const *names; int count; const char *list; } e
     { n_level, 4, "error, warn, info, debug" },
 };
 
-/* What a key holds, and so how the parser reads it, validate checks it
- * and the writer writes it. Keys of type T_OWN have code of their own in
- * each (set_own, check_key, write_own); C_OWN on another type means that
- * only the check is its own. */
-enum {
-    T_INT,          /* an int in lo..hi */
-    T_ENUM,         /* an int, the index of a name of enums[lo] */
-    T_IP,           /* an IPv4 address: checked as a host's */
-    T_IPNONE,       /* the same, or none (0) */
-    T_OPT,          /* one of the further switches: its bit of opts */
-    T_OWN,
-    T_MASK = 7,
-    C_OWN  = 8
-};
-typedef struct {
-    const char    *name;
-    unsigned char  sec;         /* S_*: port 1's for the keys of a port */
-    unsigned char  type;        /* T_*, and C_OWN */
-    unsigned short off;         /* the field: offsetof(cfg_t, ...) */
-    int            lo, hi;      /* T_INT: the range; T_ENUM: lo is the E_* */
-} keydef_t;
+/* the rows of cfg_keys[]: KEY(section, name, type, field, lo, hi), or
+ * one of the shorthands */
 #define KEY(s, n, t, f, lo, hi) { n, s, t, offsetof(cfg_t, f), lo, hi }
 #define INT(s, n, f, lo, hi)    KEY(s, n, T_INT, f, lo, hi)
 #define ENUM(s, n, f, e)        KEY(s, n, T_ENUM, f, e, 0)
@@ -103,7 +57,7 @@ typedef struct {
     OPT(s, "k56_real"), OPT(s, "k56_alaw"), OPT(s, "v23_half"), OPT(s, "v23_caller_fwd"), \
     OPT(s, "hst_adapt"), OPT(s, "hst_full_level"), OPT(s, "hst_fwd_full"), OPT(s, "vfc_webtv"), OPT(s, "v92_up_lc"), \
     OPT(s, "v23_early"), OPT(s, "startup_recording")
-static const keydef_t keydefs[] = {
+const cfg_key_t cfg_keys[] = {
     ENUM(S_NETWORK, "lan", lan_dhcp, E_LAN),
     KEY(S_NETWORK, "address", T_IP, lan_addr, 0, 0),
     KEY(S_NETWORK, "netmask", T_IP | C_OWN, lan_netmask, 0, 0),
@@ -182,15 +136,15 @@ static const keydef_t keydefs[] = {
     OWN(S_PPP, "encryption"),                   /* gone in 0.14: read and set aside */
     OWN(S_PPP, "encryption2"),
 };
-typedef char keydefs_whole[sizeof keydefs / sizeof keydefs[0] == K_ROWS ? 1 : -1];
+typedef char keydefs_whole[sizeof cfg_keys / sizeof cfg_keys[0] == K_ROWS ? 1 : -1];
 typedef char fields_reach[sizeof (cfg_t) <= 65535 ? 1 : -1];
 
 /* the row of key k (port 2's keys have port 1's), and its section */
-static const keydef_t *key_def(int k)
+static const cfg_key_t *key_def(int k)
 {
-    return &keydefs[k < K_ROWS ? k : k - K2_OFF];
+    return &cfg_keys[k < K_ROWS ? k : k - K2_OFF];
 }
-static const char *key_sec(int k)
+const char *cfg_key_sec(int k)
 {
     int s = key_def(k)->sec;
     if (k >= K_ROWS) s = s == S_MODEM ? S_MODEM2 : S_LINE2;
@@ -228,10 +182,10 @@ static void port_give(const cfg_port_t *p, cfg_t *c)
 
 const char *cfg_opt_key(int i)
 {
-    return i >= 0 && i < CFG_OPT_COUNT ? keydefs[K_OPT + i].name : NULL;
+    return i >= 0 && i < CFG_OPT_COUNT ? cfg_keys[K_OPT + i].name : NULL;
 }
 /* every switch's key is in the table, and its bit fits cfg_t.opts */
-typedef char opt_keys_whole[(sizeof (keydef_t[]){ OPT_KEYS(0) } / sizeof (keydef_t) == CFG_OPT_COUNT
+typedef char opt_keys_whole[(sizeof (cfg_key_t[]){ OPT_KEYS(0) } / sizeof (cfg_key_t) == CFG_OPT_COUNT
                              && CFG_OPT_COUNT <= 32) ? 1 : -1];
 
 void cfg_for_port(const cfg_t *c, int port, cfg_t *out)
@@ -298,7 +252,7 @@ void cfg_default(cfg_t *c)
 static int kerr(char *msg, int k, const char *fmt, ...)
 {
     va_list ap;
-    int n = snprintf(msg, MSG_MAX, "[%s] %s: ", key_sec(k), key_def(k)->name);
+    int n = snprintf(msg, MSG_MAX, "[%s] %s: ", cfg_key_sec(k), key_def(k)->name);
     va_start(ap, fmt);
     vsnprintf(msg + n, (size_t)(MSG_MAX - n), fmt, ap);
     va_end(ap);
@@ -507,7 +461,7 @@ int cfg_svc_number_taken(const char *z)
  * port 2's values in *c, as for check_key) */
 static int modem_rules(const cfg_t *c, int o, char *msg, int *k1, int *k2)
 {
-    const char *sec = key_sec(K_V42BIS + o);
+    const char *sec = cfg_key_sec(K_V42BIS + o);
     if (c->v42bis && !c->v42) {
         *k1 = K_V42BIS + o; *k2 = K_V42 + o;
         snprintf(msg, MSG_MAX, "[%s] v42bis = on needs v42 = on (set v42bis = off)", sec);
@@ -803,12 +757,12 @@ static int check_own(const cfg_t *c, int k, int o, char *msg)
  * [modem2] and [line2]). */
 static int check_key(const cfg_t *c, int k, int o, char *msg)
 {
-    const keydef_t *d = &keydefs[k];
+    const cfg_key_t *d = &cfg_keys[k];
     const void *f = (const char *)c + d->off;
     if (d->type & C_OWN) return check_own(c, k, o, msg);
     switch (d->type) {
     case T_INT:    return rng(msg, k + o, *(const int *)f, d->lo, d->hi);
-    case T_ENUM:   return en(msg, k + o, *(const int *)f, enums[d->lo].count);
+    case T_ENUM:   return en(msg, k + o, *(const int *)f, cfg_enums[d->lo].count);
     case T_IP:     return host(msg, k + o, *(const uint32_t *)f);
     case T_IPNONE: return *(const uint32_t *)f && host(msg, k + o, *(const uint32_t *)f);
     case T_OPT:    /* all of them at once, blamed on the first */
@@ -1301,14 +1255,14 @@ static int set_own(cfg_t *c, pctx_t *px, int k, int mk, int line, const char *v,
  * port 2) */
 static int set_value(cfg_t *c, pctx_t *px, int k, int mk, int line, const char *v, char *msg)
 {
-    const keydef_t *d;
+    const cfg_key_t *d;
     void *f;
     if (k >= K_ROWS) return set_value(&px->two, px, k - K2_OFF, k, line, v, msg);
-    d = &keydefs[k];
+    d = &cfg_keys[k];
     f = (char *)c + d->off;
     switch (d->type & T_MASK) {
     case T_INT:    return set_int(f, mk, v, msg);
-    case T_ENUM:   return set_enum(f, mk, v, enums[d->lo].names, enums[d->lo].count, enums[d->lo].list, msg);
+    case T_ENUM:   return set_enum(f, mk, v, cfg_enums[d->lo].names, cfg_enums[d->lo].count, cfg_enums[d->lo].list, msg);
     case T_IP:     return set_ip(f, mk, v, 0, msg);
     case T_IPNONE: return set_ip(f, mk, v, 1, msg);
     case T_OPT: {
@@ -1373,7 +1327,7 @@ static int do_line(cfg_t *c, pctx_t *px, int *sec, int lineno, char *line, char 
     }
     ps = *sec == S_MODEM2 ? S_MODEM : *sec == S_LINE2 ? S_LINE : *sec;     /* port 2's keys are port 1's */
     for (k = 0; k < K_ROWS; k++)
-        if (keydefs[k].sec == ps && strcmp(keydefs[k].name, key) == 0) break;
+        if (cfg_keys[k].sec == ps && strcmp(cfg_keys[k].name, key) == 0) break;
     if (k == K_ROWS) {
         snprintf(msg, MSG_MAX, "unknown key '%.40s' in [%s]", key, sec_names[*sec]);
         return -1;
@@ -1532,11 +1486,11 @@ static void w_quoted(sbuf_t *s, const char *z, size_t max)
  * written where they come) */
 static void w_value(sbuf_t *s, const cfg_t *c, int k, int o)
 {
-    const keydef_t *d = &keydefs[k];
+    const cfg_key_t *d = &cfg_keys[k];
     const void *f = (const char *)c + d->off;
     switch (d->type & T_MASK) {
     case T_INT:    w_int(s, k + o, *(const int *)f); break;
-    case T_ENUM:   w_str(s, k + o, nm(enums[d->lo].names, enums[d->lo].count, *(const int *)f)); break;
+    case T_ENUM:   w_str(s, k + o, nm(cfg_enums[d->lo].names, cfg_enums[d->lo].count, *(const int *)f)); break;
     case T_IP:     w_ip(s, k + o, *(const uint32_t *)f, 0); break;
     case T_IPNONE: w_ip(s, k + o, *(const uint32_t *)f, 1); break;
     case T_OPT:    w_str(s, k + o, nm(cfg_n_onoff, 2, CFG_ON(c, k - K_OPT))); break;
