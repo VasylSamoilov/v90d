@@ -350,6 +350,11 @@ void dce_note_decision(dce_t *d, const v90m_decision *r);
 /* Start a call: the line has just been answered. cfg is copied; what
  * cfg->ppp points to (strings, user table, callbacks) must stay valid. */
 void dce_init(dce_t *d, const dce_cfg_t *cfg);
+/* The same for an object every octet of which is already 0 (its owner
+ * cleared it ahead of time, a piece at a time while the line waited):
+ * dce_init without its clear of the whole object (about 370 kB) and of
+ * the PPP session in it. */
+void dce_init_zeroed(dce_t *d, const dce_cfg_t *cfg);
 
 /* One 8 kHz sample at the G.711 interface, the one to use with a codec:
  * rx is the codeword received from the line, *tx receives the codeword to

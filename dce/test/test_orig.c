@@ -15,15 +15,25 @@ typedef struct { uint8_t got[512]; size_t n; } sink_t;
 static sink_t s_orig, s_ans;
 static void rx_orig(void *ctx, const uint8_t *o, size_t n) { (void)ctx; if (s_orig.n + n <= sizeof s_orig.got) { memcpy(s_orig.got + s_orig.n, o, n); s_orig.n += n; } }
 static void rx_ans(void *ctx, const uint8_t *o, size_t n) { (void)ctx; if (s_ans.n + n <= sizeof s_ans.got) { memcpy(s_ans.got + s_ans.n, o, n); s_ans.n += n; } }
+static sink_t s_twin;
+static void rx_twin(void *ctx, const uint8_t *o, size_t n) { (void)ctx; if (s_twin.n + n <= sizeof s_twin.got) { memcpy(s_twin.got + s_twin.n, o, n); s_twin.n += n; } }
 
 static dce_t O, A;
+/* the twin: answering as A does, made by dce_init_zeroed in memory that
+ * was all 0, fed what A is fed; it must send what A sends, every sample */
+static dce_t Z;
+static int twin, z_alive, z_differs;
 static int16_t clip(double x) { long q = lrint(x); return (int16_t)(q > 32767 ? 32767 : q < -32768 ? -32768 : q); }
 static int a_alive = 1;
 static double peer(void *u, double rx)
 {
-    int16_t tx = 0;
+    int16_t tx = 0, ztx = 0;
     (void)u;
+    if (twin && z_alive == a_alive) {
+        if (z_alive) z_alive = dce_tick(&Z, clip(rx), &ztx);
+    } else if (twin) z_differs++;
     if (a_alive) a_alive = dce_tick(&A, clip(rx), &tx);
+    if (twin && ztx != tx) z_differs++;
     return tx;
 }
 
@@ -46,14 +56,21 @@ static void call(unsigned modulations, int realistic, const char *what)
     dce_cfg_default(&oc); dce_cfg_default(&ac);
     oc.originate = 1; oc.modulations = modulations; oc.raw_rx = rx_orig; oc.raw_ec = 1;
     ac.modulations = modulations; ac.raw_rx = rx_ans; ac.raw_ec = 1;
-    memset(&O, 0, sizeof O); memset(&A, 0, sizeof A);
+    /* dce_init clears the object itself: A begins in memory full of junk */
+    memset(&O, 0, sizeof O); memset(&A, 0xA5, sizeof A);
     dce_init(&O, &oc); dce_init(&A, &ac); a_alive = 1;
+    if (twin) {
+        dce_cfg_t zc = ac;
+        zc.raw_rx = rx_twin; memset(&s_twin, 0, sizeof s_twin);
+        memset(&Z, 0, sizeof Z); dce_init_zeroed(&Z, &zc); z_alive = 1; z_differs = 0;
+    }
     for (n = 0; n < MS(30000); n++) {
         if (!dce_tick(&O, rx, &tx)) break;
         rx = v32line_tick(L, tx, peer, NULL);
         if (!sent && O.state == DCE_ONLINE && A.state == DCE_ONLINE) {
             dce_raw_write(&O, (const uint8_t *)up, sizeof up - 1);
             dce_raw_write(&A, (const uint8_t *)down, sizeof down - 1);
+            if (twin) dce_raw_write(&Z, (const uint8_t *)down, sizeof down - 1);
             sent = 1;
         }
         if (sent && s_orig.n == sizeof down - 1 && s_ans.n == sizeof up - 1) break;
@@ -68,6 +85,15 @@ static void call(unsigned modulations, int realistic, const char *what)
     CHECK_EQ_I(sa.error_control, 1);
     CHECK(s_orig.n == sizeof down - 1 && !memcmp(s_orig.got, down, sizeof down - 1));
     CHECK(s_ans.n == sizeof up - 1 && !memcmp(s_ans.got, up, sizeof up - 1));
+    if (twin) {
+        dce_status_t sz;
+        dce_get_status(&Z, &sz);
+        CHECK_EQ_I(z_differs, 0);
+        CHECK(s_twin.n == s_ans.n && !memcmp(s_twin.got, s_ans.got, s_ans.n));
+        CHECK_EQ_I(sz.state, sa.state);
+        CHECK_EQ_I(sz.bitrate, sa.bitrate);
+        CHECK_EQ_I(sz.error_control, sa.error_control);
+    }
 }
 
 /* the decision records kept for the owner, oldest first, the oldest
@@ -112,5 +138,9 @@ int main(void)
     CHECK_EQ_I(O.modulation, V90M_CONN_V34);
     CHECK_EQ_I(armed(&O), 1);
     CHECK_EQ_I(armed(&A), 1);
+    /* dce_init_zeroed in memory already clear is dce_init: the same call */
+    twin = 1;
+    call(V90M_MOD_V34 | V90M_MOD_V22 | V90M_MOD_V21, 1, "V.34, a twin made by dce_init_zeroed");
+    twin = 0;
     T_REPORT("dce_orig");
 }

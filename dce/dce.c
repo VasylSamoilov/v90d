@@ -118,8 +118,9 @@ static void on_trace(void *ctx, int out, uint32_t ms, uint16_t proto, const uint
  * Configure-Request a new identifier, so with a timer shorter than the
  * round trip the answers always come too late and LCP never converges:
  * that is the case at 300 bit/s. About 100 octets each way, each at the
- * rate of its direction, plus slack. */
-static void ppp_setup(dce_t *d)
+ * rate of its direction, plus slack. zeroed: d->ppp is all 0 already
+ * (dce_init_zeroed), so ppp_init_zeroed does. */
+static void ppp_setup_(dce_t *d, int zeroed)
 {
     ppp_config_t pc = d->cfg.ppp;
 
@@ -140,8 +141,10 @@ static void ppp_setup(dce_t *d)
         if (pc.comp_reset_ms == 0)
             pc.comp_reset_ms = pc.restart_ms + 15000000u / (uint32_t)d->bitrate + 15000000u / (uint32_t)d->rx_bitrate;
     }
-    ppp_init(&d->ppp, &pc);
+    if (zeroed) ppp_init_zeroed(&d->ppp, &pc);
+    else ppp_init(&d->ppp, &pc);
 }
+static void ppp_setup(dce_t *d) { ppp_setup_(d, 0); }
 
 void dce_cfg_default(dce_cfg_t *cfg)
 {
@@ -162,9 +165,14 @@ static void modem_event(void *user, v90m_event ev)
 
 void dce_init(dce_t *d, const dce_cfg_t *cfg)
 {
+    memset(d, 0, sizeof *d);
+    dce_init_zeroed(d, cfg);
+}
+
+void dce_init_zeroed(dce_t *d, const dce_cfg_t *cfg)
+{
     v90m_cfg mc;
 
-    memset(d, 0, sizeof *d);
     d->cfg = *cfg;
     d->cfg.v42.originator = cfg->originate != 0;     /* V.42: the calling DCE is the originator */
     d->cfg.alaw = cfg->alaw != 0;
@@ -207,7 +215,7 @@ void dce_init(dce_t *d, const dce_cfg_t *cfg)
     if ((cfg->modulations & V90M_MOD_HST) && d->cfg.v42.mnp.enable)
         (void)v90m_ec_link_hst(d->v42, d->modem);
 
-    ppp_setup(d);
+    ppp_setup_(d, 1);       /* d->ppp is still all 0 */
 }
 
 /* --------------------------------------------------------- the data pump */
