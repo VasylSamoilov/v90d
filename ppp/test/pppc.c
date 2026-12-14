@@ -423,7 +423,7 @@ static void cc_up(ppp_fsm_t *f)
     c->rx_wait = 0;
     if (c->tx_alg == PPPC_ALG_DEFLATE) ppp_deflate_enc_init(&c->denc, c->cp_w, NULL);
     if (c->tx_alg == PPPC_ALG_MPPC) ppp_mppc_enc_init(&c->menc);
-    if (c->rx_alg == PPPC_ALG_DEFLATE) ppp_deflate_dec_init(&c->ddec);
+    if (c->rx_alg == PPPC_ALG_DEFLATE) ppp_deflate_dec_init(&c->ddec, c->ddec_win, c->cw_w);
     if (c->rx_alg == PPPC_ALG_MPPC) ppp_mppc_dec_init(&c->mdec);
 }
 

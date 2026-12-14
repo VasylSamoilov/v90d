@@ -12,6 +12,7 @@
 
 static ppp_deflate_enc_t E;
 static ppp_deflate_dec_t D;
+static uint8_t Dwin[PPP_DEFLATE_WSIZE];     /* D's window, the largest there is */
 
 /* ---- packets recorded from zlib (raw deflate, Z_SYNC_FLUSH per packet,
  * the last four octets removed), one history across each group ---- */
@@ -48,7 +49,7 @@ static void test_zlib_vectors(void)
     for (i = 0; i < 64; i++) p2[1 + i] = (uint8_t)i;
 
     /* fixed blocks; the second packet refers to the first */
-    ppp_deflate_dec_init(&D);
+    ppp_deflate_dec_init(&D, Dwin, PPP_DEFLATE_MAX_WBITS);
     n = ppp_deflate_decompress(&D, z_fix0, sizeof z_fix0, out, sizeof out);
     CHECK_EQ_I(n, 31); CHECK(n == 31 && memcmp(out, z_plain[0], 31) == 0);
     n = ppp_deflate_decompress(&D, z_fix1, sizeof z_fix1, out, sizeof out);
@@ -57,17 +58,17 @@ static void test_zlib_vectors(void)
     CHECK_EQ_I(n, 65); CHECK(n == 65 && memcmp(out, p2, 65) == 0);
 
     /* the second packet without the first: its distances reach too far back */
-    ppp_deflate_dec_init(&D);
+    ppp_deflate_dec_init(&D, Dwin, PPP_DEFLATE_MAX_WBITS);
     CHECK_EQ_I(ppp_deflate_decompress(&D, z_fix1, sizeof z_fix1, out, sizeof out), -1);
     /* ... but with the first one added to the history in its native form
      * (RFC 1979 section 2, "Data Expansion") it decodes */
-    ppp_deflate_dec_init(&D);
+    ppp_deflate_dec_init(&D, Dwin, PPP_DEFLATE_MAX_WBITS);
     ppp_deflate_dec_add(&D, (const uint8_t *)z_plain[0], 1, (const uint8_t *)z_plain[0] + 1, 30);
     n = ppp_deflate_decompress(&D, z_fix1, sizeof z_fix1, out, sizeof out);
     CHECK_EQ_I(n, 32); CHECK(n == 32 && memcmp(out, z_plain[1], 32) == 0);
 
     /* stored blocks */
-    ppp_deflate_dec_init(&D);
+    ppp_deflate_dec_init(&D, Dwin, PPP_DEFLATE_MAX_WBITS);
     n = ppp_deflate_decompress(&D, z_sto0, sizeof z_sto0, out, sizeof out);
     CHECK_EQ_I(n, 31); CHECK(n == 31 && memcmp(out, z_plain[0], 31) == 0);
     n = ppp_deflate_decompress(&D, z_sto1, sizeof z_sto1, out, sizeof out);
@@ -80,18 +81,18 @@ static void test_zlib_vectors(void)
     /* a dynamic block */
     for (i = 0; i < 4; i++) { memcpy(want + at, "the quick brown fox jumps over the lazy dog and the dog barks at the fox; ", 74); at += 74; }
     for (i = 0; i < 52; i++) want[at++] = (uint8_t)('a' + i % 26);
-    ppp_deflate_dec_init(&D);
+    ppp_deflate_dec_init(&D, Dwin, PPP_DEFLATE_MAX_WBITS);
     n = ppp_deflate_decompress(&D, z_dyn, sizeof z_dyn, out, sizeof out);
     CHECK_EQ_I(n, (long)at); CHECK(n == (int)at && memcmp(out, want, at) == 0);
 
     /* every truncation of a valid packet is an error or a shorter packet, never a crash */
     for (i = 0; i < sizeof z_dyn; i++) {
-        ppp_deflate_dec_init(&D);
+        ppp_deflate_dec_init(&D, Dwin, PPP_DEFLATE_MAX_WBITS);
         n = ppp_deflate_decompress(&D, z_dyn, i, out, sizeof out);
         CHECK(n == -1 || (n >= 0 && n < (int)at));
     }
     /* an empty packet is not a packet */
-    ppp_deflate_dec_init(&D);
+    ppp_deflate_dec_init(&D, Dwin, PPP_DEFLATE_MAX_WBITS);
     CHECK_EQ_I(ppp_deflate_decompress(&D, z_dyn, 0, out, sizeof out), -1);
 }
 
@@ -132,8 +133,10 @@ static void sequence(int wbits, int kind, int sizes, long count, uint32_t seed)
     gen_t g = { seed };
     long i;
 
+    /* the decoder holds no more than the window the encoder was given,
+     * so a match from further back would fail the round trip */
     ppp_deflate_enc_init(&E, wbits, NULL);
-    ppp_deflate_dec_init(&D);
+    ppp_deflate_dec_init(&D, Dwin, E.wbits);
     tot_in = tot_out = n_comp = n_native = 0;
     for (i = 0; i < count; i++) {
         size_t n = sizes == 0 ? 1501 : sizes == 2 ? 2 + gen_n(&g, 40) : 41 + gen_n(&g, 1461);
@@ -194,7 +197,7 @@ static void test_reset(void)
     int i;
 
     ppp_deflate_enc_init(&E, 15, NULL);
-    ppp_deflate_dec_init(&D);
+    ppp_deflate_dec_init(&D, Dwin, PPP_DEFLATE_MAX_WBITS);
     pkt[0] = 0x21;
     gen_packet(&g, GEN_TEXT, 0, pkt + 1, 1500);
     cn = ppp_deflate_compress(&E, pkt, 1, pkt + 1, 1500, c, 1498);
@@ -231,7 +234,7 @@ static void test_effort(void)
         if (pass == 1) ef.work = 200;
         if (pass == 2) { ef.max_chain = 1; ef.lazy_len = 0; }
         ppp_deflate_enc_init(&E, 15, &ef);
-        ppp_deflate_dec_init(&D);
+        ppp_deflate_dec_init(&D, Dwin, PPP_DEFLATE_MAX_WBITS);
         tot_in = tot_out = 0;
         g.s = 9;
         pkt[0] = 0x21;
@@ -329,7 +332,7 @@ static void test_garbage(int quick)
     long i, errors = 0, rounds = quick ? 4000 : 60000;
     size_t cn;
 
-    ppp_deflate_dec_init(&D);
+    ppp_deflate_dec_init(&D, Dwin, PPP_DEFLATE_MAX_WBITS);
     for (i = 0; i < rounds; i++) {
         size_t n = gen_n(&g, i % 7 == 0 ? 1500 : 60), k;
         size_t max = i % 5 == 0 ? gen_n(&g, 200) : PPP_DEFLATE_MAX_PKT;
@@ -355,12 +358,12 @@ static void test_garbage(int quick)
     for (i = 0; i < (long)cn * 8; i++) {
         int r;
         c[i / 8] ^= (uint8_t)(1 << (i % 8));
-        ppp_deflate_dec_init(&D);
+        ppp_deflate_dec_init(&D, Dwin, PPP_DEFLATE_MAX_WBITS);
         r = ppp_deflate_decompress(&D, c, cn, out, PPP_DEFLATE_MAX_PKT);
         CHECK(r >= -1 && r <= PPP_DEFLATE_MAX_PKT);
         c[i / 8] ^= (uint8_t)(1 << (i % 8));
     }
-    ppp_deflate_dec_init(&D);
+    ppp_deflate_dec_init(&D, Dwin, PPP_DEFLATE_MAX_WBITS);
     CHECK_EQ_I(ppp_deflate_decompress(&D, c, cn, out, PPP_DEFLATE_MAX_PKT), 601);
 }
 
@@ -383,12 +386,75 @@ static void blocks_packet(uint8_t *p, size_t *n, int blocks)
 static void test_blocks_cap(void)
 {
     uint8_t pkt[256], out[64]; size_t n;
-    ppp_deflate_dec_init(&D);
+    ppp_deflate_dec_init(&D, Dwin, PPP_DEFLATE_MAX_WBITS);
     blocks_packet(pkt, &n, 4);
     CHECK_EQ_I(ppp_deflate_decompress(&D, pkt, n, out, sizeof out), 0);
-    ppp_deflate_dec_init(&D);
+    ppp_deflate_dec_init(&D, Dwin, PPP_DEFLATE_MAX_WBITS);
     blocks_packet(pkt, &n, 100);
     CHECK_EQ_I(ppp_deflate_decompress(&D, pkt, n, out, sizeof out), -1);
+}
+
+/* The decoder takes no distance beyond the window it was given (the one
+ * agreed in CCP), even where its history would reach. Packet A, random
+ * filler, then a packet of 100 new octets followed by A again: that A is
+ * all matches at distance |A| + filler + 100, which the encoder (window
+ * 15) finds. The new octets in front keep the first match inside what the
+ * history holds, so only the window can refuse it. */
+static size_t window_case(size_t filler, int dec_wbits, uint8_t *c, size_t *cn)
+{
+    static uint8_t a[1000], f[1500], p[1100];
+    gen_t g = { 31 };
+    size_t left;
+
+    ppp_deflate_enc_init(&E, 15, NULL);
+    ppp_deflate_dec_init(&D, Dwin, dec_wbits);
+    gen_fill(&g, GEN_RANDOM, a, sizeof a);
+    CHECK_EQ_I(ppp_deflate_compress(&E, a, sizeof a, NULL, 0, c, sizeof a), 0);
+    ppp_deflate_dec_add(&D, a, sizeof a, NULL, 0);
+    for (left = filler; left > 0; ) {
+        size_t n = left > sizeof f ? sizeof f : left;
+        gen_fill(&g, GEN_RANDOM, f, n);
+        CHECK_EQ_I(ppp_deflate_compress(&E, f, n, NULL, 0, c, n), 0);
+        ppp_deflate_dec_add(&D, f, n, NULL, 0);
+        left -= n;
+    }
+    gen_fill(&g, GEN_RANDOM, p, 100);
+    memcpy(p + 100, a, sizeof a);
+    *cn = ppp_deflate_compress(&E, p, sizeof p, NULL, 0, c, sizeof p);
+    CHECK(*cn > 0 && *cn < 140);
+    return sizeof p;
+}
+
+static void test_window_limit(void)
+{
+    static uint8_t c[1100], o[1600], o2[1600];
+    size_t cn, n;
+    uint32_t wpos, whave;
+
+    /* the farthest match is exactly 4096 back: taken by a 2^12 decoder */
+    n = window_case(4096 - 1100, 12, c, &cn);
+    CHECK_EQ_I(ppp_deflate_decompress(&D, c, cn, o, sizeof o), (long)n);
+    /* one octet further: refused, and the history is as it was */
+    n = window_case(4096 - 1100 + 1, 12, c, &cn);
+    wpos = D.wpos; whave = D.whave;
+    CHECK_EQ_I(ppp_deflate_decompress(&D, c, cn, o2, sizeof o2), -1);
+    CHECK_EQ_I(D.wpos, wpos);
+    CHECK_EQ_I(D.whave, whave);
+    /* the same packet is fine for a decoder with the larger window */
+    n = window_case(4096 - 1100 + 1, 13, c, &cn);
+    CHECK_EQ_I(ppp_deflate_decompress(&D, c, cn, o2, sizeof o2), (long)n);
+    CHECK(memcmp(o + 100, o2 + 100, n - 100) == 0);
+    /* the window a decoder is given is clamped to 8..15 */
+    ppp_deflate_dec_init(&D, Dwin, 99);
+    CHECK_EQ_I(D.wsize, PPP_DEFLATE_WSIZE);
+    ppp_deflate_dec_init(&D, Dwin, 3);
+    CHECK_EQ_I(D.wsize, 1u << PPP_DEFLATE_MIN_WBITS);
+    /* a reset forgets the history and keeps the window */
+    ppp_deflate_dec_init(&D, Dwin, 10);
+    ppp_deflate_dec_add(&D, o, 600, NULL, 0);
+    ppp_deflate_dec_reset(&D);
+    CHECK_EQ_I(D.whave, 0);
+    CHECK_EQ_I(D.wsize, 1024);
 }
 
 int main(int argc, char **argv)
@@ -396,6 +462,7 @@ int main(int argc, char **argv)
     int quick = argc > 1 && strcmp(argv[1], "quick") == 0;
 
     test_blocks_cap();
+    test_window_limit();
 
     test_zlib_vectors();
     test_round_trips(quick);
@@ -405,7 +472,7 @@ int main(int argc, char **argv)
     test_corpus_unchanged();
     test_incompressible_work();
     test_garbage(quick);
-    printf("  RAM: compressor %lu octets, decompressor %lu (window 2^%d)\n",
-           (unsigned long)sizeof E, (unsigned long)sizeof D, PPP_DEFLATE_MAX_WBITS);
+    printf("  RAM: compressor %lu octets (window 2^%d), decompressor %lu and its window\n",
+           (unsigned long)sizeof E, PPP_DEFLATE_MAX_WBITS, (unsigned long)sizeof D);
     T_REPORT("test_deflate");
 }

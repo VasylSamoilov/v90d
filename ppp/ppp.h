@@ -246,8 +246,10 @@ typedef struct {
     uint8_t  comp_no_rx;       /* nonzero: compress what we send only; ask
                                   the peer for nothing */
     uint8_t  deflate_wbits;    /* Deflate window we ask the peer to use
-                                  towards us, 8..15 as in RFC 1979;
-                                  0 = PPP_DEFLATE_MAX_WBITS */
+                                  towards us, 8..PPP_DEFLATE_RX_MAX_WBITS
+                                  (RFC 1979 allows up to 15, but our
+                                  decompressor holds no more);
+                                  0 = PPP_DEFLATE_RX_MAX_WBITS */
     uint16_t comp_rate;        /* octets per ms for the compressor,
                                   0 = PPP_COMP_RATE */
     uint32_t comp_reset_ms;    /* wait for the answer to a CCP Reset-Request
@@ -492,7 +494,14 @@ typedef struct ppp {
     /* compressor (transmit) and decompressor (receive) of the algorithm
      * agreed for each direction, and one packet's worth of work area each */
     union { ppp_deflate_enc_t d; ppp_mppc_enc_t m; } cenc;
-    union { ppp_deflate_dec_t d; ppp_mppc_dec_t m; } cdec;
+    union {
+        struct {
+            ppp_deflate_dec_t s;
+            uint8_t win[PPP_DEFLATE_RX_WSIZE];   /* s.win points here, set when
+                                                    CCP comes up */
+        } d;
+        ppp_mppc_dec_t m;
+    } cdec;
     uint8_t  cbuf_tx[PPP_MAX_MRU + 8], cbuf_rx[PPP_MAX_MRU + 8];
 } ppp_t;
 

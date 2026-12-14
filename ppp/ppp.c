@@ -2065,7 +2065,7 @@ static void ccp_up(ppp_fsm_t *f)
         p->cnt.comp_tx_wbits = 0;
     }
     if (p->rx_alg == PPP_COMP_DEFLATE) {
-        ppp_deflate_dec_init(&p->cdec.d);
+        ppp_deflate_dec_init(&p->cdec.d.s, p->cdec.d.win, p->cw_wbits);
         p->cnt.comp_rx_wbits = p->cw_wbits;
     } else if (p->rx_alg == PPP_COMP_MPPC) {
         ppp_mppc_dec_init(&p->cdec.m);
@@ -2250,7 +2250,7 @@ static int ccp_ext_code(ppp_fsm_t *f, uint8_t code, uint8_t id,
          * where the peer started afresh (RFC 2118 4.3). */
         if (f->state == PPP_FSM_OPENED && p->rx_wait && id == p->rr_id &&
             p->rx_alg == PPP_COMP_DEFLATE) {
-            ppp_deflate_dec_reset(&p->cdec.d);
+            ppp_deflate_dec_reset(&p->cdec.d.s);
             p->rx_seq = 0;
             p->rx_wait = 0;
         }
@@ -2460,7 +2460,7 @@ static void comp_input(ppp_t *p, const uint8_t *info, size_t n)
             ppp_vj_rx_lost(&p->vj);     /* a VJ packet may have been in it (RFC 1144 4.2) */
             return;
         }
-        r = hdr == p->rx_seq ? ppp_deflate_decompress(&p->cdec.d, info + 2, n - 2, p->cbuf_rx, sizeof p->cbuf_rx) : -1;
+        r = hdr == p->rx_seq ? ppp_deflate_decompress(&p->cdec.d.s, info + 2, n - 2, p->cbuf_rx, sizeof p->cbuf_rx) : -1;
         if (r < 1) {
             comp_rx_error(p);
             return;
@@ -2625,7 +2625,7 @@ static void handle_frame(ppp_t *p)
         if (proto > 0xff)
             pf[pl++] = (uint8_t)(proto >> 8);
         pf[pl++] = (uint8_t)proto;
-        ppp_deflate_dec_add(&p->cdec.d, pf, pl, info, n);
+        ppp_deflate_dec_add(&p->cdec.d.s, pf, pl, info, n);
         p->rx_seq++;
         p->cnt.comp_rx_in += (uint32_t)n;
         p->cnt.comp_rx_out += (uint32_t)n;
@@ -2727,8 +2727,9 @@ void ppp_init_zeroed(ppp_t *p, const ppp_config_t *cfg)
      * and the link ending (ppp.h, encrypt) */
     if (p->cfg.encrypt)
         p->cfg.comp = 0;
-    if (p->cfg.deflate_wbits < PPP_DEFLATE_MIN_WBITS || p->cfg.deflate_wbits > PPP_DEFLATE_MAX_WBITS)
-        p->cfg.deflate_wbits = PPP_DEFLATE_MAX_WBITS;
+    /* no larger than the decompressor's window (ppp_deflate.h) */
+    if (p->cfg.deflate_wbits < PPP_DEFLATE_MIN_WBITS || p->cfg.deflate_wbits > PPP_DEFLATE_RX_MAX_WBITS)
+        p->cfg.deflate_wbits = PPP_DEFLATE_RX_MAX_WBITS;
     ppp_hdlc_rx_init(&p->rx, PPP_HDLC_BUF);
     p->peer_mru = PPP_MAX_MRU;
     p->tx_accm = 0xffffffffu;

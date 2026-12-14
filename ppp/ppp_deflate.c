@@ -577,7 +577,16 @@ size_t ppp_deflate_compress(ppp_deflate_enc_t *e,
 /* ================================================================== */
 /* decompressor                                                        */
 
-void ppp_deflate_dec_init(ppp_deflate_dec_t *d)
+void ppp_deflate_dec_init(ppp_deflate_dec_t *d, uint8_t *win, int wbits)
+{
+    if (wbits < PPP_DEFLATE_MIN_WBITS) wbits = PPP_DEFLATE_MIN_WBITS;
+    if (wbits > PPP_DEFLATE_MAX_WBITS) wbits = PPP_DEFLATE_MAX_WBITS;
+    d->win = win;
+    d->wsize = 1u << wbits;
+    ppp_deflate_dec_reset(d);
+}
+
+void ppp_deflate_dec_reset(ppp_deflate_dec_t *d)
 {
     d->wpos = 0;
     d->whave = 0;
@@ -593,22 +602,22 @@ void ppp_deflate_dec_add(ppp_deflate_dec_t *d, const uint8_t *a, size_t an,
         const uint8_t *p = part ? b : a;
         size_t n = part ? bn : an;
 
-        if (n > PPP_DEFLATE_WSIZE) {            /* only the end can matter */
-            p += n - PPP_DEFLATE_WSIZE;
-            n = PPP_DEFLATE_WSIZE;
+        if (n > d->wsize) {                     /* only the end can matter */
+            p += n - d->wsize;
+            n = d->wsize;
         }
         while (n > 0) {
-            size_t k = PPP_DEFLATE_WSIZE - d->wpos;
+            size_t k = d->wsize - d->wpos;
             if (k > n) k = n;
             memcpy(d->win + d->wpos, p, k);
-            d->wpos = (d->wpos + (uint32_t)k) & PMASK;
+            d->wpos = (d->wpos + (uint32_t)k) & (d->wsize - 1u);
             d->whave += (uint32_t)k;
             p += k;
             n -= k;
         }
     }
-    if (d->whave > PPP_DEFLATE_WSIZE)
-        d->whave = PPP_DEFLATE_WSIZE;
+    if (d->whave > d->wsize)
+        d->whave = d->wsize;
 }
 
 /* The input: the packet, then the four octets the sender left off
@@ -818,11 +827,14 @@ int ppp_deflate_decompress(ppp_deflate_dec_t *d, const uint8_t *in, size_t n,
             if (s < 0 || s >= NDIST)
                 return -1;
             dist = dist_base[s] + get(&r, dist_extra[s]);
-            if (r.bad || dist > o + d->whave || len > max - o)
+            /* no further back than the history, nor than the window agreed:
+             * a peer that reaches beyond it compresses with a larger one,
+             * and what it refers to may be gone from the other end too */
+            if (r.bad || dist > o + d->whave || dist > d->wsize || len > max - o)
                 return -1;
             /* the part that lies before this packet comes from the window */
             while (dist > o && len > 0) {
-                out[o] = d->win[(d->wpos - (uint32_t)(dist - o)) & PMASK];
+                out[o] = d->win[(d->wpos - (uint32_t)(dist - o)) & (d->wsize - 1u)];
                 o++; len--;
             }
             while (len-- > 0) {

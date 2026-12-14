@@ -92,6 +92,16 @@ the caller Acks governs what we send.
   of the PPP information fields sent, on the two 300000-octet sample files
   cut into 1460-octet segments behind 40-octet headers. The unit has about
   21 MB free, so 15 is the default.
+- The decompressor's window is set apart from that, by
+  `PPP_DEFLATE_RX_MAX_WBITS` (default 12, 8 to `PPP_DEFLATE_MAX_WBITS`,
+  `-D` to change it): the largest window we ask the peer to compress with
+  towards us, and the size of the window `ppp_t` holds for it. At 12 the
+  decompressor is 4096 octets of window and its state (856 octets on a
+  64-bit host), and shares its union with the MPPC decompressor's 8194, so
+  the receive side costs no more than MPPC does; at 15 it was 33608. On
+  the host `sizeof(ppp_t)` went from 201848 to 176432 and `sizeof(dce_t)`
+  from 375968 to 350560. What we send is unaffected: the compressor uses
+  whatever window the peer asks for, up to `PPP_DEFLATE_MAX_WBITS`.
 - Time. `ppp_deflate_compress` examines at most `effort.work` candidate
   strings for one packet (default 10000, at most 24 per position); when the
   allowance is used up the rest of the packet is coded with the first
@@ -161,7 +171,14 @@ RFC 1979 (Deflate):
     it will run towards us, and so the size our decompressor must keep; the
     window in the request the peer Acks is the one our compressor may use.
     We use a smaller one than allowed when `PPP_DEFLATE_MAX_WBITS` is
-    smaller. (The RFC's wording "window size the sender is prepared to
+    smaller. Our own request asks for `PPP_DEFLATE_RX_MAX_WBITS` (12) and a
+    Nak down from it is followed; a Nak up from it (a peer that will only
+    compress with a larger window) moves us to the next option, the draft
+    number 24 at the same window, then MPPC, then no compression towards
+    us. The other direction and the link are not affected. A peer that
+    Acks our window and then reaches further back is out of step: the
+    packet is dropped and a Reset-Request goes out, as for any other
+    error. (The RFC's wording "window size the sender is prepared to
     receive with" was checked against pppd: `deflate 12,10` makes it ask for
     12 and Nak our 15 down to 10, and both directions then decode.)
 13. Sequence number (section 2.1): two octets, starts at 0 after the

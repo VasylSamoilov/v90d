@@ -2,7 +2,8 @@
  * can put an independent implementation at the other end (zlib_check.py).
  *
  *   comp_tool dc WBITS   Deflate compressor: packets in, compressed out
- *   comp_tool dd         Deflate decompressor
+ *   comp_tool dd WBITS   Deflate decompressor, no match further back than
+ *                        2^WBITS (default 15)
  *   comp_tool mc         MPPC compressor      (self-consistency runs)
  *   comp_tool md         MPPC decompressor
  *
@@ -22,6 +23,7 @@
 
 static ppp_deflate_enc_t E;
 static ppp_deflate_dec_t D;
+static uint8_t Dwin[PPP_DEFLATE_WSIZE];
 static ppp_mppc_enc_t ME;
 static ppp_mppc_dec_t MD;
 
@@ -39,7 +41,7 @@ int main(int argc, char **argv)
     const char *mode = argc > 1 ? argv[1] : "";
 
     if (!strcmp(mode, "dc")) ppp_deflate_enc_init(&E, argc > 2 ? atoi(argv[2]) : 15, NULL);
-    else if (!strcmp(mode, "dd")) ppp_deflate_dec_init(&D);
+    else if (!strcmp(mode, "dd")) ppp_deflate_dec_init(&D, Dwin, argc > 2 ? atoi(argv[2]) : 15);
     else if (!strcmp(mode, "mc")) ppp_mppc_enc_init(&ME);
     else if (!strcmp(mode, "md")) ppp_mppc_dec_init(&MD);
     else return 2;
