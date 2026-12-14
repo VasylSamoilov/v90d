@@ -110,6 +110,9 @@ typedef struct srv {
     int      (*login_fn)(void *ctx, struct srv *s, const ppp_login_t *l);
     void      *login_ctx;
     uint8_t    pkt[1500];
+    /* octets cleared or initialised in the last srv_tick: the call object,
+     * the start-up picture (the tests' measure of a sample's work) */
+    size_t     work;
 } srv_t;
 
 /* ip_out receives the IP packets that arrive from the caller. */

@@ -1093,8 +1093,10 @@ static void call_start(srv_t *s)
     /* Only the exact profile. Line settings and ceilings negotiate as usual. */
     d.force_v22 = s->profile_v22 && d.modulations == V90M_MOD_V22;
     dce_init(&s->dce, &d);
+    s->work += sizeof s->dce;           /* dce_init clears the whole object */
     s->neg_offered = d.force_v22 ? 1u << ST_MOD_V22 : srv_offered_of(d.modulations);
     callspec_begin(&s->spec, s->dce.modem);
+    if (s->dce.modem) s->work += sizeof s->spec.rx + sizeof s->spec.tx;    /* both v90m_spec_init'ed */
     /* the start-up recorder, from the modem's first sample (our answer: no
      * dialing in it), when the owner turned it on for this port and no
      * other port's call is being recorded */
@@ -1263,6 +1265,7 @@ uint8_t srv_tick_lin(srv_t *s, int offhook, int16_t lin)
     tel_state ts = s->tel.state;
     uint8_t out;
 
+    s->work = 0;
     if (ts != s->last_tel) {
         if (ts == TEL_CONNECTING) {
             const cfg_service_t *e = select_route(s);
