@@ -292,7 +292,11 @@ void satlink_poll(uint32_t now_ms)
         struct sat_link *l = &sl[k]; uint32_t addr = 0; int on = 0, kind = srv_link(&S[k], &addr, &on);
         struct sockaddr_in sa; socklen_t sl_n; ssize_t r; int i; char a[16];
 
-        if (kind != SATURN_WAIT && kind != SATURN_CALL && kind != SATURN_MATCH_WAIT && kind != SATURN_MATCH_CALL) {      /* a bulletin board or service call is bbslink.c's */ if (l->st != SL_IDLE) { sl_close(l); l->st = SL_IDLE; } continue; }
+        if (kind != SATURN_WAIT && kind != SATURN_CALL && kind != SATURN_MATCH_WAIT && kind != SATURN_MATCH_CALL) {
+            /* a bulletin board or service call is bbslink.c's */
+            if (l->st != SL_IDLE) { sl_close(l); l->st = SL_IDLE; }
+            continue;
+        }
         switch (l->st) {
         case SL_IDLE:
             if (!on) break;                         /* the modem first */
