@@ -1528,6 +1528,29 @@ static void w_quoted(sbuf_t *s, const char *z, size_t max)
     sb_putc(s, '"');
 }
 
+/* key k of *c by its row, o as for check_key (keys of type T_OWN are
+ * written where they come) */
+static void w_value(sbuf_t *s, const cfg_t *c, int k, int o)
+{
+    const keydef_t *d = &keydefs[k];
+    const void *f = (const char *)c + d->off;
+    switch (d->type & T_MASK) {
+    case T_INT:    w_int(s, k + o, *(const int *)f); break;
+    case T_ENUM:   w_str(s, k + o, nm(enums[d->lo].names, enums[d->lo].count, *(const int *)f)); break;
+    case T_IP:     w_ip(s, k + o, *(const uint32_t *)f, 0); break;
+    case T_IPNONE: w_ip(s, k + o, *(const uint32_t *)f, 1); break;
+    case T_OPT:    w_str(s, k + o, nm(cfg_n_onoff, 2, CFG_ON(c, k - K_OPT))); break;
+    default:       break;
+    }
+}
+
+/* keys a..b in their order */
+static void w_values(sbuf_t *s, const cfg_t *c, int a, int b, int o)
+{
+    int k;
+    for (k = a; k <= b; k++) w_value(s, c, k, o);
+}
+
 /* [modem] and [line], or with o = K2_OFF and port 2's values in *c,
  * [modem2] and [line2] */
 static void w_port(sbuf_t *s, const cfg_t *c, int o)
@@ -1542,23 +1565,9 @@ static void w_port(sbuf_t *s, const cfg_t *c, int o)
         first = 0;
     }
     sb_putc(s, '\n');
-    w_int(s, K_MAXDOWN + o, c->max_down);
-    w_int(s, K_MAXUP + o, c->max_up);
-    w_int(s, K_TXLEVEL + o, c->tx_level);
-    w_str(s, K_V42 + o, nm(cfg_n_onoff, 2, c->v42));
-    w_str(s, K_V42BIS + o, nm(cfg_n_onoff, 2, c->v42bis));
-    w_str(s, K_V92 + o, nm(cfg_n_onoff, 2, c->v92));
-    w_str(s, K_X2 + o, nm(cfg_n_onoff, 2, c->x2));
-    w_str(s, K_K56 + o, nm(cfg_n_onoff, 2, c->k56));
-    w_str(s, K_BELL103 + o, nm(cfg_n_onoff, 2, c->bell103));
-    w_str(s, K_BELL212A + o, nm(cfg_n_onoff, 2, c->bell212a));
-    w_str(s, K_V23 + o, nm(cfg_n_onoff, 2, c->v23));
-    w_str(s, K_MNP + o, nm(cfg_n_onoff, 2, c->mnp));
-    w_str(s, K_HST + o, nm(cfg_n_onoff, 2, c->hst));
-    w_str(s, K_V8 + o, nm(cfg_n_onoff, 2, c->v8));
-    w_int(s, K_RINGS + o, c->rings);
-    w_str(s, K_LAW + o, nm(n_law, 2, c->law));
-    for (i = 0; i < CFG_OPT_COUNT; i++) w_str(s, K_OPT + i + o, nm(cfg_n_onoff, 2, CFG_ON(c, i)));
+    w_values(s, c, K_MAXDOWN, K_V8, o);
+    w_values(s, c, K_RINGS, K_LAW, o);
+    w_values(s, c, K_OPT, K_OPT_LAST, o);
 
     sb_puts(s, o ? "\n[line2]\n" : "\n[line]\n");
     w_key(s, K_NUMBER + o);
@@ -1568,26 +1577,16 @@ static void w_port(sbuf_t *s, const cfg_t *c, int o)
         sb_puts(s, "any");
     }
     sb_putc(s, '\n');
-    w_str(s, K_TONES + o, nm(cfg_n_tones, 2, c->line_tones));
-    w_int(s, K_BUSY + o, c->busy_chance);
-    w_int(s, K_DROP + o, c->drop_mean_min);
-    w_int(s, K_SESSION + o, c->session_limit_min);
-    w_int(s, K_IDLE + o, c->idle_timeout_min);
-    w_str(s, K_SERVICE + o, nm(cfg_n_service, CFG_SERVICE_COUNT, c->service));
-    if (c->dc.server) w_str(s, K_DCSERVER + o, nm(cfg_dc_servers, CFG_DC_COUNT, c->dc.server));
+    w_values(s, c, K_TONES, K_SERVICE, o);
+    if (c->dc.server) w_value(s, c, K_DCSERVER, o);
     if (c->dc.host[0]) {
         w_key(s, K_DCHOST + o);
         for (i = 0; i < CFG_SVC_HOST_MAX && c->dc.host[i]; i++) sb_putc(s, c->dc.host[i]);
         sb_putc(s, '\n');
     }
-    if (c->dc.port != CFG_DC_PORT) w_int(s, K_DCPORT + o, c->dc.port);
+    if (c->dc.port != CFG_DC_PORT) w_value(s, c, K_DCPORT, o);
     if (c->dc.prefixes) w_str(s, K_DCPREFIX + o, "on");
-    w_str(s, K_DCNOW + o, nm(cfg_n_onoff, 2, c->dc_now));
-    w_str(s, K_DCLAN + o, nm(cfg_n_onoff, 2, c->dc_lan));
-    w_str(s, K_DCUPNP + o, nm(cfg_n_onoff, 2, c->dc_upnp));
-    w_str(s, K_DCIWANGO + o, nm(cfg_n_onoff, 2, c->dc_iwango));
-    w_str(s, K_SATMATCH + o, nm(cfg_n_onoff, 2, c->sat_match));
-
+    w_values(s, c, K_DCNOW, K_SATMATCH, o);
 }
 
 int cfg_write(const cfg_t *c, int with_secrets, char *buf, size_t cap)
@@ -1600,24 +1599,12 @@ int cfg_write(const cfg_t *c, int with_secrets, char *buf, size_t cap)
     sb_puts(&s, with_secrets ? "# v90d configuration\n"
                              : "# v90d configuration, secrets redacted\n");
     sb_puts(&s, "\n[network]\n");
-    w_str(&s, K_LAN, nm(cfg_n_lan, 2, c->lan_dhcp));
-    w_ip(&s, K_ADDRESS, c->lan_addr, 0);
-    w_ip(&s, K_NETMASK, c->lan_netmask, 0);
-    w_ip(&s, K_GATEWAY, c->lan_gateway, 1);
-    w_ip(&s, K_PPP_LOCAL, c->ppp_local, 0);
-    w_ip(&s, K_PPP_PEER, c->ppp_peer, 0);
+    w_values(&s, c, K_LAN, K_PPP_PEER, 0);
     w_ip(&s, K_PPP_PEER2, c->port2.ppp_peer, 0);
-    w_ip(&s, K_DNS1, c->dns[0], 1);
-    w_ip(&s, K_DNS2, c->dns[1], 1);
-    w_str(&s, K_NAT, nm(cfg_n_onoff, 2, c->nat));
-    w_str(&s, K_DNS_RELAY, nm(cfg_n_onoff, 2, c->dns_relay));
-    w_str(&s, K_IPV6, nm(cfg_n_onoff, 2, c->ipv6));
+    w_values(&s, c, K_DNS1, K_IPV6, 0);
 
     sb_puts(&s, "\n[ppp]\n");
-    w_str(&s, K_AUTH, nm(cfg_n_auth, 3, c->auth));
-    w_int(&s, K_MRU, c->mru);
-    w_int(&s, K_ECHO, c->echo_interval);
-    w_str(&s, K_COMPRESSION, nm(cfg_n_onoff, 2, c->compression));
+    w_values(&s, c, K_AUTH, K_COMPRESSION, 0);
     n = c->n_users < 0 ? 0 : c->n_users > CFG_MAX_USERS ? CFG_MAX_USERS : c->n_users;
     for (i = 0; i < n; i++) {
         w_key(&s, K_USER);
@@ -1633,8 +1620,7 @@ int cfg_write(const cfg_t *c, int with_secrets, char *buf, size_t cap)
     w_port(&s, &two, K2_OFF);
 
     sb_puts(&s, "\n[status]\n");
-    w_str(&s, K_LISTEN, nm(n_listen, 2, c->status_listen));
-    w_int(&s, K_PORT, c->status_port);
+    w_values(&s, c, K_LISTEN, K_PORT, 0);
     w_key(&s, K_ADMINPW);
     if (with_secrets || c->admin_password[0] == '\0')
         w_quoted(&s, c->admin_password, sizeof c->admin_password);
@@ -1643,18 +1629,17 @@ int cfg_write(const cfg_t *c, int with_secrets, char *buf, size_t cap)
     sb_putc(&s, '\n');
 
     sb_puts(&s, "\n[log]\n");
-    w_str(&s, K_LEVEL, nm(n_level, 4, c->log_level));
+    w_value(&s, c, K_LEVEL, 0);
 
     sb_puts(&s, "\n[system]\n");
-    w_str(&s, K_UPDATE_CHECK, nm(cfg_n_onoff, 2, c->update_check));
+    w_value(&s, c, K_UPDATE_CHECK, 0);
 
     sb_puts(&s, "\n[services]\n");
-    w_str(&s, K_SVC_NETSTALGIA, nm(cfg_n_onoff, 2, c->svc_netstalgia));
-    w_str(&s, K_SVC_MENU, nm(cfg_n_onoff, 2, c->svc_menu));
+    w_values(&s, c, K_SVC_NETSTALGIA, K_SVC_MENU, 0);
     if (c->webtv_server == CFG_WTV_OTHER) w_ip(&s, K_SVC_WTV, c->webtv_addr, 0);
     else w_str(&s, K_SVC_WTV, nm(n_wtv, 3, c->webtv_server));
     if (c->realm[0]) w_str(&s, K_REALM, c->realm);
-    if (c->lns) w_ip(&s, K_LNS, c->lns, 1);
+    if (c->lns) w_value(&s, c, K_LNS, 0);
     if (c->tunnel_secret[0]) {
         w_key(&s, K_TUNNEL);
         if (with_secrets) w_quoted(&s, c->tunnel_secret, sizeof c->tunnel_secret);
@@ -1683,26 +1668,21 @@ int cfg_write(const cfg_t *c, int with_secrets, char *buf, size_t cap)
     }
 
     sb_puts(&s, "\n[dialout]\n");
-    w_int(&s, K_DO_RAW, c->do_raw_port);
-    w_int(&s, K_DO_RFC2217, c->do_rfc2217_port);
+    w_values(&s, c, K_DO_RAW, K_DO_RFC2217, 0);
 
     sb_puts(&s, "\n[radius]\n");
-    w_str(&s, K_RAD_ON, nm(cfg_n_onoff, 2, c->radius_on));
-    w_ip(&s, K_RAD_SERVER, c->radius_addr, 1);
-    w_int(&s, K_RAD_PORT, c->radius_port);
+    w_values(&s, c, K_RAD_ON, K_RAD_PORT, 0);
     w_key(&s, K_RAD_SECRET);
     if (with_secrets || c->radius_secret[0] == '\0')
         w_quoted(&s, c->radius_secret, sizeof c->radius_secret);
     else
         sb_puts(&s, "<redacted>");
     sb_putc(&s, '\n');
-    w_int(&s, K_RAD_TIMEOUT, c->radius_timeout);
-    w_int(&s, K_RAD_TRIES, c->radius_tries);
-    w_str(&s, K_RAD_REQMA, nm(cfg_n_onoff, 2, c->radius_require_ma));
+    w_values(&s, c, K_RAD_TIMEOUT, K_RAD_REQMA, 0);
 
     sb_puts(&s, "\n[diag]\n");
     if (c->diag_full) w_str(&s, K_DIAG_FULL, "on");
-    w_str(&s, K_DIAG_AUTO, nm(cfg_n_onoff, 2, c->diag_auto));
+    w_value(&s, c, K_DIAG_AUTO, 0);
     w_key(&s, K_DIAG_URL);
     w_quoted(&s, c->diag_url, sizeof c->diag_url);
     sb_putc(&s, '\n');
