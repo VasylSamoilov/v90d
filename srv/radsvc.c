@@ -18,6 +18,10 @@ static struct {
     unsigned method;
     int checking;
 } P[CFG_PORTS];
+/* an L2TP secret from RADIUS (Tunnel-Password) is copied whole, NUL and
+ * all, into the call's settings (on_answer): the settings' field must hold
+ * all that the result's can */
+typedef char tunnel_secret_fits[sizeof ((cfg_t *)0)->tunnel_secret >= sizeof ((radius_result_t *)0)->password ? 1 : -1];
 
 static const char *who(int port, char buf[12])
 {
