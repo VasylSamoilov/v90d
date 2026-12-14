@@ -110,7 +110,8 @@ typedef struct srv {
     char       link_game[3];                /* matchmaking: the two-character game id */
     console_t  console;         /* service = dreamcast: the packets on their way out */
     srv_svc_fn svc_known;       /* Netstalgia's numbers of services, NULL = none */
-    int        protoweb_ok;     /* the box has the archive gateway: SRV_PROTOWEB answers */    uint8_t    entropy[32]; size_t entropy_n;   /* srv_set_entropy: for the next call's PPP */
+    int        protoweb_ok;     /* the box has the archive gateway: SRV_PROTOWEB answers */
+    uint8_t    entropy[32]; size_t entropy_n;   /* srv_set_entropy: for the next call's PPP */
     int        protoweb;        /* the call in progress came in on SRV_PROTOWEB */
     int        webtv;           /* the call in progress is a WebTV box's (srv_webtv) */
     /* srv_set_login_check: a login handed to the owner first (RADIUS) */

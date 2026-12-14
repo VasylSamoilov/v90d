@@ -74,7 +74,8 @@ int srv_svc_number(const srv_t *s, const char *dialed)
     return 0;
 }
 
-void srv_set_protoweb(srv_t *s, int on) { s->protoweb_ok = on != 0; }void srv_set_entropy(srv_t *s, const uint8_t *b, size_t n)
+void srv_set_protoweb(srv_t *s, int on) { s->protoweb_ok = on != 0; }
+void srv_set_entropy(srv_t *s, const uint8_t *b, size_t n)
 {
     if (n > sizeof s->entropy) n = sizeof s->entropy;
     memcpy(s->entropy, b, n); s->entropy_n = n;
@@ -1115,11 +1116,6 @@ static void call_start(srv_t *s)
     /* what the modem refuses (V90M_ENOTSUP) once the call took some of the
      * owner's away (ACTS, a WebTV number): V.32terbo without V.32bis, and
      * HST calling without V.22 or MNP */
-    if (!(d.modulations & V90M_MOD_V32BIS)) d.modulations &= ~V90M_MOD_V32TERBO;
-    if (d.originate && (!(d.modulations & V90M_MOD_V22) || !d.v42.mnp.enable)) d.modulations &= ~V90M_MOD_HST;
-    /* what the modem refuses (V90M_ENOTSUP) once the call took some of the
-     * owner's away (ACTS): V.32terbo without V.32bis, and HST calling
-     * without V.22 or MNP */
     if (!(d.modulations & V90M_MOD_V32BIS)) d.modulations &= ~V90M_MOD_V32TERBO;
     if (d.originate && (!(d.modulations & V90M_MOD_V22) || !d.v42.mnp.enable)) d.modulations &= ~V90M_MOD_HST;
     /* V.8 off needs a modulation that answers without it: what the call
