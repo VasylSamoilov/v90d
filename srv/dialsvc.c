@@ -1,4 +1,5 @@
 /* The dial-out modem in the daemon (dialsvc.h). Ours; written for this project. */
+#define _GNU_SOURCE                 /* MAP_ANONYMOUS */
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -9,6 +10,7 @@
 #include <netinet/tcp.h>
 #include <sys/socket.h>
 #include <time.h>
+#include <sys/mman.h>
 #include "daemon.h"
 #include "dialsvc.h"
 #include "dialout.h"
@@ -18,8 +20,15 @@
 #define BLOCK   80
 #define OUTQ    16384               /* to the host, already escaped */
 
-static dialout_t D;
-static status_t hist;                /* the dial-out modem's calls (dialsvc_status) */
+/* The modem, its calls and the queue to the host: over half a megabyte,
+ * wanted only with the FXO line (-x, the HT813). Mapped once, by
+ * dialsvc_open at start-up, before main() locks the memory; the boxes
+ * without the line never have it. */
+static struct fxo {
+    dialout_t d;
+    status_t  hist;                 /* the dial-out modem's calls (dialsvc_status) */
+    uint8_t   outq[OUTQ];
+} *F;                               /* NULL until dialsvc_open has the line */
 static uint32_t calls_seen;
 static rfc2217_t T;
 /* the listeners: [0] telnet / RFC 2217, [1] raw */
@@ -27,7 +36,7 @@ static int lfd = -1, lst[2] = { -1, -1 }, cfd = -1, hook_sent = -1;
 static int craw;                    /* the host came on the raw port */
 static uint16_t lport[2];           /* 0: that service is off (cfg [dialout]) */
 static const char *const KIND[2] = { "telnet, RFC 2217", "raw" };
-static uint8_t outq[OUTQ]; static size_t out_n;
+static size_t out_n;
 static int out_lost;
 static uint32_t listen_retry_ms;
 static const char *cap_path; static int cap_fd = -1; static long cap_n;
@@ -60,7 +69,7 @@ static void enqueue(const uint8_t *p, size_t n)
 {
     if (cfd < 0) return;
     if (n > OUTQ - out_n) { n = OUTQ - out_n; out_lost = 1; }
-    memcpy(outq + out_n, p, n);
+    memcpy(F->outq + out_n, p, n);
     out_n += n;
 }
 
@@ -137,6 +146,15 @@ int dialsvc_open(const char *dev, const dce_cfg_t *base)
     int dd;
     lfd = open(dev, O_RDWR | O_CLOEXEC);
     if (lfd < 0) { logf_(CFG_LOG_WARN, "dial-out: %s: %s", dev, strerror(errno)); return -1; }
+    if (!F) {
+        void *m = mmap(NULL, sizeof *F, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (m == MAP_FAILED) {
+            logf_(CFG_LOG_WARN, "dial-out: no memory for the modem (%lu octets): %s", (unsigned long)sizeof *F, strerror(errno));
+            close(lfd); lfd = -1;
+            return -1;
+        }
+        F = m;                      /* zero, as the static data was */
+    }
     if (write(lfd, "u", 1) != 1) logf_(CFG_LOG_WARN, "dial-out: cannot set the law: %s", strerror(errno));
     dd = driver_delay(dev);
     cfg.echo_delay = dd >= 0 && DIALSVC_LIB_TAKES_DELAY ? dd : 0;
@@ -144,9 +162,9 @@ int dialsvc_open(const char *dev, const dce_cfg_t *base)
     else if (!DIALSVC_LIB_TAKES_DELAY) logf_(CFG_LOG_INFO, "dial-out: the driver's path is %d samples; libv90modem %d.%d.%d cannot take it (0.7.8 can): echo canceller from 0",
                                              dd, V90M_VERSION_MAJOR, V90M_VERSION_MINOR, V90M_VERSION_PATCH);
     else logf_(CFG_LOG_INFO, "dial-out: echo canceller from %d samples (the driver's own path)", dd);
-    dialout_init(&D, &cfg, to_host, log_line, NULL);
-    status_init(&hist);
-    calls_seen = D.calls_ended;
+    dialout_init(&F->d, &cfg, to_host, log_line, NULL);
+    status_init(&F->hist);
+    calls_seen = F->d.calls_ended;
     hook_sent = -1;
     logf_(CFG_LOG_INFO, "dial-out modem on %s; its TCP ports as the settings say", dev);
     return 0;
@@ -169,7 +187,7 @@ void dialsvc_apply(const cfg_t *c)
     }
 }
 
-int dialsvc_in_use(void) { return lfd >= 0 && (D.hook || D.in_call); }
+int dialsvc_in_use(void) { return lfd >= 0 && (F->d.hook || F->d.in_call); }
 
 int dialsvc_fd(void) { return lfd; }
 
@@ -177,21 +195,21 @@ int dialsvc_fd(void) { return lfd; }
  * the clock's (when it is set) less how long the modem ran */
 static void record_call(void)
 {
-    st_call_t h = D.call;
+    st_call_t h = F->d.call;
     time_t t = time(NULL);
-    calls_seen = D.calls_ended;
+    calls_seen = F->d.calls_ended;
     h.start_time = t > 1600000000 ? (uint32_t)t - h.duration_s : 0;
-    status_add_call(&hist, &h);
+    status_add_call(&F->hist, &h);
     logf_(CFG_LOG_INFO, "dial-out: call's log: /calls/log?port=%d&call=%lu", STATUS_PORT_FXO,
-          (unsigned long)hist.calls_total);
+          (unsigned long)F->hist.calls_total);
     {
         const callspec_t *p;
-        if (dialout_spec(&D, &p) && callspec_store(spec_dir, STATUS_PORT_FXO, hist.calls_total, p, CALLSPEC_KEEP) < 0)
+        if (dialout_spec(&F->d, &p) && callspec_store(spec_dir, STATUS_PORT_FXO, F->hist.calls_total, p, CALLSPEC_KEEP) < 0)
             logf_(CFG_LOG_WARN, "dial-out: the start-up picture was not kept: %s", strerror(errno));
     }
 }
 
-const status_t *dialsvc_status(void) { return &hist; }
+const status_t *dialsvc_status(void) { return F ? &F->hist : NULL; }
 
 void dialsvc_block(void)
 {
@@ -206,14 +224,14 @@ void dialsvc_block(void)
     }
     for (i = 0; i < BLOCK; i++) {
         int16_t s = (int16_t)(b[1 + 2 * i] | b[2 + 2 * i] << 8);
-        tx[i] = dialout_tick(&D, b[0], invert ? (int16_t)(s == -32768 ? 32767 : -s) : s);
+        tx[i] = dialout_tick(&F->d, b[0], invert ? (int16_t)(s == -32768 ? 32767 : -s) : s);
     }
     if (write(lfd, tx, BLOCK) != BLOCK) logf_(CFG_LOG_WARN, "dial-out: line write: %s", strerror(errno));
-    capture(b, tx, D.hook);
-    if (D.calls_ended != calls_seen) record_call();
-    if (D.hook != hook_sent) {
-        char c = D.hook ? 'H' : 'h';
-        if (write(lfd, &c, 1) == 1) hook_sent = D.hook;
+    capture(b, tx, F->d.hook);
+    if (F->d.calls_ended != calls_seen) record_call();
+    if (F->d.hook != hook_sent) {
+        char c = F->d.hook ? 'H' : 'h';
+        if (write(lfd, &c, 1) == 1) hook_sent = F->d.hook;
     }
 }
 
@@ -221,7 +239,7 @@ static void client_gone(const char *why)
 {
     logf_(CFG_LOG_INFO, "dial-out: the host has gone (%s)", why);
     close(cfd); cfd = -1; out_n = 0;
-    dialout_host_gone(&D);
+    dialout_host_gone(&F->d);
 }
 
 void dialsvc_poll(uint32_t now_ms)
@@ -259,17 +277,17 @@ void dialsvc_poll(uint32_t now_ms)
     if (cfd < 0) return;
     /* from the host: as much as the modem can take */
     {
-        size_t room = dialout_room(&D);
+        size_t room = dialout_room(&F->d);
         ssize_t r;
         if (room > sizeof in) room = sizeof in;
         r = room ? read(cfd, in, room) : 0;
         if (r == 0 && room) { client_gone("closed"); return; }
         if (r < 0 && errno != EAGAIN && errno != EINTR) { client_gone(strerror(errno)); return; }
-        if (r > 0 && craw) (void)dialout_host(&D, in, (size_t)r);
+        if (r > 0 && craw) (void)dialout_host(&F->d, in, (size_t)r);
         else if (r > 0) {
             rfc2217_rx(&T, in, (size_t)r, data, &dn, rep, &rn, sizeof rep);
             enqueue(rep, rn);
-            if (dn) (void)dialout_host(&D, data, dn);
+            if (dn) (void)dialout_host(&F->d, data, dn);
         }
     }
     /* the control lines: on the telnet port only (raw has none; the host
@@ -277,15 +295,15 @@ void dialsvc_poll(uint32_t now_ms)
     if (!craw) {
         uint8_t ms[16];
         int dtr = rfc2217_dtr(&T, &ch);
-        if (ch) dialout_dtr(&D, dtr);
-        enqueue(ms, rfc2217_modemstate(&T, dialout_dcd(&D), dialout_ri(&D), ms, sizeof ms));
+        if (ch) dialout_dtr(&F->d, dtr);
+        enqueue(ms, rfc2217_modemstate(&T, dialout_dcd(&F->d), dialout_ri(&F->d), ms, sizeof ms));
     }
     if (out_lost) { logf_(CFG_LOG_WARN, "dial-out: the host does not keep up: octets lost"); out_lost = 0; }
     /* to the host */
     if (out_n && !T.suspended) {
-        ssize_t w = write(cfd, outq, out_n);
+        ssize_t w = write(cfd, F->outq, out_n);
         if (w < 0 && errno != EAGAIN && errno != EINTR) { client_gone(strerror(errno)); return; }
-        if (w > 0) { memmove(outq, outq + w, out_n - (size_t)w); out_n -= (size_t)w; }
+        if (w > 0) { memmove(F->outq, F->outq + w, out_n - (size_t)w); out_n -= (size_t)w; }
     }
 }
 

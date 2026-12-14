@@ -176,7 +176,7 @@ test-ns: $(BUILD)/v90d-nstest $(BUILD)/ns_call test-ns-nat test-ns-upnp
 	@rm -f $(BUILD)/ns_flash.bin
 	@$(MAKE) -s test-ns-pppd
 
-test: $(BUILD)/test_l2tp $(BUILD)/test_reports $(BUILD)/test_srv $(BUILD)/test_tickwork $(BUILD)/test_rig $(BUILD)/test_orig $(BUILD)/test_dialout $(BUILD)/test_rfc2217 $(BUILD)/test_update $(BUILD)/test_acts $(BUILD)/test_dnsrelay $(BUILD)/test_ra6 $(BUILD)/test_xlat $(BUILD)/test_webtv $(BUILD)/test_radius $(BUILD)/test_radsvc $(DIAGSVC_TEST) $(BUILD)/test_logout $(BUILD)/test_job $(BUILD)/test_tun $(BUILD)/test_nat
+test: $(BUILD)/test_l2tp $(BUILD)/test_reports $(BUILD)/test_srv $(BUILD)/test_tickwork $(BUILD)/test_rig $(BUILD)/test_orig $(BUILD)/test_dialout $(BUILD)/test_rfc2217 $(BUILD)/test_update $(BUILD)/test_acts $(BUILD)/test_dnsrelay $(BUILD)/test_ra6 $(BUILD)/test_xlat $(BUILD)/test_webtv $(BUILD)/test_radius $(BUILD)/test_radsvc $(DIAGSVC_TEST) $(BUILD)/test_logout $(BUILD)/test_job $(BUILD)/test_tun $(BUILD)/test_nat $(BUILD)/test_dialsvc
 	./$(BUILD)/test_l2tp
 	./$(BUILD)/test_reports
 	./$(BUILD)/test_srv
@@ -200,9 +200,10 @@ endif
 	./$(BUILD)/test_orig
 	./$(BUILD)/test_rfc2217
 	./$(BUILD)/test_dialout
+	./$(BUILD)/test_dialsvc
 	./$(BUILD)/test_radius
 	./$(BUILD)/test_radsvc
-test-arm: $(BUILD)/arm_test_l2tp $(BUILD)/arm_test_srv $(BUILD)/arm_test_tickwork $(BUILD)/arm_test_rig $(BUILD)/arm_test_orig $(BUILD)/arm_test_dialout $(BUILD)/arm_test_rfc2217 $(BUILD)/arm_test_update $(BUILD)/arm_test_acts $(BUILD)/arm_test_dnsrelay $(BUILD)/arm_test_ra6 $(BUILD)/arm_test_xlat $(BUILD)/arm_test_webtv $(BUILD)/arm_test_radius $(BUILD)/arm_test_radsvc $(BUILD)/arm_test_logout $(BUILD)/arm_test_job $(BUILD)/arm_test_tun $(BUILD)/arm_test_nat
+test-arm: $(BUILD)/arm_test_l2tp $(BUILD)/arm_test_srv $(BUILD)/arm_test_tickwork $(BUILD)/arm_test_rig $(BUILD)/arm_test_orig $(BUILD)/arm_test_dialout $(BUILD)/arm_test_rfc2217 $(BUILD)/arm_test_update $(BUILD)/arm_test_acts $(BUILD)/arm_test_dnsrelay $(BUILD)/arm_test_ra6 $(BUILD)/arm_test_xlat $(BUILD)/arm_test_webtv $(BUILD)/arm_test_radius $(BUILD)/arm_test_radsvc $(BUILD)/arm_test_logout $(BUILD)/arm_test_job $(BUILD)/arm_test_tun $(BUILD)/arm_test_nat $(BUILD)/arm_test_dialsvc
 	$(QEMU) ./$(BUILD)/arm_test_l2tp
 	$(QEMU) ./$(BUILD)/arm_test_srv
 	$(QEMU) ./$(BUILD)/arm_test_tickwork
@@ -220,6 +221,7 @@ test-arm: $(BUILD)/arm_test_l2tp $(BUILD)/arm_test_srv $(BUILD)/arm_test_tickwor
 	$(QEMU) ./$(BUILD)/arm_test_orig
 	$(QEMU) ./$(BUILD)/arm_test_rfc2217
 	$(QEMU) ./$(BUILD)/arm_test_dialout
+	$(QEMU) ./$(BUILD)/arm_test_dialsvc
 	$(QEMU) ./$(BUILD)/arm_test_radius
 	$(QEMU) ./$(BUILD)/arm_test_radsvc
 $(BUILD)/test_dialout: test/test_dialout.c $(CORE_SRC) $(SIM_SRC) $(HDRS)
@@ -228,6 +230,13 @@ $(BUILD)/test_dialout: test/test_dialout.c $(CORE_SRC) $(SIM_SRC) $(HDRS)
 $(BUILD)/arm_test_dialout: test/test_dialout.c $(CORE_SRC) $(SIM_SRC_ARM) $(HDRS)
 	@mkdir -p $(BUILD)
 	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_dialout.c $(CORE_SRC) $(SIM_SRC_ARM) $(LDLIBS)
+# the dial-out modem's glue (dialsvc.c) on a pseudo-terminal for its line
+$(BUILD)/test_dialsvc: test/test_dialsvc.c dialsvc.c $(CORE_SRC) $(SIM_SRC) $(HDRS)
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) $(INC) -o $@ test/test_dialsvc.c dialsvc.c $(CORE_SRC) $(SIM_SRC) $(LDLIBS)
+$(BUILD)/arm_test_dialsvc: test/test_dialsvc.c dialsvc.c $(CORE_SRC) $(SIM_SRC_ARM) $(HDRS)
+	@mkdir -p $(BUILD)
+	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_dialsvc.c dialsvc.c $(CORE_SRC) $(SIM_SRC_ARM) $(LDLIBS)
 # the RADIUS client's packets, and the client against a server on 127.0.0.1
 RAD_SRC := radius.c ../ppp/ppp_md5.c ../ppp/ppp_crypto.c
 $(BUILD)/test_radius: test/test_radius.c test/radsrv.h radius.c radius.h $(HDRS) | $(BUILD)
