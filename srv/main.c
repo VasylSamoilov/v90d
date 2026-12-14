@@ -72,6 +72,7 @@
 #include "dcnow.h"
 #include "upnp.h"
 #include "daemon.h"
+#include "job.h"
 #include "satlink.h"
 #include "bbslink.h"
 #include "termsvc.h"
@@ -119,7 +120,7 @@ static volatile sig_atomic_t stop;
  * about its last write. */
 static const char *fw_tool = "/usr/sbin/v90nv";
 static const char *fw_update_cmd = "sh /etc/fwupdate.sh";    /* run as CMD VERSION to install an update */
-static pid_t    fw_pid;
+static job_t    fw_job;
 static int      fw_restarting;
 
 /* The recent daemon log, kept in memory so the owner can read it on the /log
@@ -332,7 +333,7 @@ static void rec_ports_fill(int mask, int with_limit)
 static void rec_apply(void)
 {
     int i, mask = 0;
-    if (fw_pid > 0 || fw_restarting) return;
+    if (fw_job.pid > 0 || fw_restarting) return;
     if (rec.buf && !!rec.full_limit != live.diag_full) rec_release(0);
     for (i = 0; i < n_ports; i++)
         if (CFG_ON(&S[i].cfg, CFG_OPT_STARTUP_REC)) mask |= 1 << i;
@@ -507,10 +508,8 @@ static int fw_text(void *ctx, int which, char *buf, size_t cap)
  * or writing an image. A failed helper leaves no restart note. */
 static int fw_busy(void)
 {
-    if (fw_pid > 0) {
-        pid_t done = waitpid(fw_pid, NULL, WNOHANG);
-        if (!done || (done < 0 && errno != ECHILD)) return 1;
-        fw_pid = 0;
+    if (fw_job.pid > 0) {
+        if (job_poll(&fw_job) == JOB_RUNNING) return 1;
         const char *note = getenv("V90NV_RESTART_NOTE");
         fw_restarting = access(note && *note ? note : RESTART_NOTE, F_OK) == 0;
     }
@@ -525,10 +524,29 @@ static void fw_clear_recordings(void)
     logf_(CFG_LOG_INFO, "firmware update: cleared recordings and call pictures");
 }
 
+/* this process's environment with V90NV_EARLY_FD=3 for the flash tool
+ * (its child cannot setenv: started with vfork, it would change the
+ * daemon's own); NULL when it does not fit */
+static const char *const *fw_env(void)
+{
+    static const char *env[512];
+    size_t n = 0;
+    char **e;
+    for (e = environ; e && *e; e++) {
+        if (strncmp(*e, "V90NV_EARLY_FD=", 15) == 0) continue;
+        if (n >= sizeof env / sizeof env[0] - 2) return NULL;
+        env[n++] = *e;
+    }
+    env[n++] = "V90NV_EARLY_FD=3";
+    env[n] = NULL;
+    return env;
+}
+
 static const char *fw_take(void *ctx, int what, int fd, const char *early, size_t early_len, size_t content_length, const char *ctype)
 {
     char len[24];
-    int pfd[2], i;
+    int pfd[2], fds[4], r;
+    const char *const *env = fw_env();
     (void)ctx;
     /* flash writes hold the processor in bursts: not under a call */
     if (!all_onhook()) return "A call is in progress. Try again when the lines are free.";
@@ -536,22 +554,19 @@ static const char *fw_take(void *ctx, int what, int fd, const char *early, size_
     if (what == HTTPD_FW_UPLOAD && !content_length) return "The firmware upload is empty.";
     /* what we have of the body goes ahead through a pipe (it holds 64 kB,
      * the request buffer is two) */
-    if (pipe(pfd) < 0) return "The box cannot start its flash tool just now.";
+    if (!env || pipe(pfd) < 0) return "The box cannot start its flash tool just now.";
     if (early_len && write(pfd[1], early, early_len) != (ssize_t)early_len) { close(pfd[0]); close(pfd[1]); return "The box cannot start its flash tool just now."; }
     snprintf(len, sizeof len, "%lu", (unsigned long)content_length);
     if (what == HTTPD_FW_UPLOAD) fw_clear_recordings();
-    fw_pid = fork();
-    if (fw_pid == 0) {
-        child_plain(-1, -1, 0);
-        if (dup2(fd, 0) < 0 || dup2(fd, 1) < 0 || dup2(pfd[0], 3) < 0) _exit(127);
-        for (i = 4; i < 256; i++) close(i);     /* the lines, the listener: none of its business */
-        (void)setenv("V90NV_EARLY_FD", "3", 1);
-        execl(fw_tool, fw_tool, what == HTTPD_FW_UPLOAD ? "serve-upgrade" : "serve-stock", len,
-              what == HTTPD_FW_UPLOAD ? ctype : (char *)NULL, (char *)NULL);
-        _exit(127);
+    fds[0] = fd; fds[1] = fd; fds[2] = -1; fds[3] = pfd[0];
+    {
+        /* the lines, the listener: none of its business (JOB_CLOSE_REST) */
+        const char *const argv[] = { fw_tool, what == HTTPD_FW_UPLOAD ? "serve-upgrade" : "serve-stock", len,
+                                     what == HTTPD_FW_UPLOAD ? ctype : NULL, NULL };
+        r = job_spawn(&fw_job, fw_tool, argv, env, fds, 4, JOB_CLOSE_REST);
     }
     close(pfd[0]); close(pfd[1]);
-    if (fw_pid < 0) { fw_pid = 0; return "The box cannot start its flash tool just now."; }
+    if (r < 0) return "The box cannot start its flash tool just now.";
     logf_(CFG_LOG_INFO, "firmware page: %s handed to %s", what == HTTPD_FW_UPLOAD ? "an upload" : "back to stock", fw_tool);
     return NULL;
 }
@@ -564,7 +579,8 @@ static const char *fw_take(void *ctx, int what, int fd, const char *early, size_
 static const char *fw_install(void *ctx)
 {
     char ver[32], cmd[160];
-    int i;
+    const char *st = getenv("V90NV_STATE");
+    int fd, fds[3], r;
     (void)ctx;
     if (!update_available(ver, sizeof ver)) return "There is no update to install.";
     if (!all_onhook()) return "A call is in progress. Try again when the lines are free.";
@@ -572,18 +588,12 @@ static const char *fw_install(void *ctx)
     /* ver is digits and dots only (update_available checks), so the command is safe to build */
     if (snprintf(cmd, sizeof cmd, "%s %s", fw_update_cmd, ver) >= (int)sizeof cmd) return "The box cannot start the update just now.";
     fw_clear_recordings();
-    fw_pid = fork();
-    if (fw_pid == 0) {
-        const char *st = getenv("V90NV_STATE"); int fd;
-        child_plain(-1, -1, 0);
-        if (!st) st = "/tmp/v90d.fwstate";
-        fd = open(st, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);   /* the script's words land where the page reads them */
-        if (fd >= 0) { (void)dup2(fd, 1); (void)dup2(fd, 2); }
-        for (i = 3; i < 256; i++) close(i);
-        execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
-        _exit(127);
-    }
-    if (fw_pid < 0) { fw_pid = 0; return "The box cannot start the update just now."; }
+    if (!st) st = "/tmp/v90d.fwstate";
+    fd = open(st, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);   /* the script's words land where the page reads them */
+    fds[0] = -1; fds[1] = fd; fds[2] = fd;  /* (-1 when it cannot be made: the daemon's own) */
+    r = job_shell(&fw_job, cmd, fds, 3, JOB_CLOSE_REST);
+    if (fd >= 0) close(fd);
+    if (r < 0) return "The box cannot start the update just now.";
     logf_(CFG_LOG_INFO, "firmware page: installing update %s with %s", ver, fw_update_cmd);
     return NULL;
 }
@@ -1292,7 +1302,7 @@ int main(int argc, char **argv)
                 diagsvc_poll(now_ms, free_, rec.seq);
                 status_diag(rec_ports, diagsvc_result());
             }
-            if (fw_pid > 0 && blocks == 50) (void)fw_busy();
+            if (fw_job.pid > 0 && blocks == 50) (void)fw_busy();
             /* the Restart button, once its answer has gone out */
             if (H.restart_asked && httpd_active(&H) == 0) {
                 int fd;
