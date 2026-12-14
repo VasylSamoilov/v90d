@@ -276,8 +276,8 @@ $(BUILD)/test_reports: test/test_reports.c main.c job.c logout.c logout.h diagjs
 	@echo '#define FULL_CALL_TOKEN "synthetic-full"' >>$(BUILD)/synthetic/diagtoken.h
 	$(CC) $(CFLAGS) $(DAEMON_INC) -I$(BUILD)/synthetic -I$(BUILD) $(DAEMON_DEF) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ test/test_reports.c job.c logout.c srv.c diagjson.c diagcap.c diagsvc.c callspec.c ../cfg/httpd.c $(CFG_SRC) ../dce/dce.c $(LIBV90M_A) $(LDLIBS)
 
-$(BUILD)/test_diagsvc: test/test_diagsvc.c diagsvc.c diagsvc.h ../cfg/config.c ../cfg/sbuf.c $(HDRS) $(BUILD)/v90capup $(BUILD)/v90capup-late $(BUILD)/capup_roots.h $(MB_HOST)/.built $(wildcard test/tls/*.pem)
-	$(CC) $(CFLAGS) $(INC) $(TLS_HOST) $(TEST_FLOOR) -o $@ test/test_diagsvc.c diagsvc.c ../cfg/config.c ../cfg/sbuf.c $(TLS_HOST_LD) $(LDLIBS)
+$(BUILD)/test_diagsvc: test/test_diagsvc.c diagsvc.c diagsvc.h job.c ../cfg/config.c ../cfg/sbuf.c $(HDRS) $(BUILD)/v90capup $(BUILD)/v90capup-late $(BUILD)/capup_roots.h $(MB_HOST)/.built $(wildcard test/tls/*.pem)
+	$(CC) $(CFLAGS) $(INC) $(TLS_HOST) $(TEST_FLOOR) -o $@ test/test_diagsvc.c diagsvc.c job.c ../cfg/config.c ../cfg/sbuf.c $(TLS_HOST_LD) $(LDLIBS)
 $(BUILD)/test_logout: test/test_logout.c logout.c logout.h | $(BUILD)
 	$(CC) $(CFLAGS) $(INC) -o $@ test/test_logout.c logout.c $(LDLIBS)
 $(BUILD)/arm_test_logout: test/test_logout.c logout.c logout.h | $(BUILD)
