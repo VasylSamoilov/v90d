@@ -313,16 +313,6 @@ static void dnat_msg(nlbuf *mp, uint32_t src, const char *ifn, uint32_t dst, uin
     msg_end(mp, at);
 }
 
-int nat_masquerade(uint32_t peer_ip) { return nat_masquerade2(peer_ip, 0); }
-
-int nat_masquerade2(uint32_t peer_ip, uint32_t peer2_ip)
-{
-    nat_plan p;
-    memset(&p, 0, sizeof p);
-    p.peer[0] = peer_ip; p.peer[1] = peer2_ip; p.masquerade = 1;
-    return nat_apply(&p);
-}
-
 /* ---- the iptables way, for kernels before nftables (3.13) ----
  *
  * The same plan as two chains of the nat table, v90d_post and v90d_pre,
