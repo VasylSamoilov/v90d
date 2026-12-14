@@ -266,13 +266,23 @@ static void spec_send(httpd_t *h, httpd_conn_t *c, int head_only, uint32_t now)
     finish_len(h, c, 200, CT_BIN, NULL, (int)k, (size_t)st.st_size, head_only, now);
 }
 
+/* Room for one request's raw input while its answer is made: the log
+ * behind GET /syslog (render_syslog) or a posted VPN profile (vpn_done).
+ * Each fills it and is done with it before it returns, nothing they call
+ * comes back here (the log is read by h->diag, the profile written by
+ * h->vpn, both before they return), and one request is answered at a
+ * time, so the two never hold it at once. Nothing is kept in it from one
+ * call to the next: each reads only what it has just put there. */
+static char scratch[HTTPD_BODY_MAX];
+typedef char httpd_scratch_fits[sizeof scratch >= VPN_PROFILE_MAX + 1 ? 1 : -1];
+
 /* GET /syslog: the log of /log in the frame of the pages, under Status. As
  * much of its end as fits once escaped, from the start of a line, the
  * newest at the bottom; the whole file is a click away (Download log). */
-static char syslog_raw[HTTPD_BODY_MAX];
 static int render_syslog(httpd_t *h, char *buf, size_t cap)
 {
     static const char tail[] = "</pre></section>\n" PAGE_END;
+    char *syslog_raw = scratch;
     sbuf_t b;
     int n = 0;
     size_t room, i, start, need = 0;
@@ -282,9 +292,9 @@ static int render_syslog(httpd_t *h, char *buf, size_t cap)
     sb_puts(&b, "<div class=head><h1>System Log</h1><a href=/calls>Call log</a></div>"
                 "<section><h2>Recent Events<a href=\"/log\" download=\"v90d-log.txt\">Download log</a></h2>\n"
                 "<pre class=\"log\">");
-    if (h->diag) n = h->diag(h->diag_ctx, syslog_raw, sizeof syslog_raw);
+    if (h->diag) n = h->diag(h->diag_ctx, syslog_raw, sizeof scratch);
     if (n < 0) n = 0;
-    if (n > (int)sizeof syslog_raw - 1) n = (int)sizeof syslog_raw - 1;
+    if (n > (int)sizeof scratch - 1) n = (int)sizeof scratch - 1;
     room = b.len + sizeof tail + 40 < cap ? cap - b.len - sizeof tail - 40 : 0;
     start = (size_t)n;
     while (start > 0) {                 /* from the end back, while it fits */
@@ -868,7 +878,7 @@ static void login_done(httpd_t *h, httpd_conn_t *c, uint32_t now)
  * `remove=1`. */
 static void vpn_done(httpd_t *h, httpd_conn_t *c, uint32_t now)
 {
-    static char text[VPN_PROFILE_MAX + 1];
+    char *text = scratch;                   /* VPN_PROFILE_MAX + 1 octets at least */
     char *body = c->tx + HTTPD_HDR_RESERVE;
     char msg[VPN_MSG_MAX], remote[48];
     size_t n = c->body_want, len = 0;

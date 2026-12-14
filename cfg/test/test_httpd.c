@@ -3131,6 +3131,26 @@ static void test_vpn_profile(void)
     len = vpn_post("text/plain", big, resp, sizeof resp);
     CHECK(parse_resp(resp, len, &r) && r.code == 413);
     CHECK_EQ_I(code_of("GET /dreamcast/vpn HTTP/1.0\r\nHost: 192.168.1.2\r\n\r\n"), 405);
+    /* The log page and a posted profile, one after the other each way: a
+     * profile never shows in the log page made after it, and a long log
+     * read before a profile does not change what is kept. */
+    len = vpn_post("text/plain", "profile=client\r\nremote vpn.example 1194\r\n<key>\r\nSECRETKEYTEXT\r\n</key>\r\n\r\n", resp, sizeof resp);
+    CHECK(parse_resp(resp, len, &r) && r.code == 303);
+    CHECK(strstr(vpn_got, "SECRETKEYTEXT") != NULL);
+    httpd_on_diag(&H, diag_stub, NULL);
+    len = exchange("GET /syslog HTTP/1.0\r\nHost: 192.168.1.2\r\n\r\n", resp, sizeof resp);
+    CHECK(parse_resp(resp, len, &r) && r.code == 200);
+    CHECK(strstr(resp, "DIAGTEST line two") != NULL && strstr(resp, "SECRETKEYTEXT") == NULL);
+    httpd_on_diag(&H, NULL, NULL);
+    len = exchange("GET /syslog HTTP/1.0\r\nHost: 192.168.1.2\r\n\r\n", resp, sizeof resp);
+    CHECK(strstr(resp, "(this box keeps no log)") != NULL && strstr(resp, "SECRETKEYTEXT") == NULL);
+    httpd_on_diag(&H, diag_long, NULL);
+    len = exchange("GET /syslog HTTP/1.0\r\nHost: 192.168.1.2\r\n\r\n", resp, sizeof resp);
+    CHECK(parse_resp(resp, len, &r) && r.code == 200 && strstr(resp, "padding") != NULL);
+    len = vpn_post("text/plain", "profile=remote b.example 1\r\n\r\n", resp, sizeof resp);
+    CHECK(parse_resp(resp, len, &r) && r.code == 303);
+    CHECK(strcmp(vpn_got, "remote b.example 1\n") == 0);
+    httpd_on_diag(&H, NULL, NULL);
     /* from another site's page: no */
     {
         static const char x[] = "POST /dreamcast/vpn HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://evil.example\r\n"
@@ -3142,7 +3162,7 @@ static void test_vpn_profile(void)
     strcpy(C.admin_password, "pw");
     len = vpn_post("text/plain", "remove=1\r\n", resp, sizeof resp);
     CHECK(parse_resp(resp, len, &r) && r.code != 303 && r.code != 200);
-    CHECK_EQ_I(vpn_calls, 3);
+    CHECK_EQ_I(vpn_calls, 5);                   /* none since the two beside the log page */
     settings_set_vpn(NULL);
 }
 
