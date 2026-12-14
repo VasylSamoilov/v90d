@@ -10,6 +10,7 @@
 #include <sys/mman.h>
 #include <sys/wait.h>
 #include "daemon.h"
+#include "job.h"
 #include "update.h"
 
 static const char *check_cmd  = "sh /etc/updatecheck.sh";
@@ -107,42 +108,39 @@ int update_available(char *ver, size_t cap)
 }
 
 static struct {
-    pid_t pid; uint32_t next_ms; int started, fails;
+    job_t job; uint32_t next_ms; int started, fails;
     char tmp[64];
 } ud;
 
+/* the check is over: ok, it ran and said something (in ud.tmp) */
+static void checked(uint32_t now_ms, int ok)
+{
+    if (ok) {
+        ud.next_ms = now_ms + 24u * 3600u * 1000u; ud.fails = 0;
+        consider(ud.tmp);
+    } else {
+        int soon = ud.fails++ < 5;         /* a box that just started may have no clock or network yet */
+        logf_(CFG_LOG_WARN, "update: could not reach GitHub; trying again in %s", soon ? "1 minute" : "15 minutes");
+        ud.next_ms = now_ms + (soon ? 60000u : 900000u);
+    }
+    (void)unlink(ud.tmp);
+}
+
 void update_poll(uint32_t now_ms)
 {
-    int st;
-    if (ud.pid > 0) {                      /* a check is running */
-        if (waitpid(ud.pid, &st, WNOHANG) != ud.pid) return;
-        ud.pid = 0;
-        if (WIFEXITED(st) && WEXITSTATUS(st) == 0) {
-            ud.next_ms = now_ms + 24u * 3600u * 1000u; ud.fails = 0;
-            consider(ud.tmp);
-        } else {
-            int soon = ud.fails++ < 5;     /* a box that just started may have no clock or network yet */
-            logf_(CFG_LOG_WARN, "update: could not reach GitHub; trying again in %s", soon ? "1 minute" : "15 minutes");
-            ud.next_ms = now_ms + (soon ? 60000u : 900000u);
-        }
-        (void)unlink(ud.tmp);
-        return;
-    }
+    int r, fd, fds[2];
+    if ((r = job_poll(&ud.job)) == JOB_RUNNING) return;     /* a check is running */
+    if (r != JOB_NONE) { checked(now_ms, r == 0); return; }
     if (!enabled || !check_cmd[0] || !running[0]) return;
     if (ud.started && (int32_t)(now_ms - ud.next_ms) < 0) return;
     ud.started = 1; ud.next_ms = now_ms + 900000u;
     if (snprintf(ud.tmp, sizeof ud.tmp, "%s.new", state_path) >= (int)sizeof ud.tmp) return;
-    ud.pid = fork();
-    if (ud.pid == 0) {
-        int fd;
-        (void)unlink(ud.tmp);              /* a file of our own, never through a link */
-        fd = open(ud.tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
-        if (fd < 0) _exit(126);
-        child_plain(-1, fd, 1);
-        execl("/bin/sh", "sh", "-c", check_cmd, (char *)NULL);
-        _exit(127);
-    }
-    if (ud.pid < 0) ud.pid = 0;
+    (void)unlink(ud.tmp);                  /* a file of our own, never through a link */
+    fd = open(ud.tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (fd < 0) { checked(now_ms, 0); return; }
+    fds[0] = -1; fds[1] = fd;              /* its standard output, and nothing else of ours */
+    if (job_shell(&ud.job, check_cmd, fds, 2, JOB_CLOSE_REST) < 0) (void)unlink(ud.tmp);   /* again at next_ms */
+    close(fd);
 }
 
 void update_config(int on, const char *running_version)
@@ -161,7 +159,7 @@ void update_config(int on, const char *running_version)
 
 void update_stop(void)
 {
-    if (ud.pid > 0) { (void)kill(ud.pid, SIGKILL); (void)waitpid(ud.pid, NULL, 0); ud.pid = 0; }
+    (void)job_kill(&ud.job);
     (void)unlink(ud.tmp);
 }
 
