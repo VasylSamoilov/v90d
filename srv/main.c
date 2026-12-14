@@ -89,6 +89,7 @@
 #include "diagjson.h"
 #include "diagsvc.h"
 #include "capup.h"
+#include "logout.h"
 #include "settings.h"
 
 #define PORTS CFG_PORTS
@@ -127,6 +128,9 @@ static int      fw_restarting;
 #define LOG_RING 8192
 static char   log_ring[LOG_RING];
 static size_t log_ring_len;
+static logout_t log_out;           /* stderr, non-blocking when it is the console */
+static int log_out_ready;
+
 static void log_ring_add(const char *s, size_t len)
 {
     if (len > LOG_RING) { s += len - LOG_RING; len = LOG_RING; }     /* a line longer than the ring: keep its tail */
@@ -156,7 +160,10 @@ void logf_(int level, const char *fmt, ...)
     if (p > (int)sizeof line - 2) p = (int)sizeof line - 2;          /* truncated: still leave room for \n and NUL */
     line[p++] = '\n';
     line[p] = 0;
-    fputs(line, stderr);
+    /* the serial console must never hold up the call loop (logout.h): on a
+     * tty a line that does not fit now is dropped there, kept in the ring */
+    if (!log_out_ready) { fflush(stderr); logout_open(&log_out, STDERR_FILENO); log_out_ready = 1; }
+    logout_write(&log_out, line, (size_t)p);
     log_ring_add(line, (size_t)p);
 }
 
@@ -169,8 +176,8 @@ static int diag_fill(void *ctx, char *buf, size_t cap)
     int n, k;
     (void)ctx;
     if (cap == 0) return 0;
-    n = snprintf(buf, cap, "v90d %s (built %s)\nlibv90modem %s\n\n=== daemon log ===\n",
-                 V90D_VERSION, __DATE__, v90m_version());
+    n = snprintf(buf, cap, "v90d %s (built %s)\nlibv90modem %s\nconsole lines dropped (all kept here): %lu\n\n=== daemon log ===\n",
+                 V90D_VERSION, __DATE__, v90m_version(), log_out.dropped);
     if (n < 0) n = 0;
     if ((size_t)n > cap - 1) n = (int)cap - 1;
     if (log_ring_len && (size_t)n + log_ring_len < cap) {
