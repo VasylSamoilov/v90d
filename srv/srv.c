@@ -904,13 +904,211 @@ static void reject_console_call(srv_t *s)
     tel_call_ended(&s->tel);
 }
 
+/* call_start's choice of the modem's options for the call it classified:
+ * bbs a call that carries octets, acts the time service, webtv_tf a WebTV
+ * 800 number */
+static void call_modem_options(srv_t *s, dce_cfg_t *d, int bbs, int acts, int webtv_tf)
+{
+    const cfg_t *c = &s->cfg;
+    int hst;
+    dce_cfg_default(d);
+    d->tx_level = srv_level_rms(c->tx_level);
+    d->modulations = 0;
+    if (c->modulations & CFG_MOD_V90) d->modulations |= V90M_MOD_V90;
+    /* V.92 rides on the V.90 offer. Only with error control: a V.92 caller
+     * that saw LAPM in our JM skips ODP / ADP (V.92 9.3.1) and would wait
+     * for a LAPM that v42 = off never starts */
+    if ((c->modulations & CFG_MOD_V90) && c->v92 && c->v42 && full_options(c, bbs)) d->modulations |= V90M_MOD_V92;
+    if (c->modulations & CFG_MOD_V34) d->modulations |= V90M_MOD_V34;
+    if (c->modulations & CFG_MOD_V32BIS) d->modulations |= V90M_MOD_V32BIS;
+    /* V.FC (Rockwell's V.Fast Class) and V.32terbo (V.32bis's 16800 and
+     * 19200; the library takes it only with V.32bis): experimental, off
+     * unless the owner turned them on, both roles (the originate mask below
+     * keeps them); not on a console port, which runs a fixed set */
+    if (CFG_ON(c, CFG_OPT_VFC) && full_options(c, bbs)) d->modulations |= V90M_MOD_VFC;
+    if (CFG_ON(c, CFG_OPT_TERBO) && (c->modulations & CFG_MOD_V32BIS) && full_options(c, bbs))
+        d->modulations |= V90M_MOD_V32TERBO;
+    /* 1200 bit/s: V.22 and, behind a 2225 Hz answer tone, Bell 212A (the
+     * library offers 212A only with V.22) */
+    if (c->modulations & (CFG_MOD_V22BIS | CFG_MOD_V22)) {
+        d->modulations |= V90M_MOD_V22;
+        if (c->bell212a) d->modulations |= V90M_MOD_BELL212A;
+    }
+    /* 300 bit/s: V.21, and Bell 103 for a caller that turns out to be one */
+    if (c->modulations & CFG_MOD_V21) d->modulations |= V90M_MOD_V21;
+    if (c->bell103) d->modulations |= V90M_MOD_BELL103;
+    /* V.23 (1200 / 75, we send the 1200 unless v23_caller_fwd), and HST:
+     * each off unless the owner turned it on. HST runs on MNP error
+     * control, so MNP is on for a call that offers it (config: hst needs
+     * v42) */
+    if (c->v23) d->modulations |= V90M_MOD_V23;
+    /* HST two ways: a caller with no V.8 that sends HST's back channel, and
+     * a Courier as it calls a Courier, V.22bis at 2400 then a USR "HST" set
+     * in its V.42 XID (V90M_OPT_HST_XID; a caller without the set gets LAPM
+     * as before). Calling (libv90modem 0.9.0) only as a Courier calls a
+     * Courier, through the XID of a V.22bis call: with V.22 offered (else
+     * the modem refuses it) */
+    hst = c->hst && c->v42 && (!s->originate || (d->modulations & V90M_MOD_V22));
+    if (hst) d->modulations |= V90M_MOD_HST;
+    if (hst && !s->originate) d->options |= V90M_OPT_HST_XID;
+    if (c->v42 && (c->mnp || hst)) d->v42.mnp.enable = 1;
+    /* the further switches: the line repairs and the rest (srv_lib_options) */
+    d->options |= srv_lib_options(c);
+    /* V.8 off (answering): a plain answer tone, the caller starts as
+     * without V.8 (V90M_OPT_NO_V8) */
+    if (!c->v8 && !s->originate) d->options |= V90M_OPT_NO_V8;
+    /* x2 (U.S. Robotics' 56k of 1997) and K56flex (the 1996 56k, experimental):
+     * each offered alongside V.34 when the owner turned it on for this line.
+     * The library needs V.34 with either (without it V90M_ENOTSUP), offers
+     * neither on an A-law line (unless x2_alaw or k56_alaw), and never in
+     * the calling role (both are answering only). Either may be on for
+     * both ports, but only one heavy
+     * call runs at a time: two heavy data-mode calls do not fit the CPU, so a
+     * line offers x2 or K56flex only while the shared slot is free, and holds
+     * it for this call. Only one modulation can connect per call, so a call
+     * that offers both still needs just one slot. Reserved here (before the
+     * originate strip below) only when we really will offer one, so the slot
+     * never leaks. */
+    if ((c->x2 || c->k56) && (c->modulations & CFG_MOD_V34) && !s->originate
+        && full_options(c, bbs) && !acts && !webtv_tf
+        && (!s->heavy_slot || *s->heavy_slot == 0)) {
+        if (c->x2)  d->modulations |= V90M_MOD_X2;
+        if (c->k56) d->modulations |= V90M_MOD_K56;
+        s->heavy_held = 1;
+        if (s->heavy_slot) (*s->heavy_slot)++;
+    }
+    d->alaw = c->law == CFG_LAW_ALAW;
+    d->echo_delay = s->echo_delay;
+    d->rx_linear = s->rx_linear; d->max_tx_code = s->max_tx_code;
+    d->max_down = c->max_down; d->max_up = c->max_up;
+    if (s->originate) {
+        /* what the calling side can do so far */
+        d->originate = 1;
+        d->modulations &= V90M_MOD_V34 | V90M_MOD_VFC | V90M_MOD_V32BIS | V90M_MOD_V32TERBO | V90M_MOD_V22 | V90M_MOD_V21
+                         | V90M_MOD_HST;
+    }
+    if (webtv_tf) d->modulations &= ~(V90M_MOD_V90 | V90M_MOD_V92);      /* (x2 and K56flex: not offered above) */
+    /* a WebTV box's modem asks V.34 for more than its own line probe
+     * projected and then fails error control: our transmit kept to the
+     * box's projection (libv90modem's V.34 transmit cap; answering only) */
+    if (s->webtv) d->options |= V90M_OPT_V34_TX_CAP;
+    if (!c->v42) { d->v42.detect = 1; d->v42.fallback = 1; d->v42.t400_ms = 1; }  /* straight to start-stop */
+    if (acts) {
+        /* ACTS's terms: up to 9600 bit/s and on (V.32bis here; no V.34 or
+         * V.90, whose delay wanders more), 8N1 with no error control or
+         * compression, so that an octet's time is its time on the line */
+        uint32_t m = d->modulations & (V90M_MOD_V32BIS | V90M_MOD_V22 | V90M_MOD_BELL212A | V90M_MOD_V21 | V90M_MOD_BELL103);
+        d->modulations = m ? m : d->modulations & V90M_MOD_V34;   /* the owner left only fast ones on */
+        d->v42.detect = 1; d->v42.fallback = 1; d->v42.t400_ms = 1;
+        d->v42.mnp.enable = 0;
+        d->v42.lapm.v42bis_tx = 0; d->v42.lapm.v42bis_rx = 0; d->v42.lapm.v44_tx = 0; d->v42.lapm.v44_rx = 0;
+    }
+    if (!c->v42bis) {
+        /* the switch is for data compression as a whole: V.42 bis and V.44 */
+        d->v42.lapm.v42bis_tx = 0; d->v42.lapm.v42bis_rx = 0;
+        d->v42.lapm.v44_tx = 0; d->v42.lapm.v44_rx = 0;
+    }
+}
+
+/* call_start's choice of the PPP options (bbs: a call that carries octets) */
+static void call_ppp_options(srv_t *s, dce_cfg_t *d, int bbs)
+{
+    const cfg_t *c = &s->cfg;
+    int enc;
+    /* Encryption on request: with a login (CHAP or PAP), MS-CHAPv2 is
+     * offered first (MS-CHAP v1 first to Windows 98, recognised by its first
+     * LCP request: it logs in with v2 but makes MPPE keys from v1 only), then
+     * the other MS-CHAP, CHAP-MD5 and (a PAP port) PAP, each for a caller
+     * that Naks or Rejects the one before; so a caller that wants
+     * MPPE has the keys for it and gets it (ppp.h, encrypt 0), and one
+     * that does not ask is served in the clear. Never on a console port,
+     * which keeps the port's own login, nor for a WebTV box. */
+    enc = c->auth != CFG_AUTH_NONE && full_options(c, bbs) && !s->webtv;
+    if (s->webtv) {
+        /* the box's own PAP login, whoever it says it is; some boxes give
+         * up on a link that asks for none */
+        d->ppp.auth = PPP_AUTH_PAP;
+        d->ppp.pap_cb = webtv_pap;
+        /* VJ header compression offered, as DreamPi's pppd does (its
+         * defaults, which WebTV boxes have used for years): on a page of
+         * many small images it saves some 40 octets a packet each way */
+    } else if (enc)
+        d->ppp.auth = PPP_AUTH_MSCHAPV1 | PPP_AUTH_MSCHAPV2 | PPP_AUTH_CHAP | (c->auth == CFG_AUTH_PAP ? PPP_AUTH_PAP : 0);
+    else
+        d->ppp.auth = c->auth == CFG_AUTH_CHAP ? PPP_AUTH_CHAP : c->auth == CFG_AUTH_PAP ? PPP_AUTH_PAP : PPP_AUTH_NONE;
+    d->ppp.encrypt = 0;              /* on request, never required */
+    d->ppp.users = s->users; d->ppp.n_users = (size_t)c->n_users;
+    d->ppp.our_ip = c->ppp_local; d->ppp.peer_ip = c->ppp_peer;
+    /* the callers' name server: the box (dnsrelay.h), or the servers themselves */
+    if (c->dns_relay) { d->ppp.dns1 = c->ppp_local; d->ppp.dns2 = 0; }
+    else { d->ppp.dns1 = c->dns[0]; d->ppp.dns2 = c->dns[1]; }
+    d->ppp.mru = (uint16_t)c->mru;
+    /* TCP held to what the tunnel takes (srv_tun_mtu): on a port that may
+     * encrypt it is 4 octets short of the MRU even when this call does not */
+    d->ppp.mss_max = (uint16_t)(srv_tun_mtu(c) > 40 ? srv_tun_mtu(c) - 40 : 0);
+    /* LCP echo keepalive; never for a WebTV box, which answers no
+     * Echo-Request (a lost line still ends the call through the modem) */
+    d->ppp.echo_interval_ms = s->webtv ? 0 : (uint32_t)c->echo_interval * 1000u;
+    /* [ppp] compression: CCP with Deflate and MPPC; off, CCP only for a
+     * caller that asks for MPPE */
+    d->ppp.comp = !c->compression ? PPP_COMP_NONE : (PPP_COMP_DEFLATE | PPP_COMP_MPPC);
+    if (for_console(c) && !bbs && !s->dc_remote) {
+        /* The number and the login are the port's, as for every service.
+         * Whatever [ppp] and [network] say: no CCP (one game is known to
+         * get it wrong, and the console has no use for it), and the name
+         * servers that know where the games' servers are today. V.92 is
+         * left out above: the console's modem is older than it. */
+        d->ppp.comp = PPP_COMP_NONE;
+        d->ppp.no_vj = 1;            /* nor VJ header compression, for the same reason */
+        d->ppp.dns1 = CONSOLE_DNS1; d->ppp.dns2 = CONSOLE_DNS2;
+        console_init(&s->console);
+    }
+    /* a different seed for every call */
+    s->seed = s->seed * 1664525u + 1013904223u;
+    d->ppp.seed = s->seed ^ s->clock;
+    if (s->entropy_n) { d->ppp.entropy = s->entropy; d->ppp.entropy_n = s->entropy_n; }
+    d->ppp.ctx = s; d->ppp.ip_rx = ip_from_caller;
+    /* the owner's check of each login first (RADIUS), but never of a WebTV
+     * box's built-in one, which any name and password pass */
+    if (!s->webtv) d->ppp.check_cb = login_check;
+    d->ppp.trace = s->ppp_trace;
+}
+
+/* call_start's last part: the call object made with options d, the
+ * start-up picture and recorder, and the call under way */
+static void call_init(srv_t *s, const dce_cfg_t *d)
+{
+    const cfg_t *c = &s->cfg;
+    /* the call object: cleared while the line waited (prep_step), as far
+     * as dce_clean says; the rest now (a call that came too soon) */
+    if (s->dce_clean < sizeof s->dce) {
+        memset((uint8_t *)&s->dce + s->dce_clean, 0, sizeof s->dce - s->dce_clean);
+        s->work += sizeof s->dce - s->dce_clean;
+    }
+    dce_init_zeroed(&s->dce, d);
+    s->dce_clean = 0; s->prep = 0;
+    s->neg_offered = d->force_v22 ? 1u << ST_MOD_V22 : srv_offered_of(d->modulations);
+    s->work += callspec_begin(&s->spec, s->dce.modem);
+    /* the start-up recorder, from the modem's first sample (our answer: no
+     * dialing in it), when the owner turned it on for this port and no
+     * other port's call is being recorded */
+    if (s->rec && CFG_ON(c, CFG_OPT_STARTUP_REC) && !!s->rec->full_limit == !!c->diag_full &&
+        s->dce.modem && diagcap_begin(s->rec, s, silence(s)) == 0)
+    {
+        s->rec_now = s->rec_call = 1;
+        s->rec->automatic = !s->rec->full_limit && c->diag_auto;
+    }
+    dce_get_status(&s->dce, &s->ds);
+    s->in_call = 1; s->hangup_sent = 0;
+}
+
 static void call_start(srv_t *s)
 {
     dce_cfg_t d;
     const cfg_t *c = &s->cfg;
     const cfg_service_t *route = s->originate ? NULL : cfg_route(c, s->tel.dialed, NULL);
     int override = s->originate ? DC_DEFAULT : dc_override(c, s->tel.dialed, NULL);
-    int bbs, svc, acts, enc, webtv_tf, other, hst; char board[BBS_NUMBER_LEN + 1];
+    int bbs, svc, acts, webtv_tf, other; char board[BBS_NUMBER_LEN + 1];
     s->dc_remote = 0;
     s->link = SATURN_NONE;
     s->neg_offered = 0;                 /* until a modem runs for this call */
@@ -950,160 +1148,8 @@ static void call_start(srv_t *s)
         if (s->link == SATURN_NONE) { reject_console_call(s); return; }
     }
     bbs |= svc;             /* from here on: a call that carries octets */
-    dce_cfg_default(&d);
-    d.tx_level = srv_level_rms(c->tx_level);
-    d.modulations = 0;
-    if (c->modulations & CFG_MOD_V90) d.modulations |= V90M_MOD_V90;
-    /* V.92 rides on the V.90 offer. Only with error control: a V.92 caller
-     * that saw LAPM in our JM skips ODP / ADP (V.92 9.3.1) and would wait
-     * for a LAPM that v42 = off never starts */
-    if ((c->modulations & CFG_MOD_V90) && c->v92 && c->v42 && full_options(c, bbs)) d.modulations |= V90M_MOD_V92;
-    if (c->modulations & CFG_MOD_V34) d.modulations |= V90M_MOD_V34;
-    if (c->modulations & CFG_MOD_V32BIS) d.modulations |= V90M_MOD_V32BIS;
-    /* V.FC (Rockwell's V.Fast Class) and V.32terbo (V.32bis's 16800 and
-     * 19200; the library takes it only with V.32bis): experimental, off
-     * unless the owner turned them on, both roles (the originate mask below
-     * keeps them); not on a console port, which runs a fixed set */
-    if (CFG_ON(c, CFG_OPT_VFC) && full_options(c, bbs)) d.modulations |= V90M_MOD_VFC;
-    if (CFG_ON(c, CFG_OPT_TERBO) && (c->modulations & CFG_MOD_V32BIS) && full_options(c, bbs))
-        d.modulations |= V90M_MOD_V32TERBO;
-    /* 1200 bit/s: V.22 and, behind a 2225 Hz answer tone, Bell 212A (the
-     * library offers 212A only with V.22) */
-    if (c->modulations & (CFG_MOD_V22BIS | CFG_MOD_V22)) {
-        d.modulations |= V90M_MOD_V22;
-        if (c->bell212a) d.modulations |= V90M_MOD_BELL212A;
-    }
-    /* 300 bit/s: V.21, and Bell 103 for a caller that turns out to be one */
-    if (c->modulations & CFG_MOD_V21) d.modulations |= V90M_MOD_V21;
-    if (c->bell103) d.modulations |= V90M_MOD_BELL103;
-    /* V.23 (1200 / 75, we send the 1200 unless v23_caller_fwd), and HST:
-     * each off unless the owner turned it on. HST runs on MNP error
-     * control, so MNP is on for a call that offers it (config: hst needs
-     * v42) */
-    if (c->v23) d.modulations |= V90M_MOD_V23;
-    /* HST two ways: a caller with no V.8 that sends HST's back channel, and
-     * a Courier as it calls a Courier, V.22bis at 2400 then a USR "HST" set
-     * in its V.42 XID (V90M_OPT_HST_XID; a caller without the set gets LAPM
-     * as before). Calling (libv90modem 0.9.0) only as a Courier calls a
-     * Courier, through the XID of a V.22bis call: with V.22 offered (else
-     * the modem refuses it) */
-    hst = c->hst && c->v42 && (!s->originate || (d.modulations & V90M_MOD_V22));
-    if (hst) d.modulations |= V90M_MOD_HST;
-    if (hst && !s->originate) d.options |= V90M_OPT_HST_XID;
-    if (c->v42 && (c->mnp || hst)) d.v42.mnp.enable = 1;
-    /* the further switches: the line repairs and the rest (srv_lib_options) */
-    d.options |= srv_lib_options(c);
-    /* V.8 off (answering): a plain answer tone, the caller starts as
-     * without V.8 (V90M_OPT_NO_V8) */
-    if (!c->v8 && !s->originate) d.options |= V90M_OPT_NO_V8;
-    /* x2 (U.S. Robotics' 56k of 1997) and K56flex (the 1996 56k, experimental):
-     * each offered alongside V.34 when the owner turned it on for this line.
-     * The library needs V.34 with either (without it V90M_ENOTSUP), offers
-     * neither on an A-law line (unless x2_alaw or k56_alaw), and never in
-     * the calling role (both are answering only). Either may be on for
-     * both ports, but only one heavy
-     * call runs at a time: two heavy data-mode calls do not fit the CPU, so a
-     * line offers x2 or K56flex only while the shared slot is free, and holds
-     * it for this call. Only one modulation can connect per call, so a call
-     * that offers both still needs just one slot. Reserved here (before the
-     * originate strip below) only when we really will offer one, so the slot
-     * never leaks. */
-    if ((c->x2 || c->k56) && (c->modulations & CFG_MOD_V34) && !s->originate
-        && full_options(c, bbs) && !acts && !webtv_tf
-        && (!s->heavy_slot || *s->heavy_slot == 0)) {
-        if (c->x2)  d.modulations |= V90M_MOD_X2;
-        if (c->k56) d.modulations |= V90M_MOD_K56;
-        s->heavy_held = 1;
-        if (s->heavy_slot) (*s->heavy_slot)++;
-    }
-    d.alaw = c->law == CFG_LAW_ALAW;
-    d.echo_delay = s->echo_delay;
-    d.rx_linear = s->rx_linear; d.max_tx_code = s->max_tx_code;
-    d.max_down = c->max_down; d.max_up = c->max_up;
-    if (s->originate) {
-        /* what the calling side can do so far */
-        d.originate = 1;
-        d.modulations &= V90M_MOD_V34 | V90M_MOD_VFC | V90M_MOD_V32BIS | V90M_MOD_V32TERBO | V90M_MOD_V22 | V90M_MOD_V21
-                         | V90M_MOD_HST;
-    }
-    if (webtv_tf) d.modulations &= ~(V90M_MOD_V90 | V90M_MOD_V92);      /* (x2 and K56flex: not offered above) */
-    /* a WebTV box's modem asks V.34 for more than its own line probe
-     * projected and then fails error control: our transmit kept to the
-     * box's projection (libv90modem's V.34 transmit cap; answering only) */
-    if (s->webtv) d.options |= V90M_OPT_V34_TX_CAP;
-    if (!c->v42) { d.v42.detect = 1; d.v42.fallback = 1; d.v42.t400_ms = 1; }  /* straight to start-stop */
-    if (acts) {
-        /* ACTS's terms: up to 9600 bit/s and on (V.32bis here; no V.34 or
-         * V.90, whose delay wanders more), 8N1 with no error control or
-         * compression, so that an octet's time is its time on the line */
-        uint32_t m = d.modulations & (V90M_MOD_V32BIS | V90M_MOD_V22 | V90M_MOD_BELL212A | V90M_MOD_V21 | V90M_MOD_BELL103);
-        d.modulations = m ? m : d.modulations & V90M_MOD_V34;   /* the owner left only fast ones on */
-        d.v42.detect = 1; d.v42.fallback = 1; d.v42.t400_ms = 1;
-        d.v42.mnp.enable = 0;
-        d.v42.lapm.v42bis_tx = 0; d.v42.lapm.v42bis_rx = 0; d.v42.lapm.v44_tx = 0; d.v42.lapm.v44_rx = 0;
-    }
-    if (!c->v42bis) {
-        /* the switch is for data compression as a whole: V.42 bis and V.44 */
-        d.v42.lapm.v42bis_tx = 0; d.v42.lapm.v42bis_rx = 0;
-        d.v42.lapm.v44_tx = 0; d.v42.lapm.v44_rx = 0;
-    }
-    /* Encryption on request: with a login (CHAP or PAP), MS-CHAPv2 is
-     * offered first (MS-CHAP v1 first to Windows 98, recognised by its first
-     * LCP request: it logs in with v2 but makes MPPE keys from v1 only), then
-     * the other MS-CHAP, CHAP-MD5 and (a PAP port) PAP, each for a caller
-     * that Naks or Rejects the one before; so a caller that wants
-     * MPPE has the keys for it and gets it (ppp.h, encrypt 0), and one
-     * that does not ask is served in the clear. Never on a console port,
-     * which keeps the port's own login, nor for a WebTV box. */
-    enc = c->auth != CFG_AUTH_NONE && full_options(c, bbs) && !s->webtv;
-    if (s->webtv) {
-        /* the box's own PAP login, whoever it says it is; some boxes give
-         * up on a link that asks for none */
-        d.ppp.auth = PPP_AUTH_PAP;
-        d.ppp.pap_cb = webtv_pap;
-        /* VJ header compression offered, as DreamPi's pppd does (its
-         * defaults, which WebTV boxes have used for years): on a page of
-         * many small images it saves some 40 octets a packet each way */
-    } else if (enc)
-        d.ppp.auth = PPP_AUTH_MSCHAPV1 | PPP_AUTH_MSCHAPV2 | PPP_AUTH_CHAP | (c->auth == CFG_AUTH_PAP ? PPP_AUTH_PAP : 0);
-    else
-        d.ppp.auth = c->auth == CFG_AUTH_CHAP ? PPP_AUTH_CHAP : c->auth == CFG_AUTH_PAP ? PPP_AUTH_PAP : PPP_AUTH_NONE;
-    d.ppp.encrypt = 0;              /* on request, never required */
-    d.ppp.users = s->users; d.ppp.n_users = (size_t)c->n_users;
-    d.ppp.our_ip = c->ppp_local; d.ppp.peer_ip = c->ppp_peer;
-    /* the callers' name server: the box (dnsrelay.h), or the servers themselves */
-    if (c->dns_relay) { d.ppp.dns1 = c->ppp_local; d.ppp.dns2 = 0; }
-    else { d.ppp.dns1 = c->dns[0]; d.ppp.dns2 = c->dns[1]; }
-    d.ppp.mru = (uint16_t)c->mru;
-    /* TCP held to what the tunnel takes (srv_tun_mtu): on a port that may
-     * encrypt it is 4 octets short of the MRU even when this call does not */
-    d.ppp.mss_max = (uint16_t)(srv_tun_mtu(c) > 40 ? srv_tun_mtu(c) - 40 : 0);
-    /* LCP echo keepalive; never for a WebTV box, which answers no
-     * Echo-Request (a lost line still ends the call through the modem) */
-    d.ppp.echo_interval_ms = s->webtv ? 0 : (uint32_t)c->echo_interval * 1000u;
-    /* [ppp] compression: CCP with Deflate and MPPC; off, CCP only for a
-     * caller that asks for MPPE */
-    d.ppp.comp = !c->compression ? PPP_COMP_NONE : (PPP_COMP_DEFLATE | PPP_COMP_MPPC);
-    if (for_console(c) && !bbs && !s->dc_remote) {
-        /* The number and the login are the port's, as for every service.
-         * Whatever [ppp] and [network] say: no CCP (one game is known to
-         * get it wrong, and the console has no use for it), and the name
-         * servers that know where the games' servers are today. V.92 is
-         * left out above: the console's modem is older than it. */
-        d.ppp.comp = PPP_COMP_NONE;
-        d.ppp.no_vj = 1;            /* nor VJ header compression, for the same reason */
-        d.ppp.dns1 = CONSOLE_DNS1; d.ppp.dns2 = CONSOLE_DNS2;
-        console_init(&s->console);
-    }
-    /* a different seed for every call */
-    s->seed = s->seed * 1664525u + 1013904223u;
-    d.ppp.seed = s->seed ^ s->clock;
-    if (s->entropy_n) { d.ppp.entropy = s->entropy; d.ppp.entropy_n = s->entropy_n; }
-    d.ppp.ctx = s; d.ppp.ip_rx = ip_from_caller;
-    /* the owner's check of each login first (RADIUS), but never of a WebTV
-     * box's built-in one, which any name and password pass */
-    if (!s->webtv) d.ppp.check_cb = login_check;
-    d.ppp.trace = s->ppp_trace;
+    call_modem_options(s, &d, bbs, acts, webtv_tf);
+    call_ppp_options(s, &d, bbs);
     if (for_link(c) || bbs || acts || s->dc_remote || s->link == SRV_LINK_L2TP) d.raw_rx = raw_from_caller;
     d.raw_ec = bbs || s->dc_remote || s->link == SRV_LINK_L2TP;
     /* The terminal menu on a PPP service's own number: the call starts as
@@ -1125,27 +1171,7 @@ static void call_start(srv_t *s)
         d.options &= ~V90M_OPT_NO_V8;
     /* Only the exact profile. Line settings and ceilings negotiate as usual. */
     d.force_v22 = s->profile_v22 && d.modulations == V90M_MOD_V22;
-    /* the call object: cleared while the line waited (prep_step), as far
-     * as dce_clean says; the rest now (a call that came too soon) */
-    if (s->dce_clean < sizeof s->dce) {
-        memset((uint8_t *)&s->dce + s->dce_clean, 0, sizeof s->dce - s->dce_clean);
-        s->work += sizeof s->dce - s->dce_clean;
-    }
-    dce_init_zeroed(&s->dce, &d);
-    s->dce_clean = 0; s->prep = 0;
-    s->neg_offered = d.force_v22 ? 1u << ST_MOD_V22 : srv_offered_of(d.modulations);
-    s->work += callspec_begin(&s->spec, s->dce.modem);
-    /* the start-up recorder, from the modem's first sample (our answer: no
-     * dialing in it), when the owner turned it on for this port and no
-     * other port's call is being recorded */
-    if (s->rec && CFG_ON(c, CFG_OPT_STARTUP_REC) && !!s->rec->full_limit == !!c->diag_full &&
-        s->dce.modem && diagcap_begin(s->rec, s, silence(s)) == 0)
-    {
-        s->rec_now = s->rec_call = 1;
-        s->rec->automatic = !s->rec->full_limit && c->diag_auto;
-    }
-    dce_get_status(&s->dce, &s->ds);
-    s->in_call = 1; s->hangup_sent = 0;
+    call_init(s, &d);
 }
 
 st_mod_t srv_mod_of(int m)
