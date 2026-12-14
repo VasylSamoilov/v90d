@@ -53,7 +53,7 @@ static int random16(uint8_t out[16])
 
 /* the name the peer gave, quoted and printable, for the log: none when the
  * login failed on a name that is nobody's (it may be a password typed in
- * the wrong field; ppp.c keeps it out of peer_name then) */
+ * the wrong field; ppp_auth.c keeps it out of peer_name then) */
 static void name_of(const srv_t *s, char out[PPP_NAME_MAX + 4])
 {
     ppp_status_t ps;
