@@ -309,19 +309,35 @@ static void rec_release(int updating)
     rec_retry = 0;
 }
 
-static void rec_apply(void)
+/* rec_ports for the lines in mask, with the full-call cap when there is one */
+static int rec_ports_mask = -1; static uint32_t rec_ports_limit;
+static void rec_ports_fill(int mask, int with_limit)
 {
-    int i, want = 0;
-    char *w = rec_ports;
-    if (fw_pid > 0 || fw_restarting) return;
-    if (rec.buf && !!rec.full_limit != live.diag_full) rec_release(0);
+    char *w = rec_ports; int i, any = 0;
     rec_ports[0] = '\0';
     for (i = 0; i < n_ports; i++) {
-        if (!CFG_ON(&S[i].cfg, CFG_OPT_STARTUP_REC)) continue;
-        w += snprintf(w, (size_t)(rec_ports + sizeof rec_ports - w), "%sline %d", want ? " and " : "", i + 1);
-        want = 1;
+        if (!(mask & (1 << i))) continue;
+        w += snprintf(w, (size_t)(rec_ports + sizeof rec_ports - w), "%sline %d", any ? " and " : "", i + 1);
+        any = 1;
     }
-    if (!want) {
+    if (with_limit && rec.full_limit)
+        snprintf(w, (size_t)(rec_ports + sizeof rec_ports - w), ", max %u s", rec.full_limit / DIAGCAP_RATE);
+    rec_ports_mask = with_limit ? mask : -1;
+    rec_ports_limit = rec.full_limit;
+}
+
+/* Runs in every block with all lines free: the recorder's memory as the
+ * settings want it. The status text is rebuilt only when it changes (an
+ * snprintf per line per block was most of this function's cost). */
+static void rec_apply(void)
+{
+    int i, mask = 0;
+    if (fw_pid > 0 || fw_restarting) return;
+    if (rec.buf && !!rec.full_limit != live.diag_full) rec_release(0);
+    for (i = 0; i < n_ports; i++)
+        if (CFG_ON(&S[i].cfg, CFG_OPT_STARTUP_REC)) mask |= 1 << i;
+    if (!mask) {
+        rec_ports[0] = '\0';
         if (rec.buf) rec_release(0);
         rec_retry = 0;
         return;
@@ -345,11 +361,12 @@ static void rec_apply(void)
         diagcap_init(&rec, m);
         if (live.diag_full) rec.full_limit = (uint32_t)((bytes - DIAGCAP_HDR) / 3);
         for (i = 0; i < n_ports; i++) srv_set_recorder(&S[i], &rec);
+        rec_ports_fill(mask, 0);
         logf_(CFG_LOG_INFO, "%s recording on (%s): %u octets of memory",
               live.diag_full ? "full call" : "start-up", rec_ports, (unsigned)bytes);
     }
-    if (rec.full_limit)
-        snprintf(w, (size_t)(rec_ports + sizeof rec_ports - w), ", max %u s", rec.full_limit / DIAGCAP_RATE);
+    if (!rec_ports[0] || mask != rec_ports_mask || rec.full_limit != rec_ports_limit)
+        rec_ports_fill(mask, 1);
 }
 
 static const char *rec_submit(int port, uint32_t number, const char *dest, size_t len, uint32_t now, int automatic);

@@ -63,6 +63,7 @@ typedef int (*srv_svc_fn)(const char *dialed);
 typedef struct srv {
     cfg_t      cfg;             /* in force for the current / next call */
     cfg_t      next; int have_next;
+    uint8_t    sil;             /* G.711 silence of cfg.law: set by adopt(), sent every idle sample */
     tel_t      tel;
     dce_t      dce;
     status_t   status;
@@ -115,6 +116,8 @@ typedef struct srv {
 void    srv_init(srv_t *s, const cfg_t *cfg, uint32_t seed, srv_ip_fn ip_out, void *ctx);
 /* One sample: the loop state (1 = off hook) and the G.711 codeword from the
  * line in, the codeword for the line out (law as in cfg.law). */
+/* the G.711 codeword for silence in the law in force */
+uint8_t srv_silence(const srv_t *s);
 uint8_t srv_tick(srv_t *s, int offhook, uint8_t rx);
 /* The same for a line whose codec receives in 16-bit linear (line.h): rx is
  * the sample on the 16-bit scale of the G.711 tables (mu-law +/-32124, A-law

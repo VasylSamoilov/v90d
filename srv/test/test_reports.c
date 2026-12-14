@@ -120,6 +120,7 @@ static void test_flash(void)
     diagcap_init(&rec, NULL); /* discard the static test fixture */
     rec_apply();
     assert(rec.buf && !rec.full_limit);
+    assert(!strcmp(rec_ports, "line 1 and line 2"));
     S[0].rec_call = 1;
     begin(1);
     finish_call(ST_END_TRAIN_FAILED);
@@ -147,6 +148,18 @@ static void test_flash(void)
     strcpy(live.admin_password, "test");
     rec_apply();
     assert(rec.buf && rec.full_limit);
+    assert(!strncmp(rec_ports, "line 1 and line 2, max ", 23));
+    /* the status text follows the settings, and is not rebuilt when they stay */
+    S[1].cfg.opts &= ~CFG_OPT(CFG_OPT_STARTUP_REC);
+    rec_apply();
+    assert(rec.buf && !strncmp(rec_ports, "line 1, max ", 12));
+    S[1].cfg.opts |= CFG_OPT(CFG_OPT_STARTUP_REC);
+    rec_apply();
+    assert(!strncmp(rec_ports, "line 1 and line 2, max ", 23));
+    rec_ports[5] = '#';                      /* a rebuild would undo this */
+    rec_apply();
+    assert(rec_ports[5] == '#');
+    rec_ports[5] = ' ';
     uint8_t *mapping = rec.buf;
     size_t page = (size_t)sysconf(_SC_PAGESIZE);
     uint8_t *last = mapping + ((DIAGCAP_HDR + 3u * rec.full_limit - 1) / page) * page;

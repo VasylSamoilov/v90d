@@ -39,7 +39,8 @@ int srv_level_rms(int dbm0)
     return (int)v;
 }
 
-static uint8_t silence(const srv_t *s) { return v90m_g711_encode(s->cfg.law == CFG_LAW_ALAW, 0); }
+static uint8_t silence(const srv_t *s) { return s->sil; }
+uint8_t srv_silence(const srv_t *s) { return s->sil; }
 
 /* the port is set up for a game console: config.h, console.h */
 static int for_console(const cfg_t *c) { return c->service == CFG_SERVICE_DREAMCAST; }
@@ -458,6 +459,7 @@ static void adopt(srv_t *s, const cfg_t *cfg)
 {
     tel_cfg t; int i;
     s->cfg = *cfg; s->have_next = 0;
+    s->sil = v90m_g711_encode(cfg->law == CFG_LAW_ALAW, 0);   /* not per sample: 32% of an idle block */
     s->status.service = cfg->service;
     s->status.v92 = cfg->v92 && full_options(cfg, 0);
     s->status.startup_rec = CFG_ON(cfg, CFG_OPT_STARTUP_REC);

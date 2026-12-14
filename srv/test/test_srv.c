@@ -2898,6 +2898,28 @@ static void test_line_dev(void)
 
 /* the codec's 16-bit linear samples come 10.9 dB (2/7) below the scale of
  * the G.711 tables (measured on the unit); line_lin_sample puts them on it */
+/* On hook the line carries G.711 silence of the law in force, and still the
+ * right one after the law changes (the codeword is kept, not worked out on
+ * every sample). */
+static void test_idle_silence(void)
+{
+    cfg_t c; int i, ok_u = 1, ok_a = 1;
+    base_cfg(&c); c.law = CFG_LAW_ULAW;
+    srv_init(&S, &c, 3, lan_rx, NULL);
+    for (i = 0; i < 400; i++) ok_u &= srv_tick(&S, 0, 0xFF) == v90m_g711_encode(0, 0);
+    CHECK(ok_u);
+    CHECK_EQ_I(v90m_g711_encode(0, 0), 0xFF);
+    c.law = CFG_LAW_ALAW;
+    srv_reconfigure(&S, &c);                 /* on hook: taken at once */
+    for (i = 0; i < 400; i++) ok_a &= srv_tick(&S, 0, 0xD5) == v90m_g711_encode(1, 0);
+    CHECK(ok_a);
+    CHECK_EQ_I(v90m_g711_encode(1, 0), 0xD5);
+    CHECK_EQ_I(srv_silence(&S), 0xD5);
+    c.law = CFG_LAW_ULAW;
+    srv_reconfigure(&S, &c);
+    CHECK_EQ_I(srv_silence(&S), 0xFF);
+}
+
 static void test_lin_scale(void)
 {
     CHECK_EQ_I(line_lin_sample(0), 0);
@@ -4169,6 +4191,7 @@ int main(void)
     test_startup_rec_no_ec(1);
     test_startup_rec_flag_chars();
     test_startup_rec_cap();
+    test_idle_silence();
     test_lin_scale();
     test_routes();
     test_webtv();
