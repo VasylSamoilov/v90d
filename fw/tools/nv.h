@@ -30,6 +30,7 @@
 #define NV_OLD_CONF   0x060000ul        /* settings of a box started the old way */
 #define NV_CONF_OFF   0x20000ul         /* settings of a box started by the loader: in its own core */
 #define NV_CONF_SIZE  0x10000ul
+#define NV_CONF_SLOT  0x8000u         /* the backup of the settings, in the same 64 KiB (nvboot.c) */
 #define NV_BLOB_MAX   (60u * 1024)
 #define NV_GS_MAGIC   0x23C97AF9ul
 #define NV_UI_MAGIC   0x27051956ul

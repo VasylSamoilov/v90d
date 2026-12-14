@@ -653,10 +653,43 @@ class Upgrade(unittest.TestCase):
                     self.assertEqual(got, ('stock', 1), (cut, torn))
 
 
+SLOT = 0x8000           # the settings' 64 KiB: the copy at +0, its backup at +SLOT (nvboot.c)
+
+
+def old_reader(flash, at):
+    """What a v90nv from before the backup reads: the copy at the start, or None."""
+    h = flash[at:at + 12]
+    n, crc = struct.unpack('<II', h[4:12])
+    if h[:4] != b'V90D' or n > 60 * 1024 or zlib.crc32(flash[at + 12:at + 12 + n]) & 0xFFFFFFFF != crc:
+        return None
+    return flash[at + 12:at + 12 + n]
+
+
+def with_conf(flash, at, first, second=None):
+    """flash with the settings area at `at` holding `first` at +0 (None: a
+    copy cut short) and `second` at +SLOT (None: erased)"""
+    f = bytearray(flash)
+    f[at:at + 0x10000] = b'\xff' * 0x10000
+    if first is not None:
+        b = blob(first)
+        f[at:at + len(b)] = b
+    else:
+        b = blob(b'cut short\n' * 40)
+        b = b'\0\0\0\0' + b[4:len(b) // 2]
+        f[at:at + len(b)] = b
+    if second is not None:
+        b = blob(second)
+        f[at + SLOT:at + SLOT + len(b)] = b
+    return bytes(f)
+
+
+SETTINGS_BOXES = ((lambda: loader_flash(0), CORE[0] + 0x20000), (lambda: loader_flash(1), CORE[1] + 0x20000), (old_flash, 0x060000))
+
+
 class Settings(unittest.TestCase):
     def test_round_trip_and_place(self):
         conf = b'number 42\nuser a b\n'
-        for make, at in ((lambda: loader_flash(0), CORE[0] + 0x20000), (lambda: loader_flash(1), CORE[1] + 0x20000), (old_flash, 0x060000)):
+        for make, at in SETTINGS_BOXES:
             b = Box(self, make())
             out = os.path.join(b.dir, 'out')
             if make is old_flash:
@@ -669,6 +702,7 @@ class Settings(unittest.TestCase):
             after = b.get()
             self.assertTrue(within(diff(before, after), [(at, at + 0x10000)]))
             self.assertEqual(after[at:at + 12 + len(conf)], blob(conf))
+            self.assertEqual(after[at + SLOT:at + SLOT + 12 + len(conf)], blob(conf))      # and its backup
             self.assertEqual(b.nv('conf-load', out)[0], 0)
             self.assertEqual(rd(out), conf)
             self.assertEqual(b.nv('conf-save', b.file('c', conf))[0], 0)    # unchanged: not written again
@@ -678,29 +712,110 @@ class Settings(unittest.TestCase):
             # the box still starts what it started before
             self.assertEqual(b.start()[0], 'old' if make is old_flash else 'loader')
 
+    def cut_through(self, b, start, c, olds):
+        """conf-save c cut short before every step in turn, whole and torn:
+        the settings read afterwards are always c or one of olds"""
+        out = os.path.join(b.dir, 'out')
+        for torn in (False, True):
+            for cut in range(0, 400):
+                b.set(start)
+                rc, _ = b.nv('conf-save', b.file('c', c), cut=cut, torn=torn)
+                lrc, _ = b.nv('conf-load', out)
+                self.assertEqual(lrc, 0, (cut, torn))
+                self.assertIn(rd(out), (c,) + olds, (cut, torn))
+                if rc == 0:
+                    self.assertEqual(rd(out), c)
+                    # and a save after the cut leaves both copies whole
+                    self.assertEqual(b.nv('conf-save', b.file('d', b'after\n'))[0], 0)
+                    f = b.get()
+                    self.assertEqual(old_reader(f, self.at), b'after\n')
+                    self.assertEqual(old_reader(f, self.at + SLOT), b'after\n')
+                    break
+                self.assertEqual(rc, 99)
+            else:
+                self.fail('conf-save never finished')
+
     def test_power_cut(self):
         a, c = b'number 1\n' * 50, b'number 2\n' * 700
-        for make in (lambda: loader_flash(1), old_flash):
+        for make, self.at in (SETTINGS_BOXES[1], SETTINGS_BOXES[2]):
             b = Box(self, make())
             self.assertEqual(b.nv('conf-save', b.file('a', a))[0], 0)
-            start = b.get()
+            self.cut_through(b, b.get(), c, (a,))
+            self.assertEqual(b.start()[0], 'old' if make is old_flash else 'loader')
+
+    def test_power_cut_from_each_state_a_cut_leaves(self):
+        # the first copy cut short with the backup whole, the backup cut
+        # short or missing with the first copy whole
+        a, c = b'number 1\n' * 50, b'number 2\n' * 700
+        make, self.at = SETTINGS_BOXES[0]
+        b = Box(self, make())
+        for first, second in ((None, a), (a, None), (a, c), (c, a)):
+            self.cut_through(b, with_conf(make(), self.at, first, second), c, (a,))
+
+    def test_upgrade_from_one_copy(self):
+        # a box that saved its settings with a v90nv from before the backup:
+        # one copy at the start, the rest of the area as it was
+        a, c = b'number 1\n' * 50, b'number 2\n' * 700
+        for make, self.at in SETTINGS_BOXES:
+            b = Box(self, with_conf(make(), self.at, a))
             out = os.path.join(b.dir, 'out')
-            for torn in (False, True):
-                for cut in range(0, 200):
-                    b.set(start)
-                    rc, _ = b.nv('conf-save', b.file('c', c), cut=cut, torn=torn)
-                    lrc, _ = b.nv('conf-load', out)
-                    if lrc == 0:
-                        self.assertIn(rd(out), (a, c), cut)
-                    else:
-                        self.assertEqual(lrc, 1)
-                    self.assertEqual(b.start()[0], 'old' if make is old_flash else 'loader')
-                    if rc == 0:
-                        self.assertEqual(rd(out), c)
-                        break
-                    self.assertEqual(rc, 99)
+            self.assertEqual(b.nv('conf-load', out)[0], 0)
+            self.assertEqual(rd(out), a)
+            self.cut_through(b, b.get(), c, (a,))
+        # rubbish where the backup goes (an old, larger save) is no backup
+        f = bytearray(with_conf(loader_flash(0), CORE[0] + 0x20000, a))
+        f[CORE[0] + 0x20000 + SLOT:CORE[0] + 0x20000 + SLOT + 12] = b'V90D' + struct.pack('<II', 5, 0)
+        b = Box(self, bytes(f))
+        self.assertEqual(b.nv('conf-load', os.path.join(b.dir, 'out'))[0], 0)
+        self.assertEqual(rd(os.path.join(b.dir, 'out')), a)
+
+    def test_a_copy_larger_than_half_the_area(self):
+        # an old v90nv kept up to 60 KiB at the start: still read, and the
+        # next (smaller) save leaves two copies; a save that large still
+        # works, as one copy
+        big, small = bytes(range(256)) * 160, b'number 3\n'
+        at = CORE[0] + 0x20000
+        b = Box(self, with_conf(loader_flash(0), at, big))
+        out = os.path.join(b.dir, 'out')
+        self.assertEqual(b.nv('conf-load', out)[0], 0)
+        self.assertEqual(rd(out), big)
+        self.assertEqual(b.nv('conf-save', b.file('s', small))[0], 0)
+        f = b.get()
+        self.assertEqual((old_reader(f, at), old_reader(f, at + SLOT)), (small, small))
+        self.assertEqual(b.nv('conf-save', b.file('b', big))[0], 0)
+        self.assertEqual(b.nv('conf-load', out)[0], 0)
+        self.assertEqual(rd(out), big)
+        self.assertEqual(old_reader(b.get(), at), big)
+
+    def test_which_copy_is_read(self):
+        a, c = b'number 1\n', b'number 2\n'
+        for make, at in SETTINGS_BOXES:
+            for first, second, want in ((a, c, a), (None, c, c), (a, None, a), (None, None, None)):
+                b = Box(self, with_conf(make(), at, first, second))
+                out = os.path.join(b.dir, 'out')
+                rc, _ = b.nv('conf-load', out)
+                if want is None:
+                    self.assertEqual(rc, 1)                 # both damaged: factory settings, as before
                 else:
-                    self.fail('conf-save never finished')
+                    self.assertEqual(rc, 0, (first, second))
+                    self.assertEqual(rd(out), want)
+
+    def test_downgrade(self):
+        # a v90nv from before the backup reads the copy at the start: after
+        # a save it holds what was saved. What that older v90nv saves goes
+        # to the start alone and leaves an older backup behind, and this
+        # v90nv reads the copy at the start first.
+        at = CORE[1] + 0x20000
+        b = Box(self, loader_flash(1))
+        for conf in (b'number 1\n', b'number 2\n' * 300, b'number 3\n'):
+            self.assertEqual(b.nv('conf-save', b.file('c', conf))[0], 0)
+            self.assertEqual(old_reader(b.get(), at), conf)
+        f = bytearray(b.get())                     # what the older v90nv does: its sector erased, its copy written
+        f[at:at + 0x1000] = b'\xff' * 0x1000
+        f[at:at + 24] = blob(b'older v90nv\n')
+        b.set(bytes(f))
+        self.assertEqual(b.nv('conf-load', os.path.join(b.dir, 'out'))[0], 0)
+        self.assertEqual(rd(os.path.join(b.dir, 'out')), b'older v90nv\n')
 
     def test_a_stock_install_into_our_set_takes_them_along(self):
         # written down because it is a limit of the design, not a wish

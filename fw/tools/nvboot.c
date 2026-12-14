@@ -344,24 +344,59 @@ out:
     return r;
 }
 
-/* ---- the settings: "V90D", length, CRC-32 (little endian), data ---- */
+/* ---- the settings -------------------------------------------------------
+ * A copy is "V90D", length, CRC-32 of the data (little endian), the data.
+ * The 64 KiB of the settings hold two: the first at the start, where every
+ * v90nv has read it, and its backup at NV_CONF_SLOT. A save writes one copy
+ * whole and reads it back before it touches the other, so a power cut at
+ * any moment leaves at least one copy whole: the old settings or the new.
+ * The first copy is the one read; the backup only when the first does not
+ * add up. Written in that order, the first copy holds the newest settings
+ * whenever it is whole, which is also what a v90nv from before the backup
+ * reads (a box taken back to such a firmware keeps its settings).
+ *
+ * A copy too large for half the area (the older v90nv took up to
+ * NV_BLOB_MAX) still goes to the start alone, as before, with no backup:
+ * a cut while it is written leaves no settings. */
 static uint8_t blob[12 + NV_BLOB_MAX], blob_now[12 + NV_BLOB_MAX];
+
+/* the copy at `at` adds up: its length (header included), else 0 */
+static uint32_t conf_copy(nvflash *f, uint32_t at, uint32_t max, uint8_t *b)
+{
+    uint32_t n;
+    if (nf_read(f, at, b, 12) != NV_OK || memcmp(b, "V90D", 4)) return 0;
+    n = nv_le32(b + 4);
+    if (n > max || nf_read(f, at + 12, b + 12, n) != NV_OK || nv_le32(b + 8) != nv_crc32(b + 12, n)) return 0;
+    return 12 + n;
+}
+
+/* the copy at `at` becomes blob[0..total): the old one stops being one, the
+ * new one becomes one with its last write, and is read back whole */
+static int conf_write(nvflash *f, uint32_t at, uint32_t total)
+{
+    uint8_t b[4]; int r;
+    if (nf_read(f, at, b, 4) != NV_OK) return NV_E_IO;
+    if (!memcmp(b, "V90D", 4) && (r = nf_program(f, at, ZERO4, 4)) != NV_OK) return r;
+    if ((r = nf_erase(f, at, (total + NV_SECTOR - 1) & ~(uint32_t)(NV_SECTOR - 1))) != NV_OK) return r;
+    if ((r = nf_program(f, at + 4, blob + 4, total - 4)) != NV_OK) return r;
+    if ((r = nf_program(f, at, blob, 4)) != NV_OK) return r;
+    if (conf_copy(f, at, NV_BLOB_MAX, blob_now) != total || memcmp(blob_now, blob, total)) return NV_E_VERIFY;
+    return NV_OK;
+}
 
 int nv_conf_load(nvflash *f, const nv_where *w, const char *path)
 {
-    uint32_t n; FILE *o;
+    uint32_t total; FILE *o;
     if (w->scheme == NV_NONE) return 1;
-    if (nf_read(f, w->conf, blob, sizeof blob) != NV_OK) return NV_E_IO;
-    n = nv_le32(blob + 4);
-    if (memcmp(blob, "V90D", 4) || n > NV_BLOB_MAX || nv_le32(blob + 8) != nv_crc32(blob + 12, n)) return 1;
+    if (!(total = conf_copy(f, w->conf, NV_BLOB_MAX, blob)) && !(total = conf_copy(f, w->conf + NV_CONF_SLOT, NV_CONF_SLOT - 12, blob))) return 1;
     if (!(o = fopen(path, "wb"))) return NV_E_IO;
-    if (fwrite(blob + 12, 1, n, o) != n) { fclose(o); return NV_E_IO; }
+    if (fwrite(blob + 12, 1, total - 12, o) != total - 12) { fclose(o); return NV_E_IO; }
     return fclose(o) ? NV_E_IO : 0;
 }
 
 int nv_conf_save(nvflash *f, const nv_where *w, const char *path)
 {
-    FILE *i; size_t n; uint32_t total; int r;
+    FILE *i; size_t n; uint32_t total, first, back, at[2]; int r, k, same[2];
     if (w->scheme == NV_NONE) return 1;
     if (!(i = fopen(path, "rb"))) return NV_E_IO;
     n = fread(blob + 12, 1, NV_BLOB_MAX, i);
@@ -369,11 +404,23 @@ int nv_conf_save(nvflash *f, const nv_where *w, const char *path)
     fclose(i);
     memcpy(blob, "V90D", 4); nv_put_le32(blob + 4, (uint32_t)n); nv_put_le32(blob + 8, nv_crc32(blob + 12, n));
     total = 12 + (uint32_t)n;
-    if (nf_read(f, w->conf, blob_now, total) != NV_OK) return NV_E_IO;
-    if (!memcmp(blob_now, blob, total)) return 0;
-    /* the old one stops being one, the new one becomes one with its last write */
-    if (!memcmp(blob_now, "V90D", 4) && (r = nf_program(f, w->conf, ZERO4, 4)) != NV_OK) return r;
-    if ((r = nf_erase(f, w->conf, (total + NV_SECTOR - 1) & ~(uint32_t)(NV_SECTOR - 1))) != NV_OK) return r;
-    if ((r = nf_program(f, w->conf + 4, blob + 4, total - 4)) != NV_OK) return r;
-    return nf_program(f, w->conf, blob, 4);
+
+    /* what is there: a first copy, larger than half the area, has no backup */
+    first = conf_copy(f, w->conf, NV_BLOB_MAX, blob_now);
+    same[0] = first == total && !memcmp(blob_now, blob, total);
+    back = first > NV_CONF_SLOT ? 0 : conf_copy(f, w->conf + NV_CONF_SLOT, NV_CONF_SLOT - 12, blob_now);
+    same[1] = back == total && !memcmp(blob_now, blob, total);
+    if (total > NV_CONF_SLOT) return same[0] ? 0 : conf_write(f, w->conf, total);
+
+    /* Two copies. The one written first is the one that is not the only
+     * whole copy there is: the backup, unless it is that one. (A first copy
+     * too large for half the area lies under the backup: then nothing is
+     * safe to write first, and the first copy goes first, as it always did.) */
+    k = (!first && back) || first > NV_CONF_SLOT;
+    at[k] = w->conf + NV_CONF_SLOT; at[!k] = w->conf;
+    for (k = 0; k < 2; k++) {
+        if (same[at[k] != w->conf]) continue;
+        if ((r = conf_write(f, at[k], total)) != NV_OK) return r;
+    }
+    return 0;
 }
