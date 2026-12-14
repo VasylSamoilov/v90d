@@ -152,16 +152,19 @@ static void hear(uint32_t now_s)
     }
 }
 
-/* the box's resolv.conf: what DHCP (or the start) wrote, then ours */
-static void resolv(void)
+/* the box's resolv.conf: what DHCP (or the start) wrote, then ours.
+ * Rewritten whole into a file beside it and renamed over it: the relay
+ * (dnsrelay.c) reads it every few seconds and must never find it empty or
+ * half written. */
+int ra6_resolv(const char *file, const ra6_info *in)
 {
-    char path[256], buf[4096], want[512], *mark, *ours;
+    char path[256], tmp[264], buf[4096], want[512], *mark, *ours;
     FILE *f;
     size_t n = 0, wn = 0;
-    int i, theirs = 0;
-    const char *p = getenv("V90D_RESOLV") ? getenv("V90D_RESOLV") : "/etc/resolv.conf", *q;
+    int i, fd, ok, theirs = 0;
+    const char *p = file, *q;
     ssize_t l = readlink(p, path, sizeof path - 1);
-    if (l > 0) { path[l] = 0; p = path; }       /* the file it links to: written in place */
+    if (l > 0) { path[l] = 0; p = path; }       /* the file it links to is the one replaced */
     f = fopen(p, "r");
     if (f) { n = fread(buf, 1, sizeof buf - 1, f); fclose(f); }
     buf[n] = 0;
@@ -169,23 +172,31 @@ static void resolv(void)
     ours = mark ? mark : buf + n;               /* buf[..ours) is DHCP's, the rest our last */
     for (q = buf; (q = strstr(q, "nameserver")) != NULL && q < ours; q += 10) theirs++;
     want[0] = 0;
-    if (R.in.n_dns && theirs < 3) {             /* the resolver reads three: ours after theirs */
+    if (in->n_dns && theirs < 3) {              /* the resolver reads three: ours after theirs */
         wn = (size_t)snprintf(want, sizeof want, "%s\n", RA6_MARK);
-        for (i = 0; i < R.in.n_dns && theirs + i < 3; i++) {
+        for (i = 0; i < in->n_dns && theirs + i < 3; i++) {
             char a[INET6_ADDRSTRLEN];
-            inet_ntop(AF_INET6, R.in.dns[i], a, sizeof a);
+            inet_ntop(AF_INET6, in->dns[i], a, sizeof a);
             wn += (size_t)snprintf(want + wn, sizeof want - wn, "nameserver %s\n", a);
-            if (wn >= sizeof want) return;
+            if (wn >= sizeof want) return -1;
         }
     }
-    if (strcmp(ours, want) == 0) return;        /* as it should be: left alone */
+    if (strcmp(ours, want) == 0) return 0;      /* as it should be: left alone */
     *ours = 0;
-    f = fopen(p, "w");
-    if (!f) return;
-    fputs(buf, f);
-    if (wn && buf[0] && buf[strlen(buf) - 1] != '\n') fputc('\n', f);
-    fputs(want, f);
-    fclose(f);
+    if ((size_t)snprintf(tmp, sizeof tmp, "%s.ra6", p) >= sizeof tmp) return -1;
+    /* created afresh, never through a link; one left by a write that never
+     * finished is ours to replace */
+    fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+    if (fd < 0 && unlink(tmp) == 0) fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+    if (fd < 0) return -1;
+    f = fdopen(fd, "w");
+    if (!f) { close(fd); unlink(tmp); return -1; }
+    ok = fputs(buf, f) >= 0;
+    if (ok && wn && buf[0] && buf[strlen(buf) - 1] != '\n') ok = fputc('\n', f) != EOF;
+    if (ok) ok = fputs(want, f) >= 0;
+    if (fclose(f) != 0) ok = 0;
+    if (!ok || rename(tmp, p) != 0) { unlink(tmp); return -1; }
+    return 1;
 }
 
 void ra6_poll(uint32_t now_ms)
@@ -201,5 +212,8 @@ void ra6_poll(uint32_t now_ms)
     hear(now_s);
     ra6_expire(&R.in, now_s);
     if (!R.in.heard && (int32_t)(now_ms - R.next_solicit) >= 0) { solicit(); R.next_solicit = now_ms + SOLICIT_MS; }
-    if ((int32_t)(now_ms - R.next_resolv) >= 0) { resolv(); R.next_resolv = now_ms + RESOLV_MS; }
+    if ((int32_t)(now_ms - R.next_resolv) >= 0) {
+        (void)ra6_resolv(getenv("V90D_RESOLV") ? getenv("V90D_RESOLV") : "/etc/resolv.conf", &R.in);
+        R.next_resolv = now_ms + RESOLV_MS;
+    }
 }

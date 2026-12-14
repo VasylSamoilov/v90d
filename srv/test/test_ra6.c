@@ -1,10 +1,15 @@
 /* What the router says (srv/ra6.h): the name servers (RDNSS) and the NAT64
- * prefix (PREF64) of a router advertisement. The socket is in ns_call (19). */
+ * prefix (PREF64) of a router advertisement, and the resolv.conf they go
+ * into. The socket is in ns_call (19). */
 #include "../ra6.h"
 #include "../../test/test.h"
 #include <arpa/inet.h>
+#include <dirent.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
+#include <sys/stat.h>
 
 static size_t ra_head(uint8_t *m)
 {
@@ -33,6 +38,81 @@ static size_t pref64(uint8_t *m, unsigned life_s, unsigned plc, const char *p)
     return 16;
 }
 static int is(const uint8_t *a, const char *txt) { uint8_t b[16]; inet_pton(AF_INET6, txt, b); return memcmp(a, b, 16) == 0; }
+
+static void put_file(const char *p, const char *txt) { FILE *f = fopen(p, "w"); if (f) { fputs(txt, f); fclose(f); } }
+static int file_is(const char *p, const char *txt)
+{
+    char b[1024]; size_t n = 0; FILE *f = fopen(p, "r");
+    if (!f) return 0;
+    n = fread(b, 1, sizeof b - 1, f); fclose(f); b[n] = 0;
+    return strcmp(b, txt) == 0;
+}
+static int entries(const char *dir)
+{
+    DIR *d = opendir(dir); struct dirent *e; int k = 0;
+    if (!d) return -1;
+    while ((e = readdir(d)) != NULL) if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) k++;
+    closedir(d);
+    return k;
+}
+static unsigned long inode(const char *p) { struct stat st; return stat(p, &st) ? 0 : (unsigned long)st.st_ino; }
+
+/* the box's resolv.conf: rewritten whole beside itself and renamed over,
+ * so that the relay reading it (dnsrelay.c) never sees it half written */
+static void test_resolv(void)
+{
+    char dir[] = "/tmp/test_ra6.XXXXXX", sub[32], path[48], link[48];
+    ra6_info in;
+    unsigned long ino;
+    static const char dhcp[] = "nameserver 192.0.2.53\n";
+    static const char both[] = "nameserver 192.0.2.53\n" RA6_MARK "\nnameserver 2001:db8::53\n";
+    if (!mkdtemp(dir)) { CHECK(0); return; }
+    snprintf(path, sizeof path, "%s/resolv.conf", dir);
+    memset(&in, 0, sizeof in);
+    inet_pton(AF_INET6, "2001:db8::53", in.dns[0]); in.dns_until[0] = 100; in.n_dns = 1;
+
+    put_file(path, dhcp);
+    ino = inode(path);
+    CHECK_EQ_I(ra6_resolv(path, &in), 1);
+    CHECK(file_is(path, both));
+    CHECK_EQ_I(entries(dir), 1);                /* no file left beside it */
+    CHECK(inode(path) != ino);                  /* a new file, not the old one written over */
+    ino = inode(path);
+    CHECK_EQ_I(ra6_resolv(path, &in), 0);       /* as it should be: left alone */
+    CHECK(inode(path) == ino);
+    in.n_dns = 0;                               /* ours gone: DHCP's alone again */
+    CHECK_EQ_I(ra6_resolv(path, &in), 1);
+    CHECK(file_is(path, dhcp));
+    CHECK_EQ_I(entries(dir), 1);
+
+    /* a temporary left by a write that never finished is replaced */
+    {
+        char tmp[56];
+        snprintf(tmp, sizeof tmp, "%s.ra6", path);
+        put_file(tmp, "half");
+        in.n_dns = 1;
+        CHECK_EQ_I(ra6_resolv(path, &in), 1);
+        CHECK(file_is(path, both));
+        CHECK_EQ_I(entries(dir), 1);
+    }
+
+    /* /etc/resolv.conf is a link: the file it links to is replaced, and
+     * the link stays */
+    snprintf(sub, sizeof sub, "%s/etc", dir);
+    snprintf(link, sizeof link, "%s/resolv.conf", sub);
+    CHECK(mkdir(sub, 0755) == 0);
+    CHECK(symlink(path, link) == 0);
+    put_file(path, dhcp);
+    CHECK_EQ_I(ra6_resolv(link, &in), 1);
+    CHECK(file_is(path, both));
+    {
+        struct stat st;
+        CHECK(lstat(link, &st) == 0 && S_ISLNK(st.st_mode));
+    }
+    CHECK_EQ_I(entries(dir), 2); CHECK_EQ_I(entries(sub), 1);
+
+    unlink(link); rmdir(sub); unlink(path); rmdir(dir);
+}
 
 int main(void)
 {
@@ -128,5 +208,6 @@ int main(void)
         CHECK_EQ_I(ra6_parse(m, n, 5, &in), 0);
         CHECK_EQ_I(in.n_dns, 1); CHECK(is(in.dns[0], "2001:db8::9"));
     }
+    test_resolv();
     T_REPORT("ra6");
 }

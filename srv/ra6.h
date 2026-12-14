@@ -38,6 +38,12 @@ void ra6_want(const char *ifname, int on);
 /* every block: the advertisements, a solicitation now and then, the box's resolv.conf */
 void ra6_poll(uint32_t now_ms);
 const ra6_info *ra6_now(void);
+/* Bring the resolv.conf at file (or the file it links to) up to date with
+ * in's name servers: DHCP's lines, then RA6_MARK and ours. It is written
+ * whole beside itself (file.ra6) and renamed over, never in place. Returns
+ * 1 when rewritten, 0 when it was as it should be, -1 when it could not
+ * be written. */
+int  ra6_resolv(const char *file, const ra6_info *in);
 /* the resolv.conf lines for ours: after the marker line, which ra6 rewrites */
 #define RA6_MARK "# v90d: IPv6 name servers from the router (ra6)"
 
