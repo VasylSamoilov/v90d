@@ -9,10 +9,10 @@ QEMU    ?= qemu-arm-static
 
 INC     := -I. -I../test -I../srv
 LIB_SRC := tscr.c tart.c guide.c tdir.c tmenu.c
-LIB_HDR := tscr.h tart.h guide.h tdir.h tmenu.h
-TESTS   := test_tscr test_guide test_tdir test_tmenu
+LIB_HDR := tscr.h tart.h tart_tab.h guide.h tdir.h tmenu.h
+TESTS   := test_tscr test_tart test_guide test_tdir test_tmenu
 
-.PHONY: all test test-arm clean
+.PHONY: all test test-arm clean tart-table
 all: test $(BUILD)/v90d-bbsinfo
 
 $(BUILD):
@@ -34,6 +34,11 @@ $(BUILD)/arm_test_%: test/test_%.c $(LIB_SRC) $(LIB_HDR) ../test/test.h | $(BUIL
 test-arm: $(addprefix $(BUILD)/arm_,$(TESTS))
 	@fail=0; for t in $(TESTS); do $(QEMU) ./$(BUILD)/arm_$$t || fail=1; done; \
 	if [ $$fail = 0 ]; then echo "ALL ARM TESTS PASS"; else echo "ARM TESTS FAILED"; exit 1; fi
+
+# after changing the planet's drawing: make tart-table (test_tart checks it)
+tart-table: tools/gen_tart.c tscr.h | $(BUILD)
+	$(CC) $(CFLAGS) -o $(BUILD)/gen_tart tools/gen_tart.c -lm
+	./$(BUILD)/gen_tart > tart_tab.h
 
 clean:
 	rm -rf $(BUILD)
