@@ -130,7 +130,7 @@ say what is verified and what is inferred.
 place of the maker's, in its 6.75 MiB part at 0x480000, so the box has what
 the HT802 has: the archive gateway, OpenVPN (the IWANGO games' VPN, its
 profile kept in `/scratch/v90d`), the daily update check and the Install
-button (`fwupdate.sh`, through obinv), the Dreamcast console's own address
+button (`fw/fwupdate.sh`, the same as on the HT80x, through obinv), the Dreamcast console's own address
 (`dclease.script`), and the clock from NTP. It holds our static BusyBox, our
 start files (`rootfs/`: `inittab`, `rcS` for the maker's kernel), the archive
 gateway and OpenVPN, and, taken out of BASE when it is built as the modules

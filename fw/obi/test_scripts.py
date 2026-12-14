@@ -24,7 +24,7 @@ import mkobifw  # noqa: E402
 SCRIPTS = {"obi": os.path.join(HERE, "obi"), "kinit": os.path.join(HERE, "kinit"),
            "udhcpc.script": os.path.join(HERE, "..", "udhcpc.script"),     # the HT80x's too
            "rcS": os.path.join(HERE, "rootfs", "etc", "init.d", "rcS"),
-           "fwupdate.sh": os.path.join(HERE, "fwupdate.sh"),
+           "fwupdate.sh": os.path.join(HERE, "..", "fwupdate.sh"),              # the HT80x's too
            "updatecheck.sh": os.path.join(HERE, "..", "updatecheck.sh"),
            "dclease.script": os.path.join(HERE, "..", "dclease.script"),
            "bbsfetch.sh": os.path.join(HERE, "..", "bbsfetch.sh")}
@@ -74,7 +74,7 @@ def commands(text):
         code = re.sub(r'"([^"]*)"', lambda m: " ; ".join("$(" + x + ")" for x in re.findall(r"\$\(([^)]*)\)", m.group(1))) or '""', code)
         code = re.sub(r"\$\{[^}]*\}", "x", code)
         code = re.sub(r"\$\(\([^)]*\)\)", "x", code)     # arithmetic, no command
-        code = re.sub(r"^\s*[^\s()]+\)", "", code)      # a case pattern
+        code = re.sub(r"^\s*[^\s()|]+(\s*\|\s*[^\s()|]+)*\s*\)", "", code)      # a case pattern (a | b)
         # the starts of simple commands
         for part in re.split(r"\$\(|;;|&&|\|\||[;|&(){}]|\bthen\b|\bdo\b|\belse\b|\b!\s", code):
             words = part.split()

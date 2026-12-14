@@ -62,9 +62,9 @@ files: $(BUILD)/kernel.xz obi kinit ../udhcpc.script ../v90d.conf ../VERSION ../
 BUSYBOX = ../build/busybox-1.36.1
 ROOTFS_ADD = ../../srv/build/v90d-obi:/usr/sbin/v90d $(BUILD)/obiline:/usr/sbin/obiline $(BUILD)/obinv:/usr/sbin/obinv \
              ../../arch/build/v90arch-arm:/usr/sbin/v90arch ../build/vpn/openvpn:/usr/sbin/openvpn \
-             ../updatecheck.sh:/etc/updatecheck.sh fwupdate.sh:/etc/fwupdate.sh ../dclease.script:/etc/dclease.script
+             ../updatecheck.sh:/etc/updatecheck.sh ../fwupdate.sh:/etc/fwupdate.sh ../dclease.script:/etc/dclease.script
 $(BUILD)/rootfs.sqsh: mkrootfs.py rootfs/etc/inittab rootfs/etc/init.d/rcS rootfs/etc/passwd rootfs/etc/group \
-                      fwupdate.sh ../updatecheck.sh ../dclease.script \
+                      ../fwupdate.sh ../updatecheck.sh ../dclease.script \
                       $(BUSYBOX)/busybox ../../arch/build/v90arch-arm ../build/vpn/openvpn \
                       ../../srv/build/v90d-obi $(BUILD)/obiline $(BUILD)/obinv FORCE
 	@test -n "$(BASE)" || { echo "make image BASE=your-OBi-firmware.fw"; exit 1; }
