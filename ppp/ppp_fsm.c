@@ -31,6 +31,11 @@ static void tlu(ppp_fsm_t *f) { if (f->ops->up) f->ops->up(f); }
 static void tld(ppp_fsm_t *f) { if (f->ops->down) f->ops->down(f); }
 static void tls(ppp_fsm_t *f) { if (f->ops->started) f->ops->started(f); }
 static void tlf(ppp_fsm_t *f) { if (f->ops->finished) f->ops->finished(f); }
+static void on_ack(ppp_fsm_t *f, const uint8_t *opts, size_t len)
+{
+    if (f->ops->recv_ack)
+        f->ops->recv_ack(f, opts, len);
+}
 
 static void irc_configure(ppp_fsm_t *f) { f->restart_count = f->max_configure; }
 static void irc_terminate(ppp_fsm_t *f) { f->restart_count = f->max_terminate; }
@@ -345,7 +350,7 @@ static void rca(ppp_fsm_t *f, uint8_t id, const uint8_t *opts, size_t len)
 
     switch (ST(f)) {
     case PPP_FSM_REQ_SENT:
-        f->ops->recv_ack(f, opts, len);
+        on_ack(f, opts, len);
         irc_configure(f);
         set_state(f, PPP_FSM_ACK_RCVD);
         break;
@@ -354,7 +359,7 @@ static void rca(ppp_fsm_t *f, uint8_t id, const uint8_t *opts, size_t len)
         scr(f);
         break;
     case PPP_FSM_ACK_SENT:
-        f->ops->recv_ack(f, opts, len);
+        on_ack(f, opts, len);
         irc_configure(f);
         set_state(f, PPP_FSM_OPENED);
         tlu(f);

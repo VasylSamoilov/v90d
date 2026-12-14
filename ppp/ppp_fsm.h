@@ -49,7 +49,8 @@ typedef struct {
      * PPP_CONF_REJ with the reply options written to out and *outlen. */
     int (*recv_cr)(ppp_fsm_t *f, const uint8_t *opts, size_t len,
                    uint8_t *out, size_t max, size_t *outlen);
-    /* The peer answered our Configure-Request (identifier matched). */
+    /* The peer answered our Configure-Request (identifier matched).
+     * recv_ack may be NULL: nothing to do on an Ack. */
     void (*recv_ack)(ppp_fsm_t *f, const uint8_t *opts, size_t len);
     void (*recv_nak)(ppp_fsm_t *f, const uint8_t *opts, size_t len);
     void (*recv_rej)(ppp_fsm_t *f, const uint8_t *opts, size_t len);

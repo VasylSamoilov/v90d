@@ -285,11 +285,6 @@ static int ccp_recv_cr(ppp_fsm_t *f, const uint8_t *opts, size_t len,
     return negotiate(p, f, ccp_judge, opts, len, out, max, outlen);
 }
 
-static void ccp_recv_ack(ppp_fsm_t *f, const uint8_t *opts, size_t len)
-{
-    (void)f; (void)opts; (void)len;
-}
-
 static void ccp_recv_nak(ppp_fsm_t *f, const uint8_t *opts, size_t len)
 {
     ppp_t *p = (ppp_t *)f->ctx;
@@ -639,7 +634,7 @@ static int ccp_ext_code(ppp_fsm_t *f, uint8_t code, uint8_t id,
 
 const ppp_fsm_ops_t ccp_ops = {
     fsm_send, ccp_reset, ccp_build_cr, ccp_recv_cr,
-    ccp_recv_ack, ccp_recv_nak, ccp_recv_rej,
+    NULL, ccp_recv_nak, ccp_recv_rej,
     ccp_up, ccp_down, NULL, NULL, ccp_ext_code
 };
 

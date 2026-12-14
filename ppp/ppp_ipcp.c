@@ -117,11 +117,6 @@ static int ipcp_recv_cr(ppp_fsm_t *f, const uint8_t *opts, size_t len,
     return r;
 }
 
-static void ipcp_recv_ack(ppp_fsm_t *f, const uint8_t *opts, size_t len)
-{
-    (void)f; (void)opts; (void)len;
-}
-
 static void ipcp_recv_nak(ppp_fsm_t *f, const uint8_t *opts, size_t len)
 {
     ppp_t *p = (ppp_t *)f->ctx;
@@ -189,6 +184,6 @@ static void ipcp_finished(ppp_fsm_t *f)
 
 const ppp_fsm_ops_t ipcp_ops = {
     fsm_send, ipcp_reset, ipcp_build_cr, ipcp_recv_cr,
-    ipcp_recv_ack, ipcp_recv_nak, ipcp_recv_rej,
+    NULL, ipcp_recv_nak, ipcp_recv_rej,
     ipcp_up, NULL, NULL, ipcp_finished, NULL
 };

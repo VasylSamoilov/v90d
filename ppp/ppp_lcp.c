@@ -212,13 +212,6 @@ static int lcp_recv_cr(ppp_fsm_t *f, const uint8_t *opts, size_t len,
     return negotiate(p, f, lcp_judge, opts, len, out, max, outlen);
 }
 
-static void lcp_recv_ack(ppp_fsm_t *f, const uint8_t *opts, size_t len)
-{
-    /* the automaton already checked the Ack equals our request; the
-     * requested values take effect in lcp_up() */
-    (void)f; (void)opts; (void)len;
-}
-
 /* The peer will not do the method we asked for. Pick another one we are
  * allowed to use and have not tried, or give up: authentication is not
  * optional on a dial-in server. */
@@ -479,7 +472,9 @@ static int lcp_ext_code(ppp_fsm_t *f, uint8_t code, uint8_t id,
 
 const ppp_fsm_ops_t lcp_ops = {
     fsm_send, lcp_reset, lcp_build_cr, lcp_recv_cr,
-    lcp_recv_ack, lcp_recv_nak, lcp_recv_rej,
+    /* no recv_ack: the automaton already checked the Ack equals our
+     * request; the requested values take effect in lcp_up() */
+    NULL, lcp_recv_nak, lcp_recv_rej,
     lcp_up, lcp_down, NULL, lcp_finished, lcp_ext_code
 };
 
