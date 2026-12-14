@@ -1,6 +1,7 @@
 /* The callers' IPv4 over IPv6 (srv/xlat.h): RFC 7915 translation both ways,
  * every checksum checked whole against its pseudo header. */
 #include "../xlat.h"
+#include "../octets.h"
 #include "../../test/test.h"
 #include <arpa/inet.h>
 #include <stdio.h>
@@ -17,9 +18,6 @@ static uint16_t fold(uint32_t s) { while (s >> 16) s = (s & 0xffff) + (s >> 16);
 static uint32_t ip4(const char *t) { struct in_addr a; inet_pton(AF_INET, t, &a); return ntohl(a.s_addr); }
 static void ip6(uint8_t *a, const char *t) { inet_pton(AF_INET6, t, a); }
 static int is6(const uint8_t *a, const char *t) { uint8_t b[16]; inet_pton(AF_INET6, t, b); return memcmp(a, b, 16) == 0; }
-static void wr32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v; }
-static uint32_t rd32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
-static unsigned rd16(const uint8_t *p) { return (unsigned)(p[0] << 8 | p[1]); }
 
 /* is the upper-layer checksum of this IPv6 packet right? (no extension headers but a fragment one) */
 static int ok6(const uint8_t *p, size_t n)

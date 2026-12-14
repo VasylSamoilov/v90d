@@ -33,6 +33,7 @@
 #include "tun.h"
 #include "saturn.h"
 #include "stun.h"
+#include "octets.h"
 #include <time.h>
 
 #define FS 8000
@@ -254,15 +255,13 @@ static uint16_t csum(const uint8_t *p, size_t n)
     while (s >> 16) s = (s & 0xFFFF) + (s >> 16);
     return (uint16_t)~s;
 }
-static void put32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v; }
-static uint32_t get32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
 
 /* ICMP echo (type 8) or reply (type 0), 28 + 32 octets */
 static size_t icmp(uint8_t *p, uint32_t src, uint32_t dst, int type, uint16_t id, uint16_t seq)
 {
     int i; uint16_t c;
     memset(p, 0, 60);
-    p[0] = 0x45; p[3] = 60; p[8] = 64; p[9] = 1; put32(p + 12, src); put32(p + 16, dst);
+    p[0] = 0x45; p[3] = 60; p[8] = 64; p[9] = 1; wr32(p + 12, src); wr32(p + 16, dst);
     c = csum(p, 20); p[10] = (uint8_t)(c >> 8); p[11] = (uint8_t)c;
     p[20] = (uint8_t)type; p[24] = (uint8_t)(id >> 8); p[25] = (uint8_t)id; p[26] = (uint8_t)(seq >> 8); p[27] = (uint8_t)seq;
     for (i = 28; i < 60; i++) p[i] = (uint8_t)(i * 3);
@@ -314,7 +313,7 @@ static int ask_a(const uint8_t *name, size_t nl, uint16_t id, int dfd, int *an, 
     p[28 + qn++] = 0; p[28 + qn++] = 1; p[28 + qn++] = 0; p[28 + qn++] = 1;
     n = 28 + qn;
     p[0] = 0x45; p[2] = (uint8_t)(n >> 8); p[3] = (uint8_t)n; p[8] = 64; p[9] = 17;
-    put32(p + 12, C.ppp.my_ip); put32(p + 16, PPP_LOCAL);
+    wr32(p + 12, C.ppp.my_ip); wr32(p + 16, PPP_LOCAL);
     ck = csum(p, 20); p[10] = (uint8_t)(ck >> 8); p[11] = (uint8_t)ck;
     p[20] = 0x14; p[21] = 0xe9; p[23] = 53; p[24] = (uint8_t)((n - 20) >> 8); p[25] = (uint8_t)(n - 20);
     for (t = 0; t < 10L * FS && !dead; t++) {
@@ -327,7 +326,7 @@ static int ask_a(const uint8_t *name, size_t nl, uint16_t id, int dfd, int *an, 
         step(0);
         if (cli_n > n0 && cli_len > 28 + 12 && cli_pkt[9] == 17 && (cli_pkt[28] << 8 | cli_pkt[29]) == id) {
             *an = cli_pkt[28 + 7];
-            *a = *an ? get32(cli_pkt + cli_len - 4) : 0;
+            *a = *an ? rd32(cli_pkt + cli_len - 4) : 0;
             return 1;
         }
     }
@@ -345,9 +344,9 @@ static int ping_via_ppp(uint32_t dst, uint16_t seq, int wan_fd)
             /* we are the Internet host: answer what arrives on the WAN side */
             uint8_t q[1600], a[1600]; ssize_t r = read(wan_fd, q, sizeof q);
             if (r >= 28 && q[9] == 1 && q[20] == 8) {
-                CHECK_EQ_I(get32(q + 12), WAN_LOCAL);      /* masqueraded: not the caller's address */
-                CHECK_EQ_I(get32(q + 16), WAN_HOST);
-                icmp(a, WAN_HOST, get32(q + 12), 0, (uint16_t)(q[24] << 8 | q[25]), (uint16_t)(q[26] << 8 | q[27]));
+                CHECK_EQ_I(rd32(q + 12), WAN_LOCAL);      /* masqueraded: not the caller's address */
+                CHECK_EQ_I(rd32(q + 16), WAN_HOST);
+                icmp(a, WAN_HOST, rd32(q + 12), 0, (uint16_t)(q[24] << 8 | q[25]), (uint16_t)(q[26] << 8 | q[27]));
                 if (write(wan_fd, a, 60) != 60) printf("  WAN write failed\n");
             }
         }
@@ -505,11 +504,11 @@ int main(int argc, char **argv)
     CHECK(C.rx_rate >= 40000);
     /* the kernel answers a ping to our end of the link */
     CHECK(ping_via_ppp(PPP_LOCAL, 1, -1));
-    CHECK(cli_len == 60 && cli_pkt[20] == 0 && get32(cli_pkt + 12) == PPP_LOCAL && get32(cli_pkt + 16) == PPP_PEER);
+    CHECK(cli_len == 60 && cli_pkt[20] == 0 && rd32(cli_pkt + 12) == PPP_LOCAL && rd32(cli_pkt + 16) == PPP_PEER);
     /* and forwards one to the Internet, masqueraded, and the answer back */
     cli_len = 0;
     CHECK(ping_via_ppp(WAN_HOST, 2, wan_fd));
-    CHECK(cli_len == 60 && cli_pkt[20] == 0 && get32(cli_pkt + 12) == WAN_HOST && get32(cli_pkt + 16) == PPP_PEER);
+    CHECK(cli_len == 60 && cli_pkt[20] == 0 && rd32(cli_pkt + 12) == WAN_HOST && rd32(cli_pkt + 16) == PPP_PEER);
     CHECK(cli_pkt[27] == 2);
     /* the status page knows the caller */
     run_ms(1200);
@@ -601,7 +600,7 @@ int main(int argc, char **argv)
         memset(&sa, 0, sizeof sa); sa.sin_family = AF_INET; sa.sin_port = htons(8353);
         CHECK(us >= 0 && bind(us, (struct sockaddr *)&sa, sizeof sa) == 0);
         memset(q, 0, sizeof q);
-        q[0] = 0x45; q[3] = 40; q[8] = 64; q[9] = 17; put32(q + 12, peer_ip); put32(q + 16, 0x09090909u);
+        q[0] = 0x45; q[3] = 40; q[8] = 64; q[9] = 17; wr32(q + 12, peer_ip); wr32(q + 16, 0x09090909u);
         ck = csum(q, 20); q[10] = (uint8_t)(ck >> 8); q[11] = (uint8_t)ck;
         q[20] = 0x12; q[21] = 0x34; q[22] = 0; q[23] = 53; q[25] = 20;        /* UDP 4660 -> 53, no checksum */
         memcpy(q + 28, "which name?", 12);
@@ -620,7 +619,7 @@ int main(int argc, char **argv)
         }
         CHECK_EQ_I(got, 1);
         CHECK(cli_n > n0);
-        CHECK(cli_len == 38 && cli_pkt[9] == 17 && get32(cli_pkt + 12) == 0x09090909u && get32(cli_pkt + 16) == peer_ip);
+        CHECK(cli_len == 38 && cli_pkt[9] == 17 && rd32(cli_pkt + 12) == 0x09090909u && rd32(cli_pkt + 16) == peer_ip);
         CHECK(cli_pkt[20] == 0 && cli_pkt[21] == 53 && cli_pkt[22] == 0x12 && cli_pkt[23] == 0x34 && memcmp(cli_pkt + 28, "this one.", 10) == 0);
         close(us);
     }
@@ -643,7 +642,7 @@ int main(int argc, char **argv)
     CHECK(ping_via_ppp(PPP_LOCAL, 5, -1));
     cli_len = 0;
     CHECK(ping_via_ppp(WAN_HOST, 6, wan_fd));
-    CHECK(cli_len == 60 && cli_pkt[20] == 0 && get32(cli_pkt + 12) == WAN_HOST);
+    CHECK(cli_len == 60 && cli_pkt[20] == 0 && rd32(cli_pkt + 12) == WAN_HOST);
     run_ms(1200);
     CHECK(http("GET / HTTP/1.0\r\n\r\n", resp, sizeof resp) > 0);
     CHECK(strstr(resp, "<tr><th>Modulation</th><td>V.92</td></tr>") != NULL);
@@ -777,10 +776,10 @@ int main(int argc, char **argv)
         printf("  port 2, V.34 call through the daemon: IP up after %.2f s, %d bit/s down, %d bit/s up\n", ms / 1000.0, C.rx_rate, C.tx_rate);
         CHECK(ms > 0);
         CHECK(ping_via_ppp(PPP_LOCAL, 11, -1));
-        CHECK(cli_len == 60 && cli_pkt[20] == 0 && get32(cli_pkt + 12) == PPP_LOCAL && get32(cli_pkt + 16) == peer_ip);
+        CHECK(cli_len == 60 && cli_pkt[20] == 0 && rd32(cli_pkt + 12) == PPP_LOCAL && rd32(cli_pkt + 16) == peer_ip);
         cli_len = 0;
         CHECK(ping_via_ppp(WAN_HOST, 12, wan_fd));          /* masqueraded like port 1's caller */
-        CHECK(cli_len == 60 && cli_pkt[20] == 0 && get32(cli_pkt + 12) == WAN_HOST && get32(cli_pkt + 16) == peer_ip);
+        CHECK(cli_len == 60 && cli_pkt[20] == 0 && rd32(cli_pkt + 12) == WAN_HOST && rd32(cli_pkt + 16) == peer_ip);
         run_ms(1200);
         CHECK(http("GET /port2 HTTP/1.0\r\n\r\n", resp, sizeof resp) > 0);
         CHECK(strstr(resp, "alice") != NULL); CHECK(strstr(resp, "<tr><th>Modulation</th><td>V.34</td></tr>") != NULL);
@@ -2079,7 +2078,7 @@ int main(int argc, char **argv)
                 p[28 + qn++] = 0; p[28 + qn++] = (uint8_t)type; p[28 + qn++] = 0; p[28 + qn++] = 1;
                 n = 28 + qn;
                 p[0] = 0x45; p[2] = (uint8_t)(n >> 8); p[3] = (uint8_t)n; p[8] = 64; p[9] = 17;
-                put32(p + 12, C.ppp.my_ip); put32(p + 16, PPP_LOCAL);      /* the address IPCP gave it */
+                wr32(p + 12, C.ppp.my_ip); wr32(p + 16, PPP_LOCAL);      /* the address IPCP gave it */
                 ck = csum(p, 20); p[10] = (uint8_t)(ck >> 8); p[11] = (uint8_t)ck;
                 p[20] = 0x14; p[21] = 0xe9; p[22] = 0; p[23] = 53;                 /* 5353 -> 53 */
                 p[24] = (uint8_t)((n - 20) >> 8); p[25] = (uint8_t)(n - 20);       /* no UDP checksum */
@@ -2107,7 +2106,7 @@ int main(int argc, char **argv)
                 printf("  %s: sent %d time(s)\n", qt ? "AAAA" : "A", sent);
                 if (cli_n > n0 && cli_len > 28 + 12 && cli_pkt[9] == 17) {
                     const uint8_t *m = cli_pkt + 28;
-                    CHECK_EQ_I(get32(cli_pkt + 12), (long)PPP_LOCAL);             /* from the box */
+                    CHECK_EQ_I(rd32(cli_pkt + 12), (long)PPP_LOCAL);             /* from the box */
                     CHECK_EQ_I(cli_pkt[20] << 8 | cli_pkt[21], 53);
                     CHECK_EQ_I(m[0] << 8 | m[1], id);                           /* the caller's id back */
                     CHECK(m[2] & 0x80);
@@ -2150,7 +2149,7 @@ int main(int argc, char **argv)
                 p[28 + qn++] = 0; p[28 + qn++] = 1; p[28 + qn++] = 0; p[28 + qn++] = 1;
                 n = 28 + qn;
                 p[0] = 0x45; p[2] = (uint8_t)(n >> 8); p[3] = (uint8_t)n; p[8] = 64; p[9] = 17;
-                put32(p + 12, C.ppp.my_ip); put32(p + 16, PPP_LOCAL);
+                wr32(p + 12, C.ppp.my_ip); wr32(p + 16, PPP_LOCAL);
                 ck = csum(p, 20); p[10] = (uint8_t)(ck >> 8); p[11] = (uint8_t)ck;
                 p[20] = 0x14; p[21] = 0xe9; p[23] = 53; p[24] = (uint8_t)((n - 20) >> 8); p[25] = (uint8_t)(n - 20);
                 (void)caller_send_ip(&C, p, n);
@@ -2269,7 +2268,7 @@ int main(int argc, char **argv)
             p[28 + qn++] = 0; p[28 + qn++] = 1; p[28 + qn++] = 0; p[28 + qn++] = 1;
             n = 28 + qn;
             p[0] = 0x45; p[2] = (uint8_t)(n >> 8); p[3] = (uint8_t)n; p[8] = 64; p[9] = 17;
-            put32(p + 12, C.ppp.my_ip); put32(p + 16, PPP_LOCAL);
+            wr32(p + 12, C.ppp.my_ip); wr32(p + 16, PPP_LOCAL);
             ck = csum(p, 20); p[10] = (uint8_t)(ck >> 8); p[11] = (uint8_t)ck;
             p[20] = 0x14; p[21] = 0xe9; p[23] = 53; p[24] = (uint8_t)((n - 20) >> 8); p[25] = (uint8_t)(n - 20);
             for (t = 0; t < 10L * FS && !dead && !answered; t++) {
@@ -2316,7 +2315,7 @@ int main(int argc, char **argv)
                         inet_pton(AF_INET6, "2001:db8:1::2", own);
                         seen6++;
                         CHECK(memcmp(q + 8, own, 16) == 0);                      /* masqueraded to the box's address */
-                        CHECK_EQ_I((long)get32(q + 36), (long)site);
+                        CHECK_EQ_I((long)rd32(q + 36), (long)site);
                         memcpy(a, q, (size_t)r);
                         memcpy(a + 8, q + 24, 16); memcpy(a + 24, q + 8, 16);   /* the answer: the other way round */
                         a[7] = 64; a[40] = 129;
@@ -2325,7 +2324,7 @@ int main(int argc, char **argv)
                     }
                 }
                 step(0);
-                if (cli_n > n0 && cli_len >= 28 && cli_pkt[9] == 1 && cli_pkt[20] == 0 && get32(cli_pkt + 12) == site) got = 1;
+                if (cli_n > n0 && cli_len >= 28 && cli_pkt[9] == 1 && cli_pkt[20] == 0 && rd32(cli_pkt + 12) == site) got = 1;
             }
             printf("  IPv4 over IPv6: the echo went out as IPv6 %d time(s); the caller had the answer %d\n", seen6, got);
             CHECK(seen6 >= 1);
@@ -2359,7 +2358,7 @@ int main(int argc, char **argv)
                         }
                     }
                     step(0);
-                    if (cli_n > n1 && cli_len >= 28 && cli_pkt[9] == 1 && cli_pkt[20] == 0 && get32(cli_pkt + 12) == sa) back = 1;
+                    if (cli_n > n1 && cli_len >= 28 && cli_pkt[9] == 1 && cli_pkt[20] == 0 && rd32(cli_pkt + 12) == sa) back = 1;
                 }
                 printf("  the stand-in: the echo went to 2a00:1450:4001:81e::80 %d time(s); the caller had the answer %d\n", seen, back);
                 CHECK(seen >= 1);
