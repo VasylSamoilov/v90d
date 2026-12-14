@@ -4,7 +4,8 @@
 # then ask the init script to restart into it. The daemon runs this for the
 # Firmware page's Install button, only after the owner clicked, and only with a
 # version it found on GitHub itself. Only our own release URL is fetched, and
-# the version is checked here too. Overridable in the daemon with -U (tests).
+# the version is checked here too. Overridable in the daemon with -U (tests);
+# FWUPDATE_TMP names another place for the download (tests).
 set -e
 ver="$1"
 repo="${V90D_REPO:-v9x-labs/v90d}"
@@ -16,11 +17,19 @@ esac
 model=$("$v90nv" where 2>/dev/null | sed -n 's/^model=//p')
 case "$model" in ht801 | ht802 | ht813) ;; *) model=ht802 ;; esac
 url="https://github.com/$repo/releases/download/v$ver/v90d-${model}fw.bin"
-tmp="/tmp/v90d-update.bin"
-trap 'rm -f "$tmp"' EXIT
-rm -f "$tmp"
+tmp="${FWUPDATE_TMP:-/tmp/v90d-update.bin}"
+max=4194304             # NV_FILE_MAX (fw/tools/nv.h): the largest file v90nv upgrade reads
+trap 'rm -f "$tmp" "$tmp.ok"' EXIT
+rm -f "$tmp" "$tmp.ok"
 echo "fwupdate: fetching $url"
-wget -q -T 60 -O "$tmp" "$url"
+# at most one octet more than the largest firmware, so that /tmp (in RAM)
+# cannot be filled; a file that long is refused, never cut short and written.
+# The note says wget finished (its status is lost in the pipe).
+{ wget -q -T 60 -O - "$url" && : > "$tmp.ok"; } | head -c $((max + 1)) > "$tmp"
+if [ $(wc -c < "$tmp") -gt $max ]; then
+    echo "fwupdate: the file is larger than $max octets, too large to be a firmware for this box" >&2; exit 1
+fi
+[ -e "$tmp.ok" ] || { echo "fwupdate: the download failed" >&2; exit 1; }
 echo "fwupdate: writing the flash"
 "$v90nv" upgrade "$tmp"
 rm -f "$tmp"

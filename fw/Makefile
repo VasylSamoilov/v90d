@@ -183,6 +183,7 @@ test-release: test-v90nv
 	tools/test_startgood.sh
 	tools/test_quiet.sh
 	tools/test_bbsfetch.sh
+	tools/test_fwupdate.sh
 	tools/test_ntpsync.sh
 	python3 tools/test_mkgsfw.py
 	python3 tools/test_release.py
