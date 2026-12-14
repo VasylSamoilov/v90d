@@ -18,7 +18,7 @@ Power cuts: v90nv stops before flash step N when V90NV_CUT=N is set (a
 step is one sector erase or one page program; plain files only), with
 V90NV_TORN=1 after doing half of that step.
 """
-import os, shutil, socket, struct, subprocess, sys, tempfile, unittest, zlib
+import functools, os, shutil, socket, struct, subprocess, sys, tempfile, unittest, zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -52,17 +52,28 @@ def crc_of(uimg):
     return struct.unpack('>I', uimg[24:28])[0]
 
 
+# The flash images and firmware files the tests start from are built once
+# and shared: a firmware file is encrypted in pure Python (mkgsfw.cbc_units),
+# some 4 s for each loader_flash(), and the power cut tests start from the
+# same image again and again. Every builder returns bytes, which cannot be
+# changed; a test that changes an image does so in its own bytearray copy.
+memo = functools.lru_cache(maxsize=None)
+
+
+@memo
 def release(sysimg=OLD_SYS, version='90.0.1.0', model='ht802', cpu='dvf9918'):
     return G.build([('core', LOADER), ('base', sysimg), ('prog', b'v90d: not used\n\0')], model=model, version=version,
                    cpu=cpu, when=WHEN)
 
 
+@memo
 def stock_flash():
     f = bytearray(R.stock_like('1.0.65.1', 3))
     f[0x4020:0x4020 + len(BOARD)] = BOARD
     return bytes(f)
 
 
+@memo
 def loader_flash(our_set=0, sysimg=OLD_SYS, model='ht802', dev=None):
     """A stock unit whose stock system, running from the other set, has
     installed our firmware file."""
@@ -87,6 +98,7 @@ def blob(data):
     return b'V90D' + struct.pack('<II', len(data), zlib.crc32(data) & 0xFFFFFFFF) + data
 
 
+@memo
 def old_flash(sysimg=OLD_SYS, tries=3, conf=b'number 5551234\n'):
     """The bench box: stock in set B, our image raw in base A, settings at
     the start of core A, the trial script in U-Boot's environment."""
