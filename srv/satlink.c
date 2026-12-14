@@ -284,13 +284,135 @@ static int sl_peer_ok(uint32_t a, uint32_t pub)
     return 1;
 }
 
+/* satlink_poll, port k on a game call whose modem is on: the way to the
+ * other player begins (kind and addr as srv_link gave them) */
+static void sl_start(int k, uint32_t now_ms, int kind, uint32_t addr)
+{
+    struct sat_link *l = &sl[k];
+    struct sockaddr_in sa; char a[16];
+    l->t0 = now_ms; l->next_try = now_ms; l->hello_n = 0;
+    if (kind == SATURN_MATCH_WAIT || kind == SATURN_MATCH_CALL) {
+        /* matchmaking: a UDP socket of our own, learn its public
+         * address by STUN, then ask the match server to pair us */
+        l->mm_wait = kind == SATURN_MATCH_WAIT;
+        { const char *g = srv_link_game(&S[k]); l->game[0] = g[0]; l->game[1] = g[1]; l->game[2] = 0; }
+        if (!stun_ip) { sl_over(k, "matchmaking needs the STUN server address and has none"); return; }
+        if (sl_udp_bind(l, l->mm_wait ? SATURN_UDP_WAIT : SATURN_UDP_CALL) < 0) { sl_over(k, "no UDP port for matchmaking"); return; }
+        l->pub = 0; l->stun_tries = 0; l->stun_at = now_ms; l->q_asked = 0; l->q_job.pid = 0; l->q_fd = -1;
+        sl_stun_send(l); l->stun_tries = 1;
+        l->st = SL_MM_STUN;
+        logf_(CFG_LOG_INFO, "port %d: matchmaking for game %s (%s)", k + 1, l->game, l->mm_wait ? "waiting" : "calling");
+        return;
+    }
+    if (kind == SATURN_WAIT) {
+        memset(&sa, 0, sizeof sa);
+        sa.sin_family = AF_INET; sa.sin_port = htons(SATURN_TCP_PORT);
+        l->lis = sl_tcp();
+        if (l->lis < 0 || bind(l->lis, (struct sockaddr *)(void *)&sa, sizeof sa) < 0 || listen(l->lis, 2) < 0) {
+            sl_over(k, "cannot wait for the other player: the port for it is taken");
+            return;
+        }
+        l->st = SL_LISTEN;
+        logf_(CFG_LOG_INFO, "port %d: waiting for the other player to call", k + 1);
+    } else {
+        l->peer = addr;
+        l->st = SL_CONNECT;
+        logf_(CFG_LOG_INFO, "port %d: calling the player at %s", k + 1, ip_str(addr, a));
+    }
+}
+/* satlink_poll, port k matchmaking: its public address from the STUN
+ * server's answer, asked again while none comes */
+static void sl_mm_stun(int k, uint32_t now_ms)
+{
+    struct sat_link *l = &sl[k];
+    static uint8_t dg[512];
+    struct sockaddr_in sa; socklen_t sl_n; ssize_t r;
+    sl_n = sizeof sa;
+    while ((r = recvfrom(l->udp, dg, sizeof dg, 0, (struct sockaddr *)(void *)&sa, &sl_n)) > 0) {
+        if (ntohl(sa.sin_addr.s_addr) != stun_ip || ntohs(sa.sin_port) != stun_port) continue;  /* only the STUN server */
+        if (stun_parse(dg, (size_t)r, l->txid, &l->pub, &l->pub_port)) break;
+    }
+    if (l->pub) {
+        char b[16];
+        logf_(CFG_LOG_INFO, "port %d: our public address is %s:%u (STUN)", k + 1, ip_str(l->pub, b), (unsigned)l->pub_port);
+        l->st = SL_MM_QUERY; l->q_at = now_ms; l->q_asked = 0;
+        return;
+    }
+    if ((int32_t)(now_ms - l->stun_at) >= 0 && (int32_t)(now_ms - l->stun_at) < 100000) {
+        if (now_ms - l->t0 >= 8000u) { sl_over(k, "no answer from the STUN server"); return; }
+        if (l->stun_tries < 16 && (l->stun_at == 0 || now_ms - l->stun_at >= 500u)) { sl_stun_send(l); l->stun_at = now_ms; l->stun_tries++; }
+    }
+}
+/* satlink_poll, port k matchmaking with its public address known: the
+ * match server asked, again and again, until it pairs us */
+static void sl_mm_query(int k, uint32_t now_ms)
+{
+    struct sat_link *l = &sl[k];
+    int st2;
+    if (l->q_job.pid > 0) {                  /* a query is running */
+        sl_qdrain(l);
+        if ((st2 = job_poll(&l->q_job)) == JOB_RUNNING) return;
+        sl_qdrain(l);
+        close(l->q_fd); l->q_fd = -1;
+        {
+            uint32_t opp = 0; uint16_t op = 0;
+            const char *want = l->mm_wait ? "matched" : "found opponent";
+            if (st2 == 0 &&
+                saturn_match_parse(l->q_text, l->q_len, want, &opp, &op)) {
+                if (op < 1024 || !sl_peer_ok(opp, l->pub)) { sl_over(k, "the match server gave an address that cannot be a player"); return; }
+                l->peer = opp; l->peer_port = op;
+                sl_begin(k, now_ms, l->mm_wait, 1);  /* the waiting game is shown RING + CONNECT */
+                return;
+            }
+        }
+        l->q_at = now_ms + 2000u;            /* ask again shortly */
+        if (l->mm_wait && now_ms - l->t0 >= SL_WAIT_MS) { sl_query(k, "timeout"); sl_over(k, "nobody was paired"); return; }
+        if (!l->mm_wait && now_ms - l->t0 >= SL_REACH_MS) { sl_over(k, "nobody was paired"); return; }
+        return;
+    }
+    if ((int32_t)(now_ms - l->q_at) < 0) return;
+    /* keep the NAT mapping fresh while we wait */
+    sl_stun_send(l);
+    sl_query(k, !l->q_asked ? (l->mm_wait ? "wait" : "match") : (l->mm_wait ? "status" : "match"));
+    l->q_asked = 1;
+}
+/* satlink_poll, port k linked: the game's datagrams both ways */
+static void sl_relay(int k, uint32_t now_ms)
+{
+    struct sat_link *l = &sl[k];
+    struct sockaddr_in sa; socklen_t sl_n; ssize_t r; int i;
+    for (i = 0; i < 32; i++) {
+        static uint8_t dg[8192];
+        sl_n = sizeof sa;
+        r = recvfrom(l->udp, dg, sizeof dg, 0, (struct sockaddr *)(void *)&sa, &sl_n);
+        if (r <= 0) break;
+        if (ntohl(sa.sin_addr.s_addr) != l->peer) continue;     /* only the other player is heard */
+        /* its port as its router shows it to us: the first one heard, and no other after */
+        if (!l->port_known) { l->peer_port = ntohs(sa.sin_port); l->port_known = 1; }
+        else if (ntohs(sa.sin_port) != l->peer_port) continue;
+        l->heard = now_ms;
+        switch (saturn_control(dg, (size_t)r)) {
+        case 1: sl_send(l, SATURN_PONG, sizeof SATURN_PONG - 1); break;
+        case 2: break;
+        default: l->dn_n += saturn_unpack(&l->rx, dg, (size_t)r, l->dn + l->dn_n, sizeof l->dn - l->dn_n); break;
+        }
+    }
+    if (l->dn_n) {
+        size_t took = srv_send_raw(&S[k], l->dn, l->dn_n);
+        if (took) { memmove(l->dn, l->dn + took, l->dn_n - took); l->dn_n -= took; }
+    }
+    sl_flush(l);
+    if (now_ms - l->ping_at >= 1000u) { l->ping_at = now_ms; sl_send(l, SATURN_PING, sizeof SATURN_PING - 1); }
+    if (now_ms - l->heard >= SL_SILENT_MS) sl_over(k, "the other player is gone");
+}
+
 void satlink_poll(uint32_t now_ms)
 {
     int k;
     sl_stun_poll(now_ms);
     for (k = 0; k < n_ports; k++) {
         struct sat_link *l = &sl[k]; uint32_t addr = 0; int on = 0, kind = srv_link(&S[k], &addr, &on);
-        struct sockaddr_in sa; socklen_t sl_n; ssize_t r; int i; char a[16];
+        struct sockaddr_in sa; socklen_t sl_n; ssize_t r;
 
         if (kind != SATURN_WAIT && kind != SATURN_CALL && kind != SATURN_MATCH_WAIT && kind != SATURN_MATCH_CALL) {
             /* a bulletin board or service call is bbslink.c's */
@@ -300,35 +422,7 @@ void satlink_poll(uint32_t now_ms)
         switch (l->st) {
         case SL_IDLE:
             if (!on) break;                         /* the modem first */
-            l->t0 = now_ms; l->next_try = now_ms; l->hello_n = 0;
-            if (kind == SATURN_MATCH_WAIT || kind == SATURN_MATCH_CALL) {
-                /* matchmaking: a UDP socket of our own, learn its public
-                 * address by STUN, then ask the match server to pair us */
-                l->mm_wait = kind == SATURN_MATCH_WAIT;
-                { const char *g = srv_link_game(&S[k]); l->game[0] = g[0]; l->game[1] = g[1]; l->game[2] = 0; }
-                if (!stun_ip) { sl_over(k, "matchmaking needs the STUN server address and has none"); break; }
-                if (sl_udp_bind(l, l->mm_wait ? SATURN_UDP_WAIT : SATURN_UDP_CALL) < 0) { sl_over(k, "no UDP port for matchmaking"); break; }
-                l->pub = 0; l->stun_tries = 0; l->stun_at = now_ms; l->q_asked = 0; l->q_job.pid = 0; l->q_fd = -1;
-                sl_stun_send(l); l->stun_tries = 1;
-                l->st = SL_MM_STUN;
-                logf_(CFG_LOG_INFO, "port %d: matchmaking for game %s (%s)", k + 1, l->game, l->mm_wait ? "waiting" : "calling");
-                break;
-            }
-            if (kind == SATURN_WAIT) {
-                memset(&sa, 0, sizeof sa);
-                sa.sin_family = AF_INET; sa.sin_port = htons(SATURN_TCP_PORT);
-                l->lis = sl_tcp();
-                if (l->lis < 0 || bind(l->lis, (struct sockaddr *)(void *)&sa, sizeof sa) < 0 || listen(l->lis, 2) < 0) {
-                    sl_over(k, "cannot wait for the other player: the port for it is taken");
-                    break;
-                }
-                l->st = SL_LISTEN;
-                logf_(CFG_LOG_INFO, "port %d: waiting for the other player to call", k + 1);
-            } else {
-                l->peer = addr;
-                l->st = SL_CONNECT;
-                logf_(CFG_LOG_INFO, "port %d: calling the player at %s", k + 1, ip_str(addr, a));
-            }
+            sl_start(k, now_ms, kind, addr);
             break;
         case SL_LISTEN:
             sl_n = sizeof sa;
@@ -377,77 +471,14 @@ void satlink_poll(uint32_t now_ms)
             else if (l->hello_n == 5 || r == 0 || (r < 0 && errno != EAGAIN && errno != EINTR) || now_ms - l->t_hello >= SL_HELLO_MS)
                 sl_over(k, "the box at that address is not waiting for a call");
             break;
-        case SL_MM_STUN: {
-            static uint8_t dg[512];
-            sl_n = sizeof sa;
-            while ((r = recvfrom(l->udp, dg, sizeof dg, 0, (struct sockaddr *)(void *)&sa, &sl_n)) > 0) {
-                if (ntohl(sa.sin_addr.s_addr) != stun_ip || ntohs(sa.sin_port) != stun_port) continue;  /* only the STUN server */
-                if (stun_parse(dg, (size_t)r, l->txid, &l->pub, &l->pub_port)) break;
-            }
-            if (l->pub) {
-                char b[16];
-                logf_(CFG_LOG_INFO, "port %d: our public address is %s:%u (STUN)", k + 1, ip_str(l->pub, b), (unsigned)l->pub_port);
-                l->st = SL_MM_QUERY; l->q_at = now_ms; l->q_asked = 0;
-                break;
-            }
-            if ((int32_t)(now_ms - l->stun_at) >= 0 && (int32_t)(now_ms - l->stun_at) < 100000) {
-                if (now_ms - l->t0 >= 8000u) { sl_over(k, "no answer from the STUN server"); break; }
-                if (l->stun_tries < 16 && (l->stun_at == 0 || now_ms - l->stun_at >= 500u)) { sl_stun_send(l); l->stun_at = now_ms; l->stun_tries++; }
-            }
-            break; }
-        case SL_MM_QUERY: {
-            int st2;
-            if (l->q_job.pid > 0) {                  /* a query is running */
-                sl_qdrain(l);
-                if ((st2 = job_poll(&l->q_job)) == JOB_RUNNING) break;
-                sl_qdrain(l);
-                close(l->q_fd); l->q_fd = -1;
-                {
-                    uint32_t opp = 0; uint16_t op = 0;
-                    const char *want = l->mm_wait ? "matched" : "found opponent";
-                    if (st2 == 0 &&
-                        saturn_match_parse(l->q_text, l->q_len, want, &opp, &op)) {
-                        if (op < 1024 || !sl_peer_ok(opp, l->pub)) { sl_over(k, "the match server gave an address that cannot be a player"); break; }
-                        l->peer = opp; l->peer_port = op;
-                        sl_begin(k, now_ms, l->mm_wait, 1);  /* the waiting game is shown RING + CONNECT */
-                        break;
-                    }
-                }
-                l->q_at = now_ms + 2000u;            /* ask again shortly */
-                if (l->mm_wait && now_ms - l->t0 >= SL_WAIT_MS) { sl_query(k, "timeout"); sl_over(k, "nobody was paired"); break; }
-                if (!l->mm_wait && now_ms - l->t0 >= SL_REACH_MS) { sl_over(k, "nobody was paired"); break; }
-                break;
-            }
-            if ((int32_t)(now_ms - l->q_at) < 0) break;
-            /* keep the NAT mapping fresh while we wait */
-            sl_stun_send(l);
-            sl_query(k, !l->q_asked ? (l->mm_wait ? "wait" : "match") : (l->mm_wait ? "status" : "match"));
-            l->q_asked = 1;
-            break; }
+        case SL_MM_STUN:
+            sl_mm_stun(k, now_ms);
+            break;
+        case SL_MM_QUERY:
+            sl_mm_query(k, now_ms);
+            break;
         case SL_LINKED:
-            for (i = 0; i < 32; i++) {
-                static uint8_t dg[8192];
-                sl_n = sizeof sa;
-                r = recvfrom(l->udp, dg, sizeof dg, 0, (struct sockaddr *)(void *)&sa, &sl_n);
-                if (r <= 0) break;
-                if (ntohl(sa.sin_addr.s_addr) != l->peer) continue;     /* only the other player is heard */
-                /* its port as its router shows it to us: the first one heard, and no other after */
-                if (!l->port_known) { l->peer_port = ntohs(sa.sin_port); l->port_known = 1; }
-                else if (ntohs(sa.sin_port) != l->peer_port) continue;
-                l->heard = now_ms;
-                switch (saturn_control(dg, (size_t)r)) {
-                case 1: sl_send(l, SATURN_PONG, sizeof SATURN_PONG - 1); break;
-                case 2: break;
-                default: l->dn_n += saturn_unpack(&l->rx, dg, (size_t)r, l->dn + l->dn_n, sizeof l->dn - l->dn_n); break;
-                }
-            }
-            if (l->dn_n) {
-                size_t took = srv_send_raw(&S[k], l->dn, l->dn_n);
-                if (took) { memmove(l->dn, l->dn + took, l->dn_n - took); l->dn_n -= took; }
-            }
-            sl_flush(l);
-            if (now_ms - l->ping_at >= 1000u) { l->ping_at = now_ms; sl_send(l, SATURN_PING, sizeof SATURN_PING - 1); }
-            if (now_ms - l->heard >= SL_SILENT_MS) sl_over(k, "the other player is gone");
+            sl_relay(k, now_ms);
             break;
         default:        /* SL_OVER: until the call has ended */
             break;
