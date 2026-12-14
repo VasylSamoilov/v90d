@@ -28,7 +28,10 @@
  *                     server, who gives it to a helper process: see
  *                     httpd_on_firmware()
  *   GET /login        the login page;  POST /login  user name and password
- *   GET /logout       ends the session
+ *   GET /logout       ends the session, when it comes from a page of this
+ *                     host (an Origin or Referer of the Host); otherwise a
+ *                     button that posts to the same path
+ *   POST /logout      ends the session (the checks of every post)
  *   POST /restart     sets restart_asked (the Restart button)
  *
  * With an admin password in the config every view above needs a login: the
@@ -48,7 +51,7 @@
  * stock firmware of the box sent browsers for good, is a 302 to /.
  * HEAD is answered like GET without the body. Any other path is 404, any
  * other method 405 (POST too, except on the settings pages, /login,
- * /restart and the firmware paths), anything malformed 400, a request head
+ * /logout, /restart and the firmware paths), anything malformed 400, a request head
  * that does not fit HTTPD_REQ_MAX is 431, a request that does not arrive in
  * time is 408. A query string is ignored, except ?saved=1 (and &add=1) on a
  * settings page and the BBS page's p= and q=. Every response

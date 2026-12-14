@@ -1074,7 +1074,9 @@ included.
 | `POST` on `/settings` | 303, or one of the refusals below |
 | any view, an admin password is set, no session cookie and no `Authorization` header | 303 to `/login` for the pages, 401 for `/status.json`, `/calls/log.json`, `/calls/spec` and for posts |
 | `POST /login` with the user name `admin` and the admin password | 303 to `/` with the session cookie; wrong: 401 with the page again, then 429 (with `Retry-After`) for that client address, a second at first and twice as long after each further wrong login, up to a minute |
-| `GET /logout` | 303 to `/`, the session of that cookie is over |
+| `GET /logout` from a page of the box (an `Origin` or `Referer` naming the host in `Host`, as the Logout link sends) | 303 to `/`, the session of that cookie is over |
+| `GET /logout` otherwise (another site's link, or no `Referer`) | 200, a page with a Log Out button that posts to `/logout`; the session goes on |
+| `POST /logout` | as the GET from a page of the box; refused (403) like any other post that comes from another site or does not say |
 | `POST /restart` (authorised, same origin) | 200, and `restart_asked` is set for the owner of the server |
 | `GET` or `HEAD` on `/cgi-bin/login` | 302 to `/` (the stock firmware of the HT802 sent browsers there for good, and browsers remember) |
 | `GET` or `HEAD` on any other path | 404 |

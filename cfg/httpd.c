@@ -520,29 +520,37 @@ static int same_referer(const hdr_t *ref, const hdr_t *host)
     return e - i == host->len && ieq(ref->v + i, host->v, host->len);
 }
 
+enum { FROM_HERE, FROM_ELSEWHERE, FROM_UNSAID };
+
+/* Where the request in p[0..n) comes from: a page of this host, another
+ * site, or it does not say. An Origin decides when there is one; without
+ * it a Referer stands in, since an old browser or a proxy may drop the
+ * Origin. */
+static int where_from(const char *p, size_t n)
+{
+    hdr_t og, ref, host;
+    hdr_find(p, n, "origin", &og);
+    hdr_find(p, n, "host", &host);
+    if (og.count) return same_origin(&og, &host) ? FROM_HERE : FROM_ELSEWHERE;
+    hdr_find(p, n, "referer", &ref);
+    if (!ref.count) return FROM_UNSAID;
+    return same_referer(&ref, &host) ? FROM_HERE : FROM_ELSEWHERE;
+}
+
 #define NO_ORIGIN "This request does not say which page it comes from. A script can send" \
                   " an Origin header naming this box, for example Origin: http://192.168.1.2."
 
 /* A request that may come from another site (a form there, posting through
  * the user's browser, which carries the session cookie or cached Basic
  * credentials, or needs none without a password): answered 403 here, and 1
- * returned. An Origin decides when there is one. Without it a Referer of
- * this host stands in, since an old browser or a proxy may drop the Origin.
- * With neither, a post (post 1) is refused, as it cannot be told from a
- * forged one; any other request (a download) is let through. */
+ * returned. One that does not say where it comes from is refused when it is
+ * a post (post 1), as it cannot be told from a forged one; any other
+ * request (a download) is let through. */
 static int cross_site(httpd_t *h, httpd_conn_t *c, const char *p, size_t n, int post, uint32_t now)
 {
-    hdr_t og, ref, host;
-    hdr_find(p, n, "origin", &og);
-    hdr_find(p, n, "host", &host);
-    if (og.count) {
-        if (same_origin(&og, &host)) return 0;
-    } else {
-        hdr_find(p, n, "referer", &ref);
-        if (ref.count ? same_referer(&ref, &host) : !post) return 0;
-        if (!ref.count) { respond_text(h, c, 403, NULL, NO_ORIGIN, 0, now); return 1; }
-    }
-    respond_text(h, c, 403, NULL, "This request comes from another site.", 0, now);
+    int w = where_from(p, n);
+    if (w == FROM_HERE || (w == FROM_UNSAID && !post)) return 0;
+    respond_text(h, c, 403, NULL, w == FROM_UNSAID ? NO_ORIGIN : "This request comes from another site.", 0, now);
     return 1;
 }
 
@@ -1313,6 +1321,30 @@ static void handle(httpd_t *h, httpd_conn_t *c, size_t n, uint32_t now)
         }
         return;
     }
+    if (plen == 7 && memcmp(uri, "/logout", 7) == 0) {
+        /* Ending a session changes something, so another site's page must
+         * not be able to do it through the user's browser. A GET from a page
+         * of this host (the Logout link) does it, as does a post that passes
+         * the checks of every post; any other GET or HEAD gets a button that
+         * posts here. */
+        char *body = c->tx + HTTPD_HDR_RESERVE;
+        if (method == M_OTHER) { respond_text(h, c, 405, ALLOW_FORM, NULL, 0, now); return; }
+        if (method == M_POST ? !cross_site(h, c, c->rx, n, 1, now) : method == M_GET && where_from(c->rx, n) == FROM_HERE) {
+            int j = session_find(h, c->rx, n, now);
+            if (j >= 0) h->sess[j].on = 0;
+            respond_text(h, c, 303, "Location: /\r\nSet-Cookie: sid=; Path=/; Max-Age=0\r\n", NULL, 0, now);
+        } else if (method != M_POST) {
+            sbuf_t s;
+            sb_init(&s, body, HTTPD_BODY_MAX);
+            page_top(&s, "logout", "", -1, "Logout");
+            sb_puts(&s, "<div class=\"lg\"><form method=\"post\" action=\"/logout\">\n<section><h2>Log Out</h2>\n"
+                        "<p>End this session of the " PAGE_NAME " settings?</p>\n"
+                        "<p class=\"act\"><input type=\"submit\" value=\"Log Out\"></p></section>\n"
+                        "</form></div>\n" PAGE_ALONE_END);
+            finish(h, c, 200, CT_HTML, NULL, sb_end(&s), method == M_HEAD, now);
+        }
+        return;
+    }
     /* the status views: read only, a query string is ignored but for /bbs
      * and the log of a call */
     if (method != M_GET && method != M_HEAD) { respond(h, c, 405, V_ERROR, 0, now); return; }
@@ -1334,11 +1366,6 @@ static void handle(httpd_t *h, httpd_conn_t *c, size_t n, uint32_t now)
     else if (plen == 7 && memcmp(uri, "/config", 7) == 0) view = V_CONFIG;
     else if (plen == 4 && memcmp(uri, "/log", 4) == 0) view = V_LOG;
     else if (plen == 7 && memcmp(uri, "/syslog", 7) == 0) view = V_SYSLOG;
-    else if (plen == 7 && memcmp(uri, "/logout", 7) == 0) {
-        { int j = session_find(h, c->rx, n, now); if (j >= 0) h->sess[j].on = 0; }
-        respond_text(h, c, 303, "Location: /\r\nSet-Cookie: sid=; Path=/; Max-Age=0\r\n", NULL, head_only, now);
-        return;
-    }
     else if (plen == 6 && memcmp(uri, "/theme", 6) == 0) {
         /* the light and dark switch in the pages' header: no login needed, it
          * keeps nothing but the viewer's own look */

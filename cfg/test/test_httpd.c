@@ -2469,6 +2469,9 @@ static const char *sid_of(const char *r)
     return sid;
 }
 
+/* what a browser sends with a click on the Logout link of the box's page */
+#define FROM_PAGE "Host: 192.168.1.2\r\nReferer: http://192.168.1.2/settings\r\n"
+
 /* The login page: with an admin password set, the settings open to a
  * session that POST /login starts with the user name admin and that
  * password. */
@@ -2631,7 +2634,7 @@ static void test_login(void)
         CHECK_EQ_I(code_of(h2), 200);
         CHECK_EQ_I(code_of(hdr), 200);
         /* logging out ends one session and no other */
-        snprintf(h2, sizeof h2, "GET /logout HTTP/1.0\r\nCookie: sid=%s\r\n\r\n", more[0]);
+        snprintf(h2, sizeof h2, "GET /logout HTTP/1.0\r\n" FROM_PAGE "Cookie: sid=%s\r\n\r\n", more[0]);
         CHECK_EQ_I(code_of(h2), 303);
         snprintf(h2, sizeof h2, "GET /settings HTTP/1.0\r\nCookie: sid=%s\r\n\r\n", more[0]);
         CHECK_EQ_I(code_of(h2), 303);
@@ -2641,7 +2644,7 @@ static void test_login(void)
     }
 
     /* logging out ends it and clears the cookie */
-    snprintf(hdr, sizeof hdr, "GET /logout HTTP/1.0\r\nCookie: sid=%s\r\n\r\n", sid2);
+    snprintf(hdr, sizeof hdr, "GET /logout HTTP/1.0\r\n" FROM_PAGE "Cookie: sid=%s\r\n\r\n", sid2);
     len = exchange(hdr, resp, sizeof resp);
     CHECK(parse_resp(resp, len, &r) && r.code == 303 && strstr(resp, "\r\nLocation: /\r\n") != NULL);
     CHECK(strstr(resp, "\r\nSet-Cookie: sid=; Path=/; Max-Age=0\r\n") != NULL);
@@ -2650,7 +2653,7 @@ static void test_login(void)
     /* somebody else's logout request does nothing to a session */
     CHECK_EQ_I(post_to("/login", "", "user=admin&password=s3cret%2B%26%3D"), 303);
     strcpy(sid, sid_of(resp));
-    CHECK_EQ_I(code_of("GET /logout HTTP/1.0\r\n\r\n"), 303);
+    CHECK_EQ_I(code_of("GET /logout HTTP/1.0\r\n" FROM_PAGE "\r\n"), 303);
     snprintf(hdr, sizeof hdr, "GET /settings HTTP/1.0\r\nCookie: sid=%s\r\n\r\n", sid);
     CHECK_EQ_I(code_of(hdr), 200);
 
@@ -2797,6 +2800,88 @@ static void test_login_hold(void)
     for (i = 2; i <= HTTPD_HOLD_HOSTS; i++)
         CHECK_EQ_I(login_from(0x0a000100u + (uint32_t)i, "pw"), 429);
     CHECK_EQ_I(login_from(B, "pw"), 303);
+
+    C = before;
+    fixture();
+    httpd_on_save(&H, on_save, &sv);
+}
+
+/* Logging out changes something, so another site must not be able to do
+ * it through the user's browser: GET /logout acts only on a link from the
+ * box's own page (an Origin or Referer of this host), and otherwise shows a
+ * button that posts to /logout, which has the checks of every post. */
+static void test_logout_guard(void)
+{
+    cfg_t before = C;
+    char sid[80], hdr[400], get[400];
+    resp_t r;
+    int len;
+
+    fixture();
+    strcpy(C.admin_password, "pw");
+    CHECK_EQ_I(post_to("/login", "", "user=admin&password=pw"), 303);
+    strcpy(sid, sid_of(resp));
+    CHECK_EQ_I((int)strlen(sid), 32);
+    snprintf(get, sizeof get, "GET /settings HTTP/1.0\r\nCookie: sid=%s\r\n\r\n", sid);
+    CHECK_EQ_I(code_of(get), 200);
+
+    /* a request that does not come from the box's page: the button, and the
+     * session goes on */
+    {
+        static const char *const from[] = {
+            "",
+            "Host: 192.168.1.2\r\n",
+            "Host: 192.168.1.2\r\nReferer: http://evil.example/\r\n",
+            "Host: 192.168.1.2\r\nReferer: http://192.168.1.2.evil.example/\r\n",
+            "Host: 192.168.1.2\r\nOrigin: http://evil.example\r\n",
+            "Host: 192.168.1.2\r\nOrigin: http://evil.example\r\nReferer: http://192.168.1.2/\r\n",
+            "Referer: http://192.168.1.2/\r\n",
+        };
+        size_t i;
+        for (i = 0; i < sizeof from / sizeof from[0]; i++) {
+            snprintf(hdr, sizeof hdr, "GET /logout HTTP/1.0\r\n%sCookie: sid=%s\r\n\r\n", from[i], sid);
+            len = exchange(hdr, resp, sizeof resp);
+            CHECK(parse_resp(resp, len, &r));
+            CHECK_EQ_I(r.code, 200);
+            if (r.code != 200) printf("  logout from[%d]\n", (int)i);
+            CHECK(strstr(resp, "<form method=\"post\" action=\"/logout\">") != NULL);
+            CHECK(strstr(resp, "Set-Cookie") == NULL);
+            CHECK_EQ_I(code_of(get), 200);
+        }
+    }
+    /* a post from another site, or one that does not say: 403 */
+    snprintf(hdr, sizeof hdr, "Host: 192.168.1.2\r\nOrigin: http://evil.example\r\nCookie: sid=%s\r\n", sid);
+    CHECK_EQ_I(post_to("/logout", hdr, ""), 403);
+    CHECK_EQ_I(code_of(get), 200);
+    snprintf(hdr, sizeof hdr, "Host: 192.168.1.2\r\nCookie: sid=%s\r\n", sid);
+    CHECK_EQ_I(post_to("/logout", hdr, ""), 403);
+    CHECK_EQ_I(code_of(get), 200);
+    /* HEAD changes nothing, whatever it carries */
+    snprintf(hdr, sizeof hdr, "HEAD /logout HTTP/1.0\r\nHost: 192.168.1.2\r\nReferer: http://192.168.1.2/\r\n"
+             "Cookie: sid=%s\r\n\r\n", sid);
+    len = exchange(hdr, resp, sizeof resp);
+    CHECK(parse_resp(resp, len, &r) && r.body_len == 0);
+    CHECK_EQ_I(code_of(get), 200);
+    /* other methods: 405, and Allow names the three that work */
+    CHECK_EQ_I(code_of("PUT /logout HTTP/1.0\r\n\r\n"), 405);
+    CHECK(strstr(resp, "\r\nAllow: GET, HEAD, POST\r\n") != NULL);
+
+    /* the Logout link of the box's own page: the Referer is the page */
+    snprintf(hdr, sizeof hdr, "GET /logout HTTP/1.0\r\nHost: 192.168.1.2\r\nReferer: http://192.168.1.2/settings\r\n"
+             "Cookie: sid=%s\r\n\r\n", sid);
+    len = exchange(hdr, resp, sizeof resp);
+    CHECK(parse_resp(resp, len, &r) && r.code == 303 && strstr(resp, "\r\nLocation: /\r\n") != NULL);
+    CHECK(strstr(resp, "\r\nSet-Cookie: sid=; Path=/; Max-Age=0\r\n") != NULL);
+    CHECK_EQ_I(code_of(get), 303);
+    /* the button of the page above: a post of this host */
+    CHECK_EQ_I(post_to("/login", "", "user=admin&password=pw"), 303);
+    strcpy(sid, sid_of(resp));
+    snprintf(get, sizeof get, "GET /settings HTTP/1.0\r\nCookie: sid=%s\r\n\r\n", sid);
+    CHECK_EQ_I(code_of(get), 200);
+    snprintf(hdr, sizeof hdr, "Host: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nCookie: sid=%s\r\n", sid);
+    CHECK_EQ_I(post_to("/logout", hdr, ""), 303);
+    CHECK(strstr(resp, "\r\nSet-Cookie: sid=; Path=/; Max-Age=0\r\n") != NULL);
+    CHECK_EQ_I(code_of(get), 303);
 
     C = before;
     fixture();
@@ -3084,6 +3169,7 @@ int main(void)
     test_settings_auth();
     test_login();
     test_login_hold();
+    test_logout_guard();
     test_restart();
     test_firmware();
     test_pages();
