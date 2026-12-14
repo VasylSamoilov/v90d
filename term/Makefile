@@ -18,8 +18,20 @@ all: test $(BUILD)/v90d-bbsinfo
 $(BUILD):
 	@mkdir -p $(BUILD)
 
-$(BUILD)/test_%: test/test_%.c $(LIB_SRC) $(LIB_HDR) ../test/test.h | $(BUILD)
-	$(CC) $(CFLAGS) $(INC) -o $@ $< $(LIB_SRC) -lm
+# the library is compiled once, into objects that every test links (the ARM
+# twins have their own directory)
+LIB_OBJ     := $(LIB_SRC:%.c=$(BUILD)/obj/%.o)
+LIB_OBJ_ARM := $(LIB_SRC:%.c=$(BUILD)/obj-arm/%.o)
+$(BUILD)/obj/%.o: %.c $(LIB_HDR) ../test/test.h
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INC) -c -o $@ $<
+$(BUILD)/obj-arm/%.o: %.c $(LIB_HDR) ../test/test.h
+	@mkdir -p $(@D)
+	$(ARM_CC) $(CFLAGS) $(INC) -c -o $@ $<
+.SECONDARY: $(LIB_OBJ) $(LIB_OBJ_ARM)
+
+$(BUILD)/test_%: test/test_%.c $(LIB_OBJ) $(LIB_HDR) ../test/test.h | $(BUILD)
+	$(CC) $(CFLAGS) $(INC) -o $@ $< $(LIB_OBJ) -lm
 
 $(BUILD)/v90d-bbsinfo: bbsinfo.c guide.c guide.h ../srv/bbs.c ../srv/bbs.h | $(BUILD)
 	$(CC) $(CFLAGS) $(INC) -o $@ bbsinfo.c guide.c ../srv/bbs.c
@@ -28,8 +40,8 @@ test: $(addprefix $(BUILD)/,$(TESTS))
 	@fail=0; for t in $(TESTS); do ./$(BUILD)/$$t || fail=1; done; \
 	if [ $$fail = 0 ]; then echo "ALL TESTS PASS"; else echo "TESTS FAILED"; exit 1; fi
 
-$(BUILD)/arm_test_%: test/test_%.c $(LIB_SRC) $(LIB_HDR) ../test/test.h | $(BUILD)
-	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ $< $(LIB_SRC) -lm
+$(BUILD)/arm_test_%: test/test_%.c $(LIB_OBJ_ARM) $(LIB_HDR) ../test/test.h | $(BUILD)
+	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ $< $(LIB_OBJ_ARM) -lm
 
 test-arm: $(addprefix $(BUILD)/arm_,$(TESTS))
 	@fail=0; for t in $(TESTS); do $(QEMU) ./$(BUILD)/arm_$$t || fail=1; done; \

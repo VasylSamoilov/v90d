@@ -33,8 +33,20 @@ $(BUILD)/v90arch-arm: v90arch.c $(LIB_SRC) $(LIB_HDR) | $(BUILD)
 	$(ARM_CC) $(CFLAGS) $(INC) -static -Os -o $@ v90arch.c $(LIB_SRC)
 	$(dir $(ARM_CC))arm-linux-strip $@
 
-$(BUILD)/test_%: test/test_%.c $(LIB_SRC) $(LIB_HDR) $(SUP_HDR) | $(BUILD)
-	$(CC) $(CFLAGS) $(INC) -o $@ $< $(LIB_SRC)
+# the library is compiled once, into objects that every unit test links (the
+# ARM twins have their own directory; the gateway itself is built as before)
+LIB_OBJ     := $(LIB_SRC:%.c=$(BUILD)/obj/%.o)
+LIB_OBJ_ARM := $(LIB_SRC:%.c=$(BUILD)/obj-arm/%.o)
+$(BUILD)/obj/%.o: %.c $(LIB_HDR) $(SUP_HDR)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INC) -c -o $@ $<
+$(BUILD)/obj-arm/%.o: %.c $(LIB_HDR) $(SUP_HDR)
+	@mkdir -p $(@D)
+	$(ARM_CC) $(CFLAGS) $(INC) -c -o $@ $<
+.SECONDARY: $(LIB_OBJ) $(LIB_OBJ_ARM)
+
+$(BUILD)/test_%: test/test_%.c $(LIB_OBJ) $(LIB_HDR) $(SUP_HDR) | $(BUILD)
+	$(CC) $(CFLAGS) $(INC) -o $@ $< $(LIB_OBJ)
 
 test-unit: $(addprefix $(BUILD)/,$(TESTS))
 	@echo "== running host tests =="
@@ -50,8 +62,8 @@ test: test-unit test-e2e
 	@echo "ALL TESTS PASS"
 
 # cross-build the same unit tests for the ARM926 target and run under qemu
-$(BUILD)/arm_test_%: test/test_%.c $(LIB_SRC) $(LIB_HDR) $(SUP_HDR) | $(BUILD)
-	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ $< $(LIB_SRC)
+$(BUILD)/arm_test_%: test/test_%.c $(LIB_OBJ_ARM) $(LIB_HDR) $(SUP_HDR) | $(BUILD)
+	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ $< $(LIB_OBJ_ARM)
 
 test-arm: $(addprefix $(BUILD)/arm_,$(TESTS))
 	@echo "== running ARM tests under $(QEMU) =="
