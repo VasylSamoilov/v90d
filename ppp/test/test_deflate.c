@@ -108,7 +108,7 @@ static size_t one(const uint8_t *pkt, size_t n, size_t max)
 
     if (max > PPP_DEFLATE_MAX_PKT) max = PPP_DEFLATE_MAX_PKT;
     memcpy(c + max, guard, 4);
-    /* the protocol octet apart from the rest, as ppp.c hands it over */
+    /* the protocol octet apart from the rest, as ppp_data.c hands it over */
     cn = ppp_deflate_compress(&E, pkt, 1, pkt + 1, n - 1, c, max);
     CHECK(cn <= max);
     CHECK(memcmp(c + max, guard, 4) == 0);
@@ -144,7 +144,7 @@ static void sequence(int wbits, int kind, int sizes, long count, uint32_t seed)
         pkt[0] = 0x21;
         if (n >= 41) gen_packet(&g, k, (uint32_t)i * 1460u, pkt + 1, n - 1);
         else gen_fill(&g, k, pkt + 1, n - 1);
-        /* what ppp.c allows: shorter than the native form by the two
+        /* what ppp_data.c allows: shorter than the native form by the two
          * octets of the sequence number */
         one(pkt, n, n > 3 ? n - 3 : 0);
     }

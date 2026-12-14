@@ -4,7 +4,8 @@
  * Written from the two RFCs. A compressor for the direction we transmit
  * and a decompressor for the direction we receive; both work on whole
  * packets and never allocate. The sequence number, the choice between the
- * compressed and the native form and the CCP negotiation live in ppp.c.
+ * compressed and the native form and the CCP negotiation live in
+ * ppp_data.c and ppp_ccp.c.
  *
  * What a "packet" is here (RFC 1979 2.1): the PPP Protocol field, already
  * in its one-octet form where the number allows it, followed by the
@@ -33,7 +34,7 @@
  * limit, 8 to PPP_DEFLATE_MAX_WBITS: 12 is 4096 octets of history per
  * port in place of 32768, for a little less compression of what the peer
  * sends (the table in README.md). A peer that wants a larger one is asked
- * for the next algorithm instead (ppp.c, CCP). */
+ * for the next algorithm instead (ppp_ccp.c). */
 #ifndef PPP_DEFLATE_RX_MAX_WBITS
 #define PPP_DEFLATE_RX_MAX_WBITS 12
 #endif

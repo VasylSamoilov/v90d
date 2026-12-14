@@ -1,7 +1,7 @@
-/* Fuzz target: the PPP Deflate decompressor (RFC 1979), as ppp.c drives it:
- * packets in turn through one history. The input: the window (first octet:
- * 8 + its value modulo 8 bits), then records of [kind][length, 2 octets
- * big-endian][octets]: kind % 3 == 0 a compressed packet (without the
+/* Fuzz target: the PPP Deflate decompressor (RFC 1979), as ppp_data.c drives
+ * it: packets in turn through one history. The input: the window (first
+ * octet: 8 + its value modulo 8 bits), then records of [kind][length, 2
+ * octets big-endian][octets]: kind % 3 == 0 a compressed packet (without the
  * sequence number), 1 a packet that went uncompressed into the history
  * (ppp_deflate_dec_add), 2 a Reset-Ack (the history forgotten).
  * Test side only. */

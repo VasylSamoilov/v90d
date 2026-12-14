@@ -1,4 +1,4 @@
-/* Fuzz target: MPPE decryption (RFC 3078) as ppp.c drives it: received
+/* Fuzz target: MPPE decryption (RFC 3078) as ppp_data.c drives it: received
  * packets (the two-octet header and the ciphertext) in turn, stateless or
  * stateful, with lost frames between them. The input: the first octet
  * says the key (bit 0: 128-bit, else 40-bit) and the direction's state

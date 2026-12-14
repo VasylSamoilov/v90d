@@ -1,5 +1,5 @@
 /* Fuzz target: the MPPC decompressor (RFC 2118), packets in turn through
- * one history, as ppp.c drives it. The input: records of [flags][length, 2
+ * one history, as ppp_data.c drives it. The input: records of [flags][length, 2
  * octets big-endian][octets]: flags bit 0 the A bit (the history starts
  * afresh before the packet), bit 1 the B bit (at the front of it).
  * Test side only. */

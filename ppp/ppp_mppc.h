@@ -6,7 +6,8 @@
  * decompressor for the direction we receive, one packet per call, 8192
  * octets of history each, no allocation. The two-octet header with the
  * A/B/C/D bits and the coherency count (RFC 2118 3.1), the uncompressed
- * form for packets that expand and the CCP negotiation live in ppp.c.
+ * form for packets that expand and the CCP negotiation live in
+ * ppp_data.c and ppp_ccp.c.
  *
  * Portable C99, integer only, no OS calls. */
 #ifndef V90D_PPP_MPPC_H
