@@ -250,6 +250,75 @@ static void test_effort(void)
     CHECK(ef.work >= 1000 && ef.max_chain >= 4);
 }
 
+/* Packets that do compress come out exactly as they did before the
+ * shortcuts for incompressible data (the checksums below were taken from
+ * the compressor without them): `count` packets of one kind, full size or
+ * mixed sizes, compressed only. */
+static uint32_t corpus_sum(int kind, int sizes, long count)
+{
+    static uint8_t pkt[PPP_DEFLATE_MAX_PKT], c[PPP_DEFLATE_MAX_PKT + 64];
+    gen_t g = { 0x5000u + (uint32_t)kind };
+    uint32_t h = 2166136261u;
+    long i;
+    size_t k;
+
+    ppp_deflate_enc_init(&E, 15, NULL);
+    for (i = 0; i < count; i++) {
+        size_t n = sizes == 0 ? 1501 : 41 + gen_n(&g, 1461), cn;
+        pkt[0] = 0x21;
+        gen_packet(&g, kind, (uint32_t)i * 1460u, pkt + 1, n - 1);
+        cn = ppp_deflate_compress(&E, pkt, 1, pkt + 1, n - 1, c, n - 3);
+        h = (h ^ (uint32_t)cn) * 16777619u;
+        for (k = 0; k < cn; k++)
+            h = (h ^ c[k]) * 16777619u;
+    }
+    return h;
+}
+
+static void test_corpus_unchanged(void)
+{
+    static const struct { int kind, sizes; uint32_t sum; } want[] = {
+        { GEN_HTML, 0, 0x28b13abfu }, { GEN_HTML, 1, 0x2c57e6e5u },
+        { GEN_TEXT, 0, 0xb5190a76u }, { GEN_TEXT, 1, 0x43962c3du },
+        { GEN_BINARY, 0, 0xdff1b4e1u }, { GEN_BINARY, 1, 0x018e96bcu },
+        { GEN_ZERO, 0, 0x8b9a1b27u }, { GEN_ZERO, 1, 0x8538fe3cu }
+    };
+    size_t i;
+
+    for (i = 0; i < sizeof want / sizeof want[0]; i++) {
+        uint32_t got = corpus_sum(want[i].kind, want[i].sizes, 80);
+        if (got != want[i].sum)
+            printf("  corpus kind %d sizes %d: %08lx, want %08lx\n", want[i].kind, want[i].sizes,
+                   (unsigned long)got, (unsigned long)want[i].sum);
+        CHECK(got == want[i].sum);
+    }
+}
+
+/* Random packets with a full history behind them: the search gives up
+ * once a long stretch has found nothing, so a packet costs a bounded
+ * number of candidates however many the hash chains hold, and still goes
+ * out in its native form. */
+static void test_incompressible_work(void)
+{
+    static uint8_t pkt[1501], c[1501];
+    gen_t g = { 7 };
+    unsigned long most = 0;
+    int i;
+
+    ppp_deflate_enc_init(&E, 15, NULL);
+    pkt[0] = 0x21;
+    for (i = 0; i < 60; i++) {
+        gen_fill(&g, GEN_RANDOM, pkt + 1, 1500);
+        CHECK_EQ_I(ppp_deflate_compress(&E, pkt, 1, pkt + 1, 1500, c, 1498), 0);
+        if (i >= 30 && E.last_work > most)
+            most = E.last_work;
+    }
+    printf("  random packets, full history: at most %lu candidates\n", most);
+    /* a few for each of the first GIVE_UP positions; without the shortcut
+     * the same for every position, over 3000 */
+    CHECK(most < 2000);
+}
+
 /* garbage into the decompressor: an error or some output, never a crash,
  * and never more output than asked for */
 static void test_garbage(int quick)
@@ -333,6 +402,8 @@ int main(int argc, char **argv)
     test_long_run(quick);
     test_reset();
     test_effort();
+    test_corpus_unchanged();
+    test_incompressible_work();
     test_garbage(quick);
     printf("  RAM: compressor %lu octets, decompressor %lu (window 2^%d)\n",
            (unsigned long)sizeof E, (unsigned long)sizeof D, PPP_DEFLATE_MAX_WBITS);

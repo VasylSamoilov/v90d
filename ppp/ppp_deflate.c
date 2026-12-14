@@ -36,6 +36,15 @@
 #define FAR_3      4096u
 /* packets with fewer symbols than this are not worth a code of their own */
 #define DYN_MIN    24
+/* this many octets in a row without a match: the packet looks
+ * incompressible and the rest of it is not searched (its strings still go
+ * into the hash chains, so the history is the same) */
+#define GIVE_UP    384u
+/* a packet with matches for fewer than 1/DYN_FEW of its symbols and at
+ * least DYN_SPREAD different literals gains too little from a code of its
+ * own to come under max when the fixed code does not */
+#define DYN_FEW    16u
+#define DYN_SPREAD 160u
 
 /* 3.2.5: base length / distance and extra bits of each code */
 static const uint16_t len_base[29] = {
@@ -288,11 +297,12 @@ static void token(ppp_deflate_enc_t *e, unsigned dist, unsigned val)
 
 /* section 4: literals and matches for win[start..end), lazily: a match is
  * held back for one position and dropped for a literal if the next
- * position has a longer one */
+ * position has a longer one. Once GIVE_UP octets have gone by since the
+ * last match was found (or the start), no more matches are looked for. */
 static void tokenize(ppp_deflate_enc_t *e, uint32_t start, uint32_t end)
 {
     const ppp_deflate_effort_t *ef = &e->effort;
-    uint32_t i = start, work = 0, k;
+    uint32_t i = start, work = 0, k, found = start;
     unsigned held = 0, held_dist = 0;
 
     e->ntok = 0;
@@ -304,11 +314,14 @@ static void tokenize(ppp_deflate_enc_t *e, uint32_t start, uint32_t end)
             unsigned h = hash3(e->win + i);
             unsigned maxlen = left < MAX_MATCH ? (unsigned)left : MAX_MATCH;
 
-            if (held < maxlen && !(held && held >= ef->lazy_len)) {
+            if (held < maxlen && !(held && held >= ef->lazy_len) &&
+                (held || i - found < GIVE_UP)) {
                 unsigned chain = ef->max_chain;
                 if (held >= ef->good_len) chain = (chain >> 2) + 1;
                 if (work >= ef->work) chain = 1;      /* out of time: one look */
                 len = longest(e, i, h, maxlen, held ? held : MIN_MATCH - 1, chain, &dist, &work);
+                if (len)
+                    found = i;
             }
             insert(e, i, h);
         }
@@ -442,6 +455,16 @@ size_t ppp_deflate_compress(ppp_deflate_enc_t *e,
     }
     e->lfreq[EOB] = 1;
     fixed_bits += 3u + e->fix_llen[EOB];
+
+    /* the dynamic code is not even built for what looks incompressible
+     * and does not fit in the fixed one: it would come out too long too */
+    if (ndist * DYN_FEW < e->ntok && (fixed_bits + 3u + 7u) / 8u > max) {
+        unsigned nlit = 0;
+        for (i = 0; i < 256; i++)
+            nlit += e->lfreq[i] != 0;
+        if (nlit >= DYN_SPREAD)
+            return 0;
+    }
 
     if (e->ntok >= DYN_MIN) {
         huff_lengths(e->lfreq, NLIT, 15, e->llen);
