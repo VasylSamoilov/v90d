@@ -235,6 +235,13 @@ static void test_limits(void)
     CHECK_EQ_I(left(), 15);
     kept = L.n;
     CHECK(kept > 700 && boards_whole());
+    /* a board left out takes no room, and is never kept in part: here the
+     * login and the number would fit but the name would not, then the login
+     * and the name but not the number */
+    lbbs("bbs big 2271111111 h.example A name longer than what is left");
+    CHECK(L.n == kept && left() == 15 && tdir_find(&L, "big") < 0 && tdir_find(&L, "2271111111") < 0);
+    lbbs("bbs nonum 2272222222 h.example Bob");
+    CHECK(L.n == kept && left() == 15 && tdir_find(&L, "nonum") < 0);
     lbbs("bbs a 2274444444 h.example N");                    /* 2 + 11 + 2: just fits */
     CHECK(L.n == kept + 1 && left() == 0 && tdir_find(&L, "a") == kept);
     lbbs("bbs b 2275555555 h.example M");

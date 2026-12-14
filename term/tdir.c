@@ -65,6 +65,7 @@ void tdir_bbs_line(tdir_t *d, const char *s, size_t n)
     size_t wn, ln, nn, at = 0, i;
     tdir_board *b;
     unsigned h;
+    uint32_t was;
     while (n && (s[n - 1] == '\r' || s[n - 1] == '\n')) n--;
     if (!word(s, n, &at, &w, &wn) || wn != 3 || memcmp(w, "bbs", 3) != 0) return;
     if (!word(s, n, &at, &login, &ln) || ln > BI_LOGIN_MAX) return;
@@ -75,10 +76,14 @@ void tdir_bbs_line(tdir_t *d, const char *s, size_t n)
     if (at >= n || d->n >= TDIR_MAX || lookup(d, login, ln) >= 0) return;
     b = &d->b[d->n];
     memset(b, 0, sizeof *b);
+    was = d->used;
     b->f[TD_LOGIN] = keep(d, login, ln);
     b->f[TD_NUMBER] = keep(d, num, nn);
     b->f[TD_NAME] = keep(d, s + at, n - at);
-    if (!b->f[TD_LOGIN] || !b->f[TD_NAME]) return;          /* the pool is full */
+    if (!b->f[TD_LOGIN] || !b->f[TD_NUMBER] || !b->f[TD_NAME]) {    /* the pool is full: */
+        d->used = was;                                      /* left out whole, taking no room */
+        return;
+    }
     for (h = hash_of(login, ln); d->hash[h]; h = (h + 1) & (TDIR_HASH - 1)) ;
     d->hash[h] = (uint16_t)(d->n + 1);
     d->order[d->n] = (uint16_t)d->n;
