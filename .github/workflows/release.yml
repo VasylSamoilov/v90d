@@ -42,6 +42,13 @@ jobs:
         with:
           ref: ${{ env.TAG || github.sha }}
 
+      - name: Build time is the commit's time
+        run: |
+          # for every step after this one: busybox and OpenVPN (fw/setup.sh,
+          # through the compiler's __DATE__), the kernel, the images and
+          # the firmware files (fw/Makefile), the OBi200 image
+          echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+
       - name: Host packages
         run: |
           sudo apt-get update -qq

@@ -36,6 +36,28 @@ DTB801 := $(KOUT)/arch/arm/boot/dts/dspg/dvf99-ht801.dtb
 # one place for the version: the web pages show it, the image and the
 # firmware file carry it
 VERSION := $(shell cat $(CURDIR)/VERSION)
+
+# the same sources, the same octets: every time a build writes into the
+# image or the firmware file is SOURCE_DATE_EPOCH, by default the time of
+# the commit that is checked out (outside git it stays unset and each tool
+# takes the time of the build, as before). mkuimage.py, mkgsfw.py (the
+# loader's uImage too) and the daemon's build_epoch.h take it; the kernel
+# takes it as KBUILD_BUILD_TIMESTAMP (uname -v, and the time of every file
+# in the initramfs), with a fixed user, host and build number
+ifeq ($(origin SOURCE_DATE_EPOCH),undefined)
+SOURCE_DATE_EPOCH := $(shell git -C $(CURDIR) log -1 --format=%ct 2>/dev/null)
+endif
+ifneq ($(SOURCE_DATE_EPOCH),)
+export SOURCE_DATE_EPOCH
+ifeq ($(origin KBUILD_BUILD_TIMESTAMP),undefined)
+KBUILD_BUILD_TIMESTAMP := $(shell LC_ALL=C date -u -d @$(SOURCE_DATE_EPOCH) 2>/dev/null || LC_ALL=C date -u -r $(SOURCE_DATE_EPOCH))
+endif
+export KBUILD_BUILD_TIMESTAMP
+endif
+KBUILD_BUILD_USER    ?= v90d
+KBUILD_BUILD_HOST    ?= v90d
+KBUILD_BUILD_VERSION ?= 1
+export KBUILD_BUILD_USER KBUILD_BUILD_HOST KBUILD_BUILD_VERSION
 NV_SRC   := tools/v90nv.c tools/nvflash.c tools/nvimage.c tools/nvboot.c tools/nvhttp.c ../cfg/sbuf.c ../cfg/pagetop.c
 NV_FLAGS := -std=gnu99 -Wall -Wextra -Werror -Iloader -Idrv -I../cfg -DV90D_VERSION='"$(VERSION)"'
 
