@@ -288,7 +288,13 @@ static struct bbs_link {
     int        menu;                                /* dialled from the terminal menu (bbslink_menu_dial) */
     uint8_t    dn[4096]; size_t dn_n;               /* for the modem, as it takes them */
     uint8_t    up[4096]; size_t up_n;               /* for the board (raw: the caller's first octets wait here) */
-} bl[PORTS] = { { .fd = -1, .sc = { .fd = -1 } }, { .fd = -1, .sc = { .fd = -1 } } };
+} bl[PORTS];                    /* zero (bss) until bbslink_init */
+
+void bbslink_init(void)
+{
+    int k;
+    for (k = 0; k < PORTS; k++) bl[k].fd = bl[k].sc.fd = -1;
+}
 
 static void say(struct bbs_link *l, const char *s)
 {

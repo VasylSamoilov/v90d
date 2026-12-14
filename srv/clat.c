@@ -28,7 +28,9 @@ static struct {
     unsigned long n_out, n_back, n_drop, n_werr, n_answer;   /* what the translator did */
     unsigned long logged[5];
     uint32_t next_log;
-} C = { .fd = -1, .v4 = 1 };
+} C;                            /* zero (bss) until clat_init */
+
+void clat_init(void) { C.fd = -1; C.v4 = 1; }
 
 xlat_t *clat_xlat(void) { return C.up ? &C.x : NULL; }
 

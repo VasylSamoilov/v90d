@@ -129,5 +129,17 @@ int main(void)
     CHECK_EQ_I(tun_tail_flush(&tail, m), -1);
     CHECK_EQ_I(tail.n, 0);
 
+    /* a descriptor that is no terminal of ours goes straight through, even
+     * 0: no free place in tun.c's table is taken for one in use */
+    {
+        int pp[2]; uint8_t b[8];
+        CHECK(pipe(pp) == 0);
+        CHECK(dup2(pp[0], 0) == 0 && fcntl(0, F_SETFL, O_NONBLOCK) == 0);
+        CHECK(write(pp[1], "abc", 3) == 3);
+        CHECK_EQ_I(tun_read(0, b, sizeof b), 3);
+        CHECK(memcmp(b, "abc", 3) == 0);
+        close(pp[0]); close(pp[1]);
+    }
+
     T_REPORT("tun");
 }

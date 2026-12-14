@@ -1028,6 +1028,12 @@ int main(int argc, char **argv)
         const char *b = strrchr(argv[0], '/');
         if (strcmp(b ? b + 1 : argv[0], DIAGSVC_CAPUP_NAME) == 0) return capup_main(argc, argv);
     }
+    /* the modules whose tables start with descriptors of -1, set here
+     * rather than by initialisers that would put them in the image's
+     * data: before the options, which already reach two of them */
+    clat_init();
+    satlink_init();
+    bbslink_init();
     /* tests: the loop's millisecond clock may start anywhere, so that its
      * wrap at 2^32 can be crossed in a test run */
     { const char *c0 = getenv("V90D_CLOCK0"); if (c0) now_ms = (uint32_t)strtoul(c0, NULL, 0); }

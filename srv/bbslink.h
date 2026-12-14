@@ -10,6 +10,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* at start-up, before any other of these: no board connections and no list
+ * open yet (the state is kept out of the initialised data, so it starts
+ * zero) */
+void bbslink_init(void);
 /* octets from the caller's modem (an srv_raw_fn) */
 void bbslink_from_modem(void *ctx, const uint8_t *oct, size_t n);
 /* the BBS page's table (the httpd_on_bbs hook, status.h): the boards that

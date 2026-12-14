@@ -12,6 +12,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* at start-up, before any other of these: no sockets yet (the state is kept
+ * out of the initialised data, so it starts zero) */
+void satlink_init(void);
 /* octets from a console's modem, for the far player (an srv_raw_fn) */
 void satlink_from_modem(void *ctx, const uint8_t *oct, size_t n);
 /* once per line block */

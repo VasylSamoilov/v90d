@@ -62,7 +62,13 @@ static struct sat_link {
     uint32_t stun_at; int stun_tries;
     uint32_t q_at; job_t q_job; int q_fd; int q_asked;
     char     q_text[600]; size_t q_len;
-} sl[2] = { { .lis = -1, .tcp = -1, .udp = -1, .q_fd = -1 }, { .lis = -1, .tcp = -1, .udp = -1, .q_fd = -1 } };
+} sl[2];                        /* zero (bss) until satlink_init */
+
+void satlink_init(void)
+{
+    int k;
+    for (k = 0; k < 2; k++) sl[k].lis = sl[k].tcp = sl[k].udp = sl[k].q_fd = -1;
+}
 
 /* the match server and STUN server; the test overrides them (-M, -S) so it
  * needs no internet and no DNS */

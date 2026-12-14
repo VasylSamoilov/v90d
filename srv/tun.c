@@ -36,16 +36,29 @@ typedef struct {
 } pppdev;
 
 #define PPPDEV_MAX 4
-static pppdev P[PPPDEV_MAX] = { { -1, -1, -1, -1, { 0 }, { 0 }, 0, 0, { { 0 }, 0, 0 } }, { -1, -1, -1, -1, { 0 }, { 0 }, 0, 0, { { 0 }, 0, 0 } },
-                                { -1, -1, -1, -1, { 0 }, { 0 }, 0, 0, { { 0 }, 0, 0 } }, { -1, -1, -1, -1, { 0 }, { 0 }, 0, 0, { { 0 }, 0, 0 } } };
+static pppdev P[PPPDEV_MAX];           /* zero (bss): ppp_slots marks them free before the first look */
+/* the table, every place free (master -1) from the first use on; set here
+ * rather than by an initialiser, which would put the whole table in the
+ * image's data */
+static pppdev *ppp_slots(void)
+{
+    static int ready;
+    int i;
+    if (!ready) {
+        for (i = 0; i < PPPDEV_MAX; i++) P[i].master = P[i].slave = P[i].unit = P[i].chan = -1;
+        ready = 1;
+    }
+    return P;
+}
 /* the rest of a frame fits however it was escaped (tun.h cannot see ppp_hdlc.h) */
 typedef char tun_tail_fits[TUN_TAIL_MAX >= 2 * PPP_HDLC_BUF + 8 ? 1 : -1];
 
 static pppdev *ppp_of(int fd)
 {
+    pppdev *slots = ppp_slots();
     int i;
     if (fd < 0) return NULL;
-    for (i = 0; i < PPPDEV_MAX; i++) if (P[i].master == fd) return &P[i];
+    for (i = 0; i < PPPDEV_MAX; i++) if (slots[i].master == fd) return &slots[i];
     return NULL;
 }
 
@@ -96,7 +109,7 @@ static void ppp_free(pppdev *d)
 /* pppN on a pseudo-terminal; name must be "ppp" and a number */
 static int ppp_open(const char *name, uint32_t local, uint32_t peer, int mtu)
 {
-    pppdev *d = NULL;
+    pppdev *d = NULL, *slots = ppp_slots();
     struct termios t;
     struct npioctl np;
     int i, ldisc = N_PPP, unit, chan, err;
@@ -104,7 +117,7 @@ static int ppp_open(const char *name, uint32_t local, uint32_t peer, int mtu)
     if (strncmp(name, "ppp", 3) != 0) { errno = EINVAL; return -1; }
     unit = (int)strtol(name + 3, &end, 10);
     if (*end || end == name + 3) { errno = EINVAL; return -1; }
-    for (i = 0; i < PPPDEV_MAX; i++) if (P[i].master < 0) { d = &P[i]; break; }
+    for (i = 0; i < PPPDEV_MAX; i++) if (slots[i].master < 0) { d = &slots[i]; break; }
     if (!d) { errno = EMFILE; return -1; }
     memset(d, 0, sizeof *d);
     d->master = d->slave = d->unit = d->chan = -1;

@@ -16,6 +16,10 @@
 
 #define CLAT_IF "clat0"
 
+/* at start-up, before any other of these (no TUN device yet, an IPv4
+ * route taken as there): kept out of the initialised data, the state
+ * starts zero */
+void clat_init(void);
 /* [network] ipv6 and the LAN interface */
 void clat_want(int on, const char *lan_if);
 /* every block: coming up, the IPv4 route, packets for the callers */
