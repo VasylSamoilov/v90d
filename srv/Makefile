@@ -406,3 +406,20 @@ $(BUILD)/test_l2tp: $(L2TP_TEST) l2tp.c $(HDRS) | $(BUILD)
 	$(CC) $(CFLAGS) $(INC) -o $@ $(L2TP_TEST)
 $(BUILD)/arm_test_l2tp: $(L2TP_TEST) l2tp.c $(HDRS) | $(BUILD)
 	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ $(L2TP_TEST)
+
+# ---- fuzz targets (fuzz/, test/fuzz.mk): make fuzz [FUZZ_SECONDS=60], make fuzz-smoke
+FUZZ_TARGETS         := fz_dnsrelay fz_radius fz_l2tp fz_ra6 fz_stun fz_upnp fz_saturn fz_xlat fz_telnet fz_lists
+FUZZ_SRC_fz_dnsrelay := dnsrelay.c
+FUZZ_SRC_fz_radius   := $(RAD_SRC)
+FUZZ_SRC_fz_l2tp     := ../ppp/ppp_hdlc.c ../ppp/ppp_md5.c
+FUZZ_DEP_fz_l2tp     := l2tp.c $(HDRS)
+FUZZ_SRC_fz_ra6      := ra6.c
+FUZZ_SRC_fz_stun     := stun.c
+FUZZ_SRC_fz_upnp     := upnp.c
+FUZZ_SRC_fz_saturn   := saturn.c
+FUZZ_SRC_fz_xlat     := xlat.c bbsdial.c
+FUZZ_SRC_fz_telnet   := telnet.c rfc2217.c bbs.c
+FUZZ_SRC_fz_lists    := bbs.c bbssig.c ed25519.c dclist.c
+FUZZ_MAX_fz_radius   := 4200
+FUZZ_MAX_fz_lists    := 16384
+include ../test/fuzz.mk
