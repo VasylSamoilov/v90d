@@ -29,8 +29,20 @@ $(BUILD):
 $(GEN_HDR): mkpagegz.sh page.h sbuf.h | $(BUILD)
 	sh mkpagegz.sh '$(HOSTCC)' $(BUILD) > $@.part && mv $@.part $@
 
-$(BUILD)/test_%: test/test_%.c $(LIB_SRC) $(LIB_HDR) $(SUP_HDR) $(GEN_HDR) | $(BUILD)
-	$(CC) $(CFLAGS) $(INC) -o $@ $< $(LIB_SRC)
+# the library is compiled once, into objects that every test links (the ARM
+# twins have their own directory)
+LIB_OBJ     := $(LIB_SRC:%.c=$(BUILD)/obj/%.o)
+LIB_OBJ_ARM := $(LIB_SRC:%.c=$(BUILD)/obj-arm/%.o)
+$(BUILD)/obj/%.o: %.c $(LIB_HDR) $(SUP_HDR) $(GEN_HDR)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INC) -c -o $@ $<
+$(BUILD)/obj-arm/%.o: %.c $(LIB_HDR) $(SUP_HDR) $(GEN_HDR)
+	@mkdir -p $(@D)
+	$(ARM_CC) $(CFLAGS) $(INC) -c -o $@ $<
+.SECONDARY: $(LIB_OBJ) $(LIB_OBJ_ARM)
+
+$(BUILD)/test_%: test/test_%.c $(LIB_OBJ) $(LIB_HDR) $(SUP_HDR) $(GEN_HDR) | $(BUILD)
+	$(CC) $(CFLAGS) $(INC) -o $@ $< $(LIB_OBJ)
 
 test: $(addprefix $(BUILD)/,$(TESTS))
 	@echo "== running host tests =="
@@ -38,8 +50,8 @@ test: $(addprefix $(BUILD)/,$(TESTS))
 	 if [ $$fail -eq 0 ]; then echo "ALL TESTS PASS"; else echo "TESTS FAILED"; exit 1; fi
 
 # cross-build the same tests for the ARM926 target and run under qemu
-$(BUILD)/arm_test_%: test/test_%.c $(LIB_SRC) $(LIB_HDR) $(SUP_HDR) $(GEN_HDR) | $(BUILD)
-	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ $< $(LIB_SRC)
+$(BUILD)/arm_test_%: test/test_%.c $(LIB_OBJ_ARM) $(LIB_HDR) $(SUP_HDR) $(GEN_HDR) | $(BUILD)
+	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ $< $(LIB_OBJ_ARM)
 
 test-arm: $(addprefix $(BUILD)/arm_,$(TESTS))
 	@echo "== running ARM tests under $(QEMU) =="
