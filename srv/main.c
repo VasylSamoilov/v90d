@@ -198,12 +198,6 @@ static int diag_fill(void *ctx, char *buf, size_t cap)
     return n;
 }
 
-const char *ip_str(uint32_t ip, char buf[16])
-{
-    snprintf(buf, 16, "%u.%u.%u.%u", (unsigned)(ip >> 24), (unsigned)(ip >> 16) & 255, (unsigned)(ip >> 8) & 255, (unsigned)ip & 255);
-    return buf;
-}
-
 static void on_term(int sig) { (void)sig; stop = 1; }
 
 /* an IP packet from the caller: into the kernel */

@@ -36,13 +36,6 @@ static const char *method_name(unsigned m)
          : m == PPP_AUTH_MSCHAPV1 ? "MS-CHAP v1" : m == PPP_AUTH_MSCHAPV2 ? "MS-CHAPv2" : "?";
 }
 
-static const char *addr_str(uint32_t a, char buf[16])
-{
-    snprintf(buf, 16, "%u.%u.%u.%u", (unsigned)(a >> 24), (unsigned)(a >> 16) & 255u,
-             (unsigned)(a >> 8) & 255u, (unsigned)a & 255u);
-    return buf;
-}
-
 /* 16 unpredictable octets for a Request Authenticator (RFC 2865 3): from
  * the system's generator, or none, and then the login is not sent */
 static int random16(uint8_t out[16])
@@ -182,7 +175,7 @@ void radsvc_apply(const cfg_t *c)
                    strlen(c->radius_secret), (uint32_t)c->radius_timeout * 1000u, c->radius_tries,
                    c->radius_require_ma) < 0) {
         logf_(CFG_LOG_WARN, "RADIUS: no socket for %s:%d (%s): the local list decides the logins",
-              addr_str(c->radius_addr, a), c->radius_port, strerror(errno));
+              ip_str(c->radius_addr, a), c->radius_port, strerror(errno));
         on = 0;
         memset(&was, 0, sizeof was);
         return;
@@ -192,7 +185,7 @@ void radsvc_apply(const cfg_t *c)
               " = off): a forged one can let a caller in (BlastRADIUS, CVE-2024-3596)");
     if (!same)
         logf_(CFG_LOG_INFO, "RADIUS: each login goes to %s:%d first (%d s, %d tries); a reject or no"
-              " answer leaves it to the local list", addr_str(c->radius_addr, a), c->radius_port,
+              " answer leaves it to the local list", ip_str(c->radius_addr, a), c->radius_port,
               c->radius_timeout, c->radius_tries);
     on = 1;
     was = *c;

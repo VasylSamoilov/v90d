@@ -18,6 +18,7 @@
 #include <sys/wait.h>
 #include <sched.h>
 #include "job.h"
+#include "octets.h"
 #include "nat.h"
 
 #define TABLE "v90d"
@@ -385,12 +386,6 @@ static void ipt_unhook(void)
     for (i = 0; i < 8 && ipt(dpost) == 0; i++) {}
     for (i = 0; i < 8 && ipt(dpre) == 0; i++) {}
     ipt(fpost); ipt(xpost); ipt(fpre); ipt(xpre);
-}
-
-static const char *ip_str(uint32_t ip, char *b)
-{
-    snprintf(b, 16, "%u.%u.%u.%u", ip >> 24, (ip >> 16) & 255, (ip >> 8) & 255, ip & 255);
-    return b;
 }
 
 /* the boxes' WebTV addresses (nat.h); the last, 10.0.1.129, is also a
