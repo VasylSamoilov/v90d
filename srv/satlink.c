@@ -38,6 +38,12 @@ enum { SL_IDLE = 0, SL_LISTEN, SL_HELLO_IN, SL_CONNECT, SL_HELLO_OUT, SL_MM_STUN
 #define SL_WAIT_MS   120000u    /* waiting for the other player's call */
 #define SL_REACH_MS   60000u    /* trying to reach the other player's box */
 #define SL_HELLO_MS    5000u    /* for the greeting, once connected */
+#define SL_GREET_MS    1000u    /* for the greeting of a box that called us: the
+                                   other player's sends it as soon as it is
+                                   connected, and it waits SL_HELLO_MS for our
+                                   answer, so one that keeps quiet must not hold
+                                   the only place that long (the other player
+                                   would be queued behind it until it gave up) */
 #define SL_SILENT_MS  30000u    /* the other box sends a ping every second */
 static struct sat_link {
     int      st, lis, tcp, udp;
@@ -325,7 +331,7 @@ void satlink_poll(uint32_t now_ms)
                 if (sl_udp_bind(l, SATURN_UDP_WAIT) < 0) { sl_over(k, "no UDP port for the game's octets"); break; }
                 l->peer_port = SATURN_UDP_CALL;
                 sl_begin(k, now_ms, 1, 0);          /* the waiting game is shown RING + CONNECT */
-            } else if (l->hello_n == 7 || r == 0 || (r < 0 && errno != EAGAIN && errno != EINTR) || now_ms - l->t_hello >= SL_HELLO_MS) {
+            } else if (l->hello_n == 7 || r == 0 || (r < 0 && errno != EAGAIN && errno != EINTR) || now_ms - l->t_hello >= SL_GREET_MS) {
                 close(l->tcp); l->tcp = -1; l->st = SL_LISTEN;      /* not the other player */
             }
             break;
