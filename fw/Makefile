@@ -181,6 +181,7 @@ test-v90nv: tools/v90nv.host tools/v90nv.arm
 test-release: test-v90nv
 	tools/test_confpack.sh
 	tools/test_startgood.sh
+	tools/test_quiet.sh
 	tools/test_bbsfetch.sh
 	tools/test_ntpsync.sh
 	python3 tools/test_mkgsfw.py

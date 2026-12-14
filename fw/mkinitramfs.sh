@@ -43,6 +43,7 @@ file /etc/updatecheck.sh $fw/updatecheck.sh 755 0 0
 file /etc/fwupdate.sh $fw/fwupdate.sh 755 0 0
 file /etc/confpack.sh $fw/confpack.sh 644 0 0
 file /etc/startgood.sh $fw/startgood.sh 644 0 0
+file /etc/quiet.sh $fw/quiet.sh 644 0 0
 file /usr/sbin/v90d $top/srv/build/v90d-arm 755 0 0
 file /usr/sbin/v90nv $fw/tools/v90nv.arm 755 0 0
 slink /etc/resolv.conf /tmp/resolv.conf 777 0 0
