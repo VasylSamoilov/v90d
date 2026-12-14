@@ -434,16 +434,39 @@ static void out_put(tmenu_t *m, const char *p, size_t n)
     }
 }
 
+/* What is waiting moves to the front of out, so that all that is free is
+ * one span after it. Only with at most DIR_BUDGET waiting: then a part
+ * that wraps (at most that long) fits in the free middle of the ring and
+ * nothing is overwritten before it is moved. */
+static void out_front(tmenu_t *m)
+{
+    size_t a = TM_OUT - m->out_head;            /* the part at the end */
+    if (m->out_n == 0) { m->out_head = 0; return; }
+    if (a >= m->out_n) memmove(m->out, m->out + m->out_head, m->out_n);
+    else {
+        memmove(m->out + a, m->out, m->out_n - a);
+        memcpy(m->out, m->out + m->out_head, a);
+    }
+    m->out_head = 0;
+}
+
 /* the screen as it is now, once the line has taken most of the last one */
 static void emit(tmenu_t *m)
 {
-    size_t n;
+    size_t n, room;
+    char *at;
     if (!m->dirty || m->out_n > DIR_BUDGET) return;
-    n = m->full ? tscr_ansi(&m->cur, m->ansi, m->scratch, sizeof m->scratch)
-                : tscr_diff(&m->sent, &m->cur, m->ansi, m->scratch, sizeof m->scratch);
-    if (n >= sizeof m->scratch) n = sizeof m->scratch - 1;   /* (never: a screen is far less) */
-    if (n > TM_OUT - m->out_n) return;    /* not yet: room first */
-    out_put(m, m->scratch, n);
+    out_front(m);
+    at = m->out + m->out_n;
+    room = TM_OUT - m->out_n;                   /* and the octet for the NUL */
+    n = m->full ? tscr_ansi(&m->cur, m->ansi, at, room + 1)
+                : tscr_diff(&m->sent, &m->cur, m->ansi, at, room + 1);
+    /* A screen with a colour change in nearly every cell can come to more
+     * than the ring (about 22 kB at worst): what fitted goes, as it always
+     * has. Real screens are a few kB. */
+    if (n > TM_OUT - 1) n = TM_OUT - 1;
+    if (n > room) return;                       /* not yet: room first */
+    m->out_n += n;
     if (!m->ansi && m->cfg.operator && m->screen == S_BBS) {   /* the prompt under the plain screen, and what is typed so far */
         out_put(m, "BBS: ", 5);
         out_put(m, m->q, strlen(m->q));

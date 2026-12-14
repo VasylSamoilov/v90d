@@ -20,11 +20,18 @@ static int tonight(void *ctx, int i, char l[20], char v[16], int *c)
     if (i == 1) { strcpy(l, "This call"); strcpy(v, "V.90 50666"); *c = TS_YL; return 1; }
     return 0;
 }
-static int ready;
+static int ready, busy;
 static int own(void *ctx, int id, tscr *s)
 {
+    int i;
     (void)ctx;
     if (!ready) return TM_NOT_READY;
+    if (busy) {                 /* a colour change in every cell */
+        for (i = 0; i < TSCR_COLS * TSCR_ROWS; i++) {
+            s->c[i].ch = '#'; s->c[i].fg = (uint8_t)(i & 1 ? TS_R : TS_G); s->c[i].bg = TS_K;
+        }
+        return -1;
+    }
     tscr_put(s, 2, 2, id == TM_OWN ? "YOUR ACCOUNT" : "?", TS_WH, -1);
     return -1;
 }
@@ -47,6 +54,15 @@ static size_t drain(void)
         all += n;
     }
     return all;
+}
+/* the line takes up to cap octets, once */
+static size_t take(size_t cap)
+{
+    static uint8_t b[TM_OUT];
+    size_t n = tmenu_output(&M, b, cap < sizeof b ? cap : sizeof b);
+    vt_play(&V, b, n);
+    if (sent_n + n < sizeof sent) { memcpy(sent + sent_n, b, n); sent_n += n; }
+    return n;
 }
 static void keys(const char *s) { tmenu_input(&M, (const uint8_t *)s, strlen(s), now); }
 static void wait_ms(int ms) { int i; for (i = 0; i < ms; i++) { now++; tmenu_poll(&M, now); } }
@@ -183,6 +199,42 @@ int main(void)
     keys("x"); drain();
     CHECK(shows("MAIN MENU"));
 
+    /* The largest screen the line takes in one piece: an owner's screen
+     * with a colour change in every cell, made while part of the screens
+     * before it is still waiting. It goes out after them, exactly as
+     * tscr_diff makes it. */
+    {
+        static char want[TM_OUT * 2];
+        static tscr before;
+        size_t wn, from;
+        keys("\x1b[B");
+        CHECK(M.out_n > 40 && M.out_n <= TM_OUT / 4);
+        sent_n = 0;
+        CHECK_EQ_I(take(10), 10);
+        busy = 1;
+        keys("4");
+        before = M.sent;
+        from = M.out_n;
+        wait_ms(240);
+        CHECK(shows("MAIN MENU"));              /* not on the screen yet */
+        wn = tscr_diff(&before, &M.cur, 1, want, sizeof want);
+        printf("    a colour change in every cell: %u octets\n", (unsigned)wn);
+        CHECK(wn > 12000 && wn < sizeof want);
+        CHECK_EQ_I(M.out_n, from + wn);
+        sent_n = 0; drain();
+        CHECK_EQ_I(sent_n, from + wn);
+        CHECK(sent_n == from + wn && memcmp(sent + from, want, wn) == 0);
+        CHECK_EQ_I(vt_diff(&V, &M.cur), 0);
+        CHECK_EQ_I(V.bad, 0);
+        busy = 0;
+        keys("x"); drain();
+        CHECK(shows("MAIN MENU"));
+        CHECK_EQ_I(vt_diff(&V, &M.cur), 0);
+    }
+    /* and no second buffer of the ring's size: the line's own storage is
+     * the two screens and the ring */
+    CHECK(sizeof M < 2 * sizeof(tscr) + TM_OUT + 8192);
+
     /* 1: the handoff, then PPP */
     keys("1"); wait_ms(230);
     drain();
@@ -280,6 +332,32 @@ int main(void)
     CHECK(line_has("Putting you through to Zruspa's BBS"));
     CHECK(!memchr(sent, 0x1b, sent_n));
     CHECK_EQ_I(tmenu_action(&M, &board), TM_ACT_DIAL);
+    /* Keys typed while the line takes nothing are echoed until the ring is
+     * full; once most of that has gone the echo wraps round the ring's
+     * end, and the screen made then goes out after it, in order. */
+    {
+        static char want[TM_OUT + 64];
+        size_t wn, k = 0;
+        tmenu_init(&M, &c, now); drain();
+        keys("n"); drain();
+        for (i = 0; i < 5000; i++) keys("a\x7f");
+        CHECK_EQ_I(M.out_n, TM_OUT);            /* the rest of the echo is lost */
+        sent_n = 0;
+        CHECK_EQ_I(take(TM_OUT - 1000), TM_OUT - 1000);
+        for (i = 0; i < 5; i++) keys("a\x7f");
+        keys("zru");
+        CHECK(M.out_head + M.out_n > TM_OUT);   /* round the end */
+        keys("\r");
+        for (i = 0; i < 250 + 5; i++) { memcpy(want + k, "a\b \b", 4); k += 4; }
+        memcpy(want + k, "zru", 3); k += 3;
+        wn = tscr_ansi(&M.cur, 0, want + k, sizeof want - k);
+        k += wn;
+        memcpy(want + k, "BBS: zru", 8); k += 8;
+        CHECK(wn > 200 && k < sizeof want);
+        sent_n = 0; drain();
+        CHECK_EQ_I(sent_n, k);
+        CHECK(sent_n == k && memcmp(sent, want, k) == 0);
+    }
     /* the lookup itself */
     CHECK_EQ_I(tdir_find(&D, "  ZRUSPA "), tdir_find(&D, "zruspa"));
     CHECK(tdir_find(&D, "zruspa") >= 0 && tdir_find(&D, "(227) 978.7720") == tdir_find(&D, "zruspa"));
