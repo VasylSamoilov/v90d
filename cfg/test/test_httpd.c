@@ -108,6 +108,37 @@ static int parse_resp(const char *r, int len, resp_t *o)
 static char resp[HTTPD_TX_MAX + 4096];
 static char want[HTTPD_BODY_MAX];
 
+/* What /ui.css and /ui.js unpack to, through the host's own gzip (not the
+ * code that made them): n octets of gz into out (NUL after them), or -1 */
+static char plain[HTTPD_BODY_MAX + 1];
+static int gunzip(const char *gz, int n, char *out, int cap)
+{
+    char path[] = "/tmp/test_httpd_gz.XXXXXX", cmd[64];
+    FILE *f;
+    int fd = mkstemp(path), len = -1;
+    if (fd < 0) return -1;
+    if (write(fd, gz, (size_t)n) == n) {
+        snprintf(cmd, sizeof cmd, "gzip -dc < %s 2>/dev/null", path);
+        f = popen(cmd, "r");
+        if (f) {
+            len = (int)fread(out, 1, (size_t)cap - 1, f);
+            if (pclose(f) != 0) len = -1;
+        }
+    }
+    close(fd);
+    unlink(path);
+    if (len >= 0) out[len] = 0;
+    return len;
+}
+
+/* FNV-1a, 32 bits, carried on from h over n octets */
+static uint32_t fnv1a(uint32_t h, const char *p, int n)
+{
+    int k;
+    for (k = 0; k < n; k++) h = (h ^ (unsigned char)p[k]) * 16777619u;
+    return h;
+}
+
 /* status code of a one-shot request; -1 if the answer is not well-formed */
 static int code_of_n(const void *req, size_t n)
 {
@@ -926,7 +957,8 @@ static void test_settings_post(void)
 {
     cfg_t before;
     resp_t r;
-    int len;
+    int len, plen;
+    uint32_t css_mark;
 
     /* without a save callback nothing can be changed */
     before = C;
@@ -1070,31 +1102,59 @@ static void test_settings_post(void)
                        "Content-Length: 0\r\n\r\nrings=6"), 303);
     CHECK_EQ_I(C.rings, 5);
     CHECK_EQ_I(httpd_active(&H), 0);
-    /* the pages' script: served to anyone, as it is, and the only script
-     * the policy lets a page run */
+    /* the pages' script: served to anyone, gzipped (page.h, page_gz.h),
+     * and the only script the policy lets a page run. What it unpacks to
+     * is PAGE_JS, octet for octet. */
     len = exchange("GET /ui.js HTTP/1.0\r\n\r\n", resp, sizeof resp);
     CHECK(parse_resp(resp, len, &r) && r.code == 200 && strstr(resp, "Content-Type: text/javascript") != NULL);
-    CHECK(strstr(resp, "replace(/IDX/g") != NULL);
+    CHECK(r.clen == r.body_len && strstr(resp, "\r\nContent-Encoding: gzip\r\n") != NULL);
+    CHECK(r.body_len > 0 && r.body_len < (int)(sizeof PAGE_JS - 1) / 2);
+    plen = gunzip(r.body, r.body_len, plain, sizeof plain);
+    CHECK_EQ_I(plen, (int)(sizeof PAGE_JS - 1));
+    CHECK(plen == (int)(sizeof PAGE_JS - 1) && memcmp(plain, PAGE_JS, sizeof PAGE_JS - 1) == 0);
+    CHECK(strstr(plain, "replace(/IDX/g") != NULL);
     CHECK(strstr(resp, "script-src 'self';") != NULL && strstr(resp, "'unsafe-inline'; script") != NULL);
     /* it reads a call's log from the box itself, and from nowhere else */
     CHECK(strstr(resp, " connect-src 'self';") != NULL && strstr(resp, "default-src 'none';") != NULL);
-    CHECK(strstr(resp, "'data-pop'") != NULL && strstr(resp, "execCommand('copy')") != NULL);
+    CHECK(strstr(plain, "'data-pop'") != NULL && strstr(plain, "execCommand('copy')") != NULL);
     /* the window also shows the call's start-up picture, from the same box,
      * with the log's events as markers, or says there is none */
-    CHECK(strstr(resp, "'/calls/spec?'+q") != NULL && strstr(resp, "'/calls/log.json?'+q") != NULL);
-    CHECK(strstr(resp, "No start-up picture kept for this call") != NULL);
+    CHECK(strstr(plain, "'/calls/spec?'+q") != NULL && strstr(plain, "'/calls/log.json?'+q") != NULL);
+    CHECK(strstr(plain, "No start-up picture kept for this call") != NULL);
     /* in two tabs, the log first, the picture fetched as the window opens */
-    CHECK(strstr(resp, "'role','tablist'") != NULL && strstr(resp, "'role','tab'") != NULL
-          && strstr(resp, "'role','tabpanel'") != NULL && strstr(resp, "'aria-selected'") != NULL);
-    CHECK(strstr(resp, "'Log'") != NULL && strstr(resp, "'Start-up picture'") != NULL && strstr(resp, " pick(picture?1:0);\n") != NULL);
-    CHECK(strstr(resp, "location.reload()") != NULL);
+    CHECK(strstr(plain, "'role','tablist'") != NULL && strstr(plain, "'role','tab'") != NULL
+          && strstr(plain, "'role','tabpanel'") != NULL && strstr(plain, "'aria-selected'") != NULL);
+    CHECK(strstr(plain, "'Log'") != NULL && strstr(plain, "'Start-up picture'") != NULL && strstr(plain, " pick(picture?1:0);\n") != NULL);
+    CHECK(strstr(plain, "location.reload()") != NULL);
+    /* gzipped even to a client that does not list gzip: no plain copy is kept */
+    len = exchange("GET /ui.js HTTP/1.0\r\nAccept-Encoding: identity\r\n\r\n", resp, sizeof resp);
+    CHECK(parse_resp(resp, len, &r) && r.code == 200 && strstr(resp, "\r\nContent-Encoding: gzip\r\n") != NULL);
     /* the pages' style sheet the same way: to anyone, kept a day, light and dark */
     len = exchange("GET /ui.css HTTP/1.0\r\n\r\n", resp, sizeof resp);
     CHECK(parse_resp(resp, len, &r) && r.code == 200 && strstr(resp, "Content-Type: text/css") != NULL);
+    CHECK(r.clen == r.body_len && strstr(resp, "\r\nContent-Encoding: gzip\r\n") != NULL);
+    CHECK(r.body_len > 0 && r.body_len < (int)(sizeof PAGE_STYLE - 1) / 2);
+    css_mark = fnv1a(2166136261u, r.body, r.body_len);
+    plen = gunzip(r.body, r.body_len, plain, sizeof plain);
+    CHECK_EQ_I(plen, (int)(sizeof PAGE_STYLE - 1));
+    CHECK(plen == (int)(sizeof PAGE_STYLE - 1) && memcmp(plain, PAGE_STYLE, sizeof PAGE_STYLE - 1) == 0);
     CHECK(strstr(resp, "Cache-Control: max-age=86400") != NULL && strstr(resp, "style-src 'self' 'unsafe-inline';") != NULL);
-    CHECK(strstr(resp, "prefers-color-scheme:dark") != NULL && strstr(resp, ".c nav a.sel:hover{background:#ffc355;color:#192f39}") != NULL);
-    CHECK(strstr(resp, "[data-theme=dark] body{color-scheme:dark;--paper:") != NULL
-          && strstr(resp, ":root:not([data-theme])") != NULL);
+    CHECK(strstr(plain, "prefers-color-scheme:dark") != NULL && strstr(plain, ".c nav a.sel:hover{background:#ffc355;color:#192f39}") != NULL);
+    CHECK(strstr(plain, "[data-theme=dark] body{color-scheme:dark;--paper:") != NULL
+          && strstr(plain, ":root:not([data-theme])") != NULL);
+    {   /* the mark in their addresses is over what is served: the style
+         * sheet's octets, then the script's, as they go out */
+        static const char hex[] = "0123456789abcdef";
+        uint32_t m = css_mark;
+        char m8[9];
+        int k;
+        len = exchange("GET /ui.js HTTP/1.0\r\n\r\n", resp, sizeof resp);
+        CHECK(parse_resp(resp, len, &r));
+        m = fnv1a(m, r.body, r.body_len);
+        for (k = 0; k < 8; k++) m8[k] = hex[(m >> (28 - 4 * k)) & 15u];
+        m8[8] = 0;
+        CHECK(strcmp(page_mark, m8) == 0);
+    }
     /* the light and dark switch: a cookie of a year, then back to the page */
     len = exchange("GET /theme?t=dark&r=/line HTTP/1.0\r\n\r\n", resp, sizeof resp);
     CHECK(parse_resp(resp, len, &r) && r.code == 303 && strstr(resp, "Location: /line\r\n") != NULL);

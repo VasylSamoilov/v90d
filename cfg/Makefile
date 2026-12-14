@@ -10,10 +10,14 @@ BUILD   := build
 ARM_CC  ?= $(wildcard $(CURDIR)/../toolchain/*/bin/arm-linux-gcc)
 QEMU    ?= qemu-arm-static
 
-INC     := -I. -I../test
+INC     := -I. -I../test -I$(BUILD)
 LIB_SRC := config.c status.c settings.c firmware.c httpd.c vpn.c sbuf.c pagetop.c
 LIB_HDR := config.h status.h settings.h firmware.h httpd.h sbuf.h page.h vpn.h
 SUP_HDR := ../test/test.h
+# the pages' style sheet and script, gzipped, for httpd.c (mkpagegz.sh);
+# made with the build machine's compiler, also for the ARM tests
+HOSTCC  ?= cc
+GEN_HDR := $(BUILD)/page_gz.h
 TESTS   := test_config test_status test_settings test_firmware test_httpd test_vpn test_sbuf
 
 .PHONY: all test test-arm clean
@@ -22,7 +26,10 @@ all: test
 $(BUILD):
 	@mkdir -p $(BUILD)
 
-$(BUILD)/test_%: test/test_%.c $(LIB_SRC) $(LIB_HDR) $(SUP_HDR) | $(BUILD)
+$(GEN_HDR): mkpagegz.sh page.h sbuf.h | $(BUILD)
+	sh mkpagegz.sh '$(HOSTCC)' $(BUILD) > $@.part && mv $@.part $@
+
+$(BUILD)/test_%: test/test_%.c $(LIB_SRC) $(LIB_HDR) $(SUP_HDR) $(GEN_HDR) | $(BUILD)
 	$(CC) $(CFLAGS) $(INC) -o $@ $< $(LIB_SRC)
 
 test: $(addprefix $(BUILD)/,$(TESTS))
@@ -31,7 +38,7 @@ test: $(addprefix $(BUILD)/,$(TESTS))
 	 if [ $$fail -eq 0 ]; then echo "ALL TESTS PASS"; else echo "TESTS FAILED"; exit 1; fi
 
 # cross-build the same tests for the ARM926 target and run under qemu
-$(BUILD)/arm_test_%: test/test_%.c $(LIB_SRC) $(LIB_HDR) $(SUP_HDR) | $(BUILD)
+$(BUILD)/arm_test_%: test/test_%.c $(LIB_SRC) $(LIB_HDR) $(SUP_HDR) $(GEN_HDR) | $(BUILD)
 	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ $< $(LIB_SRC)
 
 test-arm: $(addprefix $(BUILD)/arm_,$(TESTS))

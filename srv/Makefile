@@ -92,6 +92,13 @@ $(MB_ARM)/.built: $(MBEDTLS_TAR) capup_config.h
 	$(MAKE) -s -C $(MB_ARM)/library CC="$(ARM_CC)" AR="$(dir $(ARM_CC))arm-linux-ar" \
 	  CFLAGS="-Os -ffunction-sections -fdata-sections" $(MBEDTLS_A)
 	touch $@
+# the pages' style sheet and script, gzipped, for ../cfg/httpd.c (made by
+# ../cfg/mkpagegz.sh with the build machine's compiler, for the box too)
+HOSTCC  ?= cc
+PAGE_GZ := $(BUILD)/page_gz.h
+$(PAGE_GZ): ../cfg/mkpagegz.sh ../cfg/page.h ../cfg/sbuf.h
+	@mkdir -p $(BUILD)
+	sh ../cfg/mkpagegz.sh '$(HOSTCC)' $(BUILD) > $@.part && mv $@.part $@
 $(BUILD)/capup_roots.h: mkroots.sh roots/isrg-root-x1.pem roots/isrg-root-x2.pem
 	@mkdir -p $(BUILD)
 	sh mkroots.sh capup_roots roots/isrg-root-x1.pem roots/isrg-root-x2.pem > $@.part && mv $@.part $@
@@ -116,21 +123,21 @@ $(BUILD):
 .PHONY: test test-arm test-ns test-ns-nat test-ns-upnp test-ns-pppd v90d v90d-arm v90d-obi clean
 v90d: $(BUILD)/v90d
 v90d-arm: $(BUILD)/v90d-arm
-$(BUILD)/v90d: $(DAEMON_SRC) $(HDRS) ../fw/VERSION $(LIBV90M_A) $(CAPUP_DEPS) $(MB_HOST)/.built
+$(BUILD)/v90d: $(DAEMON_SRC) $(HDRS) ../fw/VERSION $(LIBV90M_A) $(CAPUP_DEPS) $(MB_HOST)/.built $(PAGE_GZ)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(DAEMON_DEF) $(DAEMON_INC) $(TLS_HOST) -DCAPUP_IN_DAEMON -o $@ $(DAEMON_SRC) capup.c $(LIBV90M_A) $(TLS_HOST_LD) $(LDLIBS)
 # the same daemon taking lists signed with the test key (test/bbskeys_test.h), for test/ns_call.c
-$(BUILD)/v90d-nstest: $(DAEMON_SRC) $(HDRS) test/bbskeys_test.h ../fw/VERSION $(LIBV90M_A) $(CAPUP_DEPS) $(MB_HOST)/.built
+$(BUILD)/v90d-nstest: $(DAEMON_SRC) $(HDRS) test/bbskeys_test.h ../fw/VERSION $(LIBV90M_A) $(CAPUP_DEPS) $(MB_HOST)/.built $(PAGE_GZ)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(DAEMON_DEF) $(DAEMON_INC) $(TLS_HOST) -DCAPUP_IN_DAEMON -DBBS_SIG_TEST_KEY -o $@ $(DAEMON_SRC) capup.c $(LIBV90M_A) $(TLS_HOST_LD) $(LDLIBS)
-$(BUILD)/v90d-arm: $(DAEMON_SRC) $(HDRS) ../fw/VERSION $(LIBV90M_A_ARM) $(CAPUP_DEPS) $(MB_ARM)/.built
+$(BUILD)/v90d-arm: $(DAEMON_SRC) $(HDRS) ../fw/VERSION $(LIBV90M_A_ARM) $(CAPUP_DEPS) $(MB_ARM)/.built $(PAGE_GZ)
 	@mkdir -p $(BUILD)
 	$(ARM_CC) $(CFLAGS) $(DAEMON_DEF) $(DAEMON_INC) $(TLS_ARM) -DCAPUP_IN_DAEMON -static -Os -o $@ $(DAEMON_SRC) capup.c $(LIBV90M_A_ARM) $(TLS_ARM_LD) $(LDLIBS)
 	$(dir $(ARM_CC))arm-linux-strip $@
 # the daemon for the Obihai OBi200 (fw/obi): the same, with the shims for its
 # Linux 2.6.30 (fw/obi/compat26.c)
 v90d-obi: $(BUILD)/v90d-obi
-$(BUILD)/v90d-obi: $(DAEMON_SRC) $(HDRS) ../fw/VERSION $(LIBV90M_A_ARM) ../fw/obi/compat26.c $(CAPUP_DEPS) $(MB_ARM)/.built
+$(BUILD)/v90d-obi: $(DAEMON_SRC) $(HDRS) ../fw/VERSION $(LIBV90M_A_ARM) ../fw/obi/compat26.c $(CAPUP_DEPS) $(MB_ARM)/.built $(PAGE_GZ)
 	@mkdir -p $(BUILD)
 	$(ARM_CC) $(CFLAGS) $(DAEMON_DEF) $(DAEMON_INC) $(TLS_ARM) -DCAPUP_IN_DAEMON -DHTTPD_FW_UPLOAD_MAX="(16u * 1024u * 1024u + 4096u)" -static -Os -o $@ ../fw/obi/compat26.c $(DAEMON_SRC) capup.c $(LIBV90M_A_ARM) $(TLS_ARM_LD) $(LDLIBS)
 	$(dir $(ARM_CC))arm-linux-strip $@
@@ -283,7 +290,7 @@ $(BUILD)/arm_test_xlat: test/test_xlat.c xlat.c xlat.h bbsdial.c bbsdial.h | $(B
 	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_xlat.c xlat.c bbsdial.c $(LDLIBS)
 
 # A synthetic credential, even when the developer has provisioned a real one.
-$(BUILD)/test_reports: test/test_reports.c main.c job.c logout.c logout.h diagjson.c diagsvc.c ../cfg/httpd.c $(CORE_SRC) $(HDRS) $(LIBV90M_A) $(BUILD)/build_epoch.h
+$(BUILD)/test_reports: test/test_reports.c main.c job.c logout.c logout.h diagjson.c diagsvc.c ../cfg/httpd.c $(CORE_SRC) $(HDRS) $(LIBV90M_A) $(BUILD)/build_epoch.h $(PAGE_GZ)
 	@mkdir -p $(BUILD)/synthetic
 	@echo '#define FIRMWARE_TOKEN "synthetic"' >$(BUILD)/synthetic/diagtoken.h
 	@echo '#define FULL_CALL_TOKEN "synthetic-full"' >>$(BUILD)/synthetic/diagtoken.h

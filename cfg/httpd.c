@@ -29,6 +29,7 @@
 #include "httpd.h"
 #include "sbuf.h"
 #include "page.h"
+#include "page_gz.h"          /* made by mkpagegz.sh: /ui.css and /ui.js, gzipped */
 #include "vpn.h"
 
 enum { HC_FREE = 0, HC_RECV, HC_BODY, HC_SEND, HC_LINGER };
@@ -567,8 +568,15 @@ static int cross_site(httpd_t *h, httpd_conn_t *c, const char *p, size_t n, int 
 #define FORM_TYPE "application/x-www-form-urlencoded"
 
 /* /ui.js is served from one answer buffer: it must fit (C99, no static assert) */
-typedef char page_js_fits[sizeof PAGE_JS - 1 <= HTTPD_BODY_MAX ? 1 : -1];
-typedef char page_style_fits[sizeof PAGE_STYLE - 1 <= HTTPD_BODY_MAX ? 1 : -1];
+typedef char page_js_fits[sizeof page_js_gz <= HTTPD_BODY_MAX ? 1 : -1];
+typedef char page_style_fits[sizeof page_style_gz <= HTTPD_BODY_MAX ? 1 : -1];
+
+/* /ui.css and /ui.js go out as they are kept, gzipped (page_gz.h), whatever
+ * the request's Accept-Encoding says: every browser that runs these pages
+ * takes gzip, and a plain copy for one that did not ask would put the 35 KB
+ * back into RAM. A client without gzip (curl without --compressed) still
+ * gets octets that say what they are. */
+#define GZIPPED "Content-Encoding: gzip\r\n"
 
 /* the Content-Type value is the media type t (any case), alone or with parameters */
 static int media_is(const hdr_t *hd, const char *t)
@@ -1385,15 +1393,15 @@ static void handle(httpd_t *h, httpd_conn_t *c, size_t n, uint32_t now)
     else if (plen == 7 && memcmp(uri, "/ui.css", 7) == 0) {
         /* the pages' style sheet (page.h): the same for everyone, as /ui.js */
         char *body = c->tx + HTTPD_HDR_RESERVE;
-        memcpy(body, PAGE_STYLE, sizeof PAGE_STYLE - 1);
-        finish(h, c, 200, CT_CSS, NULL, (int)(sizeof PAGE_STYLE - 1), head_only, now);
+        memcpy(body, page_style_gz, sizeof page_style_gz);
+        finish(h, c, 200, CT_CSS, GZIPPED, (int)sizeof page_style_gz, head_only, now);
         return;
     }
     else if (plen == 6 && memcmp(uri, "/ui.js", 6) == 0) {
         /* the pages' script (page.h): the same for everyone, nothing of the box in it */
         char *body = c->tx + HTTPD_HDR_RESERVE;
-        memcpy(body, PAGE_JS, sizeof PAGE_JS - 1);
-        finish(h, c, 200, CT_JS, NULL, (int)(sizeof PAGE_JS - 1), head_only, now);
+        memcpy(body, page_js_gz, sizeof page_js_gz);
+        finish(h, c, 200, CT_JS, GZIPPED, (int)sizeof page_js_gz, head_only, now);
         return;
     }
     else if (plen == 14 && memcmp(uri, "/cgi-bin/login", 14) == 0) {
@@ -1469,15 +1477,14 @@ void httpd_init(httpd_t *h, cfg_t *cfg, const status_t *status)
     h->status = status;
     h->status2 = NULL;
     {   /* the mark in the addresses of /ui.css and /ui.js (page.h, page_mark):
-         * FNV-1a of both texts, so a browser fetches them afresh whenever
-         * either changes, even between two builds of the same version */
+         * FNV-1a of what both serve (their gzip octets), so a browser fetches
+         * them afresh whenever either changes, even between two builds of
+         * the same version */
         static const char hex[] = "0123456789abcdef";
-        const char *style = PAGE_STYLE;       /* the text /ui.css serves */
-        const char *js = PAGE_JS;             /* the text /ui.js serves */
         uint32_t m = 2166136261u;
         size_t k;
-        for (k = 0; k < sizeof PAGE_STYLE - 1; k++) m = (m ^ (unsigned char)style[k]) * 16777619u;
-        for (k = 0; k < sizeof PAGE_JS - 1; k++) m = (m ^ (unsigned char)js[k]) * 16777619u;
+        for (k = 0; k < sizeof page_style_gz; k++) m = (m ^ page_style_gz[k]) * 16777619u;
+        for (k = 0; k < sizeof page_js_gz; k++) m = (m ^ page_js_gz[k]) * 16777619u;
         for (k = 0; k < 8; k++) page_mark[k] = hex[(m >> (28 - 4 * k)) & 15u];
         page_mark[8] = 0;
     }

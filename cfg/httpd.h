@@ -17,7 +17,8 @@
  *                     the daemon keeps (srv/callspec.h), as
  *                     application/octet-stream: 400 without a port 1..3
  *                     and a call number, 404 when there is none
- *   GET /ui.js        the pages' one script (page.h), the same for anyone
+ *   GET /ui.js        the pages' one script (page.h), the same for anyone;
+ *                     /ui.css their style sheet; both gzipped (page_gz.h)
  *   GET, POST /settings   all of them on one page (no tab leads here)
  *
  *   GET /firmware     which firmware runs, the upload form (firmware.h)

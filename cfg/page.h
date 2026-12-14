@@ -29,6 +29,9 @@
     "<circle cx=\"22\" cy=\"21\" r=\"2\" fill=\"#f2b33d\"/>" \
     "<path d=\"M12 14 L9 5 M28 14 L31 5\" stroke=\"#3d7590\" stroke-width=\"2.5\" stroke-linecap=\"round\"/></svg>"
 
+/* The style sheet, served at /ui.css. Neither it nor PAGE_JS is kept in the
+ * daemon as text: the build gzips both into page_gz.h (mkpagegz.sh) and
+ * httpd.c serves those octets, so that only a third of their size is RAM. */
 #define PAGE_STYLE \
     "*{box-sizing:border-box}" \
     "body{margin:0;font:13px/1.45 Arial,\"Liberation Sans\",sans-serif;color:#192a36;background:#e7ecf1;--blue:#154e69;--navy:#0b374e;--edge:#c0ced8;--pale:#eef3f7;--link:#065d8b;--gold:#ffb43a}" \
@@ -389,9 +392,9 @@ extern const char *page_model;
  * httpd.c): 0 the browser's, 1 light, 2 dark; set before each page */
 extern int page_auto_reports, page_full_recording;
 extern int page_theme;
-/* a mark of the style sheet's text for its address (/ui.css?v=), so a
- * browser that keeps it fetches a changed one at once; set by httpd_init,
- * empty: the version stands in */
+/* a mark of what /ui.css and /ui.js serve (their gzip octets) for their
+ * addresses (?v=), so a browser that keeps them fetches changed ones at
+ * once; set by httpd_init, empty: the version stands in */
 extern char page_mark[9];
 /* The frame, laid out as a router's set-up pages: the name, the firmware
  * and the model at the top; a row of tabs, one per section; down the left
