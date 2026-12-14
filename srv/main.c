@@ -693,10 +693,10 @@ static void log_ppp_comp(const char *who, const ppp_t *ppp)
     if (!k->ccp_opens) return;
     at = k->comp_tx < 5 ? k->comp_tx : 0;
     ar = k->comp_rx < 5 ? k->comp_rx : 0;
-    char key[16] = "";
+    char key[48] = "";
     if (at == PPP_COMP_MPPE && (k->mppe_stateful & 1)) at = 5;
     if (ar == PPP_COMP_MPPE && (k->mppe_stateful & 2)) ar = 5;
-    if (k->mppe_keybits) snprintf(key, sizeof key, ", %u-bit keys", (unsigned)k->mppe_keybits);
+    if (k->mppe_keybits) snprintf(key, sizeof key, ", %u-bit keys%s", (unsigned)k->mppe_keybits, srv_mppe_weak(k));
     logf_(CFG_LOG_INFO, "%s  PPP compression: to caller %s %lu -> %lu octets (%lu packets sent as they were), from caller %s %lu -> %lu;"
           " resets asked of us %lu, by us %lu (%lu packets dropped), CCP opened %lu time(s)%s",
           who, alg[at], (unsigned long)k->comp_tx_in, (unsigned long)k->comp_tx_out,

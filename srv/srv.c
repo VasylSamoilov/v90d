@@ -148,6 +148,11 @@ void srv_ppp_trace_text(int out, uint32_t ms, uint16_t proto, const uint8_t *pkt
         snprintf(buf + at, n - at, " ...");
 }
 
+const char *srv_mppe_weak(const ppp_counters_t *k)
+{
+    return k && k->mppe_keybits && k->mppe_v1 ? " (weak: MS-CHAPv1 keys)" : "";
+}
+
 size_t srv_vj_text(const ppp_counters_t *k, char *buf, size_t n)
 {
     char to[80], from[80], drop[32] = "";
@@ -1142,6 +1147,7 @@ static void refresh(srv_t *s)
         st->v42 = ST_V42_OFF; st->compression = 0; st->ppp = ST_PPP_DEAD;
         st->peer_name[0] = 0; st->peer_ip = 0; st->local_ip = 0;
         st->ppp_comp_tx = st->ppp_comp_rx = ST_COMP_NONE;
+        st->ppp_mppe_bits = 0; st->ppp_mppe_weak = 0;
         st->comp_tx_in = st->comp_tx_out = st->comp_rx_in = st->comp_rx_out = 0;
         st->rtd_ms = 0; st->rx_level_x10 = 0; st->snr_x10 = 0;
         st->step = ST_MOD_NONE; st->step_ms = -1;
@@ -1188,6 +1194,9 @@ static void refresh(srv_t *s)
     st->ppp_comp_tx = (int)d->ppp_comp_tx; st->ppp_comp_rx = (int)d->ppp_comp_rx;
     st->comp_tx_in = d->ppp_counters.comp_tx_in; st->comp_tx_out = d->ppp_counters.comp_tx_out;
     st->comp_rx_in = d->ppp_counters.comp_rx_in; st->comp_rx_out = d->ppp_counters.comp_rx_out;
+    /* MPPE's key length, and whether its keys came from MS-CHAP v1 (weak) */
+    st->ppp_mppe_bits = d->ppp_counters.mppe_keybits;
+    st->ppp_mppe_weak = d->ppp_counters.mppe_keybits && d->ppp_counters.mppe_v1;
 }
 
 /* how the modem's side of a call ended, for its line of history */

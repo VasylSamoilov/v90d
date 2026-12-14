@@ -958,7 +958,8 @@ event.
   towards and from the
   caller, `comp_tx_in` / `comp_tx_out`: octets of IP given to the compressor
   and octets sent for them, `comp_rx_in` / `comp_rx_out`: octets received
-  compressed and the IP in them),
+  compressed and the IP in them, `mppe_weak`: `true` when the MPPE in use
+  was keyed from MS-CHAP v1, the same key both ways, which is weak),
   `counters` (`rx_octets`, `tx_octets`, `rx_packets`, `tx_packets`,
   `rx_errors`, `tx_errors`), `calls_total` and `calls`, newest first, each
   with `number`, `log` (`true` when the call has a log, above), `start`

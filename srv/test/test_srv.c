@@ -2988,6 +2988,22 @@ static void test_mppe_note(void)
     CHECK(srv_mppe_note(NULL, b, sizeof b) == 0);
 }
 
+/* MPPE keyed from MS-CHAP v1 is said to be weak in the call's log
+ * (srv_mppe_weak): the same key both ways */
+static void test_mppe_weak(void)
+{
+    ppp_counters_t k;
+    memset(&k, 0, sizeof k);
+    CHECK(strcmp(srv_mppe_weak(&k), "") == 0);                         /* no MPPE */
+    k.mppe_v1 = 1;
+    CHECK(strcmp(srv_mppe_weak(&k), "") == 0);                         /* v1 keys, MPPE never keyed */
+    k.mppe_keybits = 128;
+    CHECK(strcmp(srv_mppe_weak(&k), " (weak: MS-CHAPv1 keys)") == 0);
+    k.mppe_v1 = 0;                                                     /* MS-CHAPv2's keys */
+    CHECK(strcmp(srv_mppe_weak(&k), "") == 0);
+    CHECK(strcmp(srv_mppe_weak(NULL), "") == 0);
+}
+
 /* one line of the PPP trace (srv_ppp_trace_text) */
 static void test_ppp_trace_text(void)
 {
@@ -4244,6 +4260,7 @@ int main(void)
     test_data_end_text();
     test_vj_text();
     test_mppe_note();
+    test_mppe_weak();
     test_ppp_trace_text();
     /* the same server on a line with linear receive (srv_tick_lin): whole
      * calls of each kind, with the same expectations */

@@ -211,7 +211,8 @@ int status_render_json(const status_t *s, char *buf, size_t cap)
     j_num(&b, "comp_tx_in", s->comp_tx_in, ",");
     j_num(&b, "comp_tx_out", s->comp_tx_out, ",");
     j_num(&b, "comp_rx_in", s->comp_rx_in, ",");
-    j_num(&b, "comp_rx_out", s->comp_rx_out, "},");
+    j_num(&b, "comp_rx_out", s->comp_rx_out, ",");
+    j_key(&b, "mppe_weak"); sb_puts(&b, s->ppp_mppe_weak ? "true}," : "false},");
 
     j_key(&b, "counters"); sb_putc(&b, '{');
     j_num(&b, "rx_octets", s->rx_octets, ",");
@@ -271,12 +272,16 @@ static void h_num(sbuf_t *b, const char *label, uint64_t v, const char *unit)
 /* One direction of PPP compression: the algorithm and, once something has
  * gone through it, what it made of it (plain octets, the octets on the
  * link, and the ratio cut to one decimal). */
-static void h_comp(sbuf_t *b, const char *label, int alg, uint64_t plain, uint64_t packed, const char *verb)
+static void h_comp(sbuf_t *b, const char *label, int alg, uint64_t plain, uint64_t packed, const char *verb,
+                   const status_t *s)
 {
     h_open(b, label);
     if (alg == ST_COMP_MPPE) {
-        /* MPPE encrypts, it does not compress: there is no ratio to show */
-        sb_puts(b, "MPPE (encrypted)");
+        /* MPPE encrypts, it does not compress: there is no ratio to show.
+         * Keyed from MS-CHAP v1 it is weak (the same key both ways): say so */
+        sb_puts(b, "MPPE");
+        if (s->ppp_mppe_bits) { sb_putc(b, ' '); sb_u64(b, (uint64_t)s->ppp_mppe_bits); sb_puts(b, "-bit"); }
+        sb_puts(b, s->ppp_mppe_weak ? " (weak: MS-CHAPv1 keys)" : " (encrypted)");
     } else if (alg != ST_COMP_DEFLATE && alg != ST_COMP_MPPC) {
         sb_puts(b, "no");
     } else {
@@ -1205,8 +1210,8 @@ static int render(const status_t *s, const status_t *const *ports, int sel, char
     h_open(&b, "Peer name"); html_text(&b, s->peer_name, sizeof s->peer_name); h_close(&b);
     h_ip(&b, "Peer address", s->peer_ip);
     h_ip(&b, "Local address", s->local_ip);
-    h_comp(&b, "Compressed to caller", s->ppp_comp_tx, s->comp_tx_in, s->comp_tx_out, "sent");
-    h_comp(&b, "Compressed from caller", s->ppp_comp_rx, s->comp_rx_out, s->comp_rx_in, "received");
+    h_comp(&b, "Compressed to caller", s->ppp_comp_tx, s->comp_tx_in, s->comp_tx_out, "sent", s);
+    h_comp(&b, "Compressed from caller", s->ppp_comp_rx, s->comp_rx_out, s->comp_rx_in, "received", s);
     h_str(&b, "V.92", s->v92 ? "on" : "off");
     h_str(&b, "PPP compression", s->ppp_compression ? "on" : "off");
     h_str(&b, "PPP encryption", s->ppp_encryption ? "MPPE on request" : "Off");

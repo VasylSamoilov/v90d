@@ -262,6 +262,10 @@ size_t  srv_vj_text(const ppp_counters_t *k, char *buf, size_t n);
  * option 18 (its last request) while none was agreed -- Windows ends such a
  * call with error 742. "" and 0 when it asked for none, or MPPE is in use. */
 size_t  srv_mppe_note(const ppp_counters_t *k, char *buf, size_t n);
+/* For the log of a call: " (weak: MS-CHAPv1 keys)" when its MPPE was keyed
+ * from MS-CHAP v1, which gives the same key both ways (RFC 3079), so both
+ * directions run the same RC4 keystream; "" otherwise. */
+const char *srv_mppe_weak(const ppp_counters_t *k);
 /* One line of a call's PPP trace (ppp_config_t.trace): the time since PPP
  * started, the direction, the protocol and code by name, the identifier,
  * the length and the octets after the header that were given (cut, with

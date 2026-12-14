@@ -248,7 +248,7 @@ static void test_values(void)
     CHECK(has(json, "\"v92\":true,\"ppp_compression\":false,"));
     CHECK(has(html, "<tr><th>PPP compression</th><td>off</td></tr>"));
     CHECK(has(json, "\"local_ip\":\"10.64.64.1\",\"comp_tx\":\"none\",\"comp_rx\":\"none\","
-                    "\"comp_tx_in\":0,\"comp_tx_out\":0,\"comp_rx_in\":0,\"comp_rx_out\":0}"));
+                    "\"comp_tx_in\":0,\"comp_tx_out\":0,\"comp_rx_in\":0,\"comp_rx_out\":0,\"mppe_weak\":false}"));
     CHECK(has(html, "<tr><th>Compressed to caller</th><td>no</td></tr>"));
     CHECK(has(html, "<tr><th>Compressed from caller</th><td>no</td></tr>"));
     s.ppp_compression = 1;
@@ -258,7 +258,7 @@ static void test_values(void)
     CHECK(json_ok(json));
     CHECK(has(json, "\"ppp_compression\":true,"));
     CHECK(has(json, "\"comp_tx\":\"deflate\",\"comp_rx\":\"mppc\","
-                    "\"comp_tx_in\":322830,\"comp_tx_out\":93219,\"comp_rx_in\":1000,\"comp_rx_out\":2449}"));
+                    "\"comp_tx_in\":322830,\"comp_tx_out\":93219,\"comp_rx_in\":1000,\"comp_rx_out\":2449,\"mppe_weak\":false}"));
     CHECK(status_render_html(&s, html, sizeof html) > 0);
     CHECK(has(html, "<tr><th>PPP compression</th><td>on</td></tr>"));
     CHECK(has(html, "<tr><th>Compressed to caller</th><td>Deflate: 322830 octets sent as 93219 (3.4 to 1)</td></tr>"));
@@ -283,6 +283,19 @@ static void test_values(void)
     CHECK(status_render_html(&s, html, sizeof html) > 0);
     CHECK(has(html, "<tr><th>PPP encryption</th><td>MPPE on request</td></tr>"));
     CHECK(has(html, "<tr><th>Compressed to caller</th><td>MPPE (encrypted)</td></tr>"));
+    CHECK(has(json, "\"mppe_weak\":false}"));
+    /* with the key length known, and keyed from MS-CHAP v1: said to be weak */
+    s.ppp_mppe_bits = 128;
+    CHECK(status_render_html(&s, html, sizeof html) > 0);
+    CHECK(has(html, "<tr><th>Compressed to caller</th><td>MPPE 128-bit (encrypted)</td></tr>"));
+    s.ppp_mppe_weak = 1;
+    CHECK(status_render_html(&s, html, sizeof html) > 0);
+    CHECK(has(html, "<tr><th>Compressed to caller</th><td>MPPE 128-bit (weak: MS-CHAPv1 keys)</td></tr>"));
+    CHECK(has(html, "<tr><th>Compressed from caller</th><td>MPPE 128-bit (weak: MS-CHAPv1 keys)</td></tr>"));
+    CHECK(status_render_json(&s, json, sizeof json) > 0);
+    CHECK(json_ok(json));
+    CHECK(has(json, "\"mppe_weak\":true}"));
+    s.ppp_mppe_bits = 0; s.ppp_mppe_weak = 0;
     s.ppp_encryption = 0;
     s.ppp_compression = 0; s.ppp_comp_tx = s.ppp_comp_rx = 0; s.comp_rx_in = s.comp_rx_out = 0;
     CHECK(status_render_json(&s, json, sizeof json) > 0);
