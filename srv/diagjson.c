@@ -223,18 +223,11 @@ static void decisions(jw_t *w, const diagcap_t *r)
     j_u32(w, "decisions_not_kept", r->dec_more);
 }
 
-/* every getter of libv90modem 0.8.16 about the call */
-static void modem(jw_t *w, const srv_t *s)
+/* modem's plain getters: the state, the statistics and the negotiation */
+static void modem_plain(jw_t *w, const v90m_t *m)
 {
-    const v90m_t *m = s->dce.modem;
     v90m_state st; v90m_stats sx; v90m_diag dg; v90m_v34_cap vc; v90m_restarts rs;
     v90m_k56 k5; v90m_x2 x2; v90m_qc qc; v90m_data_end de; v90m_negotiation ng;
-    v90m_step sp; v90m_echo ec; v90m_vfc vf; v90m_vfc_start vs; v90m_status su; v90m_phase2_t p2;
-    int r, i;
-    size_t got;
-
-    open_(w, "modem", '{');
-    if (!m) { close_(w, '}'); return; }
     memset(&st, 0, sizeof st); v90m_get_state(m, &st);
     open_(w, "state", '{');
     j_int(w, "connected", st.connected); j_int(w, "moving", st.moving); j_int(w, "retraining", st.retraining);
@@ -314,7 +307,14 @@ static void modem(jw_t *w, const srv_t *s)
     j_hex(w, "jm_modes", ng.jm_modes, 4); j_hex(w, "jm_pcm", ng.jm_pcm, 2);
     j_str(w, "trying", v90m_conn_name(ng.trying)); j_str(w, "basis", v90m_basis_name(ng.basis));
     close_(w, '}');
+}
 
+/* modem's versioned getters, each by its size, but for Phase 2 */
+static void modem_versioned(jw_t *w, const v90m_t *m)
+{
+    v90m_step sp; v90m_echo ec; v90m_vfc vf; v90m_vfc_start vs; v90m_status su;
+    int r;
+    size_t got;
     /* the versioned ones, each by its size */
     memset(&sp, 0, sizeof sp); r = v90m_get_step(m, &sp, sizeof sp); got = r < 0 ? 0 : sp.size;
     open_(w, "step", '{');
@@ -348,7 +348,14 @@ static void modem(jw_t *w, const srv_t *s)
         close_(w, '}');
     } else j_null(w, "line");
     close_(w, '}');
+}
 
+/* modem's V.90 / V.92 Phase 2 */
+static void modem_phase2(jw_t *w, const v90m_t *m)
+{
+    v90m_phase2_t p2;
+    int r, i;
+    size_t got;
     /* V.90 / V.92 Phase 2 (INFO0, INFO1d, INFO1a, the probing, MP and CP);
      * a pure V.34 call has none (V90M_ESTATE) */
     memset(&p2, 0, sizeof p2); r = v90m_get_phase2(m, &p2, sizeof p2); got = r < 0 ? 0 : p2.size;
@@ -384,6 +391,18 @@ static void modem(jw_t *w, const srv_t *s)
         S_HEX(w, got, v90m_phase2_t, p2, cp_up_rates, 4); S_INT(w, got, v90m_phase2_t, p2, cp_down_bps);
     }
     close_(w, '}');
+}
+
+/* every getter of libv90modem 0.8.16 about the call */
+static void modem(jw_t *w, const srv_t *s)
+{
+    const v90m_t *m = s->dce.modem;
+
+    open_(w, "modem", '{');
+    if (!m) { close_(w, '}'); return; }
+    modem_plain(w, m);
+    modem_versioned(w, m);
+    modem_phase2(w, m);
     /* what libv90modem does not give: V.34's MP (received and sent),
      * its trellis, nonlinear coding and precoding, and V.34's own Phase 2
      * (carriers, pre-emphasis) outside the V.90 / V.92 one above */
