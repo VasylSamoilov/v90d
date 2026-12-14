@@ -30,7 +30,7 @@ HDRS := $(wildcard *.h ../tel/*.h ../dce/*.h ../dce/test/*.h ../cfg/*.h ../ppp/*
 # the terminal menu (shared with Netstalgia's nsdiald)
 TERM_SRC := $(addprefix ../term/,tscr.c tart.c guide.c tdir.c tmenu.c)
 
-DAEMON_SRC := main.c job.c logout.c diagjson.c diagsvc.c radius.c radsvc.c webtv.c satlink.c bbslink.c termsvc.c dialsvc.c acts.c actsvc.c l2tp.c dnsrelay.c ra6.c xlat.c clat.c update.c netsvc.c tun.c nat.c ../cfg/httpd.c ../cfg/settings.c ../cfg/firmware.c ../cfg/vpn.c $(CORE_SRC) $(TERM_SRC)
+DAEMON_SRC := main.c job.c logout.c diagjson.c diagsvc.c radius.c radsvc.c webtv.c satlink.c bbslink.c lfile.c termsvc.c dialsvc.c acts.c actsvc.c l2tp.c dnsrelay.c ra6.c xlat.c clat.c update.c netsvc.c tun.c nat.c ../cfg/httpd.c ../cfg/settings.c ../cfg/firmware.c ../cfg/vpn.c $(CORE_SRC) $(TERM_SRC)
 # the firmware's version, shown on the pages: one place, fw/VERSION
 VERSION := $(shell cat ../fw/VERSION 2>/dev/null || echo dev)
 DAEMON_DEF := -DV90D_VERSION='"$(VERSION)"'
@@ -183,7 +183,7 @@ test-ns: $(BUILD)/v90d-nstest $(BUILD)/ns_call test-ns-nat test-ns-upnp
 	@rm -f $(BUILD)/ns_flash.bin
 	@$(MAKE) -s test-ns-pppd
 
-test: $(BUILD)/test_l2tp $(BUILD)/test_reports $(BUILD)/test_srv $(BUILD)/test_tickwork $(BUILD)/test_rig $(BUILD)/test_orig $(BUILD)/test_dialout $(BUILD)/test_rfc2217 $(BUILD)/test_update $(BUILD)/test_acts $(BUILD)/test_dnsrelay $(BUILD)/test_ra6 $(BUILD)/test_xlat $(BUILD)/test_webtv $(BUILD)/test_radius $(BUILD)/test_radsvc $(DIAGSVC_TEST) $(BUILD)/test_logout $(BUILD)/test_job $(BUILD)/test_tun $(BUILD)/test_nat $(BUILD)/test_dialsvc
+test: $(BUILD)/test_l2tp $(BUILD)/test_reports $(BUILD)/test_srv $(BUILD)/test_tickwork $(BUILD)/test_rig $(BUILD)/test_orig $(BUILD)/test_dialout $(BUILD)/test_rfc2217 $(BUILD)/test_update $(BUILD)/test_acts $(BUILD)/test_dnsrelay $(BUILD)/test_ra6 $(BUILD)/test_xlat $(BUILD)/test_webtv $(BUILD)/test_radius $(BUILD)/test_radsvc $(DIAGSVC_TEST) $(BUILD)/test_logout $(BUILD)/test_job $(BUILD)/test_tun $(BUILD)/test_nat $(BUILD)/test_dialsvc $(BUILD)/test_lfile
 	./$(BUILD)/test_l2tp
 	./$(BUILD)/test_reports
 	./$(BUILD)/test_srv
@@ -196,6 +196,7 @@ test: $(BUILD)/test_l2tp $(BUILD)/test_reports $(BUILD)/test_srv $(BUILD)/test_t
 	./$(BUILD)/test_update
 	./$(BUILD)/test_logout
 	./$(BUILD)/test_job
+	./$(BUILD)/test_lfile
 	./$(BUILD)/test_tun
 	./$(BUILD)/test_nat
 ifneq ($(DIAGSVC_TEST),)
@@ -210,7 +211,7 @@ endif
 	./$(BUILD)/test_dialsvc
 	./$(BUILD)/test_radius
 	./$(BUILD)/test_radsvc
-test-arm: $(BUILD)/arm_test_l2tp $(BUILD)/arm_test_srv $(BUILD)/arm_test_tickwork $(BUILD)/arm_test_rig $(BUILD)/arm_test_orig $(BUILD)/arm_test_dialout $(BUILD)/arm_test_rfc2217 $(BUILD)/arm_test_update $(BUILD)/arm_test_acts $(BUILD)/arm_test_dnsrelay $(BUILD)/arm_test_ra6 $(BUILD)/arm_test_xlat $(BUILD)/arm_test_webtv $(BUILD)/arm_test_radius $(BUILD)/arm_test_radsvc $(BUILD)/arm_test_logout $(BUILD)/arm_test_job $(BUILD)/arm_test_tun $(BUILD)/arm_test_nat $(BUILD)/arm_test_dialsvc
+test-arm: $(BUILD)/arm_test_l2tp $(BUILD)/arm_test_srv $(BUILD)/arm_test_tickwork $(BUILD)/arm_test_rig $(BUILD)/arm_test_orig $(BUILD)/arm_test_dialout $(BUILD)/arm_test_rfc2217 $(BUILD)/arm_test_update $(BUILD)/arm_test_acts $(BUILD)/arm_test_dnsrelay $(BUILD)/arm_test_ra6 $(BUILD)/arm_test_xlat $(BUILD)/arm_test_webtv $(BUILD)/arm_test_radius $(BUILD)/arm_test_radsvc $(BUILD)/arm_test_logout $(BUILD)/arm_test_job $(BUILD)/arm_test_tun $(BUILD)/arm_test_nat $(BUILD)/arm_test_dialsvc $(BUILD)/arm_test_lfile
 	$(QEMU) ./$(BUILD)/arm_test_l2tp
 	$(QEMU) ./$(BUILD)/arm_test_srv
 	$(QEMU) ./$(BUILD)/arm_test_tickwork
@@ -222,6 +223,7 @@ test-arm: $(BUILD)/arm_test_l2tp $(BUILD)/arm_test_srv $(BUILD)/arm_test_tickwor
 	$(QEMU) ./$(BUILD)/arm_test_update
 	$(QEMU) ./$(BUILD)/arm_test_logout
 	$(QEMU) ./$(BUILD)/arm_test_job
+	$(QEMU) ./$(BUILD)/arm_test_lfile
 	$(QEMU) ./$(BUILD)/arm_test_tun
 	$(QEMU) ./$(BUILD)/arm_test_nat
 	$(QEMU) ./$(BUILD)/arm_test_rig
@@ -307,6 +309,12 @@ $(BUILD)/test_job: test/test_job.c job.c job.h | $(BUILD)
 	$(CC) $(CFLAGS) $(INC) -o $@ test/test_job.c job.c $(LDLIBS)
 $(BUILD)/arm_test_job: test/test_job.c job.c job.h | $(BUILD)
 	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_job.c job.c $(LDLIBS)
+# the lists read through zcat (the image's list of boards is gzipped)
+LFILE_SRC := lfile.c job.c bbs.c bbssig.c ed25519.c
+$(BUILD)/test_lfile: test/test_lfile.c $(LFILE_SRC) lfile.h job.h bbs.h bbssig.h ../lists/bbs.txt | $(BUILD)
+	$(CC) $(CFLAGS) $(INC) -o $@ test/test_lfile.c $(LFILE_SRC) $(LDLIBS)
+$(BUILD)/arm_test_lfile: test/test_lfile.c $(LFILE_SRC) lfile.h job.h bbs.h bbssig.h ../lists/bbs.txt | $(BUILD)
+	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_lfile.c $(LFILE_SRC) $(LDLIBS)
 # a frame on a terminal (tun.c's PPP way) finished later, never waited for
 $(BUILD)/test_tun: test/test_tun.c tun.c tun.h ../ppp/ppp_hdlc.c | $(BUILD)
 	$(CC) $(CFLAGS) $(INC) -o $@ test/test_tun.c tun.c ../ppp/ppp_hdlc.c $(LDLIBS)

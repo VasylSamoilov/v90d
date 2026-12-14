@@ -25,7 +25,8 @@ void bbslink_poll(uint32_t now_ms);
 /* the daemon ends: no child is left behind */
 void bbslink_stop(void);
 
-/* where things are. builtin: the list in the image [/etc/v90d.bbs]; live:
+/* where things are. builtin: the list in the image [/etc/v90d.bbs], read
+ * through zcat when its name ends in .gz (lfile.h); live:
  * where a fetched list is kept, and live + ".new" while it is checked
  * [/tmp/v90d.bbs]; fetch: the shell command that prints the list, "" =
  * never fetch [sh /etc/bbsfetch.sh]; prog: run as PROG HOST PORT with the

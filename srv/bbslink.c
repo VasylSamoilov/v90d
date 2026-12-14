@@ -20,6 +20,7 @@
 #include "bbssig.h"
 #include "svc.h"
 #include "guide.h"
+#include "lfile.h"
 
 static const char *dial_prog = "";
 
@@ -29,15 +30,18 @@ static const char *dial_prog = "";
 #define SCAN_CHUNK 512
 typedef int (*scan_fn)(void *ctx, int kind, const bbs_entry *e);   /* 1 = enough */
 typedef int (*scan_raw_fn)(void *ctx, const char *line, size_t n);   /* the same, for a line as it is */
-typedef struct { int fd; char line[BBS_LINE_MAX + 2]; size_t n; int skip; uint64_t serial; scan_raw_fn raw; } scan_t;
+typedef struct { int fd; lfile_t lf; char line[BBS_LINE_MAX + 2]; size_t n; int skip; uint64_t serial; scan_raw_fn raw; } scan_t;
 
-static int scan_open(scan_t *s, const char *path)
+/* the list at path, plainly or (the image's, .gz) through zcat: lfile.h.
+ * Read a piece per block, never waiting; wait: the BBS page's whole read */
+static int scan_open_w(scan_t *s, const char *path, int wait)
 {
-    s->fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    s->fd = lfile_open(&s->lf, path, !wait);
     s->n = 0; s->skip = 0; s->serial = 0; s->raw = NULL;
     return s->fd;
 }
-static void scan_close(scan_t *s) { if (s->fd >= 0) close(s->fd); s->fd = -1; }
+static int scan_open(scan_t *s, const char *path) { return scan_open_w(s, path, 0); }
+static void scan_close(scan_t *s) { if (s->fd >= 0) lfile_close(&s->lf); s->fd = -1; }
 static int scan_line(scan_t *s, scan_fn fn, void *ctx)
 {
     bbs_entry e; int kind;
@@ -157,7 +161,7 @@ static int fetch_child(lister_t *L)
     while (waitpid(p, &st, 0) < 0) if (errno != EINTR) return 126;
     if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) return 1;
     r = bbs_sig_file(L->tmp, bbs_sig_keys, BBS_SIG_KEYS, &got);
-    have = L->have_live ? L->live_serial : bbs_serial_file(L->builtin);
+    have = L->have_live ? L->live_serial : lfile_serial(L->builtin);    /* the image's may be gzipped */
     switch (bbs_take(r, got, have)) {
     case BBS_TAKE:      return 0;
     case BBS_TAKE_SAME: return FETCH_SAME;
@@ -589,7 +593,7 @@ size_t bbslink_rows(void *ctx, const char *q, int skip, int max, char *buf, size
      * while a line is in use, whose call must not wait for it. */
     for (k = 0; k < n_ports; k++)
         if (S[k].tel.state != TEL_ONHOOK) { *shown = 0; *left = -1; return 0; }
-    if (scan_open(&sc, list_path()) >= 0) while (!scan_step(&sc, row_line, &r)) { }
+    if (scan_open_w(&sc, list_path(), 1) >= 0) while (!scan_step(&sc, row_line, &r)) { }
     *shown = r.shown; *left = r.left;
     return r.n;
 }

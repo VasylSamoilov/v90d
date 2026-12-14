@@ -8,6 +8,7 @@
 #include "daemon.h"
 #include "termsvc.h"
 #include "bbslink.h"
+#include "lfile.h"
 #include "tmenu.h"
 #include "tdir.h"
 
@@ -21,10 +22,11 @@
 static tdir_t dir;
 static struct {
     int want, phase, fd;       /* phase 0 idle, 1 the boards, 2 the details */
+    lfile_t lf;                /* fd's: the image's list is read through zcat (lfile.h) */
     unsigned gen, loaded_gen;  /* bbslink's lists_gen we are making / have made */
     int has_info;
     char line[1024]; size_t n; int skip;
-} ld = { 0, 0, -1, 0, ~0u, 0, "", 0, 0 };
+} ld = { 0, 0, -1, { -1, { 0, 0 } }, 0, ~0u, 0, "", 0, 0 };
 
 /* ---- the menus ---------------------------------------------------------- */
 
@@ -52,7 +54,7 @@ static int any_menu(void)
 static int load_open(const char *path)
 {
     if (!path || !path[0]) return -1;
-    ld.fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    ld.fd = lfile_open(&ld.lf, path, 1);
     ld.n = 0; ld.skip = 0;
     return ld.fd;
 }
@@ -95,7 +97,7 @@ static void load_poll(void)
     if (r < 0 && (errno == EAGAIN || errno == EINTR)) return;
     if (r <= 0) {
         if (ld.n || ld.skip) load_line();
-        close(ld.fd); ld.fd = -1;
+        lfile_close(&ld.lf); ld.fd = -1;
         if (ld.phase == 2) ld.has_info = dir.with_info > 0;
         ld.phase++;
         if (ld.phase == 2 && load_open(bbslink_info_path()) < 0) ld.phase = 3;
