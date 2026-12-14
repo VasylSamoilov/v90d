@@ -62,6 +62,20 @@ void ppp_vj_rx_init(ppp_vj_t *v, unsigned slots);
  * compressed, it is copied as it is, as 0x0021. 0 when max is too small. */
 uint16_t ppp_vj_compress(ppp_vj_t *v, const uint8_t *ip, size_t len,
                          uint8_t *out, size_t max, size_t *outlen);
+/* The same in two steps, for a packet that may yet not be sent: _begin
+ * writes the packet to send and changes nothing in v, noting in *pend
+ * what the slots are to take; _commit, with the same datagram and *pend,
+ * updates them as ppp_vj_compress would have, once the packet is surely
+ * sent. A packet that is not sent needs nothing. */
+typedef struct {
+    int      slot;              /* the slot to update, -1 none */
+    uint16_t hlen;              /* the length of the header it takes */
+} ppp_vj_pend_t;
+uint16_t ppp_vj_compress_begin(const ppp_vj_t *v, const uint8_t *ip, size_t len,
+                               uint8_t *out, size_t max, size_t *outlen,
+                               ppp_vj_pend_t *pend);
+void ppp_vj_compress_commit(ppp_vj_t *v, const ppp_vj_pend_t *pend,
+                            const uint8_t *ip);
 
 /* Rebuild the IP datagram of a received PPP_PROTO_VJC or PPP_PROTO_VJUC
  * packet into out (at most max octets). Its length, or -1 when the packet
