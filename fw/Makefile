@@ -15,6 +15,8 @@
 #                   build/release/v90d-ht80Xfw-bench.bin, for the bench: the
 #                   same around the build/v90d.zimage that is there
 #   make tools      the helpers; make test-v90nv, make test-release: the tests
+#   make test-host  the tests of those that run on the build machine alone
+#                   (no toolchain, no qemu; the top level's make check-host)
 #
 # Needs dl/linux-$(KVER).tar.xz and dl/busybox-*.tar.bz2 unpacked under build/
 # (see README.md) and the daemon built (make -C ../srv arm).
@@ -138,7 +140,7 @@ REL_ZIMAGE801 := $(if $(ALLOW_DEBUG),build/v90d-ht801.zimage,$(REL)/v90d-ht801.z
 REL_UIMAGE802 := $(if $(ALLOW_DEBUG),build/v90d-ht802-bench.uimage,$(REL)/v90d-ht802.uimage)
 REL_UIMAGE801 := $(if $(ALLOW_DEBUG),build/v90d-ht801-bench.uimage,$(REL)/v90d-ht801.uimage)
 REL_UIMAGE813 := $(if $(ALLOW_DEBUG),build/v90d-ht813-bench.uimage,$(REL)/v90d-ht813.uimage)
-.PHONY: release release-image loader test-release test-v90nv
+.PHONY: release release-image loader test-release test-v90nv test-v90nv-host test-host
 loader:
 	$(MAKE) -C loader
 release-image:
@@ -177,15 +179,18 @@ release: loader tools/v90nv.host $(if $(ALLOW_DEBUG),,release-image)
 # box (where, confirm, to-stock, upgrade, settings, the web page's two
 # actions, power cuts), for the host and for the box's processor under qemu
 QEMU ?= qemu-arm-static
-test-v90nv: tools/v90nv.host tools/v90nv.arm
+test-v90nv-host: tools/v90nv.host
 	tools/test_v90nv.sh tools/v90nv.host
-	tools/test_v90nv.sh tools/v90nv.arm $(QEMU)
 	@$(MAKE) -s -C loader build/flash_decide
 	python3 tools/test_v90nv_boot.py
+test-v90nv: test-v90nv-host tools/v90nv.arm
+	tools/test_v90nv.sh tools/v90nv.arm $(QEMU)
 	V90NV="$(QEMU) $(CURDIR)/tools/v90nv.arm" python3 tools/test_v90nv_boot.py
 
-# everything about the release that can be tested without a box
-test-release: test-v90nv
+# what of the release can be tested on the build machine alone: the flash
+# tool built for it, the firmware file, the box's scripts (loader/ and drv/
+# have their own make test)
+test-host: test-v90nv-host
 	tools/test_confpack.sh
 	tools/test_startgood.sh
 	tools/test_quiet.sh
@@ -194,4 +199,7 @@ test-release: test-v90nv
 	tools/test_ntpsync.sh
 	python3 tools/test_mkgsfw.py
 	python3 tools/test_release.py
+
+# everything about the release that can be tested without a box
+test-release: test-host test-v90nv
 	$(MAKE) -s -C loader test test-arm

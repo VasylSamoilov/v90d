@@ -62,11 +62,18 @@ jobs:
 
       - name: Host tests
         run: |
-          make -C fw/drv test
-          make -C cfg test
           # The v0.18.5 tag expects the test output directory to exist.
           if [ "$TAG" = v0.18.5 ]; then mkdir -p srv/build; fi
-          make -C srv test
+          if grep -q '^check-host:' Makefile; then
+            # every host suite of the box (top-level Makefile): the
+            # sub-projects, fw/drv, fw/loader, fw's flash tools and scripts
+            make check-host
+          else
+            # a tag from before check-host: what was run for it then
+            make -C fw/drv test
+            make -C cfg test
+            make -C srv test
+          fi
 
       - name: The version is the tag
         if: env.TAG != ''
