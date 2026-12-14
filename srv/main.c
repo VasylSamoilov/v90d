@@ -995,6 +995,84 @@ static int phone_light(const srv_t *s, int offhook, unsigned *phase)
     return on;
 }
 
+/* main's work once per block of the first line, everything that is not a
+ * line: now_ms the loop's clock, *blocks the blocks counted to a second,
+ * *listen_addr and *listen_warned the status page's listener */
+static void block_services(uint32_t now_ms, int *blocks, uint32_t *listen_addr, int *listen_warned)
+{
+    int i;
+    if (all_onhook()) {
+        if (have_unsaved) { have_unsaved = 0; (void)store(&unsaved); }
+        if (net_dirty) netsvc_apply();
+    }
+    satlink_poll(now_ms);
+    bbslink_poll(now_ms);
+    termsvc_poll(now_ms);
+    dialsvc_poll(now_ms);
+    actsvc_poll();
+    l2tp_poll(now_ms);
+    dnsrelay_poll(now_ms);
+    radsvc_poll(now_ms);
+    ra6_poll(now_ms);
+    ra6_log();
+    clat_poll(now_ms);
+    update_poll(now_ms);
+    netsvc_poll(now_ms);
+    {
+        /* the start-up recorder: its memory as the settings want it,
+         * and the last recording sent, only with every line free */
+        int free_ = all_onhook();
+        if (free_) rec_apply();
+        diagsvc_poll(now_ms, free_, rec.seq);
+        status_diag(rec_ports, diagsvc_result());
+    }
+    if (fw_job.pid > 0 && *blocks == 50) (void)fw_busy();
+    /* the Restart button, once its answer has gone out */
+    if (H.restart_asked && httpd_active(&H) == 0) {
+        int fd;
+        H.restart_asked = 0;
+        logf_(CFG_LOG_INFO, "restart asked on the settings page");
+        /* The daemon does not restart the machine it runs on: it leaves a
+         * note, and the image's boot script (fw/rcS) keeps what must be
+         * kept and restarts. */
+        fd = open(RESTART_NOTE, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);
+        if (fd >= 0) close(fd);
+        else logf_(CFG_LOG_WARN, "cannot write %s: %s", RESTART_NOTE, strerror(errno));
+    }
+    /* once a second: wall clock, and the LAN address may have changed (DHCP) */
+    if (++*blocks >= 100) {
+        time_t t = time(NULL);
+        *blocks = 0;
+        for (i = 0; i < n_ports; i++)
+            if (t > 1600000000 && S[i].tel.state == TEL_ONHOOK) srv_set_clock(&S[i], (uint32_t)t);
+        radsvc_set_nas(if_address(lan_if));      /* NAS-IP-Address: DHCP may change it */
+        if (live.status_listen == CFG_LISTEN_LAN) {
+            uint32_t a = if_address(lan_if);
+            if (a != *listen_addr || H.listen_fd < 0) {
+                char b[16];
+                httpd_close(&H); *listen_addr = a;
+                /* on every address of the LAN interface where the system lets us
+                 * tie the socket to it, so also on the image's rescue address, and
+                 * so even while the interface has no address of its own (DHCP has
+                 * not answered, or cannot): the rescue address is the way in then.
+                 * Where the socket cannot be tied, on the interface's address. */
+                if (httpd_listen(&H, 0, (uint16_t)live.status_port, lan_if) == 0 ||
+                    (a && httpd_listen(&H, a, (uint16_t)live.status_port, lan_if) == 0)) {
+                    *listen_warned = 0;
+                    if (a) logf_(CFG_LOG_INFO, "status and settings on http://%s:%d/", ip_str(a, b), live.status_port);
+                    else logf_(CFG_LOG_INFO, "status and settings on %s (no address yet; the rescue address answers)", lan_if);
+                } else if (a && !*listen_warned) {
+                    *listen_warned = 1;
+                    logf_(CFG_LOG_WARN, "cannot listen on %s:%d: %s", ip_str(a, b), live.status_port, strerror(errno));
+                }
+            }
+        } else if (H.listen_fd >= 0) {
+            httpd_close(&H); *listen_addr = 0;
+        }
+    }
+    httpd_poll(&H, now_ms);
+}
+
 int main(int argc, char **argv)
 {
     static uint8_t pending[PORTS][1600]; static ssize_t pending_n[PORTS];
@@ -1278,76 +1356,7 @@ int main(int argc, char **argv)
 
             /* once per block of the first line: everything that is not a line */
             now_ms += 10;
-            if (all_onhook()) {
-                if (have_unsaved) { have_unsaved = 0; (void)store(&unsaved); }
-                if (net_dirty) netsvc_apply();
-            }
-            satlink_poll(now_ms);
-            bbslink_poll(now_ms);
-            termsvc_poll(now_ms);
-            dialsvc_poll(now_ms);
-            actsvc_poll();
-            l2tp_poll(now_ms);
-            dnsrelay_poll(now_ms);
-            radsvc_poll(now_ms);
-            ra6_poll(now_ms);
-            ra6_log();
-            clat_poll(now_ms);
-            update_poll(now_ms);
-            netsvc_poll(now_ms);
-            {
-                /* the start-up recorder: its memory as the settings want it,
-                 * and the last recording sent, only with every line free */
-                int free_ = all_onhook();
-                if (free_) rec_apply();
-                diagsvc_poll(now_ms, free_, rec.seq);
-                status_diag(rec_ports, diagsvc_result());
-            }
-            if (fw_job.pid > 0 && blocks == 50) (void)fw_busy();
-            /* the Restart button, once its answer has gone out */
-            if (H.restart_asked && httpd_active(&H) == 0) {
-                int fd;
-                H.restart_asked = 0;
-                logf_(CFG_LOG_INFO, "restart asked on the settings page");
-                /* The daemon does not restart the machine it runs on: it leaves a
-                 * note, and the image's boot script (fw/rcS) keeps what must be
-                 * kept and restarts. */
-                fd = open(RESTART_NOTE, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);
-                if (fd >= 0) close(fd);
-                else logf_(CFG_LOG_WARN, "cannot write %s: %s", RESTART_NOTE, strerror(errno));
-            }
-            /* once a second: wall clock, and the LAN address may have changed (DHCP) */
-            if (++blocks >= 100) {
-                time_t t = time(NULL);
-                blocks = 0;
-                for (i = 0; i < n_ports; i++)
-                    if (t > 1600000000 && S[i].tel.state == TEL_ONHOOK) srv_set_clock(&S[i], (uint32_t)t);
-                radsvc_set_nas(if_address(lan_if));      /* NAS-IP-Address: DHCP may change it */
-                if (live.status_listen == CFG_LISTEN_LAN) {
-                    uint32_t a = if_address(lan_if);
-                    if (a != listen_addr || H.listen_fd < 0) {
-                        char b[16];
-                        httpd_close(&H); listen_addr = a;
-                        /* on every address of the LAN interface where the system lets us
-                         * tie the socket to it, so also on the image's rescue address, and
-                         * so even while the interface has no address of its own (DHCP has
-                         * not answered, or cannot): the rescue address is the way in then.
-                         * Where the socket cannot be tied, on the interface's address. */
-                        if (httpd_listen(&H, 0, (uint16_t)live.status_port, lan_if) == 0 ||
-                            (a && httpd_listen(&H, a, (uint16_t)live.status_port, lan_if) == 0)) {
-                            listen_warned = 0;
-                            if (a) logf_(CFG_LOG_INFO, "status and settings on http://%s:%d/", ip_str(a, b), live.status_port);
-                            else logf_(CFG_LOG_INFO, "status and settings on %s (no address yet; the rescue address answers)", lan_if);
-                        } else if (a && !listen_warned) {
-                            listen_warned = 1;
-                            logf_(CFG_LOG_WARN, "cannot listen on %s:%d: %s", ip_str(a, b), live.status_port, strerror(errno));
-                        }
-                    }
-                } else if (H.listen_fd >= 0) {
-                    httpd_close(&H); listen_addr = 0;
-                }
-            }
-            httpd_poll(&H, now_ms);
+            block_services(now_ms, &blocks, &listen_addr, &listen_warned);
         }
     }
 
