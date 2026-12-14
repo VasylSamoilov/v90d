@@ -1984,7 +1984,7 @@ static void test_services_page(void)
     for (i = 0; i < CFG_PROFILES; i++) memset(c.profiles[i].name, 'a'+i, 20);
     for (i = 0; i < CFG_MAX_SERVICES; i++) {
         cfg_service_t *e = &c.services[i];
-        snprintf(e->number, sizeof e->number, "1%02d555555555555", i);
+        snprintf(e->number, sizeof e->number, "1%02u555555555555", (unsigned)i % 100u);
         memset(e->host, 'h', CFG_SVC_HOST_MAX); memset(e->name, '"', CFG_SVC_NAME_MAX);
         e->port = 65535; e->mode = CFG_SVC_TELNET;
     }
