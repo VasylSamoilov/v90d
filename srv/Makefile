@@ -158,9 +158,9 @@ test-ns-pppd: $(BUILD)/v90d $(BUILD)/ns_pppd
 # host and a file that stands for the flash (fw/tools); without python3 or
 # fw/ that part is left out.
 FW_NV := ../fw/tools/v90nv.host
-$(BUILD)/ns_nat: test/ns_nat.c nat.c nat.h tun.c tun.h ../ppp/ppp_hdlc.c
+$(BUILD)/ns_nat: test/ns_nat.c nat.c nat.h job.c job.h tun.c tun.h ../ppp/ppp_hdlc.c
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) $(INC) -o $@ test/ns_nat.c nat.c tun.c ../ppp/ppp_hdlc.c
+	$(CC) $(CFLAGS) $(INC) -o $@ test/ns_nat.c nat.c job.c tun.c ../ppp/ppp_hdlc.c
 test-ns-nat: $(BUILD)/ns_nat
 	unshare -Urn ./$(BUILD)/ns_nat
 $(BUILD)/ns_upnp: test/ns_upnp.c upnp.c upnp.h

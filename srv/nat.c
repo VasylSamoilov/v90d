@@ -17,6 +17,7 @@
 #include <sys/utsname.h>
 #include <sys/wait.h>
 #include <sched.h>
+#include "job.h"
 #include "nat.h"
 
 #define TABLE "v90d"
@@ -336,25 +337,19 @@ static int ipt(const char *const *args)
 {
     const char *argv[32];
     const char *path = ipt_path();
-    int n = 0, st;
-    pid_t pid;
+    int n = 0, r, fds[3];
+    job_t j = { 0, 0 };
     if (!path) { errno = ENOENT; return -1; }
     argv[n++] = path; argv[n++] = "-t"; argv[n++] = "nat";
     while (*args && n < 31) argv[n++] = *args++;
     argv[n] = NULL;
-    pid = fork();
-    if (pid < 0) return -1;
-    if (pid == 0) {
-        struct sched_param sp;
-        int fd = open("/dev/null", O_RDWR);
-        memset(&sp, 0, sizeof sp);
-        (void)sched_setscheduler(0, SCHED_OTHER, &sp);     /* not the daemon's real-time priority */
-        if (fd >= 0) { dup2(fd, 1); dup2(fd, 2); }
-        execv(path, (char *const *)argv);
-        _exit(127);
-    }
-    while (waitpid(pid, &st, 0) < 0) if (errno != EINTR) return -1;
-    return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+    /* not the daemon's real-time priority (the job's); its words to /dev/null */
+    fds[0] = -1; fds[1] = fds[2] = open("/dev/null", O_RDWR | O_CLOEXEC);
+    r = job_spawn(&j, path, argv, NULL, fds, 3, 0);
+    if (fds[1] >= 0) close(fds[1]);
+    if (r < 0) return -1;
+    r = job_wait(&j);
+    return j.status != -1 && WIFEXITED(j.status) ? r : -1;
 }
 
 static void ipt_unhook(void)
