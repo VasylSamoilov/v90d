@@ -59,6 +59,9 @@ MBEDTLS_A   := libmbedtls.a libmbedx509.a libmbedcrypto.a
 MB_HOST     := $(BUILD)/mbedtls-host
 MB_ARM      := $(BUILD)/mbedtls-arm
 MB_LIBS     := -lmbedtls -lmbedx509 -lmbedcrypto
+# the diagnostic upload test needs mbedtls built from fw/dl; a tree without
+# the tarball (a fresh clone before fw/setup.sh) skips it with a notice
+DIAGSVC_TEST := $(if $(wildcard $(MBEDTLS_TAR)),$(BUILD)/test_diagsvc)
 TLS_HOST    := -DV90CAPUP_TEST -I$(MB_HOST)/include -I$(BUILD)
 TLS_HOST_LD := -L$(MB_HOST)/library $(MB_LIBS)
 TLS_ARM     := -I$(MB_ARM)/include -I$(BUILD)
@@ -173,7 +176,7 @@ test-ns: $(BUILD)/v90d-nstest $(BUILD)/ns_call test-ns-nat test-ns-upnp
 	@rm -f $(BUILD)/ns_flash.bin
 	@$(MAKE) -s test-ns-pppd
 
-test: $(BUILD)/test_l2tp $(BUILD)/test_reports $(BUILD)/test_srv $(BUILD)/test_rig $(BUILD)/test_orig $(BUILD)/test_dialout $(BUILD)/test_rfc2217 $(BUILD)/test_update $(BUILD)/test_acts $(BUILD)/test_dnsrelay $(BUILD)/test_ra6 $(BUILD)/test_xlat $(BUILD)/test_webtv $(BUILD)/test_radius $(BUILD)/test_radsvc $(BUILD)/test_diagsvc $(BUILD)/test_logout
+test: $(BUILD)/test_l2tp $(BUILD)/test_reports $(BUILD)/test_srv $(BUILD)/test_rig $(BUILD)/test_orig $(BUILD)/test_dialout $(BUILD)/test_rfc2217 $(BUILD)/test_update $(BUILD)/test_acts $(BUILD)/test_dnsrelay $(BUILD)/test_ra6 $(BUILD)/test_xlat $(BUILD)/test_webtv $(BUILD)/test_radius $(BUILD)/test_radsvc $(DIAGSVC_TEST) $(BUILD)/test_logout
 	./$(BUILD)/test_l2tp
 	./$(BUILD)/test_reports
 	./$(BUILD)/test_srv
@@ -184,7 +187,11 @@ test: $(BUILD)/test_l2tp $(BUILD)/test_reports $(BUILD)/test_srv $(BUILD)/test_r
 	./$(BUILD)/test_ra6
 	./$(BUILD)/test_update
 	./$(BUILD)/test_logout
+ifneq ($(DIAGSVC_TEST),)
 	./$(BUILD)/test_diagsvc
+else
+	@echo "test_diagsvc: SKIPPED, $(MBEDTLS_TAR) is not here (fw/setup.sh fetches it)"
+endif
 	./$(BUILD)/test_rig
 	./$(BUILD)/test_orig
 	./$(BUILD)/test_rfc2217
