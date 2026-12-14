@@ -236,6 +236,16 @@ endif
 	./$(BUILD)/test_dialsvc
 	./$(BUILD)/test_radius
 	./$(BUILD)/test_radsvc
+# the same tests under AddressSanitizer and UndefinedBehaviorSanitizer, in a
+# build directory of their own; any report fails the run. Warnings are shown
+# but not fatal here: gcc's -fsanitize=undefined hides value ranges from its
+# warnings and they report what cannot happen (gcc's manual advises against
+# -Werror with sanitizers); the plain build keeps -Werror.
+ASAN_FLAGS ?= -fsanitize=address,undefined -fno-omit-frame-pointer -O1 -g -Wno-error
+.PHONY: test-asan
+test-asan:
+	@UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 $(MAKE) BUILD=build-asan CFLAGS="$(CFLAGS) $(ASAN_FLAGS)" test
+
 test-arm: $(BUILD)/arm_test_l2tp $(BUILD)/arm_test_srv $(BUILD)/arm_test_tickwork $(BUILD)/arm_test_rig $(BUILD)/arm_test_orig $(BUILD)/arm_test_dialout $(BUILD)/arm_test_rfc2217 $(BUILD)/arm_test_update $(BUILD)/arm_test_acts $(BUILD)/arm_test_dnsrelay $(BUILD)/arm_test_ra6 $(BUILD)/arm_test_xlat $(BUILD)/arm_test_webtv $(BUILD)/arm_test_radius $(BUILD)/arm_test_radsvc $(BUILD)/arm_test_logout $(BUILD)/arm_test_job $(BUILD)/arm_test_tun $(BUILD)/arm_test_nat $(BUILD)/arm_test_dialsvc $(BUILD)/arm_test_lfile
 	$(QEMU) ./$(BUILD)/arm_test_l2tp
 	$(QEMU) ./$(BUILD)/arm_test_srv
@@ -383,7 +393,7 @@ $(BUILD)/arm_test_srv: test/test_srv.c diagjson.c $(CORE_OBJ_ARM) $(SIM_OBJ_ARM)
 	@mkdir -p $(BUILD)
 	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_srv.c diagjson.c $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(LDLIBS)
 clean:
-	rm -rf $(BUILD)
+	rm -rf $(BUILD) build-asan
 
 .PHONY: check-diag-token
 $(BUILD)/diagtoken.h: check-diag-token mkdiagtoken.py

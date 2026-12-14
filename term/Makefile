@@ -40,6 +40,16 @@ test: $(addprefix $(BUILD)/,$(TESTS))
 	@fail=0; for t in $(TESTS); do ./$(BUILD)/$$t || fail=1; done; \
 	if [ $$fail = 0 ]; then echo "ALL TESTS PASS"; else echo "TESTS FAILED"; exit 1; fi
 
+# the same tests under AddressSanitizer and UndefinedBehaviorSanitizer, in a
+# build directory of their own; any report fails the run. Warnings are shown
+# but not fatal here: gcc's -fsanitize=undefined hides value ranges from its
+# warnings and they report what cannot happen (gcc's manual advises against
+# -Werror with sanitizers); the plain build keeps -Werror.
+ASAN_FLAGS ?= -fsanitize=address,undefined -fno-omit-frame-pointer -O1 -g -Wno-error
+.PHONY: test-asan
+test-asan:
+	@UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 $(MAKE) BUILD=build-asan CFLAGS="$(CFLAGS) $(ASAN_FLAGS)" test
+
 $(BUILD)/arm_test_%: test/test_%.c $(LIB_OBJ_ARM) $(LIB_HDR) ../test/test.h | $(BUILD)
 	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ $< $(LIB_OBJ_ARM) -lm
 
@@ -53,4 +63,4 @@ tart-table: tools/gen_tart.c tscr.h | $(BUILD)
 	./$(BUILD)/gen_tart > tart_tab.h
 
 clean:
-	rm -rf $(BUILD)
+	rm -rf $(BUILD) build-asan

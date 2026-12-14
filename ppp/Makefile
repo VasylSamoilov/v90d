@@ -75,6 +75,16 @@ bench: $(BUILD)/comp_bench $(if $(ARM_CC),$(BUILD)/arm_comp_bench)
 	@test -n "$(FILE)" || { echo "usage: make bench FILE=some-file"; exit 2; }
 	./$(BUILD)/comp_bench $(FILE)
 
+# the same tests under AddressSanitizer and UndefinedBehaviorSanitizer, in a
+# build directory of their own; any report fails the run. Warnings are shown
+# but not fatal here: gcc's -fsanitize=undefined hides value ranges from its
+# warnings and they report what cannot happen (gcc's manual advises against
+# -Werror with sanitizers); the plain build keeps -Werror.
+ASAN_FLAGS ?= -fsanitize=address,undefined -fno-omit-frame-pointer -O1 -g -Wno-error
+.PHONY: test-asan
+test-asan:
+	@UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 $(MAKE) BUILD=build-asan CFLAGS="$(CFLAGS) $(ASAN_FLAGS)" test
+
 # cross-build the same tests for the ARM926 target and run under qemu
 $(BUILD)/arm_test_%: test/test_%.c $(LIB_OBJ_ARM) $(LIB_HDR) $(SUP_HDR) | $(BUILD)
 	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ $< $(LIB_OBJ_ARM)
@@ -103,4 +113,4 @@ test-interop: $(BUILD)/interop_pppd $(BUILD)/pppd_shim.so
 	./$(BUILD)/interop_pppd $(BUILD)
 
 clean:
-	rm -rf $(BUILD)
+	rm -rf $(BUILD) build-asan

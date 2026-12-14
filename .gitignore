@@ -1,4 +1,5 @@
 build/
+build-asan/
 __pycache__/
 /toolchain/
 /libv90modem/
