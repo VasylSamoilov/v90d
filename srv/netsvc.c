@@ -22,6 +22,7 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include "daemon.h"
+#include "job.h"
 #include "netsvc.h"
 #include "tun.h"
 #include "nat.h"
@@ -42,7 +43,7 @@ int             net_dirty;              /* shared with main.c (daemon.h) */     
 #define ARCH_PASV_LO 50000
 #define ARCH_PASV_HI 50015
 static const char *arch_path = "/usr/sbin/v90arch";
-static pid_t    arch_pid;
+static job_t    arch_job;
 static int      arch_want;
 static uint32_t arch_next_ms;       /* not before this: a gateway that dies is not restarted in a loop */
 /* PROTOWEB (srv.h, SRV_PROTOWEB): a call to that number has the archive
@@ -95,7 +96,7 @@ static int any_console(void)
 }
 static const char *dc_cmd = "wget -q -T 8 -O - " DCLIST_URL;
 static nat_rewrite dc_rw[NAT_REWRITE_MAX]; static int dc_n;
-static pid_t    dc_pid; static uint32_t dc_next_ms; static int dc_started;
+static job_t    dc_job; static uint32_t dc_next_ms; static int dc_started;
 static int      dc_fd = -1; static char dc_text[8192]; static size_t dc_len;
 static void dc_drain(void)
 {
@@ -115,13 +116,13 @@ static void dc_drain(void)
  * leaves the list as it was. */
 static void dc_poll(uint32_t now_ms)
 {
-    int st;
-    if (dc_pid > 0) {
+    int r;
+    if (dc_job.pid > 0) {
         dc_drain();
-        if (waitpid(dc_pid, &st, WNOHANG) != dc_pid) return;
+        if ((r = job_poll(&dc_job)) == JOB_RUNNING) return;
         dc_drain();
-        dc_pid = 0; close(dc_fd); dc_fd = -1;
-        if (WIFEXITED(st) && WEXITSTATUS(st) == 0) {
+        close(dc_fd); dc_fd = -1;
+        if (r == 0) {
             static nat_rewrite got[NAT_REWRITE_MAX];
             int n = dclist_parse(dc_text, dc_len, got, NAT_REWRITE_MAX);
             if (n == 0) logf_(CFG_LOG_WARN, "console service: the address list that came holds no rule; keeping %d", dc_n);
@@ -140,23 +141,18 @@ static void dc_poll(uint32_t now_ms)
     if (dc_started && (int32_t)(now_ms - dc_next_ms) < 0) return;
     dc_started = 1; dc_next_ms = now_ms + 300000u;
     {
-        int pp[2];
+        int pp[2], fds[2];
         if (pipe2(pp, O_CLOEXEC | O_NONBLOCK) < 0) return;
         dc_len = 0;
-        dc_pid = fork();
-        if (dc_pid == 0) {
-            (void)fcntl(pp[1], F_SETFL, 0);                 /* the child writes without hurry */
-            child_plain(-1, pp[1], 0);
-            execl("/bin/sh", "sh", "-c", dc_cmd, (char *)NULL);
-            _exit(127);
-        }
+        (void)fcntl(pp[1], F_SETFL, 0);                     /* the child writes without hurry */
+        fds[0] = -1; fds[1] = pp[1];
+        if (job_shell(&dc_job, dc_cmd, fds, 2, 0) < 0) { close(pp[1]); close(pp[0]); return; }
         close(pp[1]);
-        if (dc_pid < 0) { dc_pid = 0; close(pp[0]); return; }
         dc_fd = pp[0];
     }
 }
 static const char *dn_prog;
-static struct { dcnow_t d; int on; uint32_t next_ms; pid_t pid; } dn[PORTS];
+static struct { dcnow_t d; int on; uint32_t next_ms; job_t job; } dn[PORTS];
 /* "Dreamcast Now" (dcnow.h): while the caller of a console port that asks
  * for it has its network up, a report every 15 s, sent by a child process
  * (the image's wget; dn_prog, when set, is run instead as "prog URL BODY"). */
@@ -165,7 +161,7 @@ static void dn_poll(uint32_t now_ms)
     int i;
     for (i = 0; i < n_ports; i++) {
         int up = cfg_dc_live(&S[i].cfg) && S[i].cfg.dc_now && srv_ip_up(&S[i]);
-        if (dn[i].pid > 0 && waitpid(dn[i].pid, NULL, WNOHANG) == dn[i].pid) dn[i].pid = 0;
+        (void)job_poll(&dn[i].job);
         if (!up) { dn[i].on = 0; continue; }
         if (!dn[i].on) {
             uint8_t mac[6]; char path[80], text[32]; unsigned m[6]; int fd, k; ssize_t r = 0;
@@ -180,26 +176,25 @@ static void dn_poll(uint32_t now_ms)
             dn[i].on = 1; dn[i].next_ms = now_ms;
             logf_(CFG_LOG_INFO, "port %d: reporting to Dreamcast Now while this call lasts", i + 1);
         }
-        if ((int32_t)(now_ms - dn[i].next_ms) < 0 || dn[i].pid > 0) continue;
+        if ((int32_t)(now_ms - dn[i].next_ms) < 0 || dn[i].job.pid > 0) continue;
         dn[i].next_ms = now_ms + DCNOW_EVERY_MS;
         {
             char url[160], body[96];
             (void)dcnow_body(&dn[i].d, console_name(&S[i].console, NULL), body, sizeof body);
             snprintf(url, sizeof url, "https://" DCNOW_HOST "%s", dcnow_path(&dn[i].d));
-            dn[i].pid = fork();
-            if (dn[i].pid == 0) {
-                child_plain(-1, -1, 0);
-                if (dn_prog) execl(dn_prog, dn_prog, url, body, (char *)NULL);
-                else execlp("wget", "wget", "-q", "-T", "15", "-O", "/dev/null", "-U", DCNOW_AGENT, "--post-data", body, url, (char *)NULL);
-                _exit(127);
+            if (dn_prog) {
+                const char *const argv[] = { dn_prog, url, body, NULL };
+                (void)job_spawn(&dn[i].job, dn_prog, argv, NULL, NULL, 0, 0);
+            } else {
+                const char *const argv[] = { "wget", "-q", "-T", "15", "-O", "/dev/null", "-U", DCNOW_AGENT, "--post-data", body, url, NULL };
+                (void)job_spawn(&dn[i].job, "wget", argv, NULL, NULL, 0, JOB_PATH);
             }
-            if (dn[i].pid < 0) dn[i].pid = 0;
         }
     }
 }
 static const char *la_cmd;              /* -E; null = udhcpc on lan_if */
 static uint32_t peer_conf[PORTS];       /* the caller's address as the settings have it */
-static struct { uint32_t ip; pid_t pid; int fd; uint32_t next_ms; int started; char text[64]; size_t len;
+static struct { uint32_t ip; job_t job; int fd; uint32_t next_ms; int started; char text[64]; size_t len;
                 uint32_t until_ms; int timed; } la[PORTS];     /* timed: the lease ends at until_ms */
 static int lan_wanted(int i) { return cfg_dc_live(&S[i].cfg) && S[i].cfg.dc_lan; }
 static int any_lan(void)
@@ -217,7 +212,7 @@ static int any_lan(void)
  * as the settings have it, behind this box's address. */
 static void la_poll(uint32_t now_ms)
 {
-    int i, st;
+    int i, r;
     for (i = 0; i < n_ports; i++) {
         /* a lease that ran out without being renewed is not ours any more:
          * the network may give the address to somebody else */
@@ -225,19 +220,19 @@ static void la_poll(uint32_t now_ms)
             la[i].ip = 0; la[i].timed = 0; net_dirty = 1;
             logf_(CFG_LOG_WARN, "port %d: the console's address on the network ran out and was not renewed; the port is behind this box's address again", i + 1);
         }
-        if (la[i].pid > 0) {
-            ssize_t r;
-            while (la[i].len < sizeof la[i].text - 1 && (r = read(la[i].fd, la[i].text + la[i].len, sizeof la[i].text - 1 - la[i].len)) > 0)
-                la[i].len += (size_t)r;
-            if (waitpid(la[i].pid, &st, WNOHANG) != la[i].pid) continue;
-            la[i].pid = 0; close(la[i].fd); la[i].fd = -1;
+        if (la[i].job.pid > 0) {
+            ssize_t k;
+            while (la[i].len < sizeof la[i].text - 1 && (k = read(la[i].fd, la[i].text + la[i].len, sizeof la[i].text - 1 - la[i].len)) > 0)
+                la[i].len += (size_t)k;
+            if ((r = job_poll(&la[i].job)) == JOB_RUNNING) continue;
+            close(la[i].fd); la[i].fd = -1;
             la[i].text[la[i].len] = 0;
             {
                 struct in_addr ia; uint32_t ip = 0; char a[16]; unsigned long secs = 0;
                 char *sp = la[i].text + strcspn(la[i].text, " \r\n");
                 if (*sp == ' ') secs = strtoul(sp + 1, NULL, 10);     /* "address seconds": how long the lease is */
                 *sp = 0;
-                if (WIFEXITED(st) && WEXITSTATUS(st) == 0 && inet_aton(la[i].text, &ia)) ip = ntohl(ia.s_addr);
+                if (r == 0 && inet_aton(la[i].text, &ia)) ip = ntohl(ia.s_addr);
                 if (!ip) {
                     uint32_t again = 60000u;
                     if (la[i].ip && la[i].timed && (uint32_t)(la[i].until_ms - now_ms) / 4u < again) again = (uint32_t)(la[i].until_ms - now_ms) / 4u + 1000u;
@@ -263,21 +258,16 @@ static void la_poll(uint32_t now_ms)
         if (la[i].started && (int32_t)(now_ms - la[i].next_ms) < 0) continue;
         la[i].started = 1; la[i].next_ms = now_ms + 60000u;
         {
-            int pp[2]; char cmd[256];
+            int pp[2], fds[2]; char cmd[256];
             if (la_cmd) snprintf(cmd, sizeof cmd, "%s", la_cmd);
             else snprintf(cmd, sizeof cmd, "udhcpc -i %s -f -n -q -t 4 -T 2 -x 0x3d:007639306464632d%02x -s /etc/dclease.script 2>/dev/null",
                           lan_if, 0x31 + i);        /* client name "v90ddc-1", "v90ddc-2" */
             if (pipe2(pp, O_CLOEXEC | O_NONBLOCK) < 0) continue;
             la[i].len = 0;
-            la[i].pid = fork();
-            if (la[i].pid == 0) {
-                (void)fcntl(pp[1], F_SETFL, 0);
-                child_plain(-1, pp[1], 0);
-                execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
-                _exit(127);
-            }
+            (void)fcntl(pp[1], F_SETFL, 0);
+            fds[0] = -1; fds[1] = pp[1];
+            if (job_shell(&la[i].job, cmd, fds, 2, 0) < 0) { close(pp[1]); close(pp[0]); continue; }
             close(pp[1]);
-            if (la[i].pid < 0) { la[i].pid = 0; close(pp[0]); continue; }
             la[i].fd = pp[0];
         }
     }
@@ -329,7 +319,7 @@ static void up_poll(uint32_t now_ms)
  * only keeps it running while a dreamcast port wants it. ---- */
 static const char *vp_prog = "/usr/sbin/openvpn";      /* -O; "" = none */
 static const char *vp_path = "/tmp/v90d.vpn";          /* -V: the profile */
-static pid_t    vp_pid; static uint32_t vp_next; static int vp_dirty, vp_stopping, vp_said, vp_on;
+static job_t    vp_job; static uint32_t vp_next; static int vp_dirty, vp_stopping, vp_said, vp_on;
 static int vp_switch(void)
 {
     int i;
@@ -369,10 +359,9 @@ static int on_vpn(void *ctx, const char *text, size_t len)
 }
 static void vp_poll(uint32_t now_ms)
 {
-    char remote[48]; int sw = vp_switch(), have = access(vp_path, R_OK) == 0, want = sw && have && vp_prog[0], st;
+    char remote[48]; int sw = vp_switch(), have = access(vp_path, R_OK) == 0, want = sw && have && vp_prog[0], r;
 
-    if (vp_pid > 0 && waitpid(vp_pid, &st, WNOHANG) == vp_pid) {
-        vp_pid = 0;
+    if ((r = job_poll(&vp_job)) != JOB_RUNNING && r != JOB_NONE) {
         if (!vp_stopping) {
             logf_(CFG_LOG_WARN, "IWANGO games: the VPN program ended by itself; again in half a minute");
             vp_next = now_ms + 30000u;
@@ -382,9 +371,9 @@ static void vp_poll(uint32_t now_ms)
     if (sw && !have) { if (!vp_said) logf_(CFG_LOG_WARN, "IWANGO games: no VPN profile is stored (it is given on the Dreamcast page)"); vp_said = 1; }
     else vp_said = 0;
     if (want != vp_on) { vp_on = want; net_dirty = 1; }
-    if (vp_pid > 0) {
+    if (vp_job.pid > 0) {
         if ((!want || vp_dirty) && !vp_stopping) {
-            (void)kill(vp_pid, SIGTERM);
+            (void)job_signal(&vp_job, SIGTERM);
             vp_stopping = 1; vp_next = now_ms;
             if (!want) logf_(CFG_LOG_INFO, "IWANGO games: the VPN is stopped");
         }
@@ -394,31 +383,26 @@ static void vp_poll(uint32_t now_ms)
     vp_dirty = 0;
     if (!want || (int32_t)(now_ms - vp_next) < 0) return;
     (void)vp_remote(remote, sizeof remote);
-    vp_pid = fork();
-    if (vp_pid == 0) {
-        child_plain(-1, -1, 0);
+    {
         /* after the profile, so that it cannot say otherwise: our device,
          * no scripts, and the box's own traffic and name servers stay */
         /* Of what the server sends, no route is taken: a filter on their
          * text would be a poor guard. The tunnel carries what the profile's
          * own (checked) route lines say, or the games' network as the
          * address list of the console service shows it. */
-        if (vp_routes)
-            execl(vp_prog, "openvpn", "--config", vp_path, "--dev", VPN_DEV, "--dev-type", "tun", "--script-security", "1",
+        const char *const own[] = { "openvpn", "--config", vp_path, "--dev", VPN_DEV, "--dev-type", "tun", "--script-security", "1",
                   "--pull-filter", "ignore", "redirect-gateway", "--pull-filter", "ignore", "dhcp-option",
                   "--pull-filter", "ignore", "block-outside-dns", "--pull-filter", "ignore", "redirect-private",
                   "--pull-filter", "ignore", "ifconfig-ipv6", "--pull-filter", "accept", "route-gateway",
-                  "--pull-filter", "ignore", "route", "--connect-retry", "5", "60", "--verb", "1", (char *)NULL);
-        else
-            execl(vp_prog, "openvpn", "--config", vp_path, "--dev", VPN_DEV, "--dev-type", "tun", "--script-security", "1",
+                  "--pull-filter", "ignore", "route", "--connect-retry", "5", "60", "--verb", "1", NULL };
+        const char *const games[] = { "openvpn", "--config", vp_path, "--dev", VPN_DEV, "--dev-type", "tun", "--script-security", "1",
                   "--pull-filter", "ignore", "redirect-gateway", "--pull-filter", "ignore", "dhcp-option",
                   "--pull-filter", "ignore", "block-outside-dns", "--pull-filter", "ignore", "redirect-private",
                   "--pull-filter", "ignore", "ifconfig-ipv6", "--pull-filter", "accept", "route-gateway",
                   "--pull-filter", "ignore", "route", "--route", "10.200.0.0", "255.255.255.0",
-                  "--connect-retry", "5", "60", "--verb", "1", (char *)NULL);
-        _exit(127);
+                  "--connect-retry", "5", "60", "--verb", "1", NULL };
+        if (job_spawn(&vp_job, vp_prog, vp_routes ? own : games, NULL, NULL, 0, 0) < 0) { vp_next = now_ms + 30000u; return; }
     }
-    if (vp_pid < 0) { vp_pid = 0; vp_next = now_ms + 30000u; return; }
     logf_(CFG_LOG_INFO, "IWANGO games: starting the VPN (server %s)", remote);
 }
 static void proxy_arp(int on)
@@ -435,34 +419,32 @@ static void proxy_arp(int on)
 static int arch_told;
 static void arch_stop(int wait)
 {
-    if (arch_pid <= 0) return;
-    if (!arch_told) { kill(arch_pid, SIGTERM); arch_told = 1; }
-    if (wait) { (void)waitpid(arch_pid, NULL, 0); arch_pid = 0; arch_told = 0; }
+    if (arch_job.pid <= 0) return;
+    if (!arch_told) { (void)job_signal(&arch_job, SIGTERM); arch_told = 1; }
+    if (wait) { (void)job_wait(&arch_job); arch_told = 0; }
 }
 static void arch_poll(uint32_t now_ms)
 {
-    if (arch_pid > 0 && waitpid(arch_pid, NULL, WNOHANG) == arch_pid) {
-        arch_pid = 0;
+    int r = job_poll(&arch_job);
+    if (r != JOB_RUNNING && r != JOB_NONE) {
         if (arch_want && !arch_told) logf_(CFG_LOG_WARN, "archive mode: the gateway stopped; starting it again");
         arch_told = 0;
     }
     if (!arch_want) { arch_stop(0); return; }
     if (arch_told) return;                  /* the one told to stop is still going */
-    if (arch_pid > 0 || !arch_path[0] || (int32_t)(now_ms - arch_next_ms) < 0) return;
+    if (arch_job.pid > 0 || !arch_path[0] || (int32_t)(now_ms - arch_next_ms) < 0) return;
     arch_next_ms = now_ms + 5000;
-    arch_pid = fork();
-    if (arch_pid == 0) {
-        /* the child is an ordinary process: no real-time priority, no locked memory */
-        child_plain(-1, -1, 0);
+    {
         /* every name the gateway gives out is in this block: what is not
          * redirected to it (a secure site, mail) is refused at once instead
-         * of waiting for an answer that cannot come */
-        if (system("ip route replace unreachable 198.18.0.0/15 2>/dev/null") != 0) { /* the gateway works without it */ }
-        execl(arch_path, arch_path, "-r", "-w", STR(ARCH_HTTP), "-f", STR(ARCH_FTP), "-d", STR(ARCH_DNS),
-              "-p", STR(ARCH_PASV_LO) "-" STR(ARCH_PASV_HI), (char *)NULL);
-        _exit(127);
+         * of waiting for an answer that cannot come. The shell sets the
+         * route (the gateway works without it), then becomes the gateway. */
+        const char *const argv[] = { "sh", "-c", "ip route replace unreachable 198.18.0.0/15 2>/dev/null; exec \"$0\" \"$@\"",
+                                     arch_path, "-r", "-w", STR(ARCH_HTTP), "-f", STR(ARCH_FTP), "-d", STR(ARCH_DNS),
+                                     "-p", STR(ARCH_PASV_LO) "-" STR(ARCH_PASV_HI), NULL };
+        r = job_spawn(&arch_job, "/bin/sh", argv, NULL, NULL, 0, 0);
     }
-    if (arch_pid < 0) { arch_pid = 0; logf_(CFG_LOG_ERROR, "archive mode: cannot start %s: %s", arch_path, strerror(errno)); }
+    if (r < 0) logf_(CFG_LOG_ERROR, "archive mode: cannot start %s: %s", arch_path, strerror(errno));
     else logf_(CFG_LOG_INFO, "archive mode: %s started", arch_path);
 }
 static uint32_t arch_clock;
@@ -701,7 +683,7 @@ void netsvc_stop(void)
 {
     arch_stop(1);
     if (natr_pid > 0) { (void)waitpid(natr_pid, NULL, 0); natr_pid = 0; }
-    if (vp_pid > 0) { (void)kill(vp_pid, SIGTERM); (void)waitpid(vp_pid, NULL, 0); }
+    if (job_signal(&vp_job, SIGTERM) == 0) (void)job_wait(&vp_job);
     if (wt_pid > 0) { (void)kill(wt_pid, SIGKILL); (void)waitpid(wt_pid, NULL, 0); wt_pid = 0; }
     if (S[0].cfg.nat || any_archive() || any_console() || any_webtv()) (void)nat_remove();
     if (any_lan()) proxy_arp(0);

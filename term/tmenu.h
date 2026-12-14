@@ -97,8 +97,9 @@ typedef struct {
     /* the line */
     tscr      cur, sent;
     int       dirty, full, minute;
-    char      out[TM_OUT];
-    char      scratch[TM_OUT];    /* a screen on its way into out */
+    char      out[TM_OUT + 1];    /* a ring; a screen is made straight into
+                                     what is free of it, and the octet past
+                                     the end takes tscr's terminating NUL */
     size_t    out_head, out_n;
     int       action, act_board, act_wait;
     int       not_ready; uint32_t retry_at;

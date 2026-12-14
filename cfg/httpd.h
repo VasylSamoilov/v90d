@@ -17,7 +17,8 @@
  *                     the daemon keeps (srv/callspec.h), as
  *                     application/octet-stream: 400 without a port 1..3
  *                     and a call number, 404 when there is none
- *   GET /ui.js        the pages' one script (page.h), the same for anyone
+ *   GET /ui.js        the pages' one script (page.h), the same for anyone;
+ *                     /ui.css their style sheet; both gzipped (page_gz.h)
  *   GET, POST /settings   all of them on one page (no tab leads here)
  *
  *   GET /firmware     which firmware runs, the upload form (firmware.h)
@@ -28,22 +29,30 @@
  *                     server, who gives it to a helper process: see
  *                     httpd_on_firmware()
  *   GET /login        the login page;  POST /login  user name and password
- *   GET /logout       ends the session
+ *   GET /logout       ends the session, when it comes from a page of this
+ *                     host (an Origin or Referer of the Host); otherwise a
+ *                     button that posts to the same path
+ *   POST /logout      ends the session (the checks of every post)
  *   POST /restart     sets restart_asked (the Restart button)
  *
  * With an admin password in the config every view above needs a login: the
  * session cookie that POST /login hands out (a few sessions, each 15 minutes
  * after its last use, HttpOnly, SameSite=Lax), or HTTP Basic credentials
  * with the user name admin (for scripts). A browser without either is sent
- * to /login (303); a wrong login, or the third wrong Basic password in a
- * row, holds further tries for a second (429, or 401 for Basic). Without an admin password there is no login and the
- * pages are open to the LAN.
+ * to /login (303). A wrong login, or the third wrong Basic password in a
+ * row, holds further tries from that client address (429 with Retry-After,
+ * or 401 for Basic): for a second, then twice as long after each further
+ * wrong one, up to a minute. A right login, or a minute without a wrong one
+ * after the hold, starts it over. HTTPD_HOLD_HOSTS addresses are kept; one
+ * more takes the place of the one whose last wrong login is the oldest. An
+ * address with no wrong login is never held. Without an admin password
+ * there is no login and the pages are open to the LAN.
  *
  * /cgi-bin/login, where the
  * stock firmware of the box sent browsers for good, is a 302 to /.
  * HEAD is answered like GET without the body. Any other path is 404, any
  * other method 405 (POST too, except on the settings pages, /login,
- * /restart and the firmware paths), anything malformed 400, a request head
+ * /logout, /restart and the firmware paths), anything malformed 400, a request head
  * that does not fit HTTPD_REQ_MAX is 431, a request that does not arrive in
  * time is 408. A query string is ignored, except ?saved=1 (and &add=1) on a
  * settings page and the BBS page's p= and q=. Every response
@@ -54,7 +63,9 @@
  *
  *   401  an admin password is set and the request does not carry it
  *   403  no save callback is registered (httpd_on_save)
- *   403  there is an Origin header and it names another host than Host
+ *   403  there is an Origin header and it names another host than Host;
+ *        or there is none and the Referer names another host, or there is
+ *        no Referer either (a script sends an Origin of the box itself)
  *   400  Transfer-Encoding, or one of the headers used here twice
  *   415  Content-Type is not the form type
  *   411  no Content-Length; 400 if it is not a plain number
@@ -112,6 +123,8 @@
 
 #define HTTPD_MAX_CONN     4
 #define HTTPD_SESSIONS     4      /* logins at a time; one more replaces the one unused the longest */
+#define HTTPD_HOLD_HOSTS   8      /* client addresses with recent wrong logins, each held on its own;
+                                     one more replaces the one whose last wrong login is the oldest */
 #define HTTPD_REQ_MAX      2048   /* largest request head accepted */
 #define HTTPD_POST_MAX     SETTINGS_BODY_MAX  /* largest body of a posted
                                      settings form (8192) */
@@ -133,6 +146,7 @@
 
 typedef struct {
     int      fd;                 /* -1 when the slot is free */
+    uint32_t peer;               /* the client's IPv4 address, host order; 0 if not known */
     int      state;
     uint32_t deadline;           /* now_ms value at which the state expires */
     size_t   rx_len;
@@ -223,9 +237,14 @@ typedef struct httpd {
                                     restarts the box when the answer is out
                                     (httpd_active() == 0) */
     httpd_fw_t      fw;
-    int             hold_on;     /* a wrong login: none accepted until hold_until */
-    int             bad_auth;    /* wrong Authorization headers in a row (three: the hold) */
-    uint32_t        hold_until;
+    struct {                     /* client addresses with recent wrong logins */
+        uint32_t    addr;        /* IPv4, host order (0: a client of no known address) */
+        int         on;
+        int         bad;         /* wrong Basic credentials in a row before its first hold */
+        uint32_t    hold_ms;     /* the next hold: a second, doubling with each to a minute */
+        uint32_t    until;       /* now_ms at which its hold ends */
+        uint32_t    last;        /* now_ms of its last wrong login */
+    } hold[HTTPD_HOLD_HOSTS];
     httpd_conn_t    conn[HTTPD_MAX_CONN];
 } httpd_t;
 
@@ -306,6 +325,9 @@ int httpd_listen(httpd_t *h, uint32_t bind_addr, uint16_t port, const char *ifna
  * Returns the slot index, or -1 if the table is full or the fd is unusable
  * (the fd is closed). */
 int httpd_adopt(httpd_t *h, int fd, uint32_t now_ms);
+/* The same, with the client's IPv4 address (host order) given rather than
+ * asked of the socket; wrong logins are held per address. */
+int httpd_adopt_from(httpd_t *h, int fd, uint32_t peer, uint32_t now_ms);
 
 /* One step: accept what is waiting, move every connection along as far as
  * it goes without blocking, enforce the deadlines. */

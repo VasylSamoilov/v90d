@@ -147,7 +147,7 @@ def zlib_to_ours(tool, w, level, strategy, kind, count, sizes, seed):
             recs.append((1, p))
         else:
             recs.append((0, c[:-4]))
-    res = run(tool, ["dd"], recs)
+    res = run(tool, ["dd", str(w)], recs)
     want = [p for i, p in enumerate(pk) if i % 7 != 3]
     check(len(res) == len(want), "record count %d, want %d" % (len(res), len(want)))
     for i, (p, (kind_out, got)) in enumerate(zip(want, res)):

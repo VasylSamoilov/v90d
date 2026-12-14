@@ -14,6 +14,10 @@
  * N(R). The timer runs out again and again on a clean line; each time the
  * sender stops and polls. Costs about 6% throughput at 2400 bit/s and gets
  * worse as the line gets slower (at 1200 bit/s one frame alone is 0.9 s). */
+/* the caller's V.42 counters, through the library's status call (the
+ * counters are not fields of v42ec_t from libv90modem 0.9.0 on) */
+static v42ec_status_t caller_v42(void) { v42ec_status_t st; v42ec_get_status(&C.v42, &st); return st; }
+
 static void finding_t401(void)
 {
     dce_cfg_t sc; caller_cfg_t cc;
@@ -28,9 +32,9 @@ static void finding_t401(void)
     CHECK(traffic(RANDOM, 20, 20, 120000, r));
     s = status();
     printf("    clean line, both ways: down %ld up %ld octets/s, server T401 expiries %lu, caller %lu\n",
-           r[DN], r[UP], s->lapm_t401_expiries, C.v42.lapm.t401_expiries);
+           r[DN], r[UP], s->lapm_t401_expiries, caller_v42().t401_expiries);
     CHECK_EQ_I(s->lapm_t401_expiries, 0);
-    CHECK_EQ_I(C.v42.lapm.t401_expiries, 0);
+    CHECK_EQ_I(caller_v42().t401_expiries, 0);
 }
 
 /* 2. ppp: ppp_fsm gives every retransmitted Configure-Request a new
@@ -186,9 +190,9 @@ static void finding_v90_upstream(void)
     CHECK_EQ_I(F[UP].n_bad, 0);
     s = status();
     printf("    %d bit/s up, %ld octets in %lu I frames at %ld octets/s: %lu frames damaged on the line, %lu sent again\n",
-           s->rx_bitrate, F[UP].bytes_rx, s->lapm_rx_i, r[UP], s->lapm_rx_bad, C.v42.lapm.tx_i_retx);
+           s->rx_bitrate, F[UP].bytes_rx, s->lapm_rx_i, r[UP], s->lapm_rx_bad, caller_v42().tx_i_retx);
     CHECK_EQ_I(s->lapm_rx_bad, 0);
-    CHECK_EQ_I(C.v42.lapm.tx_i_retx, 0);
+    CHECK_EQ_I(caller_v42().tx_i_retx, 0);
 }
 
 /* "linear" as the argument runs the calls through the linear dce_tick()

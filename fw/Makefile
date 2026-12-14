@@ -15,6 +15,8 @@
 #                   build/release/v90d-ht80Xfw-bench.bin, for the bench: the
 #                   same around the build/v90d.zimage that is there
 #   make tools      the helpers; make test-v90nv, make test-release: the tests
+#   make test-host  the tests of those that run on the build machine alone
+#                   (no toolchain, no qemu; the top level's make check-host)
 #
 # Needs dl/linux-$(KVER).tar.xz and dl/busybox-*.tar.bz2 unpacked under build/
 # (see README.md) and the daemon built (make -C ../srv arm).
@@ -34,13 +36,41 @@ DTB801 := $(KOUT)/arch/arm/boot/dts/dspg/dvf99-ht801.dtb
 # one place for the version: the web pages show it, the image and the
 # firmware file carry it
 VERSION := $(shell cat $(CURDIR)/VERSION)
-NV_SRC   := tools/v90nv.c tools/nvflash.c tools/nvimage.c tools/nvboot.c tools/nvhttp.c
-NV_FLAGS := -std=gnu99 -Wall -Wextra -Werror -Iloader -Idrv -I../cfg -DV90D_VERSION='"$(VERSION)"'
+
+# the same sources, the same octets: every time a build writes into the
+# image or the firmware file is SOURCE_DATE_EPOCH, by default the time of
+# the commit that is checked out (outside git it stays unset and each tool
+# takes the time of the build, as before). mkuimage.py, mkgsfw.py (the
+# loader's uImage too) and the daemon's build_epoch.h take it; the kernel
+# takes it as KBUILD_BUILD_TIMESTAMP (uname -v, and the time of every file
+# in the initramfs), with a fixed user, host and build number
+ifeq ($(origin SOURCE_DATE_EPOCH),undefined)
+SOURCE_DATE_EPOCH := $(shell git -C $(CURDIR) log -1 --format=%ct 2>/dev/null)
+endif
+ifneq ($(SOURCE_DATE_EPOCH),)
+export SOURCE_DATE_EPOCH
+ifeq ($(origin KBUILD_BUILD_TIMESTAMP),undefined)
+KBUILD_BUILD_TIMESTAMP := $(shell LC_ALL=C date -u -d @$(SOURCE_DATE_EPOCH) 2>/dev/null || LC_ALL=C date -u -r $(SOURCE_DATE_EPOCH))
+endif
+export KBUILD_BUILD_TIMESTAMP
+endif
+KBUILD_BUILD_USER    ?= v90d
+KBUILD_BUILD_HOST    ?= v90d
+KBUILD_BUILD_VERSION ?= 1
+export KBUILD_BUILD_USER KBUILD_BUILD_HOST KBUILD_BUILD_VERSION
+# loader/boot.c: v90nv judges the flash by the loader's own tests (it needs
+# drv/qspi.c only to link; nothing of it is called)
+NV_SRC   := tools/v90nv.c tools/nvflash.c tools/nvimage.c tools/nvboot.c tools/nvhttp.c loader/boot.c drv/qspi.c ../cfg/sbuf.c ../cfg/pagetop.c
+NV_FLAGS := -std=gnu99 -Wall -Wextra -Werror -Iloader -Idrv -I../cfg -DV90D_VERSION='"$(VERSION)"' \
+            -ffunction-sections -fdata-sections -Wl,--gc-sections
 
 .PHONY: all kernel uimage tools clean-kernel
 all: build/v90d.zimage
 
 NV_DEP := $(NV_SRC) tools/nv.h tools/fwserve.h loader/boot.h drv/qspi.h ../cfg/page.h ../cfg/sbuf.h VERSION
+# v90nv's CRC-32 against the loader's
+tools/test_nvcrc.host: tools/test_nvcrc.c tools/nvimage.c loader/boot.c drv/qspi.c tools/nv.h loader/boot.h drv/qspi.h
+	cc -std=c99 -O2 -Wall -Wextra -Werror -I../test -Itools -Iloader -Idrv -o $@ tools/test_nvcrc.c tools/nvimage.c loader/boot.c drv/qspi.c
 tools/v90nv.host: $(NV_DEP)
 	cc $(NV_FLAGS) -O2 -o $@ $(NV_SRC)
 tools/v90nv.arm: $(NV_DEP)
@@ -57,14 +87,27 @@ tools: tools/v90nv.host tools/v90nv.arm
 # what goes into the image besides the kernel: built first, so that an image
 # never carries a flash tool or a daemon older than its sources
 .PHONY: parts
-parts: tools/v90nv.arm
+parts: tools/v90nv.arm build/v90d.bbs.gz
 	$(MAKE) -s -C ../srv v90d-arm
 	$(MAKE) -s -C ../arch v90arch-arm
 
+# the list of boards in the image, gzipped (the initramfs is RAM; the daemon
+# reads it through zcat): -9 -n, no name and no time, the same octets from
+# every build of the same list
+build/v90d.bbs.gz: ../lists/bbs.txt
+	@mkdir -p build
+	gzip -9 -n -c $< > $@.part && mv $@.part $@
+
+# apply.sh, the defconfig and the list of the initramfs write a file only
+# when it changes: the kernel's make goes by the times of its files, and a
+# file written again with the same contents would have it compile, link
+# and compress the kernel again on every make
 kernel: parts
 	./kernel/apply.sh $(LINUX)
-	cp kernel/ht802_defconfig $(LINUX)/arch/arm/configs/ht802_defconfig
-	./mkinitramfs.sh $(if $(DEBUG),debug) > $(LIST)
+	cmp -s kernel/ht802_defconfig $(LINUX)/arch/arm/configs/ht802_defconfig || \
+	  cp kernel/ht802_defconfig $(LINUX)/arch/arm/configs/ht802_defconfig
+	./mkinitramfs.sh $(if $(DEBUG),debug) > $(LIST).part
+	@if cmp -s $(LIST).part $(LIST); then rm -f $(LIST).part; else mv $(LIST).part $(LIST); fi
 	$(KMAKE) ht802_defconfig
 	$(LINUX)/scripts/config --file $(KOUT)/.config --set-str INITRAMFS_SOURCE "$(LIST)"
 	$(if $(KARGS),$(LINUX)/scripts/config --file $(KOUT)/.config --set-str CMDLINE "$(KARGS)" -d CMDLINE_FROM_BOOTLOADER -e CMDLINE_EXTEND)
@@ -131,7 +174,7 @@ REL_ZIMAGE801 := $(if $(ALLOW_DEBUG),build/v90d-ht801.zimage,$(REL)/v90d-ht801.z
 REL_UIMAGE802 := $(if $(ALLOW_DEBUG),build/v90d-ht802-bench.uimage,$(REL)/v90d-ht802.uimage)
 REL_UIMAGE801 := $(if $(ALLOW_DEBUG),build/v90d-ht801-bench.uimage,$(REL)/v90d-ht801.uimage)
 REL_UIMAGE813 := $(if $(ALLOW_DEBUG),build/v90d-ht813-bench.uimage,$(REL)/v90d-ht813.uimage)
-.PHONY: release release-image loader test-release test-v90nv
+.PHONY: release release-image loader test-release test-v90nv test-v90nv-host test-host
 loader:
 	$(MAKE) -C loader
 release-image:
@@ -170,19 +213,28 @@ release: loader tools/v90nv.host $(if $(ALLOW_DEBUG),,release-image)
 # box (where, confirm, to-stock, upgrade, settings, the web page's two
 # actions, power cuts), for the host and for the box's processor under qemu
 QEMU ?= qemu-arm-static
-test-v90nv: tools/v90nv.host tools/v90nv.arm
+test-v90nv-host: tools/v90nv.host tools/test_nvcrc.host
+	tools/test_nvcrc.host
 	tools/test_v90nv.sh tools/v90nv.host
-	tools/test_v90nv.sh tools/v90nv.arm $(QEMU)
 	@$(MAKE) -s -C loader build/flash_decide
 	python3 tools/test_v90nv_boot.py
+test-v90nv: test-v90nv-host tools/v90nv.arm
+	tools/test_v90nv.sh tools/v90nv.arm $(QEMU)
 	V90NV="$(QEMU) $(CURDIR)/tools/v90nv.arm" python3 tools/test_v90nv_boot.py
 
-# everything about the release that can be tested without a box
-test-release: test-v90nv
+# what of the release can be tested on the build machine alone: the flash
+# tool built for it, the firmware file, the box's scripts (loader/ and drv/
+# have their own make test)
+test-host: test-v90nv-host
 	tools/test_confpack.sh
 	tools/test_startgood.sh
+	tools/test_quiet.sh
 	tools/test_bbsfetch.sh
+	tools/test_fwupdate.sh
 	tools/test_ntpsync.sh
 	python3 tools/test_mkgsfw.py
 	python3 tools/test_release.py
+
+# everything about the release that can be tested without a box
+test-release: test-host test-v90nv
 	$(MAKE) -s -C loader test test-arm

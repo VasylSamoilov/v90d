@@ -40,7 +40,8 @@ int  dialsvc_open(const char *dev, const dce_cfg_t *base);
  * are the host's, by AT commands. Nothing without an open line. */
 void dialsvc_apply(const cfg_t *c);
 /* The dial-out modem's calls, each as it ended, with its negotiation log
- * (for the page of calls; httpd_status_fxo). Empty until dialsvc_open. */
+ * (for the page of calls; httpd_status_fxo). NULL until dialsvc_open has
+ * the line: its memory is mapped then, so a box without one never has it. */
 const status_t *dialsvc_status(void);
 /* the line is off hook or a call is under way (no flash writes now) */
 int  dialsvc_in_use(void);

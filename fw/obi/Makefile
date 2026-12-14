@@ -7,6 +7,8 @@ CFLAGS  ?= -std=gnu99 -O2 -Wall -Wextra -Werror
 DRV     := ../drv
 BUILD   := build
 VERSION := $(shell cat ../VERSION)
+# the pages' string builder and frame (cfg/sbuf.h, cfg/page.h)
+OBINV_CFG := ../../cfg/sbuf.c ../../cfg/pagetop.c
 .PHONY: files image-rootfs all image test clean kernel
 all: $(BUILD)/obiline $(BUILD)/obinv $(BUILD)/kernel.xz
 $(BUILD):
@@ -14,8 +16,8 @@ $(BUILD):
 $(BUILD)/obiline: obiline.c compat26.c $(DRV)/pump.c $(DRV)/proslic.c $(DRV)/slic.c $(wildcard $(DRV)/*.h) | $(BUILD)
 	$(ARM_CC) $(CFLAGS) -static -pthread -I$(DRV) -o $@ obiline.c compat26.c $(DRV)/pump.c $(DRV)/proslic.c $(DRV)/slic.c
 	$(dir $(ARM_CC))arm-linux-strip $@
-$(BUILD)/obinv: obinv.c compat26.c ../../ppp/ppp_md5.c ../../cfg/page.h ../../cfg/sbuf.h ../tools/fwserve.h | $(BUILD)
-	$(ARM_CC) $(CFLAGS) -static -I../../ppp -I../../cfg -I../tools -o $@ obinv.c compat26.c ../../ppp/ppp_md5.c
+$(BUILD)/obinv: obinv.c compat26.c ../../ppp/ppp_md5.c $(OBINV_CFG) ../../cfg/page.h ../../cfg/sbuf.h ../tools/fwserve.h | $(BUILD)
+	$(ARM_CC) $(CFLAGS) -static -I../../ppp -I../../cfg -I../tools -o $@ obinv.c compat26.c ../../ppp/ppp_md5.c $(OBINV_CFG)
 	$(dir $(ARM_CC))arm-linux-strip $@
 $(BUILD)/oinit: $(BUILD)/%: %.c | $(BUILD)
 	$(ARM_CC) $(CFLAGS) -static -Os -o $@ $<
@@ -60,9 +62,9 @@ files: $(BUILD)/kernel.xz obi kinit ../udhcpc.script ../v90d.conf ../VERSION ../
 BUSYBOX = ../build/busybox-1.36.1
 ROOTFS_ADD = ../../srv/build/v90d-obi:/usr/sbin/v90d $(BUILD)/obiline:/usr/sbin/obiline $(BUILD)/obinv:/usr/sbin/obinv \
              ../../arch/build/v90arch-arm:/usr/sbin/v90arch ../build/vpn/openvpn:/usr/sbin/openvpn \
-             ../updatecheck.sh:/etc/updatecheck.sh fwupdate.sh:/etc/fwupdate.sh ../dclease.script:/etc/dclease.script
+             ../updatecheck.sh:/etc/updatecheck.sh ../fwupdate.sh:/etc/fwupdate.sh ../dclease.script:/etc/dclease.script
 $(BUILD)/rootfs.sqsh: mkrootfs.py rootfs/etc/inittab rootfs/etc/init.d/rcS rootfs/etc/passwd rootfs/etc/group \
-                      fwupdate.sh ../updatecheck.sh ../dclease.script \
+                      ../fwupdate.sh ../updatecheck.sh ../dclease.script \
                       $(BUSYBOX)/busybox ../../arch/build/v90arch-arm ../build/vpn/openvpn \
                       ../../srv/build/v90d-obi $(BUILD)/obiline $(BUILD)/obinv FORCE
 	@test -n "$(BASE)" || { echo "make image BASE=your-OBi-firmware.fw"; exit 1; }
@@ -76,8 +78,8 @@ image: files $(BUILD)/rootfs.sqsh mkobifw.py
 	python3 mkobifw.py --full --rootfs $(BUILD)/rootfs.sqsh --files $(BUILD)/image "$(BASE)" $(BUILD)/v90d-obi200.fw
 image-rootfs: image
 # obinv and the builder on the host, against a stand-in flash (needs BASE and the image)
-$(BUILD)/obinv.host: obinv.c ../../ppp/ppp_md5.c ../../cfg/page.h ../../cfg/sbuf.h ../tools/fwserve.h | $(BUILD)
-	cc -std=gnu99 -O2 -Wall -Wextra -Werror -I../../ppp -I../../cfg -I../tools -o $@ obinv.c ../../ppp/ppp_md5.c
+$(BUILD)/obinv.host: obinv.c ../../ppp/ppp_md5.c $(OBINV_CFG) ../../cfg/page.h ../../cfg/sbuf.h ../tools/fwserve.h | $(BUILD)
+	cc -std=gnu99 -O2 -Wall -Wextra -Werror -I../../ppp -I../../cfg -I../tools -o $@ obinv.c ../../ppp/ppp_md5.c $(OBINV_CFG)
 test: $(BUILD)/obinv.host image
 	python3 test_obinv.py $(BUILD)/obinv.host "$(BASE)" $(BUILD)/v90d-obi200.fw
 	python3 test_scripts.py $(BUILD)/rootfs.sqsh $(BUSYBOX)/busybox

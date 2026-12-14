@@ -18,6 +18,7 @@
 #include "test.h"
 #include "nat.h"
 #include "tun.h"
+#include "octets.h"
 
 #define IP4(a, b, c, d) (((uint32_t)(a) << 24) | ((uint32_t)(b) << 16) | ((uint32_t)(c) << 8) | (uint32_t)(d))
 #define CALLER IP4(10, 64, 64, 2)
@@ -61,8 +62,6 @@ static size_t mkpkt(uint8_t *p, int proto, uint32_t src, uint16_t sport, uint32_
     return n;
 }
 
-static uint32_t get32(const uint8_t *p) { return IP4(p[0], p[1], p[2], p[3]); }
-
 /* write a packet into `in`, wait for the next IPv4 packet of that protocol on
  * `out`; its source, destination and destination port, or 0 when none came */
 static int through(int in, int out, const uint8_t *pkt, size_t len, uint32_t *src, uint32_t *dst, unsigned *dport)
@@ -75,7 +74,7 @@ static int through(int in, int out, const uint8_t *pkt, size_t len, uint32_t *sr
         if (poll(&pf, 1, 300) <= 0) return 0;
         n = read(out, b, sizeof b);
         if (n < 28 || (b[0] >> 4) != 4 || b[9] != pkt[9]) continue;
-        *src = get32(b + 12); *dst = get32(b + 16); *dport = ((unsigned)b[22] << 8) | b[23];
+        *src = rd32(b + 12); *dst = rd32(b + 16); *dport = ((unsigned)b[22] << 8) | b[23];
         return 1;
     }
     return 0;

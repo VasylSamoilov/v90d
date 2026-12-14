@@ -137,6 +137,7 @@ static struct {
         int qtype;              /* the caller's question's type */
         int synth;              /* 1: asked again for AAAA, for a stand-in A (dnsrelay_set_standin) */
     } p[DNSRELAY_PENDING];
+    int nused;                  /* slots of p[] in use: none, and the per-block scans are skipped */
     int inited;
 } R;
 
@@ -169,7 +170,7 @@ static uint16_t next_id(void)
 }
 
 /* a question is over: answered, given up, or giving way */
-static void drop(int k) { close_fd(&R.p[k].fd); R.p[k].used = 0; }
+static void drop(int k) { close_fd(&R.p[k].fd); if (R.p[k].used) R.nused--; R.p[k].used = 0; }
 
 void dnsrelay_set(int on, const uint32_t listen[], int n_listen, const uint32_t peers[], int n_peers,
                   const uint32_t up[DNSRELAY_UP_MAX])
@@ -327,7 +328,7 @@ static void from_caller(int li, uint32_t now)
         for (k = 0; k < DNSRELAY_PENDING && R.p[k].used; k++)
             if (now - R.p[k].t0 > now - R.p[oldest].t0) oldest = k;
         if (k == DNSRELAY_PENDING) { k = oldest; drop(k); }    /* full: the oldest question gives way */
-        R.p[k].used = 1; R.p[k].lis = li; R.p[k].srv = 0; R.p[k].tries = 1;
+        R.p[k].used = 1; R.nused++; R.p[k].lis = li; R.p[k].srv = 0; R.p[k].tries = 1;
         R.p[k].qtype = t; R.p[k].synth = 0;
         R.p[k].client = c; R.p[k].client_id = (uint16_t)(m[0] << 8 | m[1]);
         R.p[k].id = next_id(); R.p[k].t0 = now;
@@ -392,6 +393,7 @@ void dnsrelay_poll(uint32_t now)
     servers(now);
     bind_all(now);
     for (i = 0; i < R.nlis; i++) if (R.fd[i] >= 0) from_caller(i, now);
+    if (!R.nused) return;                       /* nothing asked: the usual block, on a quiet line */
     from_servers();
     for (k = 0; k < DNSRELAY_PENDING; k++) {    /* no answer: the next server, or give up */
         if (!R.p[k].used || now - R.p[k].t0 < DNSRELAY_WAIT_MS) continue;

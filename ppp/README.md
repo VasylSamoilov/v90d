@@ -1,9 +1,12 @@
 # ppp/: the PPP server
 
 HDLC framing (`ppp_hdlc.c`), the option negotiation automaton (`ppp_fsm.c`),
-LCP, PAP, CHAP-MD5, MS-CHAP v1 and v2, IPCP and CCP (`ppp.c`); the two
-compression algorithms CCP can agree on, Deflate (`ppp_deflate.c`) and MPPC
-(`ppp_mppc.c`); and encryption: MS-CHAP v1 or v2 with the MPPE cipher
+the session (`ppp.c`: phases, the transmit path, the public calls), LCP
+(`ppp_lcp.c`), PAP, CHAP-MD5, MS-CHAP v1 and v2 (`ppp_auth.c`), IPCP
+(`ppp_ipcp.c`), CCP (`ppp_ccp.c`) and the IP data path (`ppp_data.c`),
+which share `ppp_int.h`; Van Jacobson header compression (`ppp_vj.c`); the
+two compression algorithms CCP can agree on, Deflate (`ppp_deflate.c`) and
+MPPC (`ppp_mppc.c`); and encryption: MS-CHAP v1 or v2 with the MPPE cipher
 (`ppp_crypto.c`, `ppp_mppe.c`). Portable C99, integer only, no allocation,
 no OS calls.
 
@@ -72,19 +75,24 @@ the caller Acks governs what we send.
 
 ## Bounds
 
-- RAM per port, on the ARM build, `ppp_t` complete: 193464 octets with the
-  window limit at 15 (`PPP_DEFLATE_MAX_WBITS`). Of that the Deflate
-  compressor is 146296, the Deflate decompressor 33608, the MPPC compressor
-  32772 and the MPPC decompressor 8194 (the two algorithms are separate
-  storage; a union would save about 41 kB and was not done, for clarity).
-  The window limit is a compile-time constant:
+- RAM per port, `ppp_t` complete: 176288 octets on ARM (32-bit, EABI)
+  and 176432 on a 64-bit host, with the window limit at 15
+  (`PPP_DEFLATE_MAX_WBITS`); `dce_t`, which holds it, is 349632 and
+  350560. The compressors of the two algorithms share a union, and so do
+  the decompressors: of `ppp_t` the Deflate compressor is 146296 (the MPPC
+  one, 32772, fits in it), the decompressors 8196 on ARM (MPPC's 8194;
+  Deflate's is smaller, see below), and the Van Jacobson slots 4196. The
+  window limit is a compile-time constant:
 
-  | `PPP_DEFLATE_MAX_WBITS` | compressor | decompressor | `ppp_t` | HTML ratio | text ratio |
+  | `PPP_DEFLATE_MAX_WBITS` | compressor | `ppp_t` ARM | `ppp_t` host | HTML ratio | text ratio |
   |---|---|---|---|---|---|
-  | 15 | 146296 | 33608 | 193464 | 3.30 | 3.04 |
-  | 14 | 97144 | 17224 | 127928 | 3.18 | 2.96 |
-  | 13 | 72568 | 9032 | 95160 | 3.03 | 2.86 |
-  | 12 | 60280 | 4936 | 82036 | 2.87 | 2.73 |
+  | 15 | 146296 | 176288 | 176432 | 3.30 | 3.04 |
+  | 14 | 97144 | 127136 | 127280 | 3.18 | 2.96 |
+  | 13 | 72568 | 102560 | 102704 | 3.03 | 2.86 |
+  | 12 | 60280 | 90272 | 90416 | 2.87 | 2.73 |
+
+  The ARM sizes are the compiler's layout for the ARM target (clang,
+  `--target=armv5te-unknown-linux-gnueabi`), not a build for the unit.
 
   Windows 11, 10, 9 and 8 (what a peer may force by Nak) give 2.68, 2.35,
   2.16, 1.95 on the HTML sample and 2.59, 2.30, 2.14, 1.97 on the text one;
@@ -92,19 +100,37 @@ the caller Acks governs what we send.
   of the PPP information fields sent, on the two 300000-octet sample files
   cut into 1460-octet segments behind 40-octet headers. The unit has about
   21 MB free, so 15 is the default.
+- The decompressor's window is set apart from that, by
+  `PPP_DEFLATE_RX_MAX_WBITS` (default 12, 8 to `PPP_DEFLATE_MAX_WBITS`,
+  `-D` to change it): the largest window we ask the peer to compress with
+  towards us, and the size of the window `ppp_t` holds for it. At 12 the
+  decompressor is 4096 octets of window and its state (4952 octets in all
+  on a 64-bit host, 4948 on ARM), and shares its union with the MPPC
+  decompressor's 8194, so the receive side costs no more than MPPC does;
+  at 15 it was 33608. On the host `sizeof(ppp_t)` went from 201848 to
+  176432 and `sizeof(dce_t)` from 375968 to 350560. What we send is
+  unaffected: the compressor uses whatever window the peer asks for, up to
+  `PPP_DEFLATE_MAX_WBITS`.
 - Time. `ppp_deflate_compress` examines at most `effort.work` candidate
   strings for one packet (default 10000, at most 24 per position); when the
   allowance is used up the rest of the packet is coded with the first
-  candidate only. Measured with qemu-arm instruction counts: about 225
-  instructions per input octet on HTML, 238 on text, 262 on random octets,
-  and 374 (562000 for one 1500-octet packet) on the worst input found, long
-  runs of near-repeats built to keep every hash chain full;
-  the decompressor about 85 per output octet. MPPC: about 72 per octet each
-  way. On top of that `ppp.c` gives the compressor a budget of
-  `PPP_COMP_RATE` (40) octets per millisecond per port, refilled by
-  `ppp_tick`; a packet that arrives with the budget used up goes out
-  uncompressed. 40 kB/s at 225 instructions is 9 million instructions a
-  second per port.
+  candidate only. Once 384 octets in a row have found no match, the rest
+  of the packet is not searched (its strings still go into the history),
+  and a packet that looks incompressible does not get a dynamic code
+  built for it. Measured with qemu-arm instruction counts: about 225
+  instructions per input octet on HTML, 238 on text, 262 on random octets
+  (from before the 384-octet cutoff, which on the host halved the cost of
+  random octets), and 374 (562000 for one 1500-octet packet) on the worst
+  input found, long runs of near-repeats built to keep every hash chain
+  full; the decompressor about 85 per output octet. MPPC: about 72 per
+  octet each way. On top of that `ppp_data.c` gives the compressor a
+  budget of `PPP_COMP_RATE` (40, or `comp_rate`) octets per millisecond
+  per port, refilled by `ppp_tick` up to one full-size packet. It covers
+  everything CCP can agree on for our direction, MPPE encryption included:
+  while the budget is used up `ppp_send_ip` answers `PPP_ERR_FULL` and the
+  packet waits with its owner, to be sent after a later tick. Nothing goes out uncompressed
+  for want of budget. 40 kB/s at 225 instructions is 9 million
+  instructions a second per port.
 
 ## Readings
 
@@ -161,7 +187,14 @@ RFC 1979 (Deflate):
     it will run towards us, and so the size our decompressor must keep; the
     window in the request the peer Acks is the one our compressor may use.
     We use a smaller one than allowed when `PPP_DEFLATE_MAX_WBITS` is
-    smaller. (The RFC's wording "window size the sender is prepared to
+    smaller. Our own request asks for `PPP_DEFLATE_RX_MAX_WBITS` (12) and a
+    Nak down from it is followed; a Nak up from it (a peer that will only
+    compress with a larger window) moves us to the next option, the draft
+    number 24 at the same window, then MPPC, then no compression towards
+    us. The other direction and the link are not affected. A peer that
+    Acks our window and then reaches further back is out of step: the
+    packet is dropped and a Reset-Request goes out, as for any other
+    error. (The RFC's wording "window size the sender is prepared to
     receive with" was checked against pppd: `deflate 12,10` makes it ask for
     12 and Nak our 15 down to 10, and both directions then decode.)
 13. Sequence number (section 2.1): two octets, starts at 0 after the
@@ -237,7 +270,7 @@ RFC 2118 (MPPC):
     while the peer is silent, and never leads to a renegotiation.
 26. The option is four octets of supported bits, 0x00000001 for MPPC. The
     other bits are encryption (MPPE); the MPPC module itself never Acks them,
-    and they are handled one layer up in `ppp.c` (see below) only when
+    and they are handled one layer up in `ppp_ccp.c` (see below) only when
     `[ppp] encryption = on`.
 
 RFC 2759 / 3078 / 3079 (MS-CHAPv2 and MPPE):

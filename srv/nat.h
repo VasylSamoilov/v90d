@@ -6,13 +6,11 @@
 #define V90D_SRV_NAT_H
 #include <stdint.h>
 
-/* Install (or replace) the rule for peer_ip (host byte order). Returns 0,
- * or -1 with errno set (EPERM without CAP_NET_ADMIN, ENOENT / EOPNOTSUPP
- * when the kernel has no nf_tables or no masquerade). */
-int nat_masquerade(uint32_t peer_ip);
-/* The same for two peers (two telephone ports); peer2_ip 0 = only one. */
-int nat_masquerade2(uint32_t peer_ip, uint32_t peer2_ip);
-/* Everything at once. With archive[i] set, what peer i sends to TCP port 80,
+/* nat_apply: the plan below, everything at once, installed in place of
+ * what was there. With masquerade set, what peer[i] (host byte order)
+ * sends leaves masqueraded. Returns 0, or -1 with errno set (EPERM without
+ * CAP_NET_ADMIN, ENOENT / EOPNOTSUPP when the kernel has no nf_tables or
+ * no masquerade). With archive[i] set, what peer i sends to TCP port 80,
  * TCP port 21, TCP ports pasv_lo..pasv_hi and UDP port 53, whatever the
  * destination address, is redirected to the gateway (arch/) on this box at
  * http_port, ftp_port, the same port, and dns_port. Needs the kernel's

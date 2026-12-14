@@ -112,14 +112,46 @@ static void on_trace(void *ctx, int out, uint32_t ms, uint16_t proto, const uint
 }
 
 /* ---------------------------------------------------------------- setup */
-/* (Re)initialise PPP; the line rates are used once known (d->bitrate > 0).
- * PPP's Restart timer (3 s unless configured) has to cover a request and
- * its answer on the line. The automaton gives every retransmitted
+/* PPP's timers from the line rates, once known (d->bitrate > 0). The
+ * Restart timer (3 s unless configured) has to cover a request and its
+ * answer on the line. The automaton gives every retransmitted
  * Configure-Request a new identifier, so with a timer shorter than the
  * round trip the answers always come too late and LCP never converges:
  * that is the case at 300 bit/s. About 100 octets each way, each at the
  * rate of its direction, plus slack. */
-static void ppp_setup(dce_t *d)
+static void ppp_line_timers(const dce_t *d, uint32_t *restart_ms, uint32_t *comp_reset_ms)
+{
+    uint32_t restart = d->cfg.ppp.restart_ms, reset = d->cfg.ppp.comp_reset_ms;
+
+    if (!d->cfg.fixed_timers && d->bitrate > 0 && d->rx_bitrate > 0) {
+        uint32_t rt = 1000000u / (uint32_t)d->bitrate + 1000000u / (uint32_t)d->rx_bitrate + 1500u;
+        if (restart == 0) restart = 3000;
+        if (restart < rt) restart = rt;
+        /* a CCP Reset-Request and its answer each wait for the frame that
+         * is going out, at worst a full one of 1500 octets (10 bits each
+         * without error control) */
+        if (reset == 0)
+            reset = restart + 15000000u / (uint32_t)d->bitrate + 15000000u / (uint32_t)d->rx_bitrate;
+    }
+    *restart_ms = restart;
+    *comp_reset_ms = reset;
+}
+
+/* Without error control a damaged frame is a lost one, and a lost
+ * compressed packet takes those queued behind it along (ppp.h). Not more
+ * than two seconds of line in that queue, and room for a packet or two at
+ * the slow rates. */
+static void ppp_line_queue(dce_t *d)
+{
+    if (v90m_ec_state(d->v42) == V90M_EC_ASYNC) {
+        size_t q = (size_t)(d->bitrate > 0 ? d->bitrate : 0) / 5;
+        ppp_set_comp_queue(&d->ppp, q < 600 ? 600 : q);
+    }
+}
+
+/* (Re)initialise PPP. zeroed: d->ppp is all 0 already (dce_init_zeroed),
+ * so ppp_init_zeroed does. */
+static void ppp_setup_(dce_t *d, int zeroed)
 {
     ppp_config_t pc = d->cfg.ppp;
 
@@ -130,18 +162,11 @@ static void ppp_setup(dce_t *d)
     pc.pap_cb = d->cfg.ppp.pap_cb ? on_pap : NULL;
     pc.check_cb = d->cfg.ppp.check_cb ? on_check : NULL;
     pc.trace = d->cfg.ppp.trace ? on_trace : NULL;
-    if (!d->cfg.fixed_timers && d->bitrate > 0 && d->rx_bitrate > 0) {
-        uint32_t rt = 1000000u / (uint32_t)d->bitrate + 1000000u / (uint32_t)d->rx_bitrate + 1500u;
-        if (pc.restart_ms == 0) pc.restart_ms = 3000;
-        if (pc.restart_ms < rt) pc.restart_ms = rt;
-        /* a CCP Reset-Request and its answer each wait for the frame that
-         * is going out, at worst a full one of 1500 octets (10 bits each
-         * without error control) */
-        if (pc.comp_reset_ms == 0)
-            pc.comp_reset_ms = pc.restart_ms + 15000000u / (uint32_t)d->bitrate + 15000000u / (uint32_t)d->rx_bitrate;
-    }
-    ppp_init(&d->ppp, &pc);
+    ppp_line_timers(d, &pc.restart_ms, &pc.comp_reset_ms);
+    if (zeroed) ppp_init_zeroed(&d->ppp, &pc);
+    else ppp_init(&d->ppp, &pc);
 }
+static void ppp_setup(dce_t *d) { ppp_setup_(d, 0); }
 
 void dce_cfg_default(dce_cfg_t *cfg)
 {
@@ -162,9 +187,14 @@ static void modem_event(void *user, v90m_event ev)
 
 void dce_init(dce_t *d, const dce_cfg_t *cfg)
 {
+    memset(d, 0, sizeof *d);
+    dce_init_zeroed(d, cfg);
+}
+
+void dce_init_zeroed(dce_t *d, const dce_cfg_t *cfg)
+{
     v90m_cfg mc;
 
-    memset(d, 0, sizeof *d);
     d->cfg = *cfg;
     d->cfg.v42.originator = cfg->originate != 0;     /* V.42: the calling DCE is the originator */
     d->cfg.alaw = cfg->alaw != 0;
@@ -207,7 +237,7 @@ void dce_init(dce_t *d, const dce_cfg_t *cfg)
     if ((cfg->modulations & V90M_MOD_HST) && d->cfg.v42.mnp.enable)
         (void)v90m_ec_link_hst(d->v42, d->modem);
 
-    ppp_setup(d);
+    ppp_setup_(d, 1);       /* d->ppp is still all 0 */
 }
 
 /* --------------------------------------------------------- the data pump */
@@ -216,14 +246,7 @@ static void ppp_begin(dce_t *d)
 {
     d->ppp_dead = 0;
     d->ppp_up = 1;
-    /* Without error control a damaged frame is a lost one, and a lost
-     * compressed packet takes those queued behind it along (ppp.h). Not
-     * more than two seconds of line in that queue, and room for a packet or
-     * two at the slow rates. */
-    if (v90m_ec_state(d->v42) == V90M_EC_ASYNC) {
-        size_t q = (size_t)(d->bitrate > 0 ? d->bitrate : 0) / 5;
-        ppp_set_comp_queue(&d->ppp, q < 600 ? 600 : q);
-    }
+    ppp_line_queue(d);
     ppp_lower_up(&d->ppp);
 }
 
@@ -801,11 +824,20 @@ static int after_sample(dce_t *d)
          * alone: CPd carries both, V.92 9.8); or a retrain after which the
          * caller chose the other upstream (V.92 PCM or V.90's V.34, 9.3);
          * HST: a channel reversal or a back channel's new rate */
+        int moved = ms.tx_bps != d->bitrate || ms.rx_bps != d->rx_bitrate;
         if (moving_mod(d, &ms)) d->modulation = (int)ms.modulation;
         d->conn = conn_of(d);       /* V.32terbo renegotiated to 14400 is V.32bis */
         d->bitrate = ms.tx_bps;
         d->rx_bitrate = ms.rx_bps;
         if (d->v42_on && ms.tx_bps > 0 && ms.rx_bps > 0) v90m_ec_set_rates(d->v42, ms.tx_bps, ms.rx_bps);
+        /* and PPP's timers and queue bound, as at the start, with the
+         * session left as it is (a timer running keeps its time) */
+        if (moved && d->v42_on && ms.tx_bps > 0 && ms.rx_bps > 0) {
+            uint32_t rs, cr;
+            ppp_line_timers(d, &rs, &cr);
+            ppp_set_timers(&d->ppp, rs, cr);
+            if (d->ppp_up && !d->raw) ppp_line_queue(d);
+        }
     }
     if (d->state == DCE_TRAINING && ms.connected) {
         d->modulation = (int)ms.modulation;

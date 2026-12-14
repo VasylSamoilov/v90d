@@ -26,6 +26,23 @@ int tun_readdress(const char *name, uint32_t local, uint32_t peer, int mtu);
 ssize_t tun_read(int fd, uint8_t *buf, size_t cap);
 ssize_t tun_write(int fd, const uint8_t *pkt, size_t len);
 void    tun_close(int fd);
+/* On a terminal a frame the kernel's side cannot take whole is never
+ * waited for: its rest is kept and written by the next tun_read, tun_write
+ * or tun_flush, and a packet that comes while a rest still waits is
+ * dropped (-1, EAGAIN), so that no frame is ever cut short. tun_flush, once
+ * a block, writes that rest; nothing on a TUN descriptor. */
+void    tun_flush(int fd);
+
+/* The rest of a frame, as each such terminal keeps it (here for the
+ * tests). tun_tail_write: the frame f[0..n) on fd, after the rest of the
+ * one before; n when it went whole or its rest is kept, -1 with errno
+ * (EAGAIN: not one octet of it went, or a rest still waits; nothing of it
+ * is kept). tun_tail_flush: the rest written as far as fd takes it; 0 when
+ * none is left, 1 while some waits, -1 with errno (the rest dropped). */
+#define TUN_TAIL_MAX (2 * 1506 + 8)     /* a whole frame, every octet escaped (ppp_hdlc.h) */
+typedef struct { uint8_t buf[TUN_TAIL_MAX]; size_t n, off; } tun_tail_t;
+ssize_t tun_tail_write(tun_tail_t *t, int fd, const uint8_t *f, size_t n);
+int     tun_tail_flush(tun_tail_t *t, int fd);
 
 /* An IPv6 TUN device (#7, srv/clat.c): `name`, up with that MTU, and the
  * route prefix/plen into it, so that what the kernel has for that prefix

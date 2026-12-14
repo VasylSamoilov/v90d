@@ -26,12 +26,20 @@ typedef struct {
     v90m_t     *m;              /* attached to this modem, NULL = none */
     int         live;           /* still taking levels */
     int         kept;           /* this call has a picture */
+    int         ready;          /* made empty ahead (callspec_ready) and not used
+                                   since: 1 rx, 2 tx */
 } callspec_t;
 
 /* A call's modem was just made (m = dce_t.modem; NULL when the modem
  * refused its configuration): both pictures empty and attached to it.
- * Nothing is kept when there is no modem or the helper refuses. */
-void callspec_begin(callspec_t *p, v90m_t *m);
+ * Nothing is kept when there is no modem or the helper refuses. Returns
+ * the octets it cleared: each half not made ready ahead, 64 kB. */
+size_t callspec_begin(callspec_t *p, v90m_t *m);
+/* While no call is running: one half (part 0 rx, 1 tx) made empty ahead
+ * of the next call, whose callspec_begin then leaves it as it is, so that
+ * the clear is not in the sample of the answer. The last call's picture
+ * is gone with it (kept 0). Returns the octets cleared (64 kB). */
+size_t callspec_ready(callspec_t *p, int part);
 /* After each sample: once the call has left its start-up (dce_state_t past
  * DCE_TRAINING: data mode, or the end), both are frozen. The library freezes
  * them itself at data mode and the end (0.8.11); this keeps it so on our

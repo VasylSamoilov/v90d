@@ -10,8 +10,8 @@ ARM_CC  ?= $(wildcard $(CURDIR)/../toolchain/*/bin/arm-linux-gcc)
 QEMU    ?= qemu-arm-static
 
 INC     := -I. -I../test
-LIB_SRC := ppp_md5.c ppp_crypto.c ppp_hdlc.c ppp_fsm.c ppp_deflate.c ppp_mppc.c ppp_mppe.c ppp_vj.c ppp.c
-LIB_HDR := ppp_md5.h ppp_crypto.h ppp_hdlc.h ppp_fsm.h ppp_deflate.h ppp_mppc.h ppp_mppe.h ppp_vj.h ppp.h
+LIB_SRC := ppp_md5.c ppp_crypto.c ppp_hdlc.c ppp_fsm.c ppp_deflate.c ppp_mppc.c ppp_mppe.c ppp_vj.c ppp.c ppp_lcp.c ppp_auth.c ppp_ipcp.c ppp_ccp.c ppp_data.c
+LIB_HDR := ppp_md5.h ppp_crypto.h ppp_hdlc.h ppp_fsm.h ppp_deflate.h ppp_mppc.h ppp_mppe.h ppp_vj.h ppp.h ppp_int.h
 SUP_SRC := test/pppc.c
 SUP_HDR := test/pppc.h test/gen.h ../test/test.h
 TESTS   := test_md5 test_crypto test_hdlc test_fsm test_ppp test_e2e test_deflate test_mppc test_ccp test_mppe test_vj
@@ -22,15 +22,27 @@ ARM_ARGS ?= quick
 COMP_SRC := ppp_deflate.c ppp_mppc.c
 COMP_HDR := ppp_deflate.h ppp_mppc.h test/gen.h
 
-.PHONY: all test test-arm test-interop bench clean
+.PHONY: all test quick test-arm test-interop bench clean
 all: test
 
 $(BUILD):
 	@mkdir -p $(BUILD)
 
+# the library and the test-side client are compiled once, into objects
+# that every test links (the ARM twins have their own directory)
+LIB_OBJ     := $(patsubst %.c,$(BUILD)/obj/%.o,$(LIB_SRC) $(SUP_SRC))
+LIB_OBJ_ARM := $(patsubst %.c,$(BUILD)/obj-arm/%.o,$(LIB_SRC) $(SUP_SRC))
+$(BUILD)/obj/%.o: %.c $(LIB_HDR) $(SUP_HDR)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INC) -c -o $@ $<
+$(BUILD)/obj-arm/%.o: %.c $(LIB_HDR) $(SUP_HDR)
+	@mkdir -p $(@D)
+	$(ARM_CC) $(CFLAGS) $(INC) -c -o $@ $<
+.SECONDARY: $(LIB_OBJ) $(LIB_OBJ_ARM)
+
 # each test_X links test/test_X.c with the library and the test-side client
-$(BUILD)/test_%: test/test_%.c $(LIB_SRC) $(LIB_HDR) $(SUP_SRC) $(SUP_HDR) | $(BUILD)
-	$(CC) $(CFLAGS) $(INC) -o $@ $< $(LIB_SRC) $(SUP_SRC)
+$(BUILD)/test_%: test/test_%.c $(LIB_OBJ) $(LIB_HDR) $(SUP_HDR) | $(BUILD)
+	$(CC) $(CFLAGS) $(INC) -o $@ $< $(LIB_OBJ)
 
 # The two compressors alone, for the check against zlib and for the figures:
 #   comp_tool   packets in, packets out on its standard streams, driven by
@@ -50,13 +62,32 @@ test: $(addprefix $(BUILD)/,$(TESTS)) $(BUILD)/comp_tool
 	 else echo "  (no python3: the check of Deflate against zlib is left out)"; fi; \
 	 if [ $$fail -eq 0 ]; then echo "ALL TESTS PASS"; else echo "TESTS FAILED"; exit 1; fi
 
-bench: $(BUILD)/comp_bench $(BUILD)/arm_comp_bench
+# the same without test_deflate and the check against zlib (about 8 s and
+# 10 s of a 22 s run); make test before a commit
+QUICK_TESTS := $(filter-out test_deflate,$(TESTS))
+quick: $(addprefix $(BUILD)/,$(QUICK_TESTS))
+	@echo "== running host tests (quick: no test_deflate, no zlib check) =="
+	@fail=0; for t in $(QUICK_TESTS); do ./$(BUILD)/$$t || fail=1; done; \
+	 if [ $$fail -eq 0 ]; then echo "ALL QUICK TESTS PASS"; else echo "TESTS FAILED"; exit 1; fi
+
+# the ARM build (for instruction counts under qemu) only where there is ARM_CC
+bench: $(BUILD)/comp_bench $(if $(ARM_CC),$(BUILD)/arm_comp_bench)
 	@test -n "$(FILE)" || { echo "usage: make bench FILE=some-file"; exit 2; }
 	./$(BUILD)/comp_bench $(FILE)
 
+# the same tests under AddressSanitizer and UndefinedBehaviorSanitizer, in a
+# build directory of their own; any report fails the run. Warnings are shown
+# but not fatal here: gcc's -fsanitize=undefined hides value ranges from its
+# warnings and they report what cannot happen (gcc's manual advises against
+# -Werror with sanitizers); the plain build keeps -Werror.
+ASAN_FLAGS ?= -fsanitize=address,undefined -fno-omit-frame-pointer -O1 -g -Wno-error
+.PHONY: test-asan
+test-asan:
+	@UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 $(MAKE) BUILD=build-asan CFLAGS="$(CFLAGS) $(ASAN_FLAGS)" test
+
 # cross-build the same tests for the ARM926 target and run under qemu
-$(BUILD)/arm_test_%: test/test_%.c $(LIB_SRC) $(LIB_HDR) $(SUP_SRC) $(SUP_HDR) | $(BUILD)
-	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ $< $(LIB_SRC) $(SUP_SRC)
+$(BUILD)/arm_test_%: test/test_%.c $(LIB_OBJ_ARM) $(LIB_HDR) $(SUP_HDR) | $(BUILD)
+	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ $< $(LIB_OBJ_ARM)
 
 test-arm: $(addprefix $(BUILD)/arm_,$(TESTS)) $(BUILD)/arm_comp_tool
 	@echo "== running ARM tests under $(QEMU) =="
@@ -82,4 +113,14 @@ test-interop: $(BUILD)/interop_pppd $(BUILD)/pppd_shim.so
 	./$(BUILD)/interop_pppd $(BUILD)
 
 clean:
-	rm -rf $(BUILD)
+	rm -rf $(BUILD) build-asan
+
+# ---- fuzz targets (fuzz/, test/fuzz.mk): make fuzz [FUZZ_SECONDS=60], make fuzz-smoke
+FUZZ_TARGETS        := fz_session fz_deflate fz_mppc fz_vj fz_mppe
+FUZZ_SRC_fz_session := $(LIB_SRC)
+FUZZ_SRC_fz_deflate := ppp_deflate.c
+FUZZ_SRC_fz_mppc    := ppp_mppc.c
+FUZZ_SRC_fz_vj      := ppp_vj.c ppp.c ppp_lcp.c ppp_auth.c ppp_ipcp.c ppp_ccp.c ppp_data.c ppp_md5.c ppp_crypto.c ppp_hdlc.c ppp_fsm.c ppp_deflate.c ppp_mppc.c ppp_mppe.c
+FUZZ_SRC_fz_mppe    := ppp_mppe.c ppp_crypto.c ppp_md5.c
+FUZZ_MAX_fz_session := 8192
+include ../test/fuzz.mk

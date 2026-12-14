@@ -33,6 +33,7 @@
 #include "tun.h"
 #include "saturn.h"
 #include "stun.h"
+#include "octets.h"
 #include <time.h>
 
 #define FS 8000
@@ -254,15 +255,13 @@ static uint16_t csum(const uint8_t *p, size_t n)
     while (s >> 16) s = (s & 0xFFFF) + (s >> 16);
     return (uint16_t)~s;
 }
-static void put32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v; }
-static uint32_t get32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
 
 /* ICMP echo (type 8) or reply (type 0), 28 + 32 octets */
 static size_t icmp(uint8_t *p, uint32_t src, uint32_t dst, int type, uint16_t id, uint16_t seq)
 {
     int i; uint16_t c;
     memset(p, 0, 60);
-    p[0] = 0x45; p[3] = 60; p[8] = 64; p[9] = 1; put32(p + 12, src); put32(p + 16, dst);
+    p[0] = 0x45; p[3] = 60; p[8] = 64; p[9] = 1; wr32(p + 12, src); wr32(p + 16, dst);
     c = csum(p, 20); p[10] = (uint8_t)(c >> 8); p[11] = (uint8_t)c;
     p[20] = (uint8_t)type; p[24] = (uint8_t)(id >> 8); p[25] = (uint8_t)id; p[26] = (uint8_t)(seq >> 8); p[27] = (uint8_t)seq;
     for (i = 28; i < 60; i++) p[i] = (uint8_t)(i * 3);
@@ -314,7 +313,7 @@ static int ask_a(const uint8_t *name, size_t nl, uint16_t id, int dfd, int *an, 
     p[28 + qn++] = 0; p[28 + qn++] = 1; p[28 + qn++] = 0; p[28 + qn++] = 1;
     n = 28 + qn;
     p[0] = 0x45; p[2] = (uint8_t)(n >> 8); p[3] = (uint8_t)n; p[8] = 64; p[9] = 17;
-    put32(p + 12, C.ppp.my_ip); put32(p + 16, PPP_LOCAL);
+    wr32(p + 12, C.ppp.my_ip); wr32(p + 16, PPP_LOCAL);
     ck = csum(p, 20); p[10] = (uint8_t)(ck >> 8); p[11] = (uint8_t)ck;
     p[20] = 0x14; p[21] = 0xe9; p[23] = 53; p[24] = (uint8_t)((n - 20) >> 8); p[25] = (uint8_t)(n - 20);
     for (t = 0; t < 10L * FS && !dead; t++) {
@@ -327,7 +326,7 @@ static int ask_a(const uint8_t *name, size_t nl, uint16_t id, int dfd, int *an, 
         step(0);
         if (cli_n > n0 && cli_len > 28 + 12 && cli_pkt[9] == 17 && (cli_pkt[28] << 8 | cli_pkt[29]) == id) {
             *an = cli_pkt[28 + 7];
-            *a = *an ? get32(cli_pkt + cli_len - 4) : 0;
+            *a = *an ? rd32(cli_pkt + cli_len - 4) : 0;
             return 1;
         }
     }
@@ -345,9 +344,9 @@ static int ping_via_ppp(uint32_t dst, uint16_t seq, int wan_fd)
             /* we are the Internet host: answer what arrives on the WAN side */
             uint8_t q[1600], a[1600]; ssize_t r = read(wan_fd, q, sizeof q);
             if (r >= 28 && q[9] == 1 && q[20] == 8) {
-                CHECK_EQ_I(get32(q + 12), WAN_LOCAL);      /* masqueraded: not the caller's address */
-                CHECK_EQ_I(get32(q + 16), WAN_HOST);
-                icmp(a, WAN_HOST, get32(q + 12), 0, (uint16_t)(q[24] << 8 | q[25]), (uint16_t)(q[26] << 8 | q[27]));
+                CHECK_EQ_I(rd32(q + 12), WAN_LOCAL);      /* masqueraded: not the caller's address */
+                CHECK_EQ_I(rd32(q + 16), WAN_HOST);
+                icmp(a, WAN_HOST, rd32(q + 12), 0, (uint16_t)(q[24] << 8 | q[25]), (uint16_t)(q[26] << 8 | q[27]));
                 if (write(wan_fd, a, 60) != 60) printf("  WAN write failed\n");
             }
         }
@@ -407,7 +406,7 @@ static int upload(const uint8_t *img, size_t n, char *resp, size_t cap)
     hl = (size_t)snprintf(head, sizeof head, "--%s\r\nContent-Disposition: form-data; name=\"image\"; filename=\"v90d.bin\"\r\n"
                           "Content-Type: application/octet-stream\r\n\r\n", B);
     tl = (size_t)snprintf(tail, sizeof tail, "\r\n--%s--\r\n", B);
-    at = (size_t)snprintf(req, sizeof req, "POST /firmware/upload HTTP/1.0\r\nHost: 127.0.0.1:8080\r\n"
+    at = (size_t)snprintf(req, sizeof req, "POST /firmware/upload HTTP/1.0\r\nHost: 127.0.0.1:8080\r\nOrigin: http://127.0.0.1:8080\r\n"
                           "Content-Type: multipart/form-data; boundary=%s\r\nContent-Length: %u\r\n\r\n", B, (unsigned)(hl + n + tl));
     if (at + hl + n + tl > sizeof req) return -1;
     memcpy(req + at, head, hl); at += hl; memcpy(req + at, img, n); at += n; memcpy(req + at, tail, tl); at += tl;
@@ -505,11 +504,11 @@ int main(int argc, char **argv)
     CHECK(C.rx_rate >= 40000);
     /* the kernel answers a ping to our end of the link */
     CHECK(ping_via_ppp(PPP_LOCAL, 1, -1));
-    CHECK(cli_len == 60 && cli_pkt[20] == 0 && get32(cli_pkt + 12) == PPP_LOCAL && get32(cli_pkt + 16) == PPP_PEER);
+    CHECK(cli_len == 60 && cli_pkt[20] == 0 && rd32(cli_pkt + 12) == PPP_LOCAL && rd32(cli_pkt + 16) == PPP_PEER);
     /* and forwards one to the Internet, masqueraded, and the answer back */
     cli_len = 0;
     CHECK(ping_via_ppp(WAN_HOST, 2, wan_fd));
-    CHECK(cli_len == 60 && cli_pkt[20] == 0 && get32(cli_pkt + 12) == WAN_HOST && get32(cli_pkt + 16) == PPP_PEER);
+    CHECK(cli_len == 60 && cli_pkt[20] == 0 && rd32(cli_pkt + 12) == WAN_HOST && rd32(cli_pkt + 16) == PPP_PEER);
     CHECK(cli_pkt[27] == 2);
     /* the status page knows the caller */
     run_ms(1200);
@@ -530,7 +529,7 @@ int main(int argc, char **argv)
 
     /* 3. the settings form during the call: accepted, written once the line is free */
     body = "number=42&busy_chance=0&service=archive&v92=on&compression=off";
-    snprintf(post, sizeof post, "POST /settings HTTP/1.0\r\nHost: 127.0.0.1:8080\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: %d\r\n\r\n%s",
+    snprintf(post, sizeof post, "POST /settings HTTP/1.0\r\nHost: 127.0.0.1:8080\r\nOrigin: http://127.0.0.1:8080\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: %d\r\n\r\n%s",
              (int)strlen(body), body);
     CHECK(http(post, resp, sizeof resp) > 0);
     CHECK(strstr(resp, " 303 ") != NULL);
@@ -601,7 +600,7 @@ int main(int argc, char **argv)
         memset(&sa, 0, sizeof sa); sa.sin_family = AF_INET; sa.sin_port = htons(8353);
         CHECK(us >= 0 && bind(us, (struct sockaddr *)&sa, sizeof sa) == 0);
         memset(q, 0, sizeof q);
-        q[0] = 0x45; q[3] = 40; q[8] = 64; q[9] = 17; put32(q + 12, peer_ip); put32(q + 16, 0x09090909u);
+        q[0] = 0x45; q[3] = 40; q[8] = 64; q[9] = 17; wr32(q + 12, peer_ip); wr32(q + 16, 0x09090909u);
         ck = csum(q, 20); q[10] = (uint8_t)(ck >> 8); q[11] = (uint8_t)ck;
         q[20] = 0x12; q[21] = 0x34; q[22] = 0; q[23] = 53; q[25] = 20;        /* UDP 4660 -> 53, no checksum */
         memcpy(q + 28, "which name?", 12);
@@ -620,7 +619,7 @@ int main(int argc, char **argv)
         }
         CHECK_EQ_I(got, 1);
         CHECK(cli_n > n0);
-        CHECK(cli_len == 38 && cli_pkt[9] == 17 && get32(cli_pkt + 12) == 0x09090909u && get32(cli_pkt + 16) == peer_ip);
+        CHECK(cli_len == 38 && cli_pkt[9] == 17 && rd32(cli_pkt + 12) == 0x09090909u && rd32(cli_pkt + 16) == peer_ip);
         CHECK(cli_pkt[20] == 0 && cli_pkt[21] == 53 && cli_pkt[22] == 0x12 && cli_pkt[23] == 0x34 && memcmp(cli_pkt + 28, "this one.", 10) == 0);
         close(us);
     }
@@ -643,7 +642,7 @@ int main(int argc, char **argv)
     CHECK(ping_via_ppp(PPP_LOCAL, 5, -1));
     cli_len = 0;
     CHECK(ping_via_ppp(WAN_HOST, 6, wan_fd));
-    CHECK(cli_len == 60 && cli_pkt[20] == 0 && get32(cli_pkt + 12) == WAN_HOST);
+    CHECK(cli_len == 60 && cli_pkt[20] == 0 && rd32(cli_pkt + 12) == WAN_HOST);
     run_ms(1200);
     CHECK(http("GET / HTTP/1.0\r\n\r\n", resp, sizeof resp) > 0);
     CHECK(strstr(resp, "<tr><th>Modulation</th><td>V.92</td></tr>") != NULL);
@@ -655,7 +654,7 @@ int main(int argc, char **argv)
 
     if (fw_nv) {
         /* 4c. back to the stock firmware: asked first, then one write */
-        static const char STOCK[] = "POST /firmware/stock HTTP/1.0\r\nHost: 127.0.0.1:8080\r\nContent-Type: application/x-www-form-urlencoded\r\n";
+        static const char STOCK[] = "POST /firmware/stock HTTP/1.0\r\nHost: 127.0.0.1:8080\r\nOrigin: http://127.0.0.1:8080\r\nContent-Type: application/x-www-form-urlencoded\r\n";
         CHECK(http("GET /firmware/stock HTTP/1.0\r\nHost: 127.0.0.1:8080\r\n\r\n", resp, sizeof resp) > 0);
         CHECK(strstr(resp, "name=\"confirm\" value=\"stock\"") != NULL);
         snprintf(cmd, sizeof cmd, "%sContent-Length: 9\r\n\r\nconfirm=1", STOCK);
@@ -777,10 +776,10 @@ int main(int argc, char **argv)
         printf("  port 2, V.34 call through the daemon: IP up after %.2f s, %d bit/s down, %d bit/s up\n", ms / 1000.0, C.rx_rate, C.tx_rate);
         CHECK(ms > 0);
         CHECK(ping_via_ppp(PPP_LOCAL, 11, -1));
-        CHECK(cli_len == 60 && cli_pkt[20] == 0 && get32(cli_pkt + 12) == PPP_LOCAL && get32(cli_pkt + 16) == peer_ip);
+        CHECK(cli_len == 60 && cli_pkt[20] == 0 && rd32(cli_pkt + 12) == PPP_LOCAL && rd32(cli_pkt + 16) == peer_ip);
         cli_len = 0;
         CHECK(ping_via_ppp(WAN_HOST, 12, wan_fd));          /* masqueraded like port 1's caller */
-        CHECK(cli_len == 60 && cli_pkt[20] == 0 && get32(cli_pkt + 12) == WAN_HOST && get32(cli_pkt + 16) == peer_ip);
+        CHECK(cli_len == 60 && cli_pkt[20] == 0 && rd32(cli_pkt + 12) == WAN_HOST && rd32(cli_pkt + 16) == peer_ip);
         run_ms(1200);
         CHECK(http("GET /port2 HTTP/1.0\r\n\r\n", resp, sizeof resp) > 0);
         CHECK(strstr(resp, "alice") != NULL); CHECK(strstr(resp, "<tr><th>Modulation</th><td>V.34</td></tr>") != NULL);
@@ -797,7 +796,7 @@ int main(int argc, char **argv)
         CHECK(file_has(dnout, "https://dcnow-2016.appspot.com/api/update/38fbdde984330e50c02382e647c576b71f41cc5c45b193d4f3177e6ee8f22a78/ []"));
         /* port 2's Line page during its call */
         body = "port=2&number=778";
-        snprintf(post, sizeof post, "POST /line2 HTTP/1.0\r\nHost: 127.0.0.1:8080\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: %d\r\n\r\n%s",
+        snprintf(post, sizeof post, "POST /line2 HTTP/1.0\r\nHost: 127.0.0.1:8080\r\nOrigin: http://127.0.0.1:8080\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: %d\r\n\r\n%s",
                  (int)strlen(body), body);
         CHECK(http(post, resp, sizeof resp) > 0);
         CHECK(strstr(resp, " 303 ") != NULL && strstr(resp, "Location: /line2?saved=1") != NULL);
@@ -1108,7 +1107,7 @@ int main(int argc, char **argv)
         CHECK(http("GET /dreamcast HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n", resp, sizeof resp) > 0);
         CHECK(strstr(resp, "No profile is stored.") != NULL);
         /* a profile is given on the page: kept in the file, the program started on it */
-        k = snprintf(req, sizeof req, "POST /dreamcast/vpn HTTP/1.0\r\nHost: 127.0.0.1\r\nContent-Type: text/plain\r\nContent-Length: %d\r\n\r\n%s",
+        k = snprintf(req, sizeof req, "POST /dreamcast/vpn HTTP/1.0\r\nHost: 127.0.0.1\r\nOrigin: http://127.0.0.1\r\nContent-Type: text/plain\r\nContent-Length: %d\r\n\r\n%s",
                      (int)strlen("profile=client\r\nremote vpn.example 1194\r\n\r\n"), "profile=client\r\nremote vpn.example 1194\r\n\r\n");
         CHECK(http_n(req, (size_t)k, resp, sizeof resp) > 0);
         CHECK(strstr(resp, " 303 ") != NULL);
@@ -1125,13 +1124,13 @@ int main(int argc, char **argv)
         CHECK(http("GET /dreamcast HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n", resp, sizeof resp) > 0);
         CHECK(strstr(resp, "A profile is stored (server vpn.example 1194).") != NULL);
         /* another profile: the program is started again on the new one */
-        k = snprintf(req, sizeof req, "POST /dreamcast/vpn HTTP/1.0\r\nHost: 127.0.0.1\r\nContent-Type: text/plain\r\nContent-Length: %d\r\n\r\n%s",
+        k = snprintf(req, sizeof req, "POST /dreamcast/vpn HTTP/1.0\r\nHost: 127.0.0.1\r\nOrigin: http://127.0.0.1\r\nContent-Type: text/plain\r\nContent-Length: %d\r\n\r\n%s",
                      (int)strlen("profile=client\r\nremote other.example 443\r\n\r\n"), "profile=client\r\nremote other.example 443\r\n\r\n");
         CHECK(http_n(req, (size_t)k, resp, sizeof resp) > 0);
         for (i = 0; i < 50 && !file_has(argsf, "other.example"); i++) { run_ms(200); usleep(50000); }
         CHECK(file_has(argsf, "remote other.example 443"));
         /* the profile is taken away: stopped */
-        k = snprintf(req, sizeof req, "POST /dreamcast/vpn HTTP/1.0\r\nHost: 127.0.0.1\r\nContent-Type: text/plain\r\nContent-Length: 10\r\n\r\nremove=1\r\n");
+        k = snprintf(req, sizeof req, "POST /dreamcast/vpn HTTP/1.0\r\nHost: 127.0.0.1\r\nOrigin: http://127.0.0.1\r\nContent-Type: text/plain\r\nContent-Length: 10\r\n\r\nremove=1\r\n");
         CHECK(http_n(req, (size_t)k, resp, sizeof resp) > 0);
         for (i = 0; i < 50 && !file_has(lanlog, "IWANGO games: the VPN is stopped"); i++) { run_ms(200); usleep(50000); }
         CHECK(file_has(lanlog, "IWANGO games: the VPN is stopped"));
@@ -1688,7 +1687,7 @@ int main(int argc, char **argv)
         CHECK(strstr(resp, "name=\"snum1\" size=\"13\" maxlength=\"15\" value=\"5550002\"") != NULL);
         CHECK(strstr(resp, "<tr><td>13855961775</td><td>NWN</td><td>raw</td><td>nwn.example:5000</td></tr>") != NULL);
         /* (f) the switch off: Netstalgia's numbers no longer answer, the owner's do */
-        snprintf(post, sizeof post, "POST /services HTTP/1.0\r\nHost: 127.0.0.1:8080\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: %d\r\n\r\n%s",
+        snprintf(post, sizeof post, "POST /services HTTP/1.0\r\nHost: 127.0.0.1:8080\r\nOrigin: http://127.0.0.1:8080\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: %d\r\n\r\n%s",
                  (int)strlen(body), body);
         CHECK(http(post, resp, sizeof resp) > 0);
         CHECK(strstr(resp, " 303 ") != NULL || strstr(resp, "Settings saved") != NULL);
@@ -2079,7 +2078,7 @@ int main(int argc, char **argv)
                 p[28 + qn++] = 0; p[28 + qn++] = (uint8_t)type; p[28 + qn++] = 0; p[28 + qn++] = 1;
                 n = 28 + qn;
                 p[0] = 0x45; p[2] = (uint8_t)(n >> 8); p[3] = (uint8_t)n; p[8] = 64; p[9] = 17;
-                put32(p + 12, C.ppp.my_ip); put32(p + 16, PPP_LOCAL);      /* the address IPCP gave it */
+                wr32(p + 12, C.ppp.my_ip); wr32(p + 16, PPP_LOCAL);      /* the address IPCP gave it */
                 ck = csum(p, 20); p[10] = (uint8_t)(ck >> 8); p[11] = (uint8_t)ck;
                 p[20] = 0x14; p[21] = 0xe9; p[22] = 0; p[23] = 53;                 /* 5353 -> 53 */
                 p[24] = (uint8_t)((n - 20) >> 8); p[25] = (uint8_t)(n - 20);       /* no UDP checksum */
@@ -2107,7 +2106,7 @@ int main(int argc, char **argv)
                 printf("  %s: sent %d time(s)\n", qt ? "AAAA" : "A", sent);
                 if (cli_n > n0 && cli_len > 28 + 12 && cli_pkt[9] == 17) {
                     const uint8_t *m = cli_pkt + 28;
-                    CHECK_EQ_I(get32(cli_pkt + 12), (long)PPP_LOCAL);             /* from the box */
+                    CHECK_EQ_I(rd32(cli_pkt + 12), (long)PPP_LOCAL);             /* from the box */
                     CHECK_EQ_I(cli_pkt[20] << 8 | cli_pkt[21], 53);
                     CHECK_EQ_I(m[0] << 8 | m[1], id);                           /* the caller's id back */
                     CHECK(m[2] & 0x80);
@@ -2150,7 +2149,7 @@ int main(int argc, char **argv)
                 p[28 + qn++] = 0; p[28 + qn++] = 1; p[28 + qn++] = 0; p[28 + qn++] = 1;
                 n = 28 + qn;
                 p[0] = 0x45; p[2] = (uint8_t)(n >> 8); p[3] = (uint8_t)n; p[8] = 64; p[9] = 17;
-                put32(p + 12, C.ppp.my_ip); put32(p + 16, PPP_LOCAL);
+                wr32(p + 12, C.ppp.my_ip); wr32(p + 16, PPP_LOCAL);
                 ck = csum(p, 20); p[10] = (uint8_t)(ck >> 8); p[11] = (uint8_t)ck;
                 p[20] = 0x14; p[21] = 0xe9; p[23] = 53; p[24] = (uint8_t)((n - 20) >> 8); p[25] = (uint8_t)(n - 20);
                 (void)caller_send_ip(&C, p, n);
@@ -2269,7 +2268,7 @@ int main(int argc, char **argv)
             p[28 + qn++] = 0; p[28 + qn++] = 1; p[28 + qn++] = 0; p[28 + qn++] = 1;
             n = 28 + qn;
             p[0] = 0x45; p[2] = (uint8_t)(n >> 8); p[3] = (uint8_t)n; p[8] = 64; p[9] = 17;
-            put32(p + 12, C.ppp.my_ip); put32(p + 16, PPP_LOCAL);
+            wr32(p + 12, C.ppp.my_ip); wr32(p + 16, PPP_LOCAL);
             ck = csum(p, 20); p[10] = (uint8_t)(ck >> 8); p[11] = (uint8_t)ck;
             p[20] = 0x14; p[21] = 0xe9; p[23] = 53; p[24] = (uint8_t)((n - 20) >> 8); p[25] = (uint8_t)(n - 20);
             for (t = 0; t < 10L * FS && !dead && !answered; t++) {
@@ -2316,7 +2315,7 @@ int main(int argc, char **argv)
                         inet_pton(AF_INET6, "2001:db8:1::2", own);
                         seen6++;
                         CHECK(memcmp(q + 8, own, 16) == 0);                      /* masqueraded to the box's address */
-                        CHECK_EQ_I((long)get32(q + 36), (long)site);
+                        CHECK_EQ_I((long)rd32(q + 36), (long)site);
                         memcpy(a, q, (size_t)r);
                         memcpy(a + 8, q + 24, 16); memcpy(a + 24, q + 8, 16);   /* the answer: the other way round */
                         a[7] = 64; a[40] = 129;
@@ -2325,7 +2324,7 @@ int main(int argc, char **argv)
                     }
                 }
                 step(0);
-                if (cli_n > n0 && cli_len >= 28 && cli_pkt[9] == 1 && cli_pkt[20] == 0 && get32(cli_pkt + 12) == site) got = 1;
+                if (cli_n > n0 && cli_len >= 28 && cli_pkt[9] == 1 && cli_pkt[20] == 0 && rd32(cli_pkt + 12) == site) got = 1;
             }
             printf("  IPv4 over IPv6: the echo went out as IPv6 %d time(s); the caller had the answer %d\n", seen6, got);
             CHECK(seen6 >= 1);
@@ -2359,7 +2358,7 @@ int main(int argc, char **argv)
                         }
                     }
                     step(0);
-                    if (cli_n > n1 && cli_len >= 28 && cli_pkt[9] == 1 && cli_pkt[20] == 0 && get32(cli_pkt + 12) == sa) back = 1;
+                    if (cli_n > n1 && cli_len >= 28 && cli_pkt[9] == 1 && cli_pkt[20] == 0 && rd32(cli_pkt + 12) == sa) back = 1;
                 }
                 printf("  the stand-in: the echo went to 2a00:1450:4001:81e::80 %d time(s); the caller had the answer %d\n", seen, back);
                 CHECK(seen >= 1);

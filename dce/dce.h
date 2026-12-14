@@ -6,7 +6,7 @@
  *                  <-> PPP server
  *                  <-> IP packets (cfg.ppp.ip_rx up, dce_send_ip down)
  *
- * The caller owns a dce_t (about 160 kB), calls dce_init() when the line has been answered
+ * The caller owns a dce_t (about 350 kB), calls dce_init() when the line has been answered
  * and then dce_tick_pcm() once per 8 kHz sample (dce_tick() is the same at
  * a linear sample interface, without V.90). The tick is the only clock: it
  * also advances the millisecond timers of V.42 and PPP.
@@ -110,7 +110,8 @@ typedef struct {
      *   LAPM T401 to one maximum frame at the transmit rate plus two at the
      *   receive rate plus 300 ms (1.66 s at 2400 bit/s),
      *   PPP Restart to 1000000 / transmit rate + 1000000 / receive rate
-     *   + 1500 ms (8.2 s at 300 bit/s);
+     *   + 1500 ms (8.2 s at 300 bit/s), and again from the new rates when
+     *   a renegotiation or retrain changes them;
      * at V.90 rates both stay at their defaults;
      * 1 = use v42.lapm.t401_ms and ppp.restart_ms exactly as given */
     int      fixed_timers;
@@ -350,6 +351,11 @@ void dce_note_decision(dce_t *d, const v90m_decision *r);
 /* Start a call: the line has just been answered. cfg is copied; what
  * cfg->ppp points to (strings, user table, callbacks) must stay valid. */
 void dce_init(dce_t *d, const dce_cfg_t *cfg);
+/* The same for an object every octet of which is already 0 (its owner
+ * cleared it ahead of time, a piece at a time while the line waited):
+ * dce_init without its clear of the whole object (about 350 kB) and of
+ * the PPP session in it. */
+void dce_init_zeroed(dce_t *d, const dce_cfg_t *cfg);
 
 /* One 8 kHz sample at the G.711 interface, the one to use with a codec:
  * rx is the codeword received from the line, *tx receives the codeword to

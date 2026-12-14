@@ -6,6 +6,7 @@
 #include <sys/socket.h>
 #include "daemon.h"
 #include "l2tp.h"
+#include "octets.h"
 #include "ppp_hdlc.h"
 #include "ppp_md5.h"
 
@@ -27,9 +28,6 @@ typedef struct {
 } tunnel;
 static tunnel lines[PORTS];
 
-static unsigned get16(const uint8_t *p) { return ((unsigned)p[0]<<8) | p[1]; }
-static void put16(uint8_t *p, unsigned x) { p[0] = x>>8; p[1] = x; }
-
 static void transmit(tunnel *t, const uint8_t *p, size_t n)
 {
     (void)sendto(t->fd, p, n, 0, (struct sockaddr *)&t->peer, sizeof t->peer);
@@ -37,8 +35,8 @@ static void transmit(tunnel *t, const uint8_t *p, size_t n)
 
 static void header(tunnel *t, uint8_t *p, unsigned size, unsigned session)
 {
-    put16(p, 0xc802); put16(p+2, size); put16(p+4, t->peer_t);
-    put16(p+6, session); put16(p+8, t->ns); put16(p+10, t->nr);
+    wr16(p, 0xc802); wr16(p+2, size); wr16(p+4, t->peer_t);
+    wr16(p+6, session); wr16(p+8, t->ns); wr16(p+10, t->nr);
 }
 
 static void ack(tunnel *t)
@@ -52,14 +50,14 @@ static void avp(tunnel *t, unsigned attr, const void *v, size_t n)
 {
     uint8_t *p = t->control+t->pending;
     if (n+6 > sizeof t->control-t->pending) { t->state = FAILED; return; }
-    put16(p, 0x8000 | (n+6)); put16(p+2, 0); put16(p+4, attr);
+    wr16(p, 0x8000 | (n+6)); wr16(p+2, 0); wr16(p+4, attr);
     memcpy(p+6, v, n); t->pending += 6+n;
 }
 
 static void number(tunnel *t, unsigned attr, unsigned x, int width)
 {
     uint8_t b[4];
-    put16(b, x>>16); put16(b+2, x); avp(t, attr, b+4-width, width);
+    wr16(b, x>>16); wr16(b+2, x); avp(t, attr, b+4-width, width);
 }
 
 static void begin(tunnel *t, int msg)
@@ -95,7 +93,7 @@ static int start(tunnel *t, const cfg_t *c, uint32_t now)
     if (t->fd < 0) return -1;
     t->peer.sin_family = AF_INET; t->peer.sin_addr.s_addr = htonl(c->lns);
     t->peer.sin_port = htons(L2TP_PORT);
-    t->local_t = get16(random)|1; t->local_s = get16(random+2)|1;
+    t->local_t = rd16(random)|1; t->local_s = rd16(random+2)|1;
     memcpy(&t->serial, random+4, 4); memcpy(t->challenge, random+8, 16);
     t->state = START; t->started = now;
     ppp_hdlc_rx_init(&t->rx, PPP_HDLC_BUF); t->rx.rx_accm = 0;
@@ -131,24 +129,24 @@ static int parse(reply *r, const uint8_t *p, size_t n)
     while (n) {
         unsigned f, len, attr;
         if (n < 6) return -1;
-        f = get16(p); len = f & 1023; attr = get16(p+4);
+        f = rd16(p); len = f & 1023; attr = rd16(p+4);
         if (len < 6 || len > n || (f & 0x4000)) return -1;
-        if (!r->msg && (attr || get16(p+2))) return -1;
-        if (get16(p+2)) { if (f & 0x8000) return -1; }
+        if (!r->msg && (attr || rd16(p+2))) return -1;
+        if (rd16(p+2)) { if (f & 0x8000) return -1; }
         else switch (attr) {
         case 0: if (len != 8 || r->msg) return -1;
-            r->msg = get16(p+6); if (!r->msg) return -1; break;
-        case 2: version = len == 8 && get16(p+6) == 0x100; break;
+            r->msg = rd16(p+6); if (!r->msg) return -1; break;
+        case 2: version = len == 8 && rd16(p+6) == 0x100; break;
         case 3: framing = len == 10 && (p[9] & 2); break;
         case 7: host = len > 6; break;
         case 9: if (len != 8 || r->tunnel_id) return -1;
-            r->tunnel_id = get16(p+6); break;
+            r->tunnel_id = rd16(p+6); break;
         case 11: if (len <= 6 || r->challenge) return -1;
             r->challenge = p+6; r->size = len-6; break;
         case 13: if (len != 22 || r->response) return -1;
             r->response = p+6; break;
         case 14: if (len != 8 || r->session_id) return -1;
-            r->session_id = get16(p+6); break;
+            r->session_id = rd16(p+6); break;
         case 1: case 4: case 6: case 8: case 10: case 32: case 34: case 36: break;
         default: if (f & 0x8000) return -1;
         }
@@ -163,8 +161,8 @@ static void control(tunnel *t, const srv_t *s, const uint8_t *p, size_t n, uint1
     reply r = {0};
     unsigned sid, ns, nr;
     const char *secret = s->cfg.tunnel_secret;
-    if (n < 12 || get16(p) != 0xc802 || get16(p+2) != n || get16(p+4) != t->local_t) return;
-    sid = get16(p+6); ns = get16(p+8); nr = get16(p+10);
+    if (n < 12 || rd16(p) != 0xc802 || rd16(p+2) != n || rd16(p+4) != t->local_t) return;
+    sid = rd16(p+6); ns = rd16(p+8); nr = rd16(p+10);
     if (sid && sid != t->local_s) return;
     if (ns != t->nr) { if (n > 12 && t->peer_t) ack(t); return; }
     if (n == 12) { if (nr == t->ns && t->peer_t) t->pending = 0; return; }
@@ -201,14 +199,14 @@ static void control(tunnel *t, const srv_t *s, const uint8_t *p, size_t n, uint1
 /* Accept length, sequence and offset fields. Data delivery is best effort. */
 static void data(tunnel *t, const uint8_t *p, size_t n)
 {
-    unsigned flags = get16(p);
+    unsigned flags = rd16(p);
     size_t off = 2;
     if (t->state != UP || t->len || (flags & 0x800f) != 2) return;
-    if (flags & 0x4000) { if (n < 4 || get16(p+2) != n) return; off += 2; }
-    if (off+4 > n || get16(p+off) != t->local_t || get16(p+off+2) != t->local_s) return;
+    if (flags & 0x4000) { if (n < 4 || rd16(p+2) != n) return; off += 2; }
+    if (off+4 > n || rd16(p+off) != t->local_t || rd16(p+off+2) != t->local_s) return;
     off += 4;
     if (flags & 0x0800) off += 4;
-    if (flags & 0x0200) { if (off+2 > n) return; off += 2+get16(p+off); }
+    if (flags & 0x0200) { if (off+2 > n) return; off += 2+rd16(p+off); }
     if (off >= n || n-off > PPP_HDLC_BUF-2) return;
     t->pos = 0;
     t->len = ppp_hdlc_encode(t->in, sizeof t->in, p+off, n-off, NULL, 0, 0xffffffffu, 1);
@@ -223,7 +221,7 @@ void l2tp_from_modem(void *ctx, const uint8_t *oct, size_t n)
         size_t size = t->rx.len+6;
         uint8_t *p = t->out+t->send_n;
         if (size+2 > sizeof t->out-t->send_n) continue;
-        put16(p, size); put16(p+2, 2); put16(p+4, t->peer_t); put16(p+6, t->peer_s);
+        wr16(p, size); wr16(p+2, 2); wr16(p+4, t->peer_t); wr16(p+6, t->peer_s);
         memcpy(p+8, t->rx.buf, t->rx.len); t->send_n += size+2;
     }
 }
@@ -258,7 +256,7 @@ void l2tp_poll(uint32_t now)
         if (t->state != UP && now-t->started > 30000) goto failed;
         if (t->pending && (int32_t)(now-t->deadline) >= 0) {
             if (++t->retries > 4) goto failed;
-            put16(t->control+10, t->nr); transmit(t, t->control, t->pending);
+            wr16(t->control+10, t->nr); transmit(t, t->control, t->pending);
             t->deadline = now+(1000u<<t->retries);
         }
         if (!t->pending && t->state == CONNECT) {
@@ -273,7 +271,7 @@ void l2tp_poll(uint32_t now)
         if (t->send_n) {
             size_t offset = 0;
             while (offset < t->send_n) {
-                size_t size = get16(t->out+offset);
+                size_t size = rd16(t->out+offset);
                 transmit(t, t->out+offset+2, size);
                 offset += size+2;
             }

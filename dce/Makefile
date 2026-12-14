@@ -22,7 +22,7 @@ include ../libv90m.mk
 
 INC     := -I. -Itest -I../test -I../ppp -I../ppp/test $(LIBV90M_DEV_INC)
 
-PPP_SRC := $(addprefix ../ppp/,ppp_md5.c ppp_crypto.c ppp_hdlc.c ppp_fsm.c ppp_deflate.c ppp_mppc.c ppp_mppe.c ppp_vj.c ppp.c)
+PPP_SRC := $(addprefix ../ppp/,ppp_md5.c ppp_crypto.c ppp_hdlc.c ppp_fsm.c ppp_deflate.c ppp_mppc.c ppp_mppe.c ppp_vj.c ppp.c ppp_lcp.c ppp_auth.c ppp_ipcp.c ppp_ccp.c ppp_data.c)
 # the product: everything that would be linked into the daemon (the modem
 # and V.42 come from libv90modem)
 LIB_SRC := dce.c $(PPP_SRC)
@@ -38,17 +38,47 @@ all: test
 $(BUILD):
 	@mkdir -p $(BUILD)
 
-$(BUILD)/test_%: test/test_%.c $(LIB_SRC) $(SUP_SRC) $(HDRS) $(LIBV90M_DEV) | $(BUILD)
-	$(CC) $(CFLAGS) $(INC) -o $@ $< $(LIB_SRC) $(SUP_SRC) $(LIBV90M_DEV) $(LDLIBS)
+# dce.c, PPP and the test side are compiled once, into objects that every
+# test links (the ARM twins have their own directory); a source from a
+# sibling directory goes under _/ (../ppp/ppp.c: $(BUILD)/obj/_/ppp/ppp.o)
+src2obj      = $(patsubst %.c,$(1)/%.o,$(subst ../,_/,$(2)))
+LIB_OBJ     := $(call src2obj,$(BUILD)/obj,$(LIB_SRC) $(SUP_SRC))
+LIB_OBJ_ARM := $(call src2obj,$(BUILD)/obj-arm,$(LIB_SRC) $(SUP_SRC))
+$(BUILD)/obj/%.o: %.c $(HDRS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INC) -c -o $@ $<
+$(BUILD)/obj/_/%.o: ../%.c $(HDRS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INC) -c -o $@ $<
+$(BUILD)/obj-arm/%.o: %.c $(HDRS)
+	@mkdir -p $(@D)
+	$(ARM_CC) $(CFLAGS) $(INC) -c -o $@ $<
+$(BUILD)/obj-arm/_/%.o: ../%.c $(HDRS)
+	@mkdir -p $(@D)
+	$(ARM_CC) $(CFLAGS) $(INC) -c -o $@ $<
+.SECONDARY: $(LIB_OBJ) $(LIB_OBJ_ARM)
+
+$(BUILD)/test_%: test/test_%.c $(LIB_OBJ) $(HDRS) $(LIBV90M_DEV) | $(BUILD)
+	$(CC) $(CFLAGS) $(INC) -o $@ $< $(LIB_OBJ) $(LIBV90M_DEV) $(LDLIBS)
 
 test: $(addprefix $(BUILD)/,$(TESTS))
 	@echo "== running host tests =="
 	@fail=0; for t in $(TESTS); do ./$(BUILD)/$$t || fail=1; done; \
 	 if [ $$fail -eq 0 ]; then echo "ALL TESTS PASS"; else echo "TESTS FAILED"; exit 1; fi
 
+# the same tests under AddressSanitizer and UndefinedBehaviorSanitizer, in a
+# build directory of their own; any report fails the run. Warnings are shown
+# but not fatal here: gcc's -fsanitize=undefined hides value ranges from its
+# warnings and they report what cannot happen (gcc's manual advises against
+# -Werror with sanitizers); the plain build keeps -Werror.
+ASAN_FLAGS ?= -fsanitize=address,undefined -fno-omit-frame-pointer -O1 -g -Wno-error
+.PHONY: test-asan
+test-asan:
+	@UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 $(MAKE) BUILD=build-asan CFLAGS="$(CFLAGS) $(ASAN_FLAGS)" test
+
 # cross-build the same test for the ARM926 target and run it under qemu
-$(BUILD)/arm_test_%: test/test_%.c $(LIB_SRC) $(SUP_SRC) $(HDRS) $(LIBV90M_DEV_ARM) | $(BUILD)
-	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ $< $(LIB_SRC) $(SUP_SRC) $(LIBV90M_DEV_ARM) $(LDLIBS)
+$(BUILD)/arm_test_%: test/test_%.c $(LIB_OBJ_ARM) $(HDRS) $(LIBV90M_DEV_ARM) | $(BUILD)
+	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ $< $(LIB_OBJ_ARM) $(LIBV90M_DEV_ARM) $(LDLIBS)
 
 test-arm: $(addprefix $(BUILD)/arm_,$(TESTS))
 	@echo "== running ARM tests under $(QEMU) =="
@@ -61,4 +91,4 @@ test-findings: $(BUILD)/test_findings
 	./$(BUILD)/test_findings
 
 clean:
-	rm -rf $(BUILD)
+	rm -rf $(BUILD) build-asan

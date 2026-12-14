@@ -32,17 +32,33 @@ typedef struct {
     ppp_hdlc_rx_t rx;
     uint8_t in[2048];
     int in_n, in_pos;
+    tun_tail_t tail;                    /* the rest of a frame the terminal could not take yet */
 } pppdev;
 
 #define PPPDEV_MAX 4
-static pppdev P[PPPDEV_MAX] = { { -1, -1, -1, -1, { 0 }, { 0 }, 0, 0 }, { -1, -1, -1, -1, { 0 }, { 0 }, 0, 0 },
-                                { -1, -1, -1, -1, { 0 }, { 0 }, 0, 0 }, { -1, -1, -1, -1, { 0 }, { 0 }, 0, 0 } };
+static pppdev P[PPPDEV_MAX];           /* zero (bss): ppp_slots marks them free before the first look */
+/* the table, every place free (master -1) from the first use on; set here
+ * rather than by an initialiser, which would put the whole table in the
+ * image's data */
+static pppdev *ppp_slots(void)
+{
+    static int ready;
+    int i;
+    if (!ready) {
+        for (i = 0; i < PPPDEV_MAX; i++) P[i].master = P[i].slave = P[i].unit = P[i].chan = -1;
+        ready = 1;
+    }
+    return P;
+}
+/* the rest of a frame fits however it was escaped (tun.h cannot see ppp_hdlc.h) */
+typedef char tun_tail_fits[TUN_TAIL_MAX >= 2 * PPP_HDLC_BUF + 8 ? 1 : -1];
 
 static pppdev *ppp_of(int fd)
 {
+    pppdev *slots = ppp_slots();
     int i;
     if (fd < 0) return NULL;
-    for (i = 0; i < PPPDEV_MAX; i++) if (P[i].master == fd) return &P[i];
+    for (i = 0; i < PPPDEV_MAX; i++) if (slots[i].master == fd) return &slots[i];
     return NULL;
 }
 
@@ -93,7 +109,7 @@ static void ppp_free(pppdev *d)
 /* pppN on a pseudo-terminal; name must be "ppp" and a number */
 static int ppp_open(const char *name, uint32_t local, uint32_t peer, int mtu)
 {
-    pppdev *d = NULL;
+    pppdev *d = NULL, *slots = ppp_slots();
     struct termios t;
     struct npioctl np;
     int i, ldisc = N_PPP, unit, chan, err;
@@ -101,7 +117,7 @@ static int ppp_open(const char *name, uint32_t local, uint32_t peer, int mtu)
     if (strncmp(name, "ppp", 3) != 0) { errno = EINVAL; return -1; }
     unit = (int)strtol(name + 3, &end, 10);
     if (*end || end == name + 3) { errno = EINVAL; return -1; }
-    for (i = 0; i < PPPDEV_MAX; i++) if (P[i].master < 0) { d = &P[i]; break; }
+    for (i = 0; i < PPPDEV_MAX; i++) if (slots[i].master < 0) { d = &slots[i]; break; }
     if (!d) { errno = EMFILE; return -1; }
     memset(d, 0, sizeof *d);
     d->master = d->slave = d->unit = d->chan = -1;
@@ -201,6 +217,7 @@ ssize_t tun_read(int fd, uint8_t *buf, size_t cap)
 {
     pppdev *d = ppp_of(fd);
     if (!d) return read(fd, buf, cap);
+    if (d->tail.n) (void)tun_tail_flush(&d->tail, fd);
     for (;;) {
         while (d->in_pos < d->in_n) {
             const uint8_t *f;
@@ -228,27 +245,61 @@ ssize_t tun_read(int fd, uint8_t *buf, size_t cap)
     }
 }
 
-ssize_t tun_write(int fd, const uint8_t *pkt, size_t len)
+int tun_tail_flush(tun_tail_t *t, int fd)
 {
-    static const uint8_t head[4] = { 0xff, 0x03, 0x00, 0x21 };
-    uint8_t out[2 * PPP_HDLC_BUF + 8];
-    size_t n, done = 0;
-    int tries = 0;
-    if (!ppp_of(fd)) return write(fd, pkt, len);
-    n = ppp_hdlc_encode(out, sizeof out, head, sizeof head, pkt, len, 0xffffffffu, 1);
-    if (!n) { errno = EMSGSIZE; return -1; }
+    while (t->off < t->n) {
+        ssize_t r = write(fd, t->buf + t->off, t->n - t->off);
+        if (r < 0) {
+            if (errno == EINTR) continue;
+            if (errno == EAGAIN || errno == EWOULDBLOCK) return 1;
+            t->n = t->off = 0;
+            return -1;
+        }
+        t->off += (size_t)r;
+    }
+    t->n = t->off = 0;
+    return 0;
+}
+
+ssize_t tun_tail_write(tun_tail_t *t, int fd, const uint8_t *f, size_t n)
+{
+    size_t done = 0;
+    int k = tun_tail_flush(t, fd);
+    if (k < 0) return -1;
+    if (k > 0) { errno = EAGAIN; return -1; }       /* the one before is not done: this one is dropped */
+    if (n > sizeof t->buf) { errno = EMSGSIZE; return -1; }
     while (done < n) {
-        ssize_t r = write(fd, out + done, n - done);
+        ssize_t r = write(fd, f + done, n - done);
         if (r < 0) {
             if (errno == EINTR) continue;
             /* the terminal's buffer is full: the kernel's side is behind.
-             * Half a frame would corrupt the next; finish this one. */
-            if (errno == EAGAIN && done && ++tries < 50) { usleep(200); continue; }
+             * Half a frame would corrupt the next: the rest goes later
+             * (tun_flush), the loop does not wait for it */
+            if ((errno == EAGAIN || errno == EWOULDBLOCK) && done) break;
             return -1;
         }
         done += (size_t)r;
     }
-    return (ssize_t)len;
+    if (done < n) { memcpy(t->buf, f + done, n - done); t->n = n - done; t->off = 0; }
+    return (ssize_t)n;
+}
+
+ssize_t tun_write(int fd, const uint8_t *pkt, size_t len)
+{
+    static const uint8_t head[4] = { 0xff, 0x03, 0x00, 0x21 };
+    uint8_t out[2 * PPP_HDLC_BUF + 8];
+    pppdev *d = ppp_of(fd);
+    size_t n;
+    if (!d) return write(fd, pkt, len);
+    n = ppp_hdlc_encode(out, sizeof out, head, sizeof head, pkt, len, 0xffffffffu, 1);
+    if (!n) { errno = EMSGSIZE; return -1; }
+    return tun_tail_write(&d->tail, fd, out, n) < 0 ? -1 : (ssize_t)len;
+}
+
+void tun_flush(int fd)
+{
+    pppdev *d = ppp_of(fd);
+    if (d && d->tail.n) (void)tun_tail_flush(&d->tail, fd);
 }
 
 void tun_close(int fd)

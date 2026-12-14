@@ -30,6 +30,7 @@
 #define NV_OLD_CONF   0x060000ul        /* settings of a box started the old way */
 #define NV_CONF_OFF   0x20000ul         /* settings of a box started by the loader: in its own core */
 #define NV_CONF_SIZE  0x10000ul
+#define NV_CONF_SLOT  0x8000u         /* the backup of the settings, in the same 64 KiB (nvboot.c) */
 #define NV_BLOB_MAX   (60u * 1024)
 #define NV_GS_MAGIC   0x23C97AF9ul
 #define NV_UI_MAGIC   0x27051956ul
@@ -64,6 +65,7 @@ int  nf_program(nvflash *f, uint32_t off, const uint8_t *buf, uint32_t n);  /* o
 
 /* ---- nvimage.c ---- */
 uint32_t nv_crc32(const uint8_t *p, size_t n);
+uint32_t nv_crc32_more(uint32_t crc, const uint8_t *p, size_t n);   /* as zlib's: start with 0, feed on */
 uint32_t nv_le32(const uint8_t *p);
 uint32_t nv_be32(const uint8_t *p);
 void     nv_put_le32(uint8_t *p, uint32_t v);

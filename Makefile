@@ -19,7 +19,7 @@ include libv90m.mk
 # its test calls it with the library's simulated caller
 TESTS   := test_modemterm
 
-.PHONY: all test test-arm rig clean check check-arm check-ns bench-v90 bench-v34 cost-v34 test-interop
+.PHONY: all test test-arm rig clean check check-host check-arm check-ns bench-v90 bench-v34 cost-v34 test-interop
 all: test
 
 $(BUILD):
@@ -41,7 +41,7 @@ test-arm: $(addprefix $(BUILD)/arm_,$(TESTS))
 
 # real-modem test rig for the stock firmware's SIP/RTP path (see rig/README.md)
 RIG_ALL := rig/sipmodem.c rig/modemterm.c rig/pppcall.c dce/dce.c \
-           $(addprefix ppp/,ppp_md5.c ppp_crypto.c ppp_hdlc.c ppp_fsm.c ppp_deflate.c ppp_mppc.c ppp_mppe.c ppp_vj.c ppp.c)
+           $(addprefix ppp/,ppp_md5.c ppp_crypto.c ppp_hdlc.c ppp_fsm.c ppp_deflate.c ppp_mppc.c ppp_mppe.c ppp_vj.c ppp.c ppp_lcp.c ppp_auth.c ppp_ipcp.c ppp_ccp.c ppp_data.c)
 RIG_INC := -Irig -Idce -Ippp $(LIBV90M_INC)
 rig: $(BUILD)/sipmodem.x86 $(BUILD)/sipmodem.arm
 $(BUILD)/sipmodem.x86: $(RIG_ALL) $(LIBV90M_A) | $(BUILD)
@@ -55,11 +55,19 @@ clean:
 
 # ---- everything: the library's suite, then every sub-project of the box ----
 SUBS := ppp cfg tel dce srv arch
+# what has host tests only here (its ARM tests are not part of check-arm yet)
+HOST_SUBS := $(SUBS) term fw/drv fw/loader
 LIB_MAKE = $(MAKE) -s -C $(LIBV90M) BUILD=$(LIBV90M_OUT)/host ARM_CC=$(ARM_CC) QEMU=$(QEMU)
 check:
 	@echo "== libv90modem =="; $(LIB_MAKE) check
+	@$(MAKE) -s check-host
+# the box's own host suites without the library's (what CI runs): every
+# sub-project, then fw/'s flash tools, firmware file and scripts
+check-host:
 	@$(MAKE) -s test
-	@for d in $(SUBS); do echo "== $$d =="; $(MAKE) -s -C $$d test || exit 1; done; echo "ALL HOST CHECKS PASS"
+	@for d in $(HOST_SUBS); do echo "== $$d =="; $(MAKE) -s -C $$d test || exit 1; done
+	@echo "== fw =="; $(MAKE) -s -C fw test-host
+	@echo "ALL HOST CHECKS PASS"
 check-arm:
 	@echo "== libv90modem (arm) =="; $(LIB_MAKE) check-arm
 	@$(MAKE) -s test-arm

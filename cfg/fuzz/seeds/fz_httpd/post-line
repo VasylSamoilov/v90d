@@ -1,0 +1,7 @@
+POST /line HTTP/1.0
+Host: 192.168.1.2
+Origin: http://192.168.1.2
+Content-Type: application/x-www-form-urlencoded
+Content-Length: 108
+
+number=6387825442&service=internet&tones=us&rings=1&busy_chance=0&drop_mean=0&session_limit=0&idle_timeout=0

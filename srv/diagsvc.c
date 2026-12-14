@@ -11,6 +11,7 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include "daemon.h"
+#include "job.h"
 #include "diagsvc.h"
 #include "capup.h"
 #include "config.h"
@@ -31,6 +32,7 @@ static const char *ntp_cmd = DIAGSVC_NTP_CMD;  /* asked while it is not set; NUL
 static uint32_t ntp_every = DIAGSVC_NTP_EVERY_MS;
 static int      ntp_kicked;             /* NTP has been asked, at ntp_kick_ms */
 static uint32_t ntp_kick_ms;
+static job_t    ntp_job;                /* the one asking now (reaped by diagsvc_poll) */
 #define NO_DATES_NOTE "certificate dates not checked: clock not set"
 
 /* the child's exit status beyond the TLS client's own (CAPUP_*) */
@@ -614,26 +616,19 @@ static void ended(int st, uint32_t now_ms)
 
 /* NTP asked once more (ntp_cmd, through sh, in the background: it sets the
  * clock or gives up by itself in some 10 s), not more than once in
- * ntp_every; fw/ntpsync.sh asks too, from the start */
+ * ntp_every, and not while the last one still asks; fw/ntpsync.sh asks
+ * too, from the start */
 static void ntp_kick(uint32_t now_ms)
 {
-    pid_t p;
+    int nul, fds[3];
     if (!ntp_cmd || (ntp_kicked && (uint32_t)(now_ms - ntp_kick_ms) < ntp_every)) return;
+    if (job_poll(&ntp_job) == JOB_RUNNING) return;
     ntp_kicked = 1; ntp_kick_ms = now_ms;
-    p = fork();
-    if (p == 0) {
-        int nul = open("/dev/null", O_RDWR);
-        if (fork() == 0) {                      /* the grandchild runs it; nobody waits for it */
-            child_plain(nul, nul, 0);
-            if (nul >= 0) (void)dup2(nul, 2);
-            child_plain(-1, -1, 1);
-            (void)setsid();
-            execl("/bin/sh", "sh", "-c", ntp_cmd, (char *)NULL);
-            _exit(127);
-        }
-        _exit(0);
-    }
-    if (p > 0) while (waitpid(p, NULL, 0) < 0 && errno == EINTR) {}
+    /* a session of its own, its words to /dev/null, nothing else of ours */
+    nul = open("/dev/null", O_RDWR | O_CLOEXEC);
+    fds[0] = fds[1] = fds[2] = nul;
+    (void)job_shell(&ntp_job, ntp_cmd, fds, 3, JOB_CLOSE_REST | JOB_SETSID);
+    if (nul >= 0) close(nul);
     logf_(CFG_LOG_INFO, "start-up recording: the clock is not set: NTP asked (%s)", ntp_cmd);
 }
 
@@ -665,6 +660,7 @@ void diagsvc_poll(uint32_t now_ms, int lines_free, uint32_t current_seq)
     unsigned port = 0;
     size_t est;
 
+    (void)job_poll(&ntp_job);
     if (!q.have) return;
     if (current_seq != q.seq) { diagsvc_drop(); return; }      /* a newer one took its place */
     if (q.pid > 0) {

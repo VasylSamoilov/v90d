@@ -8,6 +8,9 @@ fw=$(cd "$(dirname "$0")" && pwd)
 top=$(dirname "$fw")
 bb=$fw/build/busybox-1.36.1/busybox
 [ -x "$bb" ] || { echo "build busybox first" >&2; exit 1; }
+# the list of boards, gzipped: the initramfs is RAM (the daemon reads it
+# through zcat, srv/lfile.h)
+[ -f "$fw/build/v90d.bbs.gz" ] || { echo "make build/v90d.bbs.gz first" >&2; exit 1; }
 
 cat <<LIST
 dir /bin 755 0 0
@@ -35,7 +38,7 @@ file /etc/init.d/rcS $fw/rcS 755 0 0
 file /etc/udhcpc.script $fw/udhcpc.script 755 0 0
 file /etc/dclease.script $fw/dclease.script 755 0 0
 file /etc/v90d.conf $fw/v90d.conf 600 0 0
-file /etc/v90d.bbs $top/lists/bbs.txt 644 0 0
+file /etc/v90d.bbs.gz $fw/build/v90d.bbs.gz 644 0 0
 file /etc/v90d.svc $top/lists/services.txt 644 0 0
 file /etc/bbsfetch.sh $fw/bbsfetch.sh 755 0 0
 file /etc/ntpsync.sh $fw/ntpsync.sh 755 0 0
@@ -43,6 +46,7 @@ file /etc/updatecheck.sh $fw/updatecheck.sh 755 0 0
 file /etc/fwupdate.sh $fw/fwupdate.sh 755 0 0
 file /etc/confpack.sh $fw/confpack.sh 644 0 0
 file /etc/startgood.sh $fw/startgood.sh 644 0 0
+file /etc/quiet.sh $fw/quiet.sh 644 0 0
 file /usr/sbin/v90d $top/srv/build/v90d-arm 755 0 0
 file /usr/sbin/v90nv $fw/tools/v90nv.arm 755 0 0
 slink /etc/resolv.conf /tmp/resolv.conf 777 0 0

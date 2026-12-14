@@ -145,6 +145,12 @@ else say "starting the daemon on $LINE (a one-port box)"; fi
 # bring-up: "v90d.nodaemon" on the kernel command line leaves the line alone
 grep -q v90d.nodaemon /proc/cmdline && { say "no daemon, as asked"; exit 0; }
 
+# from here on calls run: the kernel's messages stay in dmesg, off the
+# serial console (fw/quiet.sh)
+. /etc/quiet.sh
+say "kernel messages to dmesg only from here (errors still on the console)"
+quiet_console
+
 if [ -z "$NOFLASH" ]; then
     # the settings page saves to $CONF; carry a change to the flash
     while sleep 5; do

@@ -120,6 +120,7 @@ static void test_flash(void)
     diagcap_init(&rec, NULL); /* discard the static test fixture */
     rec_apply();
     assert(rec.buf && !rec.full_limit);
+    assert(!strcmp(rec_ports, "line 1 and line 2"));
     S[0].rec_call = 1;
     begin(1);
     finish_call(ST_END_TRAIN_FAILED);
@@ -147,6 +148,18 @@ static void test_flash(void)
     strcpy(live.admin_password, "test");
     rec_apply();
     assert(rec.buf && rec.full_limit);
+    assert(!strncmp(rec_ports, "line 1 and line 2, max ", 23));
+    /* the status text follows the settings, and is not rebuilt when they stay */
+    S[1].cfg.opts &= ~CFG_OPT(CFG_OPT_STARTUP_REC);
+    rec_apply();
+    assert(rec.buf && !strncmp(rec_ports, "line 1, max ", 12));
+    S[1].cfg.opts |= CFG_OPT(CFG_OPT_STARTUP_REC);
+    rec_apply();
+    assert(!strncmp(rec_ports, "line 1 and line 2, max ", 23));
+    rec_ports[5] = '#';                      /* a rebuild would undo this */
+    rec_apply();
+    assert(rec_ports[5] == '#');
+    rec_ports[5] = ' ';
     uint8_t *mapping = rec.buf;
     size_t page = (size_t)sysconf(_SC_PAGESIZE);
     uint8_t *last = mapping + ((DIAGCAP_HDR + 3u * rec.full_limit - 1) / page) * page;
@@ -170,11 +183,42 @@ static void test_flash(void)
     assert(!fw_busy());
     rec_apply();
     assert(rec.buf && rec.full_limit && live.diag_full && rec.state == DIAGCAP_EMPTY);
+    /* the flash tool's arguments, environment and descriptors: the
+     * request's on 0 and 1, what came early on 3, nothing else of ours */
+    {
+        char tool[96], out[96], got[256];
+        const char *tool_was = fw_tool;
+        FILE *f;
+        ssize_t n;
+        int o;
+        snprintf(tool, sizeof tool, "%s/tool", dir);
+        snprintf(out, sizeof out, "%s/out", dir);
+        f = fopen(tool, "w");
+        assert(f);
+        fputs("#!/bin/sh\necho \"$1 $2 $3 $V90NV_EARLY_FD $(env | grep -c '^V90NV_EARLY_FD=')\"\n"
+              "cat <&3\n( : >&9 ) 2>/dev/null && echo leak\nexit 0\n", f);
+        assert(!fclose(f) && !chmod(tool, 0700));
+        o = open(out, O_CREAT | O_RDWR | O_TRUNC, 0600);
+        assert(o >= 0 && dup2(o, 9) == 9);          /* without close-on-exec */
+        assert(!setenv("V90NV_EARLY_FD", "7", 1));  /* the tool's own wins */
+        fw_tool = tool;
+        assert(!fw_take(NULL, HTTPD_FW_STOCK, o, "early", 5, 50, NULL));
+        for (i = 0; i < 200 && fw_busy(); i++) nanosleep(&nap, NULL);
+        assert(!fw_busy());
+        assert(lseek(o, 0, SEEK_SET) == 0);
+        n = read(o, got, sizeof got - 1);
+        assert(n > 0);
+        got[n] = 0;
+        assert(!strcmp(got, "serve-stock 50  3 1\nearly"));
+        close(o); close(9);
+        assert(!unlink(out) && !unlink(tool) && !unsetenv("V90NV_EARLY_FD"));
+        fw_tool = tool_was;
+    }
     fw_update_cmd = "touch \"$V90NV_RESTART_NOTE\" && true";
     assert(!fw_install(NULL));
-    for (i = 0; i < 200 && fw_pid; i++) { nanosleep(&nap, NULL); (void)fw_busy(); }
+    for (i = 0; i < 200 && fw_job.pid; i++) { nanosleep(&nap, NULL); (void)fw_busy(); }
     rec_apply();
-    assert(!fw_pid && fw_restarting && !rec.buf);
+    assert(!fw_job.pid && fw_restarting && !rec.buf);
     assert(!unlink(note) && !rmdir(dir));
     puts("flash: idle guard, recording disposal, failed update recovery and restart passed");
 }

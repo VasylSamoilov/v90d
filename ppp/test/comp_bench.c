@@ -22,6 +22,7 @@
 
 static ppp_deflate_enc_t E;
 static ppp_deflate_dec_t D;
+static uint8_t Dwin[PPP_DEFLATE_WSIZE];
 static ppp_mppc_enc_t ME;
 static ppp_mppc_dec_t MD;
 static uint8_t file[4 << 20];
@@ -45,7 +46,7 @@ static void run(int alg, int w, long limit, const ppp_deflate_effort_t *ef, int 
     long i = 0;
 
     memset(t, 0, sizeof *t);
-    if (alg == 0) { ppp_deflate_enc_init(&E, w, ef); ppp_deflate_dec_init(&D); }
+    if (alg == 0) { ppp_deflate_enc_init(&E, w, ef); ppp_deflate_dec_init(&D, Dwin, w); }
     else { ppp_mppc_enc_init(&ME); ppp_mppc_dec_init(&MD); }
     while (at < file_n && (limit == 0 || i < limit)) {
         size_t pl = file_n - at < 1460 ? file_n - at : 1460, n = 40 + pl, cn;

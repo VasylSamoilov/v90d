@@ -37,8 +37,8 @@ static int receive(tunnel *peer, uint8_t *b, int msg)
     n = recvfrom(peer->fd, b, 512, 0, (struct sockaddr *)&peer->peer, &len);
     assert(n >= 6);
     if (msg) {
-        assert(n >= 20 && get16(b) == 0xc802 && get16(b+2) == (unsigned)n && get16(b+18) == (unsigned)msg);
-        peer->nr = get16(b+8)+1;
+        assert(n >= 20 && rd16(b) == 0xc802 && rd16(b+2) == (unsigned)n && rd16(b+18) == (unsigned)msg);
+        peer->nr = rd16(b+8)+1;
     }
     return n;
 }
@@ -47,9 +47,9 @@ static const uint8_t *field(uint8_t *p, int n, int attr)
 {
     int at = 12;
     while (at+6 <= n) {
-        int size = get16(p+at)&1023;
+        int size = rd16(p+at)&1023;
         assert(size >= 6 && at+size <= n);
-        if (get16(p+at+4) == (unsigned)attr) return p+at+6;
+        if (rd16(p+at+4) == (unsigned)attr) return p+at+6;
         at += size;
     }
     assert(0); return NULL;
@@ -70,8 +70,8 @@ int main(void)
     S[0].cfg.lns = INADDR_LOOPBACK; strcpy(S[0].cfg.tunnel_secret, "sample");
     l2tp_poll(0); receive(&peer, b, SCCRQ);
     l2tp_poll(1001); n = receive(&peer, b, SCCRQ);
-    assert(get16(b+8) == 0);
-    peer.peer_t = get16(field(b, n, 9));
+    assert(rd16(b+8) == 0);
+    peer.peer_t = rd16(field(b, n, 9));
     digest(2, "sample", field(b, n, 11), 16, hash);
     begin(&peer, SCCRP); number(&peer, 9, 123, 2); number(&peer, 2, 256, 2);
     number(&peer, 3, 3, 4); avp(&peer, 7, "lns", 3); avp(&peer, 11, challenge, 16);
@@ -82,20 +82,20 @@ int main(void)
     digest(3, "sample", challenge, 16, hash);
     assert(!memcmp(field(b, n, 13), hash, 16));
     ack(&peer); l2tp_poll(1005); n = receive(&peer, b, ICRQ);
-    peer.peer_s = get16(field(b, n, 14));
+    peer.peer_s = rd16(field(b, n, 14));
     begin(&peer, ICRP); number(&peer, 14, 321, 2); commit(&peer, 1006, peer.peer_s);
     l2tp_poll(1007); receive(&peer, b, ICCN);
-    assert(get16(b+4) == 123 && get16(b+6) == 321); ack(&peer);
+    assert(rd16(b+4) == 123 && rd16(b+6) == 321); ack(&peer);
     n = ppp_hdlc_encode(b, sizeof b, frame, sizeof frame, NULL, 0, 0xffffffffu, 1);
     l2tp_from_modem(S, b, n); l2tp_from_modem(S, b, n); l2tp_poll(1008);
     assert(receive(&peer, b, 0) == sizeof frame+6);
     n = receive(&peer, b, 0);
     assert(n == sizeof frame+6 && !memcmp(b+6, frame, sizeof frame));
-    assert(get16(b) == 2 && get16(b+2) == 123 && get16(b+4) == 321);
+    assert(rd16(b) == 2 && rd16(b+2) == 123 && rd16(b+4) == 321);
     ppp_hdlc_rx_init(&modem, PPP_HDLC_BUF);
-    put16(b+2, peer.peer_t); put16(b+4, 0);
+    wr16(b+2, peer.peer_t); wr16(b+4, 0);
     transmit(&peer, b, n); l2tp_poll(1009); assert(!modem.pos);
-    put16(b+4, peer.peer_s); transmit(&peer, b, n);
+    wr16(b+4, peer.peer_s); transmit(&peer, b, n);
     for (i = 0; i < 20; i++) l2tp_poll(1010+i);
     assert(modem.frames_ok == 1 && modem.len == sizeof frame && !memcmp(modem.buf, frame, sizeof frame));
     begin(&peer, CDN); number(&peer, 14, 321, 2); number(&peer, 1, 1, 2);

@@ -306,6 +306,9 @@ typedef struct {
     int       ppp_compression;  /* PPP compression is allowed (the setting, not a measurement) */
     int       ppp_encryption;   /* MPPE is given to a caller that asks (the port's login offers MS-CHAPv2) */
     int       ppp_comp_tx, ppp_comp_rx;     /* ST_COMP_*: agreed towards / from the caller */
+    int       ppp_mppe_bits;    /* MPPE key length agreed in this call: 40, 56 or 128 (0: unknown) */
+    int       ppp_mppe_weak;    /* that MPPE was keyed from MS-CHAP v1: the same key both
+                                   ways (RFC 3079), so weak */
     uint64_t  comp_tx_in, comp_tx_out;      /* this call: octets of IP given to the compressor,
                                                and what went out for them */
     uint64_t  comp_rx_in, comp_rx_out;      /* octets that arrived compressed, and the IP in them */

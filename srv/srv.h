@@ -10,7 +10,14 @@
  *
  * srv_tick() once per 8 kHz sample is the only clock. Portable C99, integer
  * only, no allocation, no globals. A srv_t is large (the call object is
- * about 160 kB and its start-up picture 128 kB): make it static. */
+ * about 370 kB and its start-up picture 128 kB): make it static.
+ *
+ * A call that has ended is left as it was (s->dce, the picture) until the
+ * line next goes off hook, for its log: the daemon reads it in the block
+ * the call ended in, and the line is on hook at least 50 ms (tel.c,
+ * OFFHOOK_MS) before the next call begins. From then on, until the answer,
+ * both are cleared for the next call a little at a time (prep_step in
+ * srv.c), so that the answer does not do it all in one sample. */
 #ifndef V90D_SRV_H
 #define V90D_SRV_H
 #include <stddef.h>
@@ -63,6 +70,7 @@ typedef int (*srv_svc_fn)(const char *dialed);
 typedef struct srv {
     cfg_t      cfg;             /* in force for the current / next call */
     cfg_t      next; int have_next;
+    uint8_t    sil;             /* G.711 silence of cfg.law: set by adopt(), sent every idle sample */
     tel_t      tel;
     dce_t      dce;
     status_t   status;
@@ -102,19 +110,31 @@ typedef struct srv {
     char       link_game[3];                /* matchmaking: the two-character game id */
     console_t  console;         /* service = dreamcast: the packets on their way out */
     srv_svc_fn svc_known;       /* Netstalgia's numbers of services, NULL = none */
-    int        protoweb_ok;     /* the box has the archive gateway: SRV_PROTOWEB answers */    uint8_t    entropy[32]; size_t entropy_n;   /* srv_set_entropy: for the next call's PPP */
+    int        protoweb_ok;     /* the box has the archive gateway: SRV_PROTOWEB answers */
+    uint8_t    entropy[32]; size_t entropy_n;   /* srv_set_entropy: for the next call's PPP */
     int        protoweb;        /* the call in progress came in on SRV_PROTOWEB */
     int        webtv;           /* the call in progress is a WebTV box's (srv_webtv) */
     /* srv_set_login_check: a login handed to the owner first (RADIUS) */
     int      (*login_fn)(void *ctx, struct srv *s, const ppp_login_t *l);
     void      *login_ctx;
     uint8_t    pkt[1500];
+    /* octets cleared or initialised in the last srv_tick: the call object,
+     * the start-up picture (the tests' measure of a sample's work) */
+    size_t     work;
+    /* the next call made ready while the line waits (prep_step): the
+     * octets of s->dce from its start known to be 0, whether the work is
+     * under way, and the octets of work saved up at its pace */
+    size_t     dce_clean;
+    int        prep;
+    uint32_t   prep_credit;
 } srv_t;
 
 /* ip_out receives the IP packets that arrive from the caller. */
 void    srv_init(srv_t *s, const cfg_t *cfg, uint32_t seed, srv_ip_fn ip_out, void *ctx);
 /* One sample: the loop state (1 = off hook) and the G.711 codeword from the
  * line in, the codeword for the line out (law as in cfg.law). */
+/* the G.711 codeword for silence in the law in force */
+uint8_t srv_silence(const srv_t *s);
 uint8_t srv_tick(srv_t *s, int offhook, uint8_t rx);
 /* The same for a line whose codec receives in 16-bit linear (line.h): rx is
  * the sample on the 16-bit scale of the G.711 tables (mu-law +/-32124, A-law
@@ -259,6 +279,10 @@ size_t  srv_vj_text(const ppp_counters_t *k, char *buf, size_t n);
  * option 18 (its last request) while none was agreed -- Windows ends such a
  * call with error 742. "" and 0 when it asked for none, or MPPE is in use. */
 size_t  srv_mppe_note(const ppp_counters_t *k, char *buf, size_t n);
+/* For the log of a call: " (weak: MS-CHAPv1 keys)" when its MPPE was keyed
+ * from MS-CHAP v1, which gives the same key both ways (RFC 3079), so both
+ * directions run the same RC4 keystream; "" otherwise. */
+const char *srv_mppe_weak(const ppp_counters_t *k);
 /* One line of a call's PPP trace (ppp_config_t.trace): the time since PPP
  * started, the direction, the protocol and code by name, the identifier,
  * the length and the octets after the header that were given (cut, with
@@ -296,7 +320,7 @@ int     srv_login_how(const srv_t *s);
 
 /* The start-up picture (callspec.h) of the newest call in s->status's
  * history: 1 and it in *p, or 0 when that call has none (it was not
- * answered, or no modem ran). Valid until the next call is answered. */
+ * answered, or no modem ran). Valid until the line next goes off hook. */
 int     srv_spec(const srv_t *s, const callspec_t **p);
 
 /* transmit level: dBm0 to the RMS the modem wants (16-bit sample units) */

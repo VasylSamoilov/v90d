@@ -95,6 +95,28 @@ static void test_pieces(void)
     CHECK_EQ_I(ld_tries(0), 32);
 }
 
+/* the two tests the running system's flash tool takes over (fw/tools/nvboot.c) */
+static void test_shared_tests(void)
+{
+    uint8_t *h;
+    fresh(); install(0, 5000, 3);
+    h = S.mem + LD_BASE_A + LD_GS_HDR;
+    CHECK_EQ_I(ld_image_hdr(h), 5000);
+    CHECK_EQ_I(ld_loader_hdr(S.mem + LD_CORE_A, S.mem + LD_CORE_A + LD_GS_HDR), 1);
+    CHECK_EQ_I(ld_loader_hdr(S.mem + LD_CORE_B, S.mem + LD_CORE_B + LD_GS_HDR), 0);
+    CHECK_EQ_I(ld_image_hdr(S.mem + LD_CORE_A + LD_GS_HDR), 0);         /* the loader is no system image */
+    CHECK_EQ_I(ld_loader_hdr(S.mem + LD_BASE_A, h), 0);                 /* nor the system a loader */
+    put_uimage(LD_BASE_A + LD_GS_HDR, "v90d", LD_LOAD + 4, 5000, 3);    /* built for another address */
+    CHECK_EQ_I(ld_image_hdr(h), 0);
+    put_uimage(LD_BASE_A + LD_GS_HDR, "v90d", LD_LOAD, 0, 3);           /* empty */
+    CHECK_EQ_I(ld_image_hdr(h), 0);
+    put_uimage(LD_BASE_A + LD_GS_HDR, "v90d", LD_LOAD, LD_BASE_SIZE - LD_GS_HDR - 64, 3);
+    CHECK_EQ_I(ld_image_hdr(h), LD_BASE_SIZE - LD_GS_HDR - 64);
+    put_uimage(LD_BASE_A + LD_GS_HDR, "v90d", LD_LOAD, 5000, 3);
+    h[40] ^= 1;                                                         /* the header's checksum no longer adds up */
+    CHECK_EQ_I(ld_image_hdr(h), 0);
+}
+
 static void test_boots(int set)
 {
     uint32_t core = set ? LD_CORE_B : LD_CORE_A, base = set ? LD_BASE_B : LD_BASE_A, n = 2161190;
@@ -286,7 +308,7 @@ static void test_not_from_flash(void)
 
 int main(void)
 {
-    test_pieces(); test_boots(0); test_boots(1); test_three_starts_then_stock(); test_bad_image();
+    test_pieces(); test_shared_tests(); test_boots(0); test_boots(1); test_three_starts_then_stock(); test_bad_image();
     test_other_hardware(); test_flash_trouble(); test_not_from_flash();
     T_REPORT("loader");
 }

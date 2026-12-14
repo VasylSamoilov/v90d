@@ -27,8 +27,10 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include "httpd.h"
+#include "cfg_util.h"
 #include "sbuf.h"
 #include "page.h"
+#include "page_gz.h"          /* made by mkpagegz.sh: /ui.css and /ui.js, gzipped */
 #include "vpn.h"
 
 enum { HC_FREE = 0, HC_RECV, HC_BODY, HC_SEND, HC_LINGER };
@@ -266,13 +268,23 @@ static void spec_send(httpd_t *h, httpd_conn_t *c, int head_only, uint32_t now)
     finish_len(h, c, 200, CT_BIN, NULL, (int)k, (size_t)st.st_size, head_only, now);
 }
 
+/* Room for one request's raw input while its answer is made: the log
+ * behind GET /syslog (render_syslog) or a posted VPN profile (vpn_done).
+ * Each fills it and is done with it before it returns, nothing they call
+ * comes back here (the log is read by h->diag, the profile written by
+ * h->vpn, both before they return), and one request is answered at a
+ * time, so the two never hold it at once. Nothing is kept in it from one
+ * call to the next: each reads only what it has just put there. */
+static char scratch[HTTPD_BODY_MAX];
+typedef char httpd_scratch_fits[sizeof scratch >= VPN_PROFILE_MAX + 1 ? 1 : -1];
+
 /* GET /syslog: the log of /log in the frame of the pages, under Status. As
  * much of its end as fits once escaped, from the start of a line, the
  * newest at the bottom; the whole file is a click away (Download log). */
-static char syslog_raw[HTTPD_BODY_MAX];
 static int render_syslog(httpd_t *h, char *buf, size_t cap)
 {
     static const char tail[] = "</pre></section>\n" PAGE_END;
+    char *syslog_raw = scratch;
     sbuf_t b;
     int n = 0;
     size_t room, i, start, need = 0;
@@ -282,9 +294,9 @@ static int render_syslog(httpd_t *h, char *buf, size_t cap)
     sb_puts(&b, "<div class=head><h1>System Log</h1><a href=/calls>Call log</a></div>"
                 "<section><h2>Recent Events<a href=\"/log\" download=\"v90d-log.txt\">Download log</a></h2>\n"
                 "<pre class=\"log\">");
-    if (h->diag) n = h->diag(h->diag_ctx, syslog_raw, sizeof syslog_raw);
+    if (h->diag) n = h->diag(h->diag_ctx, syslog_raw, sizeof scratch);
     if (n < 0) n = 0;
-    if (n > (int)sizeof syslog_raw - 1) n = (int)sizeof syslog_raw - 1;
+    if (n > (int)sizeof scratch - 1) n = (int)sizeof scratch - 1;
     room = b.len + sizeof tail + 40 < cap ? cap - b.len - sizeof tail - 40 : 0;
     start = (size_t)n;
     while (start > 0) {                 /* from the end back, while it fits */
@@ -394,8 +406,6 @@ typedef struct {
     int         count;  /* how many lines carry this name */
 } hdr_t;
 
-static int is_blank(char ch) { return ch == ' ' || ch == '\t'; }
-
 /* 1 if a[0..n) is b[0..n) apart from the case of ASCII letters */
 static int ieq(const char *a, const char *b, size_t n)
 {
@@ -427,8 +437,8 @@ static void hdr_find(const char *p, size_t n, const char *name, hdr_t *o)
         if (e - b <= nl || p[b + nl] != ':' || !ieq(p + b, name, nl)) continue;
         if (o->count++) continue;
         b += nl + 1;
-        while (b < e && is_blank(p[b])) b++;
-        while (e > b && is_blank(p[e - 1])) e--;
+        while (b < e && cfg_is_blank(p[b])) b++;
+        while (e > b && cfg_is_blank(p[e - 1])) e--;
         o->v = p + b;
         o->len = e - b;
     }
@@ -475,18 +485,17 @@ static int b64_decode(const char *p, size_t n, unsigned char *out, size_t cap, s
 static int auth_ok(const char *v, size_t len, const char *pw)
 {
     unsigned char got[CRED_MAX], want[CRED_MAX];
-    size_t glen, pl = 0, i;
+    size_t glen, pl = 0;
     unsigned diff;
 
-    if (len < 6 || !ieq(v, "basic", 5) || !is_blank(v[5])) return 0;
-    for (v += 5, len -= 5; len && is_blank(*v); v++, len--) ;
+    if (len < 6 || !ieq(v, "basic", 5) || !cfg_is_blank(v[5])) return 0;
+    for (v += 5, len -= 5; len && cfg_is_blank(*v); v++, len--) ;
     memset(got, 0, sizeof got);
     if (b64_decode(v, len, got, sizeof got, &glen)) return 0;
     memset(want, 0, sizeof want);
     memcpy(want, "admin:", 6);
     while (pl < CFG_SECRET_MAX && pw[pl]) { want[6 + pl] = (unsigned char)pw[pl]; pl++; }
-    diff = (unsigned)(glen ^ (6 + pl));
-    for (i = 0; i < CRED_MAX; i++) diff |= (unsigned)(got[i] ^ want[i]);
+    diff = (unsigned)(glen ^ (6 + pl)) | cfg_ct_diff(got, want, CRED_MAX);
     return diff == 0;
 }
 
@@ -505,30 +514,73 @@ static int same_origin(const hdr_t *origin, const hdr_t *host)
     return origin->len - i == host->len && ieq(origin->v + i, host->v, host->len);
 }
 
-/* a post with an Origin of another site (a form there, posting through the
- * user's browser): answered 403 here, and 1 returned */
-static int cross_site(httpd_t *h, httpd_conn_t *c, const char *p, size_t n, uint32_t now)
+/* 1 if the Referer header names the host the request was sent to: it
+ * starts with a scheme of letters and "://", and what follows up to the
+ * first '/', '?' or '#' is the Host header, apart from case. A missing,
+ * empty or repeated Host is not the same host. */
+static int same_referer(const hdr_t *ref, const hdr_t *host)
 {
-    hdr_t og, host;
+    size_t i = 0, e;
+    if (ref->count != 1 || host->count != 1 || host->len == 0) return 0;
+    while (i < ref->len && ((ref->v[i] >= 'a' && ref->v[i] <= 'z') || (ref->v[i] >= 'A' && ref->v[i] <= 'Z'))) i++;
+    if (i == 0 || ref->len - i < 3 || memcmp(ref->v + i, "://", 3) != 0) return 0;
+    i += 3;
+    for (e = i; e < ref->len && ref->v[e] != '/' && ref->v[e] != '?' && ref->v[e] != '#'; e++) ;
+    return e - i == host->len && ieq(ref->v + i, host->v, host->len);
+}
+
+enum { FROM_HERE, FROM_ELSEWHERE, FROM_UNSAID };
+
+/* Where the request in p[0..n) comes from: a page of this host, another
+ * site, or it does not say. An Origin decides when there is one; without
+ * it a Referer stands in, since an old browser or a proxy may drop the
+ * Origin. */
+static int where_from(const char *p, size_t n)
+{
+    hdr_t og, ref, host;
     hdr_find(p, n, "origin", &og);
-    if (!og.count) return 0;
     hdr_find(p, n, "host", &host);
-    if (same_origin(&og, &host)) return 0;
-    respond_text(h, c, 403, NULL, "This request comes from another site.", 0, now);
+    if (og.count) return same_origin(&og, &host) ? FROM_HERE : FROM_ELSEWHERE;
+    hdr_find(p, n, "referer", &ref);
+    if (!ref.count) return FROM_UNSAID;
+    return same_referer(&ref, &host) ? FROM_HERE : FROM_ELSEWHERE;
+}
+
+#define NO_ORIGIN "This request does not say which page it comes from. A script can send" \
+                  " an Origin header naming this box, for example Origin: http://192.168.1.2."
+
+/* A request that may come from another site (a form there, posting through
+ * the user's browser, which carries the session cookie or cached Basic
+ * credentials, or needs none without a password): answered 403 here, and 1
+ * returned. One that does not say where it comes from is refused when it is
+ * a post (post 1), as it cannot be told from a forged one; any other
+ * request (a download) is let through. */
+static int cross_site(httpd_t *h, httpd_conn_t *c, const char *p, size_t n, int post, uint32_t now)
+{
+    int w = where_from(p, n);
+    if (w == FROM_HERE || (w == FROM_UNSAID && !post)) return 0;
+    respond_text(h, c, 403, NULL, w == FROM_UNSAID ? NO_ORIGIN : "This request comes from another site.", 0, now);
     return 1;
 }
 
 #define FORM_TYPE "application/x-www-form-urlencoded"
 
 /* /ui.js is served from one answer buffer: it must fit (C99, no static assert) */
-typedef char page_js_fits[sizeof PAGE_JS - 1 <= HTTPD_BODY_MAX ? 1 : -1];
-typedef char page_style_fits[sizeof PAGE_STYLE - 1 <= HTTPD_BODY_MAX ? 1 : -1];
+typedef char page_js_fits[sizeof page_js_gz <= HTTPD_BODY_MAX ? 1 : -1];
+typedef char page_style_fits[sizeof page_style_gz <= HTTPD_BODY_MAX ? 1 : -1];
+
+/* /ui.css and /ui.js go out as they are kept, gzipped (page_gz.h), whatever
+ * the request's Accept-Encoding says: every browser that runs these pages
+ * takes gzip, and a plain copy for one that did not ask would put the 35 KB
+ * back into RAM. A client without gzip (curl without --compressed) still
+ * gets octets that say what they are. */
+#define GZIPPED "Content-Encoding: gzip\r\n"
 
 /* the Content-Type value is the media type t (any case), alone or with parameters */
 static int media_is(const hdr_t *hd, const char *t)
 {
     size_t l = strlen(t);
-    return hd->len >= l && ieq(hd->v, t, l) && (hd->len == l || hd->v[l] == ';' || is_blank(hd->v[l]));
+    return hd->len >= l && ieq(hd->v, t, l) && (hd->len == l || hd->v[l] == ';' || cfg_is_blank(hd->v[l]));
 }
 
 /* the Content-Length of a post, at most max, into *cl: 1. Otherwise it
@@ -553,7 +605,9 @@ static int body_length(httpd_t *h, httpd_conn_t *c, const char *p, size_t n, siz
 /* ---- who may see the pages -------------------------------------------------- */
 
 #define SESSION_MS    (15u * 60u * 1000u)   /* a session ends this long after its last use */
-#define LOGIN_HOLD_MS 1000u                 /* after a wrong login nobody is heard this long */
+#define LOGIN_HOLD_MS     1000u             /* the first hold of an address after a wrong login */
+#define LOGIN_HOLD_MAX_MS 60000u            /* holds double up to this; an address quiet this
+                                               long after its hold is forgotten */
 #define SID_LEN       32
 
 /* The look the request's theme cookie asks for (page.h, page_theme): 1
@@ -565,11 +619,11 @@ static int theme_of(const char *p, size_t n)
     hdr_find(p, n, "cookie", &ck);
     while (i < ck.len) {
         size_t b, e;
-        while (i < ck.len && (is_blank(ck.v[i]) || ck.v[i] == ';')) i++;
+        while (i < ck.len && (cfg_is_blank(ck.v[i]) || ck.v[i] == ';')) i++;
         b = i;
         while (i < ck.len && ck.v[i] != ';') i++;
         e = i;
-        while (e > b && is_blank(ck.v[e - 1])) e--;
+        while (e > b && cfg_is_blank(ck.v[e - 1])) e--;
         if (e - b == 11 && memcmp(ck.v + b, "theme=light", 11) == 0) return 1;
         if (e - b == 10 && memcmp(ck.v + b, "theme=dark", 10) == 0) return 2;
     }
@@ -626,11 +680,11 @@ static int session_find(httpd_t *h, const char *p, size_t n, uint32_t now)
     if (ck.count != 1) return -1;
     while (i < ck.len) {
         size_t b, e;
-        while (i < ck.len && (is_blank(ck.v[i]) || ck.v[i] == ';')) i++;
+        while (i < ck.len && (cfg_is_blank(ck.v[i]) || ck.v[i] == ';')) i++;
         b = i;
         while (i < ck.len && ck.v[i] != ';') i++;
         e = i;
-        while (e > b && is_blank(ck.v[e - 1])) e--;
+        while (e > b && cfg_is_blank(ck.v[e - 1])) e--;
         if (e - b == 4 + SID_LEN && memcmp(ck.v + b, "sid=", 4) == 0) {
             int hit = -1;
             /* every session is compared in full, so that the time taken
@@ -661,11 +715,79 @@ static void sessions_end(httpd_t *h)
     for (j = 0; j < HTTPD_SESSIONS; j++) h->sess[j].on = 0;
 }
 
+/* ---- wrong logins, held per client address --------------------------------- */
+
+/* the milliseconds left of the hold of place j; 0 when none runs (a hold is
+ * never longer than LOGIN_HOLD_MAX_MS, which keeps this right across wrap) */
+static uint32_t hold_left(const httpd_t *h, int j, uint32_t now)
+{
+    uint32_t left = h->hold[j].until - now;
+    return h->hold[j].on && left <= LOGIN_HOLD_MAX_MS ? left : 0;
+}
+
+/* The place of addr in the table, or -1. A place whose hold ended
+ * LOGIN_HOLD_MAX_MS ago with no wrong login since is freed on the way. */
+static int hold_find(httpd_t *h, uint32_t addr, uint32_t now)
+{
+    int j, at = -1;
+    for (j = 0; j < HTTPD_HOLD_HOSTS; j++) {
+        if (h->hold[j].on && !hold_left(h, j, now) && (uint32_t)(now - h->hold[j].until) >= LOGIN_HOLD_MAX_MS)
+            h->hold[j].on = 0;
+        if (h->hold[j].on && h->hold[j].addr == addr) at = j;
+    }
+    return at;
+}
+
+/* the milliseconds addr still has to wait before a login is looked at; 0: none */
+static uint32_t held(httpd_t *h, uint32_t addr, uint32_t now)
+{
+    int j = hold_find(h, addr, now);
+    return j < 0 ? 0 : hold_left(h, j, now);
+}
+
+/* A wrong login from addr. The hold starts at a second and doubles with
+ * each further one, to LOGIN_HOLD_MAX_MS. A mistyped Basic password is no
+ * attack, so before an address's first hold Basic credentials get three
+ * tries in a row. */
+static void hold_wrong(httpd_t *h, uint32_t addr, int basic, uint32_t now)
+{
+    int j = hold_find(h, addr, now);
+    if (j < 0) {
+        /* a free place, or that of the oldest wrong login */
+        int k;
+        for (j = k = 0; k < HTTPD_HOLD_HOSTS; k++) {
+            if (!h->hold[k].on) { j = k; break; }
+            if ((uint32_t)(now - h->hold[k].last) > (uint32_t)(now - h->hold[j].last)) j = k;
+        }
+        h->hold[j].addr = addr;
+        h->hold[j].on = 1;
+        h->hold[j].bad = 0;
+        h->hold[j].hold_ms = LOGIN_HOLD_MS;
+        h->hold[j].until = now;
+    }
+    h->hold[j].last = now;
+    if (basic && h->hold[j].hold_ms == LOGIN_HOLD_MS && ++h->hold[j].bad < 3) {
+        h->hold[j].until = now;             /* no hold yet; quiet from now */
+        return;
+    }
+    h->hold[j].bad = 0;
+    h->hold[j].until = now + h->hold[j].hold_ms;
+    h->hold[j].hold_ms = h->hold[j].hold_ms >= LOGIN_HOLD_MAX_MS / 2 ? LOGIN_HOLD_MAX_MS : 2u * h->hold[j].hold_ms;
+}
+
+/* a right login from addr: its slate is clean */
+static void hold_clear(httpd_t *h, uint32_t addr, uint32_t now)
+{
+    int j = hold_find(h, addr, now);
+    if (j >= 0) h->hold[j].on = 0;
+}
+
 /* Without an admin password everybody may. With one: the session cookie
  * of the login page, or Basic credentials (scripts). 1 = may, 0 = may not
  * and offered nothing, -1 = offered Basic credentials that are wrong. */
-static int authorised(httpd_t *h, const char *p, size_t n, uint32_t now)
+static int authorised(httpd_t *h, const httpd_conn_t *c, size_t n, uint32_t now)
 {
+    const char *p = c->rx;
     hdr_t hd;
 
     if (!h->cfg->admin_password[0]) return 1;
@@ -673,11 +795,9 @@ static int authorised(httpd_t *h, const char *p, size_t n, uint32_t now)
     if (hd.count) {
         /* the same hold as for a wrong login: while it lasts no password is
          * even looked at, so guessing goes no faster this way than by /login */
-        if (h->hold_on && (int32_t)(h->hold_until - now) > 0) return -1;
-        h->hold_on = 0;
-        if (hd.count == 1 && auth_ok(hd.v, hd.len, h->cfg->admin_password)) { h->bad_auth = 0; return 1; }
-        /* a mistyped password is no attack: the hold comes with the third in a row */
-        if (++h->bad_auth >= 3) { h->bad_auth = 0; h->hold_on = 1; h->hold_until = now + LOGIN_HOLD_MS; }
+        if (held(h, c->peer, now)) return -1;
+        if (hd.count == 1 && auth_ok(hd.v, hd.len, h->cfg->admin_password)) { hold_clear(h, c->peer, now); return 1; }
+        hold_wrong(h, c->peer, 1, now);
         return -1;
     }
     return session_ok(h, p, n, now);
@@ -738,11 +858,11 @@ static void login_done(httpd_t *h, httpd_conn_t *c, uint32_t now)
 
     if (r < 0) { respond_text(h, c, 400, NULL, NULL, 0, now); return; }
     if (r == 0) {
-        h->hold_on = 1;
-        h->hold_until = now + LOGIN_HOLD_MS;
+        hold_wrong(h, c->peer, 0, now);
         finish(h, c, 401, CT_HTML, NULL, login_render_html(1, body, HTTPD_BODY_MAX), 0, now);
         return;
     }
+    hold_clear(h, c->peer, now);
     if (session_new(h, now)) { respond_text(h, c, 500, NULL, NULL, 0, now); return; }
     sb_init(&s, extra, sizeof extra);
     sb_puts(&s, "Location: /\r\nSet-Cookie: sid="); sb_puts(&s, h->sid);
@@ -764,7 +884,7 @@ static void login_done(httpd_t *h, httpd_conn_t *c, uint32_t now)
  * `remove=1`. */
 static void vpn_done(httpd_t *h, httpd_conn_t *c, uint32_t now)
 {
-    static char text[VPN_PROFILE_MAX + 1];
+    char *text = scratch;                   /* VPN_PROFILE_MAX + 1 octets at least */
     char *body = c->tx + HTTPD_HDR_RESERVE;
     char msg[VPN_MSG_MAX], remote[48];
     size_t n = c->body_want, len = 0;
@@ -908,7 +1028,7 @@ static void settings_request(httpd_t *h, httpd_conn_t *c, size_t n, int method, 
     if (method == M_OTHER) { respond_text(h, c, 405, ALLOW_FORM, NULL, 0, now); return; }
 
     {
-        int a = authorised(h, p, n, now);
+        int a = authorised(h, c, n, now);
         if (a != 1) { refuse(h, c, a, method != M_POST, head_only, now); return; }
     }
     if (!h->cfg->admin_password[0] && !host_is_address(p, n)) {
@@ -947,7 +1067,7 @@ static void take_body(httpd_t *h, httpd_conn_t *c, size_t n, size_t max, int log
     c->post_login = login;
     /* a form on some other site must not be able to post here through the
      * user's browser */
-    if (cross_site(h, c, p, n, now)) return;
+    if (cross_site(h, c, p, n, 1, now)) return;
     hdr_find(p, n, "transfer-encoding", &hd);
     if (hd.count) goto bad;
     hdr_find(p, n, "content-type", &hd);
@@ -989,7 +1109,7 @@ static void firmware_request(httpd_t *h, httpd_conn_t *c, size_t n, int method, 
         respond_text(h, c, 405, (sub == 1 || sub == 3) ? "Allow: POST\r\n" : sub == 2 ? ALLOW_FORM : ALLOW_READ, NULL, head_only, now);
         return;
     }
-    a = authorised(h, p, n, now);
+    a = authorised(h, c, n, now);
     if (a != 1) { refuse(h, c, a, method != M_POST, head_only, now); return; }
     if (!h->cfg->admin_password[0] && !host_is_address(p, n)) {
         respond_text(h, c, 403, NULL, BY_ADDRESS, head_only, now);
@@ -1010,7 +1130,7 @@ static void firmware_request(httpd_t *h, httpd_conn_t *c, size_t n, int method, 
     }
 
     /* a post: everything about it is checked here, its body is not ours */
-    if (cross_site(h, c, p, n, now)) return;
+    if (cross_site(h, c, p, n, 1, now)) return;
     if (sub == 3) {
         const char *why;
         if (!h->fw.install) { respond_text(h, c, 501, NULL, "This firmware cannot update itself.", 0, now); return; }
@@ -1109,7 +1229,7 @@ static void handle(httpd_t *h, httpd_conn_t *c, size_t n, uint32_t now)
     if (plen == 14 && memcmp(uri, "/dreamcast/vpn", 14) == 0) {
         int a;
         if (method != M_POST) { respond_text(h, c, 405, "Allow: POST\r\n", NULL, method == M_HEAD, now); return; }
-        a = authorised(h, c->rx, n, now);
+        a = authorised(h, c, n, now);
         if (a != 1) { refuse(h, c, a, 0, 0, now); return; }
         if (!h->cfg->admin_password[0] && !host_is_address(c->rx, n)) { respond_text(h, c, 403, NULL, BY_ADDRESS, 0, now); return; }
         if (!h->vpn) { respond_text(h, c, 403, NULL, "A profile cannot be kept here.", 0, now); return; }
@@ -1131,13 +1251,13 @@ static void handle(httpd_t *h, httpd_conn_t *c, size_t n, uint32_t now)
         if (method != M_GET && method != M_POST) {
             respond_text(h, c, 405, "Allow: GET, POST\r\n", NULL, method == M_HEAD, now); return;
         }
-        a = authorised(h, c->rx, n, now);
+        a = authorised(h, c, n, now);
         if (a != 1) { refuse(h, c, a, 0, 0, now); return; }
         if (!h->cfg->admin_password[0] && !host_is_address(c->rx, n)) {
             respond_text(h, c, 403, NULL, BY_ADDRESS, 0, now); return;
         }
         if (method == M_POST) {
-            if (cross_site(h, c, c->rx, n, now)) return;
+            if (cross_site(h, c, c->rx, n, 1, now)) return;
             hdr_find(c->rx, n, "x-send-recording", &dest);
             if (dest.count != 1 || !dest.len) { respond_text(h, c, 403, NULL, NULL, 0, now); return; }
         }
@@ -1148,7 +1268,7 @@ static void handle(httpd_t *h, httpd_conn_t *c, size_t n, uint32_t now)
                h->full_audio(port, number, &bytes, &truncated);
         if (plen == 12) {
             if (!full) { respond_text(h, c, 404, NULL, NULL, 0, now); return; }
-            if (cross_site(h, c, c->rx, n, now)) return;
+            if (cross_site(h, c, c->rx, n, 0, now)) return;
             c->audio_port = port; c->audio_call = number; c->audio_len = bytes; c->audio_off = 0;
             finish_len(h, c, 200, CT_BIN, truncated ?
                 "Content-Disposition: attachment; filename=\"full-call-truncated.cap\"\r\n" :
@@ -1176,13 +1296,13 @@ static void handle(httpd_t *h, httpd_conn_t *c, size_t n, uint32_t now)
         int a;
 
         if (method != M_POST) { respond_text(h, c, 405, "Allow: POST\r\n", NULL, method == M_HEAD, now); return; }
-        a = authorised(h, c->rx, n, now);
+        a = authorised(h, c, n, now);
         if (a != 1) { refuse(h, c, a, 0, 0, now); return; }
         if (!h->cfg->admin_password[0] && !host_is_address(c->rx, n)) {
             respond_text(h, c, 403, NULL, BY_ADDRESS, 0, now);
             return;
         }
-        if (cross_site(h, c, c->rx, n, now)) return;
+        if (cross_site(h, c, c->rx, n, 1, now)) return;
         /* the owner of the server looks at restart_asked and does it, once
          * this answer is out; whatever body came with the post is not read */
         h->restart_asked = 1;
@@ -1200,14 +1320,44 @@ static void handle(httpd_t *h, httpd_conn_t *c, size_t n, uint32_t now)
         if (!h->cfg->admin_password[0]) {       /* nothing to log in to */
             respond_text(h, c, 303, "Location: /settings\r\n", NULL, method == M_HEAD, now);
         } else if (method == M_POST) {
-            if (h->hold_on && (int32_t)(h->hold_until - now) > 0)
-                respond_text(h, c, 429, NULL, "Wait a second and try again.", 0, now);
-            else { h->hold_on = 0; take_body(h, c, n, LOGIN_BODY_MAX, 1, now); }
-        } else if (authorised(h, c->rx, n, now) == 1) {
+            uint32_t wait = held(h, c->peer, now);
+            if (wait) {
+                /* whole seconds, rounded up */
+                char ra[40]; sbuf_t s;
+                sb_init(&s, ra, sizeof ra);
+                sb_puts(&s, "Retry-After: "); sb_u64(&s, (wait + 999u) / 1000u); sb_puts(&s, "\r\n");
+                sb_end(&s);
+                respond_text(h, c, 429, ra, "Too many wrong logins from this address. Wait and try again.", 0, now);
+            } else take_body(h, c, n, LOGIN_BODY_MAX, 1, now);
+        } else if (authorised(h, c, n, now) == 1) {
             respond_text(h, c, 303, "Location: /\r\n", NULL, method == M_HEAD, now);
         } else {
             finish(h, c, 200, CT_HTML, NULL, login_render_html(0, body, HTTPD_BODY_MAX),
                    method == M_HEAD, now);
+        }
+        return;
+    }
+    if (plen == 7 && memcmp(uri, "/logout", 7) == 0) {
+        /* Ending a session changes something, so another site's page must
+         * not be able to do it through the user's browser. A GET from a page
+         * of this host (the Logout link) does it, as does a post that passes
+         * the checks of every post; any other GET or HEAD gets a button that
+         * posts here. */
+        char *body = c->tx + HTTPD_HDR_RESERVE;
+        if (method == M_OTHER) { respond_text(h, c, 405, ALLOW_FORM, NULL, 0, now); return; }
+        if (method == M_POST ? !cross_site(h, c, c->rx, n, 1, now) : method == M_GET && where_from(c->rx, n) == FROM_HERE) {
+            int j = session_find(h, c->rx, n, now);
+            if (j >= 0) h->sess[j].on = 0;
+            respond_text(h, c, 303, "Location: /\r\nSet-Cookie: sid=; Path=/; Max-Age=0\r\n", NULL, 0, now);
+        } else if (method != M_POST) {
+            sbuf_t s;
+            sb_init(&s, body, HTTPD_BODY_MAX);
+            page_top(&s, "logout", "", -1, "Logout");
+            sb_puts(&s, "<div class=\"lg\"><form method=\"post\" action=\"/logout\">\n<section><h2>Log Out</h2>\n"
+                        "<p>End this session of the " PAGE_NAME " settings?</p>\n"
+                        "<p class=\"act\"><input type=\"submit\" value=\"Log Out\"></p></section>\n"
+                        "</form></div>\n" PAGE_ALONE_END);
+            finish(h, c, 200, CT_HTML, NULL, sb_end(&s), method == M_HEAD, now);
         }
         return;
     }
@@ -1232,11 +1382,6 @@ static void handle(httpd_t *h, httpd_conn_t *c, size_t n, uint32_t now)
     else if (plen == 7 && memcmp(uri, "/config", 7) == 0) view = V_CONFIG;
     else if (plen == 4 && memcmp(uri, "/log", 4) == 0) view = V_LOG;
     else if (plen == 7 && memcmp(uri, "/syslog", 7) == 0) view = V_SYSLOG;
-    else if (plen == 7 && memcmp(uri, "/logout", 7) == 0) {
-        { int j = session_find(h, c->rx, n, now); if (j >= 0) h->sess[j].on = 0; }
-        respond_text(h, c, 303, "Location: /\r\nSet-Cookie: sid=; Path=/; Max-Age=0\r\n", NULL, head_only, now);
-        return;
-    }
     else if (plen == 6 && memcmp(uri, "/theme", 6) == 0) {
         /* the light and dark switch in the pages' header: no login needed, it
          * keeps nothing but the viewer's own look */
@@ -1246,15 +1391,15 @@ static void handle(httpd_t *h, httpd_conn_t *c, size_t n, uint32_t now)
     else if (plen == 7 && memcmp(uri, "/ui.css", 7) == 0) {
         /* the pages' style sheet (page.h): the same for everyone, as /ui.js */
         char *body = c->tx + HTTPD_HDR_RESERVE;
-        memcpy(body, PAGE_STYLE, sizeof PAGE_STYLE - 1);
-        finish(h, c, 200, CT_CSS, NULL, (int)(sizeof PAGE_STYLE - 1), head_only, now);
+        memcpy(body, page_style_gz, sizeof page_style_gz);
+        finish(h, c, 200, CT_CSS, GZIPPED, (int)sizeof page_style_gz, head_only, now);
         return;
     }
     else if (plen == 6 && memcmp(uri, "/ui.js", 6) == 0) {
         /* the pages' script (page.h): the same for everyone, nothing of the box in it */
         char *body = c->tx + HTTPD_HDR_RESERVE;
-        memcpy(body, PAGE_JS, sizeof PAGE_JS - 1);
-        finish(h, c, 200, CT_JS, NULL, (int)(sizeof PAGE_JS - 1), head_only, now);
+        memcpy(body, page_js_gz, sizeof page_js_gz);
+        finish(h, c, 200, CT_JS, GZIPPED, (int)sizeof page_js_gz, head_only, now);
         return;
     }
     else if (plen == 14 && memcmp(uri, "/cgi-bin/login", 14) == 0) {
@@ -1273,7 +1418,7 @@ static void handle(httpd_t *h, httpd_conn_t *c, size_t n, uint32_t now)
         return;
     }
     {
-        int a = authorised(h, c->rx, n, now);
+        int a = authorised(h, c, n, now);
         if (a != 1) { refuse(h, c, a, view != V_JSON && view != V_JSON2 && view != V_CALL_JSON && view != V_CALL_SPEC, head_only, now); return; }
     }
     respond(h, c, 200, view, head_only, now);
@@ -1330,15 +1475,14 @@ void httpd_init(httpd_t *h, cfg_t *cfg, const status_t *status)
     h->status = status;
     h->status2 = NULL;
     {   /* the mark in the addresses of /ui.css and /ui.js (page.h, page_mark):
-         * FNV-1a of both texts, so a browser fetches them afresh whenever
-         * either changes, even between two builds of the same version */
+         * FNV-1a of what both serve (their gzip octets), so a browser fetches
+         * them afresh whenever either changes, even between two builds of
+         * the same version */
         static const char hex[] = "0123456789abcdef";
-        const char *style = PAGE_STYLE;       /* the text /ui.css serves */
-        const char *js = PAGE_JS;             /* the text /ui.js serves */
         uint32_t m = 2166136261u;
         size_t k;
-        for (k = 0; k < sizeof PAGE_STYLE - 1; k++) m = (m ^ (unsigned char)style[k]) * 16777619u;
-        for (k = 0; k < sizeof PAGE_JS - 1; k++) m = (m ^ (unsigned char)js[k]) * 16777619u;
+        for (k = 0; k < sizeof page_style_gz; k++) m = (m ^ page_style_gz[k]) * 16777619u;
+        for (k = 0; k < sizeof page_js_gz; k++) m = (m ^ page_js_gz[k]) * 16777619u;
         for (k = 0; k < 8; k++) page_mark[k] = hex[(m >> (28 - 4 * k)) & 15u];
         page_mark[8] = 0;
     }
@@ -1386,6 +1530,17 @@ static int set_nonblock_cloexec(int fd)
 
 int httpd_adopt(httpd_t *h, int fd, uint32_t now_ms)
 {
+    struct sockaddr_in sa;
+    socklen_t sl = sizeof sa;
+    uint32_t peer = 0;
+    memset(&sa, 0, sizeof sa);
+    if (fd >= 0 && getpeername(fd, (struct sockaddr *)&sa, &sl) == 0 && sa.sin_family == AF_INET)
+        peer = ntohl(sa.sin_addr.s_addr);
+    return httpd_adopt_from(h, fd, peer, now_ms);
+}
+
+int httpd_adopt_from(httpd_t *h, int fd, uint32_t peer, uint32_t now_ms)
+{
     httpd_conn_t *c;
     int i;
 
@@ -1412,6 +1567,7 @@ int httpd_adopt(httpd_t *h, int fd, uint32_t now_ms)
     }
     c = &h->conn[i];
     c->fd = fd;
+    c->peer = peer;
     c->state = HC_RECV;
     c->deadline = now_ms + h->rx_timeout_ms;
     c->rx_len = c->tx_off = c->tx_end = 0;

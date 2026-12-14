@@ -4,7 +4,8 @@
  * Written from the two RFCs. A compressor for the direction we transmit
  * and a decompressor for the direction we receive; both work on whole
  * packets and never allocate. The sequence number, the choice between the
- * compressed and the native form and the CCP negotiation live in ppp.c.
+ * compressed and the native form and the CCP negotiation live in
+ * ppp_data.c and ppp_ccp.c.
  *
  * What a "packet" is here (RFC 1979 2.1): the PPP Protocol field, already
  * in its one-octet form where the number allows it, followed by the
@@ -20,15 +21,27 @@
 #include <stdint.h>
 
 /* Largest window, as the base-2 logarithm of its size (RFC 1979 section 3:
- * 8 to 15). A compile-time limit: the compressor's tables and the
- * decompressor's window are sized by it. With less than 15 we ask the peer
- * for the smaller window in our own request and use at most this much of
- * what the peer allows us. */
+ * 8 to 15). A compile-time limit: the compressor's tables are sized by it,
+ * and we use at most this much of what the peer allows us. */
 #ifndef PPP_DEFLATE_MAX_WBITS
 #define PPP_DEFLATE_MAX_WBITS 15
 #endif
 #define PPP_DEFLATE_MIN_WBITS 8
 #define PPP_DEFLATE_WSIZE     (1u << PPP_DEFLATE_MAX_WBITS)
+
+/* Largest window we ask the peer to compress with towards us, and so the
+ * window the decompressor in ppp_t is built for (ppp.h). A compile-time
+ * limit, 8 to PPP_DEFLATE_MAX_WBITS: 12 is 4096 octets of history per
+ * port in place of 32768, for a little less compression of what the peer
+ * sends (the table in README.md). A peer that wants a larger one is asked
+ * for the next algorithm instead (ppp_ccp.c). */
+#ifndef PPP_DEFLATE_RX_MAX_WBITS
+#define PPP_DEFLATE_RX_MAX_WBITS 12
+#endif
+#if PPP_DEFLATE_RX_MAX_WBITS < PPP_DEFLATE_MIN_WBITS || PPP_DEFLATE_RX_MAX_WBITS > PPP_DEFLATE_MAX_WBITS
+#error "PPP_DEFLATE_RX_MAX_WBITS must be 8 to PPP_DEFLATE_MAX_WBITS"
+#endif
+#define PPP_DEFLATE_RX_WSIZE  (1u << PPP_DEFLATE_RX_MAX_WBITS)
 
 /* Longest packet: PPP_MAX_MRU octets of information and two of protocol. */
 #define PPP_DEFLATE_MAX_PKT   1502
@@ -111,23 +124,32 @@ typedef struct {
     uint16_t index[16];               /* and its place in the symbol list */
 } ppp_deflate_code_t;
 
+/* The window itself is the caller's: wsize octets that it keeps next to
+ * this, so that one build can hold decompressors of different windows
+ * (ppp_t one of PPP_DEFLATE_RX_WSIZE, a test's peer one of the largest). */
 typedef struct {
+    uint8_t *win;                     /* circular, wsize octets */
+    uint32_t wsize;                   /* the window agreed, 1 << wbits */
     uint32_t wpos;                    /* next octet of win[] to be written */
-    uint32_t whave;                   /* octets of history, at most WSIZE */
-    uint8_t  win[PPP_DEFLATE_WSIZE];  /* circular */
+    uint32_t whave;                   /* octets of history, at most wsize */
     /* the codes of the block being read, symbols in code order */
     ppp_deflate_code_t lc, dc;
     uint16_t lsym[288], dsym[32];
     int fixed;              /* lc and dc hold the fixed codes (3.2.6): not built again */
 } ppp_deflate_dec_t;
 
-void ppp_deflate_dec_init(ppp_deflate_dec_t *d);
-#define ppp_deflate_dec_reset ppp_deflate_dec_init
+/* win: 1 << wbits octets (wbits clamped to 8..PPP_DEFLATE_MAX_WBITS), the
+ * window agreed for this direction: no match may reach further back. The
+ * history is empty. */
+void ppp_deflate_dec_init(ppp_deflate_dec_t *d, uint8_t *win, int wbits);
+/* Forget the history and keep the window (Reset-Ack, RFC 1979 section 2). */
+void ppp_deflate_dec_reset(ppp_deflate_dec_t *d);
 
 /* Decompress one packet (as received: without the 00 00 FF FF). Returns
- * the length written to out, or -1 if the data is not a valid packet or
- * does not fit in max; the history is unchanged then and the caller has
- * to resynchronise (Reset-Request). */
+ * the length written to out, or -1 if the data is not a valid packet,
+ * reaches further back than the window or does not fit in max; the
+ * history is unchanged then and the caller has to resynchronise
+ * (Reset-Request). */
 int ppp_deflate_decompress(ppp_deflate_dec_t *d, const uint8_t *in, size_t n,
                            uint8_t *out, size_t max);
 

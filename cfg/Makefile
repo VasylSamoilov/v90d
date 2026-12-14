@@ -10,11 +10,15 @@ BUILD   := build
 ARM_CC  ?= $(wildcard $(CURDIR)/../toolchain/*/bin/arm-linux-gcc)
 QEMU    ?= qemu-arm-static
 
-INC     := -I. -I../test
-LIB_SRC := config.c status.c settings.c firmware.c httpd.c vpn.c
-LIB_HDR := config.h status.h settings.h firmware.h httpd.h sbuf.h page.h vpn.h
+INC     := -I. -I../test -I$(BUILD)
+LIB_SRC := config.c status.c settings.c firmware.c httpd.c vpn.c sbuf.c pagetop.c
+LIB_HDR := config.h status.h settings.h firmware.h httpd.h sbuf.h page.h vpn.h cfg_util.h cfg_key.h
 SUP_HDR := ../test/test.h
-TESTS   := test_config test_status test_settings test_firmware test_httpd test_vpn
+# the pages' style sheet and script, gzipped, for httpd.c (mkpagegz.sh);
+# made with the build machine's compiler, also for the ARM tests
+HOSTCC  ?= cc
+GEN_HDR := $(BUILD)/page_gz.h
+TESTS   := test_config test_status test_settings test_firmware test_httpd test_vpn test_sbuf
 
 .PHONY: all test test-arm clean
 all: test
@@ -22,17 +26,42 @@ all: test
 $(BUILD):
 	@mkdir -p $(BUILD)
 
-$(BUILD)/test_%: test/test_%.c $(LIB_SRC) $(LIB_HDR) $(SUP_HDR) | $(BUILD)
-	$(CC) $(CFLAGS) $(INC) -o $@ $< $(LIB_SRC)
+$(GEN_HDR): mkpagegz.sh page.h sbuf.h | $(BUILD)
+	sh mkpagegz.sh '$(HOSTCC)' $(BUILD) > $@.part && mv $@.part $@
+
+# the library is compiled once, into objects that every test links (the ARM
+# twins have their own directory)
+LIB_OBJ     := $(LIB_SRC:%.c=$(BUILD)/obj/%.o)
+LIB_OBJ_ARM := $(LIB_SRC:%.c=$(BUILD)/obj-arm/%.o)
+$(BUILD)/obj/%.o: %.c $(LIB_HDR) $(SUP_HDR) $(GEN_HDR)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INC) -c -o $@ $<
+$(BUILD)/obj-arm/%.o: %.c $(LIB_HDR) $(SUP_HDR) $(GEN_HDR)
+	@mkdir -p $(@D)
+	$(ARM_CC) $(CFLAGS) $(INC) -c -o $@ $<
+.SECONDARY: $(LIB_OBJ) $(LIB_OBJ_ARM)
+
+$(BUILD)/test_%: test/test_%.c $(LIB_OBJ) $(LIB_HDR) $(SUP_HDR) $(GEN_HDR) | $(BUILD)
+	$(CC) $(CFLAGS) $(INC) -o $@ $< $(LIB_OBJ)
 
 test: $(addprefix $(BUILD)/,$(TESTS))
 	@echo "== running host tests =="
 	@fail=0; for t in $(TESTS); do ./$(BUILD)/$$t || fail=1; done; \
 	 if [ $$fail -eq 0 ]; then echo "ALL TESTS PASS"; else echo "TESTS FAILED"; exit 1; fi
 
+# the same tests under AddressSanitizer and UndefinedBehaviorSanitizer, in a
+# build directory of their own; any report fails the run. Warnings are shown
+# but not fatal here: gcc's -fsanitize=undefined hides value ranges from its
+# warnings and they report what cannot happen (gcc's manual advises against
+# -Werror with sanitizers); the plain build keeps -Werror.
+ASAN_FLAGS ?= -fsanitize=address,undefined -fno-omit-frame-pointer -O1 -g -Wno-error
+.PHONY: test-asan
+test-asan:
+	@UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 $(MAKE) BUILD=build-asan CFLAGS="$(CFLAGS) $(ASAN_FLAGS)" test
+
 # cross-build the same tests for the ARM926 target and run under qemu
-$(BUILD)/arm_test_%: test/test_%.c $(LIB_SRC) $(LIB_HDR) $(SUP_HDR) | $(BUILD)
-	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ $< $(LIB_SRC)
+$(BUILD)/arm_test_%: test/test_%.c $(LIB_OBJ_ARM) $(LIB_HDR) $(SUP_HDR) $(GEN_HDR) | $(BUILD)
+	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ $< $(LIB_OBJ_ARM)
 
 test-arm: $(addprefix $(BUILD)/arm_,$(TESTS))
 	@echo "== running ARM tests under $(QEMU) =="
@@ -40,4 +69,17 @@ test-arm: $(addprefix $(BUILD)/arm_,$(TESTS))
 	 if [ $$fail -eq 0 ]; then echo "ALL ARM TESTS PASS"; else echo "ARM TESTS FAILED"; exit 1; fi
 
 clean:
-	rm -rf $(BUILD)
+	rm -rf $(BUILD) build-asan
+
+# ---- fuzz targets (fuzz/, test/fuzz.mk): make fuzz [FUZZ_SECONDS=60], make fuzz-smoke
+FUZZ_TARGETS         := fz_httpd fz_config fz_settings fz_vpn
+FUZZ_SRC_fz_httpd    := $(LIB_SRC)
+FUZZ_SRC_fz_config   := $(LIB_SRC)
+FUZZ_SRC_fz_settings := $(LIB_SRC)
+FUZZ_SRC_fz_vpn      := vpn.c
+FUZZ_DEPS            := $(GEN_HDR) $(LIB_HDR)
+FUZZ_MAX_fz_httpd    := 12288
+FUZZ_MAX_fz_config   := 16384
+FUZZ_MAX_fz_settings := 8193
+FUZZ_MAX_fz_vpn      := 12288
+include ../test/fuzz.mk

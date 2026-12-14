@@ -12,6 +12,7 @@
 #include <sys/socket.h>
 #include <sys/types.h>
 #include "bbsdial.h"
+#include "octets.h"
 
 /* all of b[0..n) to fd, however long the other end takes */
 static int put_all(int fd, const char *b, size_t n)
@@ -81,8 +82,6 @@ int bbsdial_is_public(uint32_t a)
     return 1;
 }
 
-static uint32_t v4_at(const uint8_t *a, int at) { return (uint32_t)a[at] << 24 | (uint32_t)a[at + 1] << 16 | (uint32_t)a[at + 2] << 8 | a[at + 3]; }
-
 static uint8_t pref64[16];
 static int pref64_len;
 void bbsdial_set_pref64(const uint8_t p[16], int len)
@@ -110,7 +109,7 @@ static int carries_v4(const uint8_t a[16], uint32_t *v4)
     static const uint8_t wk[12] = { 0, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0 };
     if (in_nat64(a, wk, 96, v4)) return 1;
     if (pref64_len && in_nat64(a, pref64, pref64_len, v4)) return 1;
-    if (a[0] == 0x20 && a[1] == 0x02) { *v4 = v4_at(a, 2); return 1; }
+    if (a[0] == 0x20 && a[1] == 0x02) { *v4 = rd32(a + 2); return 1; }
     return 0;
 }
 
@@ -119,7 +118,7 @@ int bbsdial_is_self6(const uint8_t a[16])
     static const uint8_t zero[12] = { 0 }, mapped[12] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff };
     struct sockaddr_in6 s; socklen_t sl = sizeof s; int u, own = 0;
     if (memcmp(a, zero, 12) == 0) return 1;                     /* ::, ::1 and the old IPv4-compatible */
-    if (memcmp(a, mapped, 12) == 0) return bbsdial_is_self(v4_at(a, 12));
+    if (memcmp(a, mapped, 12) == 0) return bbsdial_is_self(rd32(a + 12));
     if (a[0] == 0xfe && (a[1] & 0xc0) == 0x80) return 1;       /* link-local */
     if (a[0] == 0xff) return 1;                                 /* multicast */
     {   /* NAT64 or 6to4 to the box itself */
@@ -143,7 +142,7 @@ int bbsdial_is_public6(const uint8_t a[16])
     /* the well-known NAT64 prefix and 6to4 (fixed, not anyone's say): by the
      * IPv4 address they carry */
     if (in_nat64(a, wk, 96, &v4)) return bbsdial_is_public(v4);
-    if (a[0] == 0x20 && a[1] == 0x02) return bbsdial_is_public(v4_at(a, 2));
+    if (a[0] == 0x20 && a[1] == 0x02) return bbsdial_is_public(rd32(a + 2));
     if ((a[0] & 0xe0) != 0x20) return 0;                        /* global unicast is 2000::/3 */
     if (a[0] == 0x20 && a[1] == 0x01) {
         if (a[2] == 0x0d && a[3] == 0xb8) return 0;             /* documentation */

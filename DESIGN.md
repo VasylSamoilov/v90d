@@ -161,8 +161,9 @@ shown as "Bell 212A". Bell 103 has no error control, as V.21.
   caller offers it; `v42/README.md`), and an asynchronous
   start-stop fallback for callers without error control.
 - `ppp/`: server only. LCP, PAP, CHAP-MD5 and MS-CHAPv2 against a static
-  user table, IPCP with address and DNS assignment. VJ compression, IPv6CP
-  and multilink are rejected.
+  user table, IPCP with address and DNS assignment, and Van Jacobson TCP/IP
+  header compression (RFC 1144, `ppp_vj.c`), on by default (`cfg.no_vj`
+  turns it off). IPv6CP and multilink are rejected.
 - PPP compression (CCP, RFC 1962) is in `ppp/` too, on by default
   (`[ppp] compression`). Two algorithms written from the RFCs:
   Deflate (RFC 1979 over RFC 1951, `ppp_deflate.c`), which is what Linux
@@ -173,9 +174,13 @@ shown as "Bell 212A". Bell 103 has no error control, as V.21.
   repaired with Reset-Request / Reset-Ack, so it works on calls without
   error control. It runs in the daemon's main loop, never in the modem's
   sample path, and is bounded twice: a cap on the candidates examined per
-  packet and a budget of 40 octets per millisecond per port, beyond which
-  packets go out uncompressed. About 193 kB of state per port with the
-  32 KiB window (`PPP_DEFLATE_MAX_WBITS`, compile time). It works on the
+  packet (and no further search once 384 octets have found no match) and a
+  budget of 40 octets per millisecond per port, which MPPE uses too: past
+  it the packet is held (`PPP_ERR_FULL`) until a later tick, never sent
+  uncompressed. About 176 kB of state per port (`ppp_t`) with the 32 KiB
+  compressor window (`PPP_DEFLATE_MAX_WBITS`, compile time); the
+  decompressor holds 4 KiB (`PPP_DEFLATE_RX_MAX_WBITS`, 12), the largest
+  window we ask the peer to use. It works on the
   packets, above V.42 bis / V.44, which then find nothing left to remove;
   the gain over V.44 alone comes from the larger window and the Huffman
   coding. Readings and figures: `ppp/README.md`.
@@ -305,9 +310,12 @@ front. A port whose own number looks like one of them keeps its number.
   255 is doubled towards the board; CR is CR NUL while we are not binary.
   A board that speaks no telnet at all (raw TCP) works the same.
 - **The list** (format in `srv/bbs.h`). The image carries Netstalgia's
-  signed list as it was at the release, `lists/bbs.txt` as
-  `/etc/v90d.bbs` (`/obi/bbs.txt` on the OBi200; `make -C fw
-  bbs-snapshot` takes it and checks its signature). The first call to the
+  signed list as it was at the release, `lists/bbs.txt` gzipped as
+  `/etc/v90d.bbs.gz` (the initramfs is RAM: 26 KB in place of 68; the
+  daemon reads it through zcat, `srv/lfile.h`, never unpacked to a file),
+  or as it is as `/obi/bbs.txt` on the OBi200, whose squashfs is
+  compressed already (`make -C fw bbs-snapshot` takes it and checks its
+  signature). The first call to the
   number or the first look at the BBS page makes the box fetch the
   current one, then once a day (`fw/bbsfetch.sh`): plain http from
   `http://api.netstalgia.online/v1/bbs.txt`, Netstalgia's copy of the
@@ -827,7 +835,7 @@ box whose trial script still finds the old image. Then the scheme is
 |---|---|---|
 | the signature that makes the box ours | X, 4 octets | `v90d_tries` in the environment |
 | count of unconfirmed starts | X + 0x10000, one word | `v90d_tries` |
-| settings | X + 0x20000, 64 KiB | 0x060000, 64 KiB |
+| settings | X + 0x20000, 64 KiB (copy at the start, backup at + 0x8000) | 0x060000, 64 KiB (same two copies) |
 | system image | our set's `base` + 0x200, behind a stock header | 0x2E0000, bare |
 
 **Settings in the loader scheme are inside our own `core`**, beyond the

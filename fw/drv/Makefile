@@ -13,10 +13,21 @@ include ../../libv90m.mk
 .PHONY: test test-arm clean
 $(BUILD):
 	@mkdir -p $(BUILD)
-$(BUILD)/%: test/%.c $(SRC) $(wildcard *.h test/*.h) $(LIBV90M_A) | $(BUILD)
-	$(CC) $(CFLAGS) -I../../test $(LIBV90M_INC) -I. -o $@ $< $(SRC) $(LIBV90M_A) -lm
-$(BUILD)/arm_%: test/%.c $(SRC) $(wildcard *.h test/*.h) $(LIBV90M_A_ARM) | $(BUILD)
-	$(ARM_CC) $(CFLAGS) -static -I../../test $(LIBV90M_INC) -I. -o $@ $< $(SRC) $(LIBV90M_A_ARM) -lm
+# the sources are compiled once, into objects that every test links (the
+# ARM twins have their own directory)
+OBJ     := $(SRC:%.c=$(BUILD)/obj/%.o)
+OBJ_ARM := $(SRC:%.c=$(BUILD)/obj-arm/%.o)
+$(BUILD)/obj/%.o: %.c $(wildcard *.h test/*.h)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -I../../test $(LIBV90M_INC) -I. -c -o $@ $<
+$(BUILD)/obj-arm/%.o: %.c $(wildcard *.h test/*.h)
+	@mkdir -p $(@D)
+	$(ARM_CC) $(CFLAGS) -I../../test $(LIBV90M_INC) -I. -c -o $@ $<
+.SECONDARY: $(OBJ) $(OBJ_ARM)
+$(BUILD)/%: test/%.c $(OBJ) $(wildcard *.h test/*.h) $(LIBV90M_A) | $(BUILD)
+	$(CC) $(CFLAGS) -I../../test $(LIBV90M_INC) -I. -o $@ $< $(OBJ) $(LIBV90M_A) -lm
+$(BUILD)/arm_%: test/%.c $(OBJ_ARM) $(wildcard *.h test/*.h) $(LIBV90M_A_ARM) | $(BUILD)
+	$(ARM_CC) $(CFLAGS) -static -I../../test $(LIBV90M_INC) -I. -o $@ $< $(OBJ_ARM) $(LIBV90M_A_ARM) -lm
 test: $(addprefix $(BUILD)/,$(TESTS))
 	@for t in $(TESTS); do ./$(BUILD)/$$t || exit 1; done
 test-arm: $(addprefix $(BUILD)/arm_,$(TESTS))

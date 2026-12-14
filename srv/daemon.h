@@ -10,6 +10,7 @@
 #include <unistd.h>
 #include <sys/mman.h>
 #include "srv.h"
+#include "octets.h"
 
 #define PORTS CFG_PORTS
 
@@ -23,8 +24,7 @@ extern const char *spec_dir;       /* where the calls' start-up pictures go (cal
 
 /* a line in the daemon's log (levels are CFG_LOG_* from config.h) */
 void        logf_(int level, const char *fmt, ...);
-/* "a.b.c.d" of a host-order address into buf[0..16) */
-const char *ip_str(uint32_t ip, char buf[16]);
+/* ip_str: "a.b.c.d" of a host-order address into buf[0..16) (octets.h) */
 
 /* In a child just forked from the daemon: an ordinary process again (no
  * real-time priority, no locked memory), so that whatever it does cannot

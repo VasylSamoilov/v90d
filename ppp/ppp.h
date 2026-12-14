@@ -246,8 +246,10 @@ typedef struct {
     uint8_t  comp_no_rx;       /* nonzero: compress what we send only; ask
                                   the peer for nothing */
     uint8_t  deflate_wbits;    /* Deflate window we ask the peer to use
-                                  towards us, 8..15 as in RFC 1979;
-                                  0 = PPP_DEFLATE_MAX_WBITS */
+                                  towards us, 8..PPP_DEFLATE_RX_MAX_WBITS
+                                  (RFC 1979 allows up to 15, but our
+                                  decompressor holds no more);
+                                  0 = PPP_DEFLATE_RX_MAX_WBITS */
     uint16_t comp_rate;        /* octets per ms for the compressor,
                                   0 = PPP_COMP_RATE */
     uint32_t comp_reset_ms;    /* wait for the answer to a CCP Reset-Request
@@ -333,6 +335,8 @@ typedef struct {
     uint8_t  mppe_seen;
     uint8_t  mppe_stateful;    /* MPPE agreed stateful: 1 towards, 2 from the peer */
     uint8_t  mppe_keybits;     /* MPPE key length agreed: 40, 56 or 128 (0: none) */
+    uint8_t  mppe_v1;          /* that MPPE was keyed from MS-CHAP v1: the same key
+                                  both ways (RFC 3079), so weak */
     uint8_t  win98;            /* the caller's first LCP request was Windows 98's
                                   (MS-CHAP v1 offered first) */
     uint8_t  auth_why;         /* why the login failed: PPP_AUTH_WHY_* */
@@ -411,6 +415,10 @@ typedef struct ppp {
     uint8_t  mppe_send[16], mppe_recv[16];
     uint8_t  mppe_short_send[8], mppe_short_recv[8];   /* the 40/56-bit start keys */
     uint8_t  mppe_have;
+    uint8_t  mppe_v1;          /* those keys came from MS-CHAP v1: the receive key
+                                  is the send key (RFC 3079), so both directions
+                                  run the same RC4 keystream, which is weak
+                                  (Windows 98 has nothing better) */
     /* a login with check_cb (ppp_login_t): its answer is awaited */
     uint8_t  login_wait;
     uint8_t  login_id;         /* the identifier our answer will carry */
@@ -486,7 +494,14 @@ typedef struct ppp {
     /* compressor (transmit) and decompressor (receive) of the algorithm
      * agreed for each direction, and one packet's worth of work area each */
     union { ppp_deflate_enc_t d; ppp_mppc_enc_t m; } cenc;
-    union { ppp_deflate_dec_t d; ppp_mppc_dec_t m; } cdec;
+    union {
+        struct {
+            ppp_deflate_dec_t s;
+            uint8_t win[PPP_DEFLATE_RX_WSIZE];   /* s.win points here, set when
+                                                    CCP comes up */
+        } d;
+        ppp_mppc_dec_t m;
+    } cdec;
     uint8_t  cbuf_tx[PPP_MAX_MRU + 8], cbuf_rx[PPP_MAX_MRU + 8];
 } ppp_t;
 
@@ -496,6 +511,10 @@ void ppp_config_default(ppp_config_t *cfg);
 /* Initialise a session (phase Dead). cfg is copied; the strings, the user
  * table and the callbacks it points to must stay valid. */
 void ppp_init(ppp_t *p, const ppp_config_t *cfg);
+/* The same for a session every octet of which is already 0 (its owner
+ * cleared it ahead of time): ppp_init without its clear of the whole
+ * object (about 200 kB). */
+void ppp_init_zeroed(ppp_t *p, const ppp_config_t *cfg);
 
 /* Carrier is up: start LCP. Carrier is gone: drop everything, phase Dead.
  * Once a session has ended (phase Dead) all input is ignored until the
@@ -522,6 +541,12 @@ size_t ppp_output_pending(const ppp_t *p);
  * PPP_ERR_FULL while a compressor is on. 0 = no bound (the default after
  * ppp_init). The owner sets it when it knows what the link is. */
 void ppp_set_comp_queue(ppp_t *p, size_t octets);
+
+/* New values for ppp_config_t.restart_ms (0 = 3000) and .comp_reset_ms in
+ * the middle of a session, as when the line's rate changes. Nothing else
+ * changes: a timer already running counts down what it began with, and
+ * takes the new value when it next starts. */
+void ppp_set_timers(ppp_t *p, uint32_t restart_ms, uint32_t comp_reset_ms);
 
 /* Queue an IP packet for the peer. Returns 0 on success, PPP_ERR_DOWN if
  * IPCP is not Opened, PPP_ERR_SIZE if it exceeds the peer's MRU,

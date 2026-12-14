@@ -1,0 +1,5 @@
+GET /status.json HTTP/1.0
+Host: 192.168.1.2
+
+GET / HTTP/1.0
+

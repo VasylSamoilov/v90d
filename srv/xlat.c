@@ -1,15 +1,11 @@
 /* The callers' IPv4 over IPv6 (xlat.h). Ours; written for this project. */
 #include "xlat.h"
 #include "bbsdial.h"
+#include "octets.h"
 #include <string.h>
 
 #define MSS_MAX (XLAT_MTU6 - 40 - 20)       /* what a TCP segment may carry in 1280 octets of IPv6 */
 #define LAN_MTU 1500
-
-static uint32_t rd32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
-static uint16_t rd16(const uint8_t *p) { return (uint16_t)(p[0] << 8 | p[1]); }
-static void wr32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v; }
-static void wr16(uint8_t *p, unsigned v) { p[0] = (uint8_t)(v >> 8); p[1] = (uint8_t)v; }
 
 /* ---------------------------------------------------------- checksums */
 static uint32_t sum(uint32_t s, const uint8_t *p, size_t n)

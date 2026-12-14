@@ -2,6 +2,7 @@
 #include <math.h>
 #include <string.h>
 #include "tart.h"
+#include "tart_tab.h"
 
 static int rnd(double v) { return (int)floor(v + 0.5); }
 
@@ -16,9 +17,23 @@ static void ring(tscr *s, int cx, int cy, int r, int front)
     }
 }
 
+/* the land's speckle: JavaScript's % keeps the sign, and so does C99's */
+static int speckle(int x, int y) { return (x * 7 + y * 13) % 11 < 3; }
+
 void tart_planet(tscr *s, int cx, int cy, int r)
 {
     int x, y;
+    if (r == TART_R) {
+        /* the opening screen's planet: dots worked out once by
+         * tools/gen_tart.c, so the box (no FPU) does no floating point in
+         * the call loop; the same pixels as the drawing below */
+        size_t i;
+        for (i = 0; i < sizeof tart_tab / sizeof tart_tab[0]; i++) {
+            x = cx + tart_tab[i].dx; y = cy + tart_tab[i].dy;
+            tscr_dot(s, x, y, tart_tab[i].land && speckle(x, y) ? tart_tab[i].land : tart_tab[i].col);
+        }
+        return;
+    }
     ring(s, cx, cy, r, 0);
     for (y = cy - r; y <= cy + r; y++)
         for (x = cx - r; x <= cx + r; x++) {
@@ -27,8 +42,7 @@ void tart_planet(tscr *s, int cx, int cy, int r)
             int col, land;
             if (d > r + 0.3) continue;
             col = l < 0.25 ? TS_WH : l < 0.45 ? TS_LC : l < 0.75 ? TS_C : TS_B;
-            /* JavaScript's % keeps the sign: so does C99's */
-            land = ((x * 7 + y * 13) % 11 < 3) && dx > -r * 0.6 && fabs(dy - dx * 0.4) < r * 0.55 && d < r - 1;
+            land = speckle(x, y) && dx > -r * 0.6 && fabs(dy - dx * 0.4) < r * 0.55 && d < r - 1;
             if (land) col = l < 0.5 ? TS_LG : TS_G;
             tscr_dot(s, x, y, col);
         }

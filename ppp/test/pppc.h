@@ -104,6 +104,7 @@ typedef struct pppc {
     uint32_t  rr_ms;                    /* since the last Reset-Request */
     ppp_deflate_enc_t denc;
     ppp_deflate_dec_t ddec;
+    uint8_t   ddec_win[PPP_DEFLATE_WSIZE];   /* ddec's window */
     ppp_mppc_enc_t    menc;
     ppp_mppc_dec_t    mdec;
     /* what happened */

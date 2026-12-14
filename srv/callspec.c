@@ -8,14 +8,26 @@
 #include <sys/stat.h>
 #include "callspec.h"
 
-void callspec_begin(callspec_t *p, v90m_t *m)
+size_t callspec_begin(callspec_t *p, v90m_t *m)
 {
+    size_t n = 0;
     p->m = NULL; p->live = 0; p->kept = 0;
-    if (!m) return;
-    v90m_spec_init(&p->rx);
-    v90m_spec_init(&p->tx);
-    if (v90m_spec_attach(m, &p->rx, &p->tx) != 0) return;
+    if (!m) return 0;
+    if (!(p->ready & 1)) { v90m_spec_init(&p->rx); n += sizeof p->rx; }
+    if (!(p->ready & 2)) { v90m_spec_init(&p->tx); n += sizeof p->tx; }
+    p->ready = 0;
+    if (v90m_spec_attach(m, &p->rx, &p->tx) != 0) return n;
     p->m = m; p->live = 1; p->kept = 1;
+    return n;
+}
+
+size_t callspec_ready(callspec_t *p, int part)
+{
+    callspec_end(p);                    /* (it is over already: nothing) */
+    p->kept = 0;
+    v90m_spec_init(part ? &p->tx : &p->rx);
+    p->ready |= part ? 2 : 1;
+    return sizeof p->rx;
 }
 
 void callspec_watch(callspec_t *p, int dce_state)

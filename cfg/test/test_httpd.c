@@ -108,6 +108,37 @@ static int parse_resp(const char *r, int len, resp_t *o)
 static char resp[HTTPD_TX_MAX + 4096];
 static char want[HTTPD_BODY_MAX];
 
+/* What /ui.css and /ui.js unpack to, through the host's own gzip (not the
+ * code that made them): n octets of gz into out (NUL after them), or -1 */
+static char plain[HTTPD_BODY_MAX + 1];
+static int gunzip(const char *gz, int n, char *out, int cap)
+{
+    char path[] = "/tmp/test_httpd_gz.XXXXXX", cmd[64];
+    FILE *f;
+    int fd = mkstemp(path), len = -1;
+    if (fd < 0) return -1;
+    if (write(fd, gz, (size_t)n) == n) {
+        snprintf(cmd, sizeof cmd, "gzip -dc < %s 2>/dev/null", path);
+        f = popen(cmd, "r");
+        if (f) {
+            len = (int)fread(out, 1, (size_t)cap - 1, f);
+            if (pclose(f) != 0) len = -1;
+        }
+    }
+    close(fd);
+    unlink(path);
+    if (len >= 0) out[len] = 0;
+    return len;
+}
+
+/* FNV-1a, 32 bits, carried on from h over n octets */
+static uint32_t fnv1a(uint32_t h, const char *p, int n)
+{
+    int k;
+    for (k = 0; k < n; k++) h = (h ^ (unsigned char)p[k]) * 16777619u;
+    return h;
+}
+
 /* status code of a one-shot request; -1 if the answer is not well-formed */
 static int code_of_n(const void *req, size_t n)
 {
@@ -812,13 +843,33 @@ static int on_save(void *ctx, const cfg_t *newcfg)
 
 static char reqbuf[HTTPD_REQ_MAX + 2 * HTTPD_POST_MAX];
 
+/* 1 if one of the header lines in hdrs is named name (any case) */
+static int has_hdr(const char *hdrs, const char *name)
+{
+    size_t nl = strlen(name);
+    const char *l = hdrs;
+    while (*l) {
+        size_t i;
+        for (i = 0; i < nl && l[i] && (l[i] | 32) == (name[i] | 32); i++) ;
+        if (i == nl && l[i] == ':') return 1;
+        l = strchr(l, '\n');
+        if (!l) break;
+        l++;
+    }
+    return 0;
+}
+
 /* POST /settings with extra header lines (each ending in CR LF) and a
- * body; the status code */
+ * body; the status code. When hdrs name neither Host, Origin nor Referer,
+ * the post comes as a current browser on the box's page sends it: with a
+ * Host of the box's address and an Origin of that host. */
 static int post_to(const char *path, const char *hdrs, const char *body)
 {
+    const char *site = has_hdr(hdrs, "host") || has_hdr(hdrs, "origin") || has_hdr(hdrs, "referer")
+                       ? "" : "Host: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n";
     int n = snprintf(reqbuf, sizeof reqbuf,
                      "POST %s HTTP/1.0\r\nContent-Type: application/x-www-form-urlencoded\r\n"
-                     "Content-Length: %d\r\n%s\r\n%s", path, (int)strlen(body), hdrs, body);
+                     "Content-Length: %d\r\n%s%s\r\n%s", path, (int)strlen(body), site, hdrs, body);
     return code_of_n(reqbuf, (size_t)n);
 }
 static int post(const char *hdrs, const char *body) { return post_to("/settings", hdrs, body); }
@@ -906,7 +957,8 @@ static void test_settings_post(void)
 {
     cfg_t before;
     resp_t r;
-    int len;
+    int len, plen;
+    uint32_t css_mark;
 
     /* without a save callback nothing can be changed */
     before = C;
@@ -987,7 +1039,7 @@ static void test_settings_post(void)
         }
     }
     {
-        static const char nul[] = "POST /settings HTTP/1.0\r\nContent-Type: application/x-www-form-urlencoded\r\n"
+        static const char nul[] = "POST /settings HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nContent-Type: application/x-www-form-urlencoded\r\n"
                                   "Content-Length: 8\r\n\r\nrings=3\0";
         CHECK_EQ_I(code_of_n(nul, sizeof nul - 1), 400);
         CHECK(strstr(resp, "\r\n\r\n400 Bad Request\n") != NULL);
@@ -1013,27 +1065,27 @@ static void test_settings_post(void)
     sv.rc = 0;
 
     /* Content-Type: ours, in any case, with parameters; anything else 415 */
-    CHECK_EQ_I(code_of("POST /settings HTTP/1.0\r\ncontent-type:APPLICATION/X-WWW-FORM-URLENCODED; charset=UTF-8\r\n"
+    CHECK_EQ_I(code_of("POST /settings HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\ncontent-type:APPLICATION/X-WWW-FORM-URLENCODED; charset=UTF-8\r\n"
                        "CONTENT-LENGTH:  7 \r\n\r\nrings=3"), 303);
     CHECK_EQ_I(C.rings, 3);
-    CHECK_EQ_I(code_of("POST /settings HTTP/1.0\r\nContent-Length: 7\r\n\r\nrings=4"), 415);
-    CHECK_EQ_I(code_of("POST /settings HTTP/1.0\r\nContent-Type: text/plain\r\nContent-Length: 7\r\n\r\nrings=4"), 415);
-    CHECK_EQ_I(code_of("POST /settings HTTP/1.0\r\nContent-Type: multipart/form-data; boundary=x\r\n"
+    CHECK_EQ_I(code_of("POST /settings HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nContent-Length: 7\r\n\r\nrings=4"), 415);
+    CHECK_EQ_I(code_of("POST /settings HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nContent-Type: text/plain\r\nContent-Length: 7\r\n\r\nrings=4"), 415);
+    CHECK_EQ_I(code_of("POST /settings HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nContent-Type: multipart/form-data; boundary=x\r\n"
                        "Content-Length: 7\r\n\r\nrings=4"), 415);
-    CHECK_EQ_I(code_of("POST /settings HTTP/1.0\r\nContent-Type: application/x-www-form-urlencodedx\r\n"
+    CHECK_EQ_I(code_of("POST /settings HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nContent-Type: application/x-www-form-urlencodedx\r\n"
                        "Content-Length: 7\r\n\r\nrings=4"), 415);
-    CHECK_EQ_I(code_of("POST /settings HTTP/1.0\r\nContent-Type: application/json\r\n"
+    CHECK_EQ_I(code_of("POST /settings HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nContent-Type: application/json\r\n"
                        "Content-Length: 11\r\n\r\n{\"rings\":4}"), 415);
     CHECK_EQ_I(C.rings, 3);
 
     /* Content-Length: needed, one, a plain number */
-    CHECK_EQ_I(code_of("POST /settings HTTP/1.0\r\nContent-Type: application/x-www-form-urlencoded\r\n\r\nrings=4"), 411);
+    CHECK_EQ_I(code_of("POST /settings HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nContent-Type: application/x-www-form-urlencoded\r\n\r\nrings=4"), 411);
     CHECK(strncmp(resp, "HTTP/1.0 411 Length Required\r\n", 30) == 0);
     {
         static const char *const cl[] = { "", "x", "-1", "+7", "7 7", "0x7", "7,7", "7.0", " " };
         size_t i;
         for (i = 0; i < sizeof cl / sizeof cl[0]; i++) {
-            snprintf(reqbuf, sizeof reqbuf, "POST /settings HTTP/1.0\r\n"
+            snprintf(reqbuf, sizeof reqbuf, "POST /settings HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n"
                      "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: %s\r\n\r\nrings=4", cl[i]);
             CHECK_EQ_I(code_of(reqbuf), 400);
         }
@@ -1043,38 +1095,66 @@ static void test_settings_post(void)
     }
     CHECK_EQ_I(C.rings, 3);
     /* a short Content-Length cuts the body there */
-    CHECK_EQ_I(code_of("POST /settings HTTP/1.0\r\nContent-Type: application/x-www-form-urlencoded\r\n"
+    CHECK_EQ_I(code_of("POST /settings HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nContent-Type: application/x-www-form-urlencoded\r\n"
                        "Content-Length: 7\r\n\r\nrings=5&bogus=1"), 303);
     CHECK_EQ_I(C.rings, 5);
-    CHECK_EQ_I(code_of("POST /settings HTTP/1.0\r\nContent-Type: application/x-www-form-urlencoded\r\n"
+    CHECK_EQ_I(code_of("POST /settings HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nContent-Type: application/x-www-form-urlencoded\r\n"
                        "Content-Length: 0\r\n\r\nrings=6"), 303);
     CHECK_EQ_I(C.rings, 5);
     CHECK_EQ_I(httpd_active(&H), 0);
-    /* the pages' script: served to anyone, as it is, and the only script
-     * the policy lets a page run */
+    /* the pages' script: served to anyone, gzipped (page.h, page_gz.h),
+     * and the only script the policy lets a page run. What it unpacks to
+     * is PAGE_JS, octet for octet. */
     len = exchange("GET /ui.js HTTP/1.0\r\n\r\n", resp, sizeof resp);
     CHECK(parse_resp(resp, len, &r) && r.code == 200 && strstr(resp, "Content-Type: text/javascript") != NULL);
-    CHECK(strstr(resp, "replace(/IDX/g") != NULL);
+    CHECK(r.clen == r.body_len && strstr(resp, "\r\nContent-Encoding: gzip\r\n") != NULL);
+    CHECK(r.body_len > 0 && r.body_len < (int)(sizeof PAGE_JS - 1) / 2);
+    plen = gunzip(r.body, r.body_len, plain, sizeof plain);
+    CHECK_EQ_I(plen, (int)(sizeof PAGE_JS - 1));
+    CHECK(plen == (int)(sizeof PAGE_JS - 1) && memcmp(plain, PAGE_JS, sizeof PAGE_JS - 1) == 0);
+    CHECK(strstr(plain, "replace(/IDX/g") != NULL);
     CHECK(strstr(resp, "script-src 'self';") != NULL && strstr(resp, "'unsafe-inline'; script") != NULL);
     /* it reads a call's log from the box itself, and from nowhere else */
     CHECK(strstr(resp, " connect-src 'self';") != NULL && strstr(resp, "default-src 'none';") != NULL);
-    CHECK(strstr(resp, "'data-pop'") != NULL && strstr(resp, "execCommand('copy')") != NULL);
+    CHECK(strstr(plain, "'data-pop'") != NULL && strstr(plain, "execCommand('copy')") != NULL);
     /* the window also shows the call's start-up picture, from the same box,
      * with the log's events as markers, or says there is none */
-    CHECK(strstr(resp, "'/calls/spec?'+q") != NULL && strstr(resp, "'/calls/log.json?'+q") != NULL);
-    CHECK(strstr(resp, "No start-up picture kept for this call") != NULL);
+    CHECK(strstr(plain, "'/calls/spec?'+q") != NULL && strstr(plain, "'/calls/log.json?'+q") != NULL);
+    CHECK(strstr(plain, "No start-up picture kept for this call") != NULL);
     /* in two tabs, the log first, the picture fetched as the window opens */
-    CHECK(strstr(resp, "'role','tablist'") != NULL && strstr(resp, "'role','tab'") != NULL
-          && strstr(resp, "'role','tabpanel'") != NULL && strstr(resp, "'aria-selected'") != NULL);
-    CHECK(strstr(resp, "'Log'") != NULL && strstr(resp, "'Start-up picture'") != NULL && strstr(resp, " pick(picture?1:0);\n") != NULL);
-    CHECK(strstr(resp, "location.reload()") != NULL);
+    CHECK(strstr(plain, "'role','tablist'") != NULL && strstr(plain, "'role','tab'") != NULL
+          && strstr(plain, "'role','tabpanel'") != NULL && strstr(plain, "'aria-selected'") != NULL);
+    CHECK(strstr(plain, "'Log'") != NULL && strstr(plain, "'Start-up picture'") != NULL && strstr(plain, " pick(picture?1:0);\n") != NULL);
+    CHECK(strstr(plain, "location.reload()") != NULL);
+    /* gzipped even to a client that does not list gzip: no plain copy is kept */
+    len = exchange("GET /ui.js HTTP/1.0\r\nAccept-Encoding: identity\r\n\r\n", resp, sizeof resp);
+    CHECK(parse_resp(resp, len, &r) && r.code == 200 && strstr(resp, "\r\nContent-Encoding: gzip\r\n") != NULL);
     /* the pages' style sheet the same way: to anyone, kept a day, light and dark */
     len = exchange("GET /ui.css HTTP/1.0\r\n\r\n", resp, sizeof resp);
     CHECK(parse_resp(resp, len, &r) && r.code == 200 && strstr(resp, "Content-Type: text/css") != NULL);
+    CHECK(r.clen == r.body_len && strstr(resp, "\r\nContent-Encoding: gzip\r\n") != NULL);
+    CHECK(r.body_len > 0 && r.body_len < (int)(sizeof PAGE_STYLE - 1) / 2);
+    css_mark = fnv1a(2166136261u, r.body, r.body_len);
+    plen = gunzip(r.body, r.body_len, plain, sizeof plain);
+    CHECK_EQ_I(plen, (int)(sizeof PAGE_STYLE - 1));
+    CHECK(plen == (int)(sizeof PAGE_STYLE - 1) && memcmp(plain, PAGE_STYLE, sizeof PAGE_STYLE - 1) == 0);
     CHECK(strstr(resp, "Cache-Control: max-age=86400") != NULL && strstr(resp, "style-src 'self' 'unsafe-inline';") != NULL);
-    CHECK(strstr(resp, "prefers-color-scheme:dark") != NULL && strstr(resp, ".c nav a.sel:hover{background:#ffc355;color:#192f39}") != NULL);
-    CHECK(strstr(resp, "[data-theme=dark] body{color-scheme:dark;--paper:") != NULL
-          && strstr(resp, ":root:not([data-theme])") != NULL);
+    CHECK(strstr(plain, "prefers-color-scheme:dark") != NULL && strstr(plain, ".c nav a.sel:hover{background:#ffc355;color:#192f39}") != NULL);
+    CHECK(strstr(plain, "[data-theme=dark] body{color-scheme:dark;--paper:") != NULL
+          && strstr(plain, ":root:not([data-theme])") != NULL);
+    {   /* the mark in their addresses is over what is served: the style
+         * sheet's octets, then the script's, as they go out */
+        static const char hex[] = "0123456789abcdef";
+        uint32_t m = css_mark;
+        char m8[9];
+        int k;
+        len = exchange("GET /ui.js HTTP/1.0\r\n\r\n", resp, sizeof resp);
+        CHECK(parse_resp(resp, len, &r));
+        m = fnv1a(m, r.body, r.body_len);
+        for (k = 0; k < 8; k++) m8[k] = hex[(m >> (28 - 4 * k)) & 15u];
+        m8[8] = 0;
+        CHECK(strcmp(page_mark, m8) == 0);
+    }
     /* the light and dark switch: a cookie of a year, then back to the page */
     len = exchange("GET /theme?t=dark&r=/line HTTP/1.0\r\n\r\n", resp, sizeof resp);
     CHECK(parse_resp(resp, len, &r) && r.code == 303 && strstr(resp, "Location: /line\r\n") != NULL);
@@ -1112,9 +1192,9 @@ static void test_settings_post(void)
     {
         static status_t st2; const status_t *had2 = H.status2; int rings = C.rings;
         httpd_status2(&H, &st2);                    /* a two-port box: the port-2 pages are there */
-        CHECK_EQ_I(code_of("POST /line2 HTTP/1.0\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 7\r\n\r\nrings=9"), 400);
-        CHECK_EQ_I(code_of("POST /line HTTP/1.0\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 14\r\n\r\nrings=9&port=2"), 400);
-        CHECK_EQ_I(code_of("POST /line2 HTTP/1.0\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 16\r\n\r\nrings=9&port=%32"), 400);
+        CHECK_EQ_I(code_of("POST /line2 HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 7\r\n\r\nrings=9"), 400);
+        CHECK_EQ_I(code_of("POST /line HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 14\r\n\r\nrings=9&port=2"), 400);
+        CHECK_EQ_I(code_of("POST /line2 HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 16\r\n\r\nrings=9&port=%32"), 400);
         CHECK_EQ_I(C.rings, rings);
         httpd_status2(&H, had2);
     }
@@ -1144,7 +1224,7 @@ static void test_settings_size(void)
     /* more than HTTPD_POST_MAX is refused from the head alone, at once */
     CHECK(open_conn(&c) >= 0);
     t0 = now;
-    n = snprintf(reqbuf, sizeof reqbuf, "POST /settings HTTP/1.0\r\n"
+    n = snprintf(reqbuf, sizeof reqbuf, "POST /settings HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n"
                  "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: %d\r\n\r\n", HTTPD_POST_MAX + 1);
     csend(c, reqbuf, (size_t)n);
     len = cread(c, resp, sizeof resp, 20);
@@ -1160,9 +1240,9 @@ static void test_settings_size(void)
     now += H.linger_ms;                         /* at the latest */
     step(1);
     CHECK_EQ_I(httpd_active(&H), 0);
-    CHECK_EQ_I(code_of("POST /settings HTTP/1.0\r\nContent-Type: application/x-www-form-urlencoded\r\n"
+    CHECK_EQ_I(code_of("POST /settings HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nContent-Type: application/x-www-form-urlencoded\r\n"
                        "Content-Length: 99999999999999999999999999\r\n\r\n"), 413);
-    CHECK_EQ_I(code_of("POST /settings HTTP/1.0\r\nContent-Type: application/x-www-form-urlencoded\r\n"
+    CHECK_EQ_I(code_of("POST /settings HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nContent-Type: application/x-www-form-urlencoded\r\n"
                        "Content-Length: 4294967303\r\n\r\nrings=3"), 413);      /* 2^32 + 7 */
 
     /* exactly HTTPD_POST_MAX is read and decoded: here found malformed ... */
@@ -1242,7 +1322,7 @@ static void test_settings_size(void)
 
 static void test_settings_body(void)
 {
-    static const char head[] = "POST /settings HTTP/1.0\r\nContent-Type: application/x-www-form-urlencoded\r\n"
+    static const char head[] = "POST /settings HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nContent-Type: application/x-www-form-urlencoded\r\n"
                                "Content-Length: 28\r\n\r\n";
     static const char body[] = "rings=2&busy_chance=9&pass0=";       /* 28 octets */
     char full[sizeof head + sizeof body];
@@ -1375,13 +1455,10 @@ static void test_settings_origin(void)
     cfg_t before = C;
     int calls = sv.calls;
 
-    /* no Origin (old browsers, command line clients): allowed */
-    CHECK_EQ_I(post("Host: 192.168.1.2\r\n", "rings=2"), 303);
-    CHECK_EQ_I(post("", "rings=2"), 303);
     /* Origin of this very host: allowed */
     CHECK_EQ_I(post("Host: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n", "rings=2"), 303);
     CHECK_EQ_I(post("Origin: http://192.168.1.2:8080\r\nHost: 192.168.1.2:8080\r\n", "rings=2"), 303);
-    CHECK_EQ_I(sv.calls, calls + 4);
+    CHECK_EQ_I(sv.calls, calls + 2);
     C = before;
     calls = sv.calls;
     /* DNS rebinding: a hostile page whose name is pointed at our address is
@@ -1404,7 +1481,7 @@ static void test_settings_origin(void)
     CHECK_EQ_I(sv.calls, calls);
     /* with an admin password a name is fine: the hostile page has no credentials */
     strcpy(C.admin_password, "pw");
-    CHECK_EQ_I(post("Host: v90d.lan\r\nAuthorization: Basic YWRtaW46cHc=\r\n", "rings=2"), 303);
+    CHECK_EQ_I(post("Host: v90d.lan\r\nOrigin: http://v90d.lan\r\nAuthorization: Basic YWRtaW46cHc=\r\n", "rings=2"), 303);
     CHECK_EQ_I(post("Host: v90d.lan\r\n", "rings=2"), 401);
     C = before;
     calls = sv.calls;
@@ -1443,6 +1520,120 @@ static void test_settings_origin(void)
     CHECK_EQ_I(code_of("GET /settings HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://evil.example\r\n\r\n"), 200);
 }
 
+/* A post that names neither its Origin nor its Referer (an old browser, a
+ * proxy that strips both, a script) cannot be told from another site's form
+ * posted through the user's browser, which carries the session cookie or
+ * cached Basic credentials, or needs none when there is no password. It is
+ * refused on every path that changes something. Without an Origin, a Referer
+ * of this very host is enough. */
+static int fw_installs, vpn_probe_calls, rec_probe_calls;
+static const char *fw_install_ok(void *ctx) { (void)ctx; fw_installs++; return NULL; }
+static int vpn_keep_probe(void *ctx, const char *t, size_t n) { (void)ctx; (void)t; (void)n; vpn_probe_calls++; return 0; }
+static const char *recording_probe(int port, uint32_t number, const char *dest, size_t len, uint32_t t)
+{
+    (void)port; (void)number; (void)dest; (void)len; (void)t;
+    rec_probe_calls++;
+    return "queued\n";
+}
+
+static void test_post_without_origin(void)
+{
+    cfg_t before = C;
+    int calls = sv.calls, len;
+    resp_t r;
+
+    CHECK_EQ_I(post("Host: 192.168.1.2\r\n", "rings=2"), 403);
+    CHECK(strstr(resp, "\r\n\r\n403 Forbidden\n") != NULL);
+    CHECK(strstr(resp, "Origin") != NULL);             /* and says what a script should send */
+    CHECK_EQ_I(post("Host: 192.168.1.2\r\nUser-Agent: curl/8.0\r\n", "rings=2"), 403);
+    CHECK_EQ_I(code_of("POST /settings HTTP/1.0\r\nContent-Type: application/x-www-form-urlencoded\r\n"
+                       "Content-Length: 7\r\n\r\nrings=2"), 403);       /* no Host either */
+    CHECK_EQ_I(sv.calls, calls);
+    /* a Referer of this very host stands in for the Origin */
+    CHECK_EQ_I(post("Host: 192.168.1.2\r\nReferer: http://192.168.1.2/settings?saved=1\r\n", "rings=2"), 303);
+    CHECK_EQ_I(post("Host: 192.168.1.2:8080\r\nReferer: http://192.168.1.2:8080/line\r\n", "rings=2"), 303);
+    CHECK_EQ_I(post("Host: 192.168.1.2\r\nReferer: HTTP://192.168.1.2\r\n", "rings=2"), 303);
+    CHECK_EQ_I(post("Host: 192.168.1.2\r\nReferer: http://192.168.1.2?x=1\r\n", "rings=2"), 303);
+    CHECK_EQ_I(sv.calls, calls + 4);
+    C = before;
+    calls = sv.calls;
+    {
+        static const char *const cross[] = {
+            "Host: 192.168.1.2\r\nReferer: http://evil.example/\r\n",
+            "Host: 192.168.1.2\r\nReferer: http://192.168.1.20/settings\r\n",
+            "Host: 192.168.1.2\r\nReferer: http://192.168.1.2.evil.example/\r\n",
+            "Host: 192.168.1.2\r\nReferer: http://192.168.1.2:8080/\r\n",
+            "Host: 192.168.1.2:8080\r\nReferer: http://192.168.1.2/\r\n",
+            "Host: 192.168.1.2\r\nReferer: http://192.168.1.2@evil.example/\r\n",
+            "Host: 192.168.1.2\r\nReferer: http://evil.example/http://192.168.1.2/\r\n",
+            "Host: 192.168.1.2\r\nReferer: evil.example/?u=http://192.168.1.2\r\n",
+            "Host: 192.168.1.2\r\nReferer: //192.168.1.2/\r\n",
+            "Host: 192.168.1.2\r\nReferer: /settings\r\n",
+            "Host: 192.168.1.2\r\nReferer: 192.168.1.2\r\n",
+            "Host: 192.168.1.2\r\nReferer:\r\n",
+            "Host: 192.168.1.2\r\nReferer: http://\r\n",
+            "Referer: http://192.168.1.2/\r\n",                           /* no Host to compare with */
+            "Host: 192.168.1.2\r\nReferer: http://192.168.1.2/\r\nReferer: http://evil.example/\r\n",
+            /* an Origin decides when there is one, whatever the Referer says */
+            "Host: 192.168.1.2\r\nOrigin: http://evil.example\r\nReferer: http://192.168.1.2/\r\n",
+            "Host: 192.168.1.2\r\nOrigin: null\r\nReferer: http://192.168.1.2/\r\n",
+        };
+        size_t i;
+        for (i = 0; i < sizeof cross / sizeof cross[0]; i++) {
+            int code = post(cross[i], "rings=9");
+            CHECK_EQ_I(code, 403);
+            if (code != 403) printf("  referer cross[%d]\n", (int)i);
+        }
+    }
+    CHECK_EQ_I(sv.calls, calls);
+    CHECK(memcmp(&C, &before, sizeof C) == 0);
+
+    /* the same for every other post that changes something */
+    CHECK_EQ_I(post_to("/restart", "Host: 192.168.1.2\r\n", ""), 403);
+    CHECK_EQ_I(H.restart_asked, 0);
+    CHECK_EQ_I(post_to("/restart", "Host: 192.168.1.2\r\nReferer: http://evil.example/\r\n", ""), 403);
+    CHECK_EQ_I(H.restart_asked, 0);
+    CHECK_EQ_I(post_to("/restart", "Host: 192.168.1.2\r\nReferer: http://192.168.1.2/system\r\n", ""), 200);
+    CHECK_EQ_I(H.restart_asked, 1);
+    H.restart_asked = 0;
+    {
+        httpd_fw_t fw;
+        memset(&fw, 0, sizeof fw);
+        fw.install = fw_install_ok;
+        httpd_on_firmware(&H, &fw);
+        fw_installs = 0;
+        CHECK_EQ_I(code_of("POST /firmware/update HTTP/1.0\r\nHost: 192.168.1.2\r\nContent-Length: 0\r\n\r\n"), 403);
+        CHECK_EQ_I(fw_installs, 0);
+        CHECK_EQ_I(code_of("POST /firmware/update HTTP/1.0\r\nHost: 192.168.1.2\r\n"
+                           "Referer: http://192.168.1.2/firmware\r\nContent-Length: 0\r\n\r\n"), 200);
+        CHECK_EQ_I(fw_installs, 1);
+        httpd_on_firmware(&H, NULL);
+    }
+    httpd_on_vpn(&H, vpn_keep_probe, NULL);
+    vpn_probe_calls = 0;
+    len = exchange("POST /dreamcast/vpn HTTP/1.0\r\nHost: 192.168.1.2\r\nContent-Type: text/plain\r\n"
+                   "Content-Length: 10\r\n\r\nremove=1\r\n", resp, sizeof resp);
+    CHECK(parse_resp(resp, len, &r) && r.code == 403);
+    CHECK_EQ_I(vpn_probe_calls, 0);
+    httpd_on_vpn(&H, NULL, NULL);
+    H.recording = recording_probe;
+    rec_probe_calls = 0;
+    CHECK_EQ_I(code_of("POST /calls/recording?port=1&call=7 HTTP/1.0\r\nHost: 192.168.1.2\r\n"
+                       "X-Send-Recording: https://example.org\r\n\r\n"), 403);
+    CHECK_EQ_I(rec_probe_calls, 0);
+    H.recording = NULL;
+    strcpy(C.admin_password, "pw");
+    CHECK_EQ_I(post_to("/login", "Host: 192.168.1.2\r\n", "user=admin&password=pw"), 403);
+    CHECK(strstr(resp, "Set-Cookie") == NULL);
+    CHECK_EQ_I(post_to("/login", "Host: 192.168.1.2\r\nReferer: http://192.168.1.2/login\r\n", "user=admin&password=pw"), 303);
+    /* cached Basic credentials do not make such a post safe either */
+    CHECK_EQ_I(post("Host: 192.168.1.2\r\nAuthorization: Basic YWRtaW46cHc=\r\n", "rings=2"), 403);
+    CHECK_EQ_I(sv.calls, calls);
+    C = before;
+    fixture();
+    httpd_on_save(&H, on_save, &sv);
+}
+
 static void test_settings_auth(void)
 {
     static const char pw[] = "s3cret: \"x\"";
@@ -1472,7 +1663,7 @@ static void test_settings_auth(void)
     CHECK(strstr(resp, "\r\nWWW-Authenticate: Basic realm=\"v90d settings\"\r\n") != NULL);
     /* the challenge comes before every other objection to a post */
     CHECK_EQ_I(post("Origin: http://evil.example\r\nHost: x\r\n", "rings=9"), 401);
-    CHECK_EQ_I(code_of("POST /settings HTTP/1.0\r\nContent-Length: 999999\r\n\r\n"), 401);
+    CHECK_EQ_I(code_of("POST /settings HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nContent-Length: 999999\r\n\r\n"), 401);
     /* but a method that is never served needs no password to be told so */
     CHECK_EQ_I(code_of("DELETE /settings HTTP/1.0\r\n\r\n"), 405);
 
@@ -1890,13 +2081,13 @@ static const uint8_t *fake_audio(int port, uint32_t call, size_t *len, int *trun
 
 static void test_recording(void)
 {
-#define REC_PATH " /calls/recording?port=1&call=7 HTTP/1.0\r\nHost: 192.168.1.2\r\n"
+#define REC_PATH " /calls/recording?port=1&call=7 HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n"
 #define DEST "X-Send-Recording: https://example.org\r\n\r\n"
     H.recording = recording;
     CHECK_EQ_I(code_of("GET" REC_PATH "\r\n"), 200);
     CHECK_EQ_I(code_of("POST" REC_PATH "\r\n"), 403);
     CHECK_EQ_I(code_of("POST" REC_PATH "Origin: https://elsewhere.org\r\n" DEST), 403);
-    CHECK_EQ_I(code_of("POST /calls/recording?port=1&call=6 HTTP/1.0\r\nHost: 192.168.1.2\r\n" DEST), 404);
+    CHECK_EQ_I(code_of("POST /calls/recording?port=1&call=6 HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n" DEST), 404);
     CHECK_EQ_I(code_of("POST" REC_PATH "X-Send-Recording: https://elsewhere.org\r\n\r\n"), 404);
     CHECK_EQ_I(requests, 0);
     CHECK_EQ_I(code_of("POST" REC_PATH DEST), 200);
@@ -2057,16 +2248,16 @@ static void test_pages(void)
     CHECK_EQ_I(code_of("GET /lines HTTP/1.0\r\n\r\n"), 404);
     CHECK_EQ_I(code_of("DELETE /line HTTP/1.0\r\n\r\n"), 405);
     /* saving leads back to the page it came from */
-    CHECK_EQ_I(post_to("/line", "Host: 192.168.1.2\r\n", "rings=5"), 303);
+    CHECK_EQ_I(post_to("/line", "Host: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n", "rings=5"), 303);
     CHECK(strstr(resp, "\r\nLocation: /line?saved=1\r\n") != NULL);
     CHECK_EQ_I(C.rings, 5);
     len = exchange("GET /line?saved=1 HTTP/1.0\r\nHost: 192.168.1.2\r\n\r\n", resp, sizeof resp);
     CHECK(strstr(resp, "<p><b>Settings saved.</b></p>") != NULL && strstr(resp, "action=\"/line\"") != NULL);
-    CHECK_EQ_I(post_to("/network", "Host: 192.168.1.2\r\n", "gateway=192.168.1.1&lan=static"), 303);
+    CHECK_EQ_I(post_to("/network", "Host: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n", "gateway=192.168.1.1&lan=static"), 303);
     CHECK(strstr(resp, "\r\nLocation: /network?saved=1\r\n") != NULL);
     CHECK(C.lan_gateway == 0xC0A80101u);
     /* a value that will not do: the same page again with what was typed */
-    CHECK_EQ_I(post_to("/network", "Host: 192.168.1.2\r\n", "address=10.1.2"), 400);
+    CHECK_EQ_I(post_to("/network", "Host: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n", "address=10.1.2"), 400);
     CHECK(strstr(resp, "Not saved:</b> [network] address: &#39;10.1.2&#39; is not an IPv4 address</p>") != NULL);
     CHECK(strstr(resp, "action=\"/network\"") != NULL && strstr(resp, "name=\"number\"") == NULL);
     /* the RADIUS page: under Users, saved like the others, its secret never sent back */
@@ -2074,7 +2265,7 @@ static void test_pages(void)
     CHECK(parse_resp(resp, len, &r) && r.code == 200);
     CHECK(strstr(resp, "<form method=\"post\" action=\"/radius\">") != NULL);
     CHECK(strstr(resp, "<a href=\"/dreamcast\">Consoles</a><a class=\"sel\" aria-current=page href=\"/radius\">RADIUS</a>") != NULL);
-    CHECK_EQ_I(post_to("/radius", "Host: 192.168.1.2\r\n",
+    CHECK_EQ_I(post_to("/radius", "Host: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n",
                        "radius=on&radius_server=192.168.1.20&radius_secret=RADSECRET&radius_tries=3"), 303);
     CHECK(strstr(resp, "\r\nLocation: /radius?saved=1\r\n") != NULL);
     CHECK_EQ_I(C.radius_on, 1); CHECK(C.radius_addr == 0xC0A80114u); CHECK_EQ_I(C.radius_tries, 3);
@@ -2087,7 +2278,7 @@ static void test_pages(void)
     CHECK_EQ_I(code_of("GET /config HTTP/1.0\r\nHost: 192.168.1.2\r\n\r\n"), 200);
     CHECK(strstr(resp, "\n[radius]\nenabled = on\nserver = 192.168.1.20\n") != NULL);
     CHECK(strstr(resp, "\nsecret = <redacted>\n") != NULL && strstr(resp, "RADSECRET") == NULL);
-    CHECK_EQ_I(post_to("/radius", "Host: 192.168.1.2\r\n", "radius_port=70000"), 400);
+    CHECK_EQ_I(post_to("/radius", "Host: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n", "radius_port=70000"), 400);
     CHECK(strstr(resp, "Not saved:</b> [radius] port: 70000 is out of range 1..65535</p>") != NULL);
     CHECK(strstr(resp, "action=\"/radius\"") != NULL && strstr(resp, "RADSECRET") == NULL);
     /* behind the login like everything else */
@@ -2119,9 +2310,9 @@ static void test_restart(void)
     CHECK_EQ_I(H.restart_asked, 0);
     /* with a password set and none given: no */
     strcpy(C.admin_password, "pw");
-    CHECK_EQ_I(post_to("/restart", "Host: 192.168.1.2\r\n", ""), 401);
+    CHECK_EQ_I(post_to("/restart", "Host: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n", ""), 401);
     CHECK_EQ_I(H.restart_asked, 0);
-    snprintf(hdr, sizeof hdr, "Host: 192.168.1.2\r\n%s", basic("admin", "pw"));
+    snprintf(hdr, sizeof hdr, "Host: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n%s", basic("admin", "pw"));
     CHECK_EQ_I(post_to("/restart", hdr, ""), 200);
     CHECK_EQ_I(H.restart_asked, 1);
     CHECK(strstr(resp, "<title>V.9x-OS restart</title>") != NULL);
@@ -2169,7 +2360,7 @@ static const char *fw_install(void *ctx)
 
 static void test_firmware(void)
 {
-    static const char UP[] = "POST /firmware/upload HTTP/1.0\r\nHost: 192.168.1.2\r\n";
+    static const char UP[] = "POST /firmware/upload HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n";
     httpd_fw_t f;
     char req[1200], hdr[400], got[64];
     resp_t r;
@@ -2185,7 +2376,7 @@ static void test_firmware(void)
     CHECK(strstr(resp, "GitHub Software Updates") && strstr(resp, "/firmware/upload") == NULL);
     snprintf(req, sizeof req, "%sContent-Length: 4\r\n\r\nabcd", UP);
     CHECK_EQ_I(code_of(req), 403);
-    CHECK_EQ_I(code_of("POST /firmware/stock HTTP/1.0\r\nHost: 192.168.1.2\r\nContent-Type: application/x-www-form-urlencoded\r\n"
+    CHECK_EQ_I(code_of("POST /firmware/stock HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nContent-Type: application/x-www-form-urlencoded\r\n"
                        "Content-Length: 13\r\n\r\nconfirm=stock"), 403);
 
     memset(&f, 0, sizeof f);
@@ -2208,7 +2399,7 @@ static void test_firmware(void)
     /* paths and methods */
     CHECK_EQ_I(code_of("GET /firmware/upload HTTP/1.0\r\nHost: 192.168.1.2\r\n\r\n"), 405);
     CHECK(strstr(resp, "\r\nAllow: POST\r\n") != NULL);
-    CHECK_EQ_I(code_of("POST /firmware HTTP/1.0\r\nHost: 192.168.1.2\r\nContent-Length: 0\r\n\r\n"), 405);
+    CHECK_EQ_I(code_of("POST /firmware HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nContent-Length: 0\r\n\r\n"), 405);
     CHECK_EQ_I(code_of("DELETE /firmware/stock HTTP/1.0\r\n\r\n"), 405);
     CHECK_EQ_I(code_of("GET /firmware/ HTTP/1.0\r\n\r\n"), 404);
     CHECK_EQ_I(code_of("GET /firmwares HTTP/1.0\r\n\r\n"), 404);
@@ -2219,13 +2410,13 @@ static void test_firmware(void)
     CHECK_EQ_I(code_of("GET /firmware/update HTTP/1.0\r\nHost: 192.168.1.2\r\n\r\n"), 405);
     CHECK(strstr(resp, "\r\nAllow: POST\r\n") != NULL);
     fw_inst_calls = fw_inst_refuse = 0;
-    CHECK_EQ_I(code_of("POST /firmware/update HTTP/1.0\r\nHost: 192.168.1.2\r\nContent-Length: 0\r\n\r\n"), 200);
+    CHECK_EQ_I(code_of("POST /firmware/update HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nContent-Length: 0\r\n\r\n"), 200);
     CHECK_EQ_I(fw_inst_calls, 1);
     fw_inst_refuse = 1;                 /* a call in progress: the reason is sent, 409 */
-    CHECK_EQ_I(code_of("POST /firmware/update HTTP/1.0\r\nHost: 192.168.1.2\r\nContent-Length: 0\r\n\r\n"), 409);
+    CHECK_EQ_I(code_of("POST /firmware/update HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nContent-Length: 0\r\n\r\n"), 409);
     CHECK_EQ_I(fw_inst_calls, 2);
     f.install = NULL; httpd_on_firmware(&H, &f);     /* no installer behind it: not implemented */
-    CHECK_EQ_I(code_of("POST /firmware/update HTTP/1.0\r\nHost: 192.168.1.2\r\nContent-Length: 0\r\n\r\n"), 501);
+    CHECK_EQ_I(code_of("POST /firmware/update HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nContent-Length: 0\r\n\r\n"), 501);
     CHECK_EQ_I(fw_inst_calls, 2);
     f.install = fw_install; httpd_on_firmware(&H, &f);
     fw_inst_refuse = 0;
@@ -2252,8 +2443,8 @@ static void test_firmware(void)
         snprintf(req, sizeof req, "%sContent-Type: %s\r\nContent-Length: 4\r\n\r\nabcd", UP, longct);
         CHECK_EQ_I(code_of(req), 400);
     }
-    CHECK_EQ_I(code_of("POST /firmware/stock HTTP/1.0\r\nHost: 192.168.1.2\r\nContent-Type: text/plain\r\nContent-Length: 13\r\n\r\nconfirm=stock"), 415);
-    CHECK_EQ_I(code_of("POST /firmware/stock HTTP/1.0\r\nHost: 192.168.1.2\r\nContent-Type: application/x-www-form-urlencoded\r\n"
+    CHECK_EQ_I(code_of("POST /firmware/stock HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nContent-Type: text/plain\r\nContent-Length: 13\r\n\r\nconfirm=stock"), 415);
+    CHECK_EQ_I(code_of("POST /firmware/stock HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nContent-Type: application/x-www-form-urlencoded\r\n"
                        "Content-Length: 65\r\n\r\nconfirm=stock"), 413);
     CHECK_EQ_I(fw.calls, 0);
     /* behind the login like the settings */
@@ -2263,14 +2454,14 @@ static void test_firmware(void)
     CHECK_EQ_I(code_of("GET /firmware/stock HTTP/1.0\r\n\r\n"), 303);
     snprintf(req, sizeof req, "%sContent-Length: 4\r\n\r\nabcd", UP);
     CHECK_EQ_I(code_of(req), 401);
-    snprintf(req, sizeof req, "POST /firmware/upload HTTP/1.0\r\nHost: 192.168.1.2\r\n%sContent-Length: 4\r\n\r\nabcd", basic("admin", "no"));
+    snprintf(req, sizeof req, "POST /firmware/upload HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n%sContent-Length: 4\r\n\r\nabcd", basic("admin", "no"));
     CHECK_EQ_I(code_of(req), 401);
     CHECK_EQ_I(fw.calls, 0);
 
     /* the taker says no: the browser is told why, by us */
     fw.refuse = 1;
     snprintf(hdr, sizeof hdr, "%s", basic("admin", "pw"));
-    snprintf(req, sizeof req, "POST /firmware/upload HTTP/1.0\r\nHost: 192.168.1.2\r\n%sContent-Length: 4\r\n\r\nabcd", hdr);
+    snprintf(req, sizeof req, "POST /firmware/upload HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n%sContent-Length: 4\r\n\r\nabcd", hdr);
     CHECK_EQ_I(code_of(req), 409);
     CHECK(strstr(resp, "A call is in progress.") != NULL);
     CHECK_EQ_I(fw.calls, 1);
@@ -2280,7 +2471,7 @@ static void test_firmware(void)
     fw.refuse = 0;
     fds = count_fds();
     CHECK(open_conn(&c) >= 0);
-    snprintf(req, sizeof req, "POST /firmware/upload HTTP/1.0\r\nHost: 192.168.1.2\r\n%s"
+    snprintf(req, sizeof req, "POST /firmware/upload HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n%s"
              "Content-Type: multipart/form-data; boundary=----x\r\nContent-Length: 10\r\n\r\nabcd", hdr);
     cputs(c, req);
     step(3);
@@ -2305,7 +2496,7 @@ static void test_firmware(void)
 
     /* a body longer than it says: only what belongs to it is passed on */
     CHECK(open_conn(&c) >= 0);
-    snprintf(req, sizeof req, "POST /firmware/stock HTTP/1.0\r\nHost: 192.168.1.2\r\n%s"
+    snprintf(req, sizeof req, "POST /firmware/stock HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n%s"
              "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: 13\r\n\r\nconfirm=stockGET / HTTP/1.0\r\n\r\n", hdr);
     cputs(c, req);
     step(3);
@@ -2319,7 +2510,7 @@ static void test_firmware(void)
 
     /* taken away again */
     httpd_on_firmware(&H, NULL);
-    snprintf(req, sizeof req, "POST /firmware/upload HTTP/1.0\r\nHost: 192.168.1.2\r\n%sContent-Length: 4\r\n\r\nabcd", hdr);
+    snprintf(req, sizeof req, "POST /firmware/upload HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n%sContent-Length: 4\r\n\r\nabcd", hdr);
     CHECK_EQ_I(code_of(req), 403);
     fixture();
     httpd_on_save(&H, on_save, &sv);
@@ -2337,6 +2528,9 @@ static const char *sid_of(const char *r)
     memcpy(sid, p, (size_t)(e - p)); sid[e - p] = '\0';
     return sid;
 }
+
+/* what a browser sends with a click on the Logout link of the box's page */
+#define FROM_PAGE "Host: 192.168.1.2\r\nReferer: http://192.168.1.2/settings\r\n"
 
 /* The login page: with an admin password set, the settings open to a
  * session that POST /login starts with the user name admin and that
@@ -2376,22 +2570,23 @@ static void test_login(void)
     CHECK_EQ_I(post_to("/login", "", "user=admin&password=nope"), 401);
     CHECK(strstr(resp, "Wrong user name or password") != NULL && strstr(resp, "<form") != NULL);
     CHECK(strstr(resp, "Set-Cookie") == NULL && strstr(resp, "WWW-Authenticate") == NULL);
-    /* and for a second after a failure nobody is listened to, right or wrong */
+    /* and for a second after a failure that address is not listened to,
+     * right or wrong; twice as long after each further one */
     CHECK_EQ_I(post_to("/login", "", "user=admin&password=s3cret%2B%26%3D"), 429);
     CHECK(strstr(resp, "Set-Cookie") == NULL);
     now += 1001;
     CHECK_EQ_I(post_to("/login", "", "user=root&password=s3cret%2B%26%3D"), 401);
-    now += 1001;
+    now += 2001;
     CHECK_EQ_I(post_to("/login", "", "user=admin"), 401);
-    now += 1001;
+    now += 4001;
     CHECK_EQ_I(post_to("/login", "", "password=s3cret%2B%26%3D"), 401);
-    now += 1001;
+    now += 8001;
     /* malformed, from another site, too long */
     CHECK_EQ_I(post_to("/login", "", "user=admin&password=%zz"), 400);
     CHECK_EQ_I(post_to("/login", "", "user=admin&user=admin&password=x"), 400);
     CHECK_EQ_I(post_to("/login", "Origin: http://evil.example\r\nHost: 192.168.1.2\r\n",
                        "user=admin&password=s3cret%2B%26%3D"), 403);
-    CHECK_EQ_I(code_of("POST /login HTTP/1.0\r\nContent-Type: application/x-www-form-urlencoded\r\n"
+    CHECK_EQ_I(code_of("POST /login HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nContent-Type: application/x-www-form-urlencoded\r\n"
                        "Content-Length: 5000\r\n\r\n"), 413);
     CHECK(strstr(resp, "Set-Cookie") == NULL);
 
@@ -2499,7 +2694,7 @@ static void test_login(void)
         CHECK_EQ_I(code_of(h2), 200);
         CHECK_EQ_I(code_of(hdr), 200);
         /* logging out ends one session and no other */
-        snprintf(h2, sizeof h2, "GET /logout HTTP/1.0\r\nCookie: sid=%s\r\n\r\n", more[0]);
+        snprintf(h2, sizeof h2, "GET /logout HTTP/1.0\r\n" FROM_PAGE "Cookie: sid=%s\r\n\r\n", more[0]);
         CHECK_EQ_I(code_of(h2), 303);
         snprintf(h2, sizeof h2, "GET /settings HTTP/1.0\r\nCookie: sid=%s\r\n\r\n", more[0]);
         CHECK_EQ_I(code_of(h2), 303);
@@ -2509,7 +2704,7 @@ static void test_login(void)
     }
 
     /* logging out ends it and clears the cookie */
-    snprintf(hdr, sizeof hdr, "GET /logout HTTP/1.0\r\nCookie: sid=%s\r\n\r\n", sid2);
+    snprintf(hdr, sizeof hdr, "GET /logout HTTP/1.0\r\n" FROM_PAGE "Cookie: sid=%s\r\n\r\n", sid2);
     len = exchange(hdr, resp, sizeof resp);
     CHECK(parse_resp(resp, len, &r) && r.code == 303 && strstr(resp, "\r\nLocation: /\r\n") != NULL);
     CHECK(strstr(resp, "\r\nSet-Cookie: sid=; Path=/; Max-Age=0\r\n") != NULL);
@@ -2518,7 +2713,7 @@ static void test_login(void)
     /* somebody else's logout request does nothing to a session */
     CHECK_EQ_I(post_to("/login", "", "user=admin&password=s3cret%2B%26%3D"), 303);
     strcpy(sid, sid_of(resp));
-    CHECK_EQ_I(code_of("GET /logout HTTP/1.0\r\n\r\n"), 303);
+    CHECK_EQ_I(code_of("GET /logout HTTP/1.0\r\n" FROM_PAGE "\r\n"), 303);
     snprintf(hdr, sizeof hdr, "GET /settings HTTP/1.0\r\nCookie: sid=%s\r\n\r\n", sid);
     CHECK_EQ_I(code_of(hdr), 200);
 
@@ -2539,6 +2734,218 @@ static void test_login(void)
     CHECK_EQ_I(post_to("/login", "", "user=admin&password="), 303);
     CHECK(strstr(resp, "Set-Cookie") == NULL);
     C = before;
+}
+
+/* one whole exchange on a fresh connection from the IPv4 address peer */
+static int exchange_from(uint32_t peer, const char *req, char *out, int cap)
+{
+    int sv[2], len;
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) { perror("socketpair"); exit(2); }
+    fcntl(sv[0], F_SETFL, fcntl(sv[0], F_GETFL) | O_NONBLOCK);
+    if (httpd_adopt_from(&H, sv[1], peer, now) < 0) { close(sv[0]); out[0] = 0; return -1; }
+    csend(sv[0], req, strlen(req));
+    len = cread(sv[0], out, cap, 200);
+    close(sv[0]);
+    step(3);
+    return len;
+}
+static int code_from(uint32_t peer, const char *req)
+{
+    resp_t r;
+    int len = exchange_from(peer, req, resp, sizeof resp);
+    return len > 0 && parse_resp(resp, len, &r) ? r.code : -1;
+}
+/* POST /login from peer with this password */
+static int login_from(uint32_t peer, const char *pw)
+{
+    char req[400];
+    snprintf(req, sizeof req, "POST /login HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n"
+             "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: %d\r\n\r\nuser=admin&password=%s",
+             (int)(20 + strlen(pw)), pw);
+    return code_from(peer, req);
+}
+/* GET /status.json from peer with Basic credentials admin:pw */
+static int basic_from(uint32_t peer, const char *pw)
+{
+    char req[400];
+    snprintf(req, sizeof req, "GET /status.json HTTP/1.0\r\n%s\r\n", basic("admin", pw));
+    return code_from(peer, req);
+}
+
+/* Wrong logins are held per client address, each source with a hold that
+ * doubles from a second up to a minute, so that guessing slows to about one
+ * try a minute and one host on the LAN cannot lock the admin out for every
+ * other. */
+static void test_login_hold(void)
+{
+    const uint32_t A = 0x0a000005u, B = 0x0a000006u, D = 0x0a000007u, E = 0x0a000008u;
+    static const uint32_t holds[] = { 1000, 2000, 4000, 8000, 16000, 32000, 60000, 60000 };
+    cfg_t before = C;
+    uint32_t t;                         /* when the last wrong login was answered */
+    size_t k;
+    int i;
+
+    fixture();
+    strcpy(C.admin_password, "pw");
+
+    /* A's wrong login holds A, and only A */
+    t = now;
+    CHECK_EQ_I(login_from(A, "no"), 401);
+    CHECK_EQ_I(login_from(A, "pw"), 429);
+    CHECK(strstr(resp, "Retry-After: 1\r\n") != NULL);
+    CHECK_EQ_I(login_from(B, "pw"), 303);
+    CHECK_EQ_I(basic_from(B, "pw"), 200);
+    CHECK_EQ_I(basic_from(A, "pw"), 401);              /* Basic is held for A as well */
+
+    /* each further wrong one from A doubles the hold, up to a minute */
+    for (k = 0; k < sizeof holds / sizeof holds[0]; k++) {
+        now = t + holds[k] - 50;
+        CHECK_EQ_I(login_from(A, "pw"), 429);
+        if (k == 3) CHECK_EQ_I(login_from(B, "pw"), 303);     /* B never waits for A */
+        now = t + holds[k];
+        t = now;
+        CHECK_EQ_I(login_from(A, "no"), 401);
+    }
+    CHECK(strstr(resp, "Retry-After") == NULL);
+    CHECK_EQ_I(login_from(A, "pw"), 429);
+    CHECK(strstr(resp, "Retry-After: 60\r\n") != NULL);
+    /* a right one ends it: the next wrong one holds a second again */
+    now = t + 60000;
+    CHECK_EQ_I(login_from(A, "pw"), 303);
+    t = now;
+    CHECK_EQ_I(login_from(A, "no"), 401);
+    now = t + 1000;
+    t = now;
+    CHECK_EQ_I(login_from(A, "no"), 401);              /* two seconds now */
+    now = t + 1950;
+    CHECK_EQ_I(login_from(A, "pw"), 429);
+    /* and so does a quiet minute after the hold */
+    now = t + 2000 + 60000;
+    t = now;
+    CHECK_EQ_I(login_from(A, "no"), 401);
+    now = t + 950;
+    CHECK_EQ_I(login_from(A, "pw"), 429);
+    now = t + 1000;
+    CHECK_EQ_I(login_from(A, "pw"), 303);
+
+    /* Basic: a mistyped password or two go free, the third brings the hold,
+     * for that address alone */
+    CHECK_EQ_I(basic_from(D, "no"), 401);
+    CHECK_EQ_I(basic_from(D, "no"), 401);
+    CHECK_EQ_I(basic_from(D, "pw"), 200);              /* and a right one starts the count again */
+    CHECK_EQ_I(basic_from(D, "no"), 401);
+    CHECK_EQ_I(basic_from(D, "no"), 401);
+    t = now;
+    CHECK_EQ_I(basic_from(D, "no"), 401);
+    CHECK_EQ_I(basic_from(D, "pw"), 401);              /* held */
+    CHECK_EQ_I(login_from(D, "pw"), 429);
+    CHECK_EQ_I(basic_from(E, "pw"), 200);
+    CHECK_EQ_I(login_from(E, "pw"), 303);
+    /* after the first hold every wrong one counts */
+    now = t + 1000;
+    t = now;
+    CHECK_EQ_I(basic_from(D, "no"), 401);
+    now = t + 1950;
+    CHECK_EQ_I(basic_from(D, "pw"), 401);
+    now = t + 2000;
+    CHECK_EQ_I(basic_from(D, "pw"), 200);
+
+    /* the table is HTTPD_HOLD_HOSTS places: one source more takes the place
+     * of the one whose last wrong login is the oldest, and every other
+     * stays held */
+    now += 120000;
+    for (i = 0; i <= HTTPD_HOLD_HOSTS; i++)
+        CHECK_EQ_I(login_from(0x0a000100u + (uint32_t)i, "no"), 401);
+    CHECK_EQ_I(login_from(0x0a000100u, "pw"), 303);    /* forgotten */
+    for (i = 2; i <= HTTPD_HOLD_HOSTS; i++)
+        CHECK_EQ_I(login_from(0x0a000100u + (uint32_t)i, "pw"), 429);
+    CHECK_EQ_I(login_from(B, "pw"), 303);
+
+    C = before;
+    fixture();
+    httpd_on_save(&H, on_save, &sv);
+}
+
+/* Logging out changes something, so another site must not be able to do
+ * it through the user's browser: GET /logout acts only on a link from the
+ * box's own page (an Origin or Referer of this host), and otherwise shows a
+ * button that posts to /logout, which has the checks of every post. */
+static void test_logout_guard(void)
+{
+    cfg_t before = C;
+    char sid[80], hdr[400], get[400];
+    resp_t r;
+    int len;
+
+    fixture();
+    strcpy(C.admin_password, "pw");
+    CHECK_EQ_I(post_to("/login", "", "user=admin&password=pw"), 303);
+    strcpy(sid, sid_of(resp));
+    CHECK_EQ_I((int)strlen(sid), 32);
+    snprintf(get, sizeof get, "GET /settings HTTP/1.0\r\nCookie: sid=%s\r\n\r\n", sid);
+    CHECK_EQ_I(code_of(get), 200);
+
+    /* a request that does not come from the box's page: the button, and the
+     * session goes on */
+    {
+        static const char *const from[] = {
+            "",
+            "Host: 192.168.1.2\r\n",
+            "Host: 192.168.1.2\r\nReferer: http://evil.example/\r\n",
+            "Host: 192.168.1.2\r\nReferer: http://192.168.1.2.evil.example/\r\n",
+            "Host: 192.168.1.2\r\nOrigin: http://evil.example\r\n",
+            "Host: 192.168.1.2\r\nOrigin: http://evil.example\r\nReferer: http://192.168.1.2/\r\n",
+            "Referer: http://192.168.1.2/\r\n",
+        };
+        size_t i;
+        for (i = 0; i < sizeof from / sizeof from[0]; i++) {
+            snprintf(hdr, sizeof hdr, "GET /logout HTTP/1.0\r\n%sCookie: sid=%s\r\n\r\n", from[i], sid);
+            len = exchange(hdr, resp, sizeof resp);
+            CHECK(parse_resp(resp, len, &r));
+            CHECK_EQ_I(r.code, 200);
+            if (r.code != 200) printf("  logout from[%d]\n", (int)i);
+            CHECK(strstr(resp, "<form method=\"post\" action=\"/logout\">") != NULL);
+            CHECK(strstr(resp, "Set-Cookie") == NULL);
+            CHECK_EQ_I(code_of(get), 200);
+        }
+    }
+    /* a post from another site, or one that does not say: 403 */
+    snprintf(hdr, sizeof hdr, "Host: 192.168.1.2\r\nOrigin: http://evil.example\r\nCookie: sid=%s\r\n", sid);
+    CHECK_EQ_I(post_to("/logout", hdr, ""), 403);
+    CHECK_EQ_I(code_of(get), 200);
+    snprintf(hdr, sizeof hdr, "Host: 192.168.1.2\r\nCookie: sid=%s\r\n", sid);
+    CHECK_EQ_I(post_to("/logout", hdr, ""), 403);
+    CHECK_EQ_I(code_of(get), 200);
+    /* HEAD changes nothing, whatever it carries */
+    snprintf(hdr, sizeof hdr, "HEAD /logout HTTP/1.0\r\nHost: 192.168.1.2\r\nReferer: http://192.168.1.2/\r\n"
+             "Cookie: sid=%s\r\n\r\n", sid);
+    len = exchange(hdr, resp, sizeof resp);
+    CHECK(parse_resp(resp, len, &r) && r.body_len == 0);
+    CHECK_EQ_I(code_of(get), 200);
+    /* other methods: 405, and Allow names the three that work */
+    CHECK_EQ_I(code_of("PUT /logout HTTP/1.0\r\n\r\n"), 405);
+    CHECK(strstr(resp, "\r\nAllow: GET, HEAD, POST\r\n") != NULL);
+
+    /* the Logout link of the box's own page: the Referer is the page */
+    snprintf(hdr, sizeof hdr, "GET /logout HTTP/1.0\r\nHost: 192.168.1.2\r\nReferer: http://192.168.1.2/settings\r\n"
+             "Cookie: sid=%s\r\n\r\n", sid);
+    len = exchange(hdr, resp, sizeof resp);
+    CHECK(parse_resp(resp, len, &r) && r.code == 303 && strstr(resp, "\r\nLocation: /\r\n") != NULL);
+    CHECK(strstr(resp, "\r\nSet-Cookie: sid=; Path=/; Max-Age=0\r\n") != NULL);
+    CHECK_EQ_I(code_of(get), 303);
+    /* the button of the page above: a post of this host */
+    CHECK_EQ_I(post_to("/login", "", "user=admin&password=pw"), 303);
+    strcpy(sid, sid_of(resp));
+    snprintf(get, sizeof get, "GET /settings HTTP/1.0\r\nCookie: sid=%s\r\n\r\n", sid);
+    CHECK_EQ_I(code_of(get), 200);
+    snprintf(hdr, sizeof hdr, "Host: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nCookie: sid=%s\r\n", sid);
+    CHECK_EQ_I(post_to("/logout", hdr, ""), 303);
+    CHECK(strstr(resp, "\r\nSet-Cookie: sid=; Path=/; Max-Age=0\r\n") != NULL);
+    CHECK_EQ_I(code_of(get), 303);
+
+    C = before;
+    fixture();
+    httpd_on_save(&H, on_save, &sv);
 }
 
 static void test_settings_fuzz(void)
@@ -2644,7 +3051,7 @@ static int on_vpn(void *ctx, const char *t, size_t n)
 static int vpn_post(const char *ctype, const char *body, char *out, size_t cap)
 {
     static char req[20000];
-    int n = snprintf(req, sizeof req, "POST /dreamcast/vpn HTTP/1.0\r\nHost: 192.168.1.2\r\nContent-Type: %s\r\nContent-Length: %u\r\n\r\n%s",
+    int n = snprintf(req, sizeof req, "POST /dreamcast/vpn HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nContent-Type: %s\r\nContent-Length: %u\r\n\r\n%s",
                      ctype, (unsigned)strlen(body), body);
     return exchange_n(req, (size_t)n, out, cap);
 }
@@ -2784,6 +3191,26 @@ static void test_vpn_profile(void)
     len = vpn_post("text/plain", big, resp, sizeof resp);
     CHECK(parse_resp(resp, len, &r) && r.code == 413);
     CHECK_EQ_I(code_of("GET /dreamcast/vpn HTTP/1.0\r\nHost: 192.168.1.2\r\n\r\n"), 405);
+    /* The log page and a posted profile, one after the other each way: a
+     * profile never shows in the log page made after it, and a long log
+     * read before a profile does not change what is kept. */
+    len = vpn_post("text/plain", "profile=client\r\nremote vpn.example 1194\r\n<key>\r\nSECRETKEYTEXT\r\n</key>\r\n\r\n", resp, sizeof resp);
+    CHECK(parse_resp(resp, len, &r) && r.code == 303);
+    CHECK(strstr(vpn_got, "SECRETKEYTEXT") != NULL);
+    httpd_on_diag(&H, diag_stub, NULL);
+    len = exchange("GET /syslog HTTP/1.0\r\nHost: 192.168.1.2\r\n\r\n", resp, sizeof resp);
+    CHECK(parse_resp(resp, len, &r) && r.code == 200);
+    CHECK(strstr(resp, "DIAGTEST line two") != NULL && strstr(resp, "SECRETKEYTEXT") == NULL);
+    httpd_on_diag(&H, NULL, NULL);
+    len = exchange("GET /syslog HTTP/1.0\r\nHost: 192.168.1.2\r\n\r\n", resp, sizeof resp);
+    CHECK(strstr(resp, "(this box keeps no log)") != NULL && strstr(resp, "SECRETKEYTEXT") == NULL);
+    httpd_on_diag(&H, diag_long, NULL);
+    len = exchange("GET /syslog HTTP/1.0\r\nHost: 192.168.1.2\r\n\r\n", resp, sizeof resp);
+    CHECK(parse_resp(resp, len, &r) && r.code == 200 && strstr(resp, "padding") != NULL);
+    len = vpn_post("text/plain", "profile=remote b.example 1\r\n\r\n", resp, sizeof resp);
+    CHECK(parse_resp(resp, len, &r) && r.code == 303);
+    CHECK(strcmp(vpn_got, "remote b.example 1\n") == 0);
+    httpd_on_diag(&H, NULL, NULL);
     /* from another site's page: no */
     {
         static const char x[] = "POST /dreamcast/vpn HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://evil.example\r\n"
@@ -2795,7 +3222,7 @@ static void test_vpn_profile(void)
     strcpy(C.admin_password, "pw");
     len = vpn_post("text/plain", "remove=1\r\n", resp, sizeof resp);
     CHECK(parse_resp(resp, len, &r) && r.code != 303 && r.code != 200);
-    CHECK_EQ_I(vpn_calls, 3);
+    CHECK_EQ_I(vpn_calls, 5);                   /* none since the two beside the log page */
     settings_set_vpn(NULL);
 }
 
@@ -2818,8 +3245,11 @@ int main(void)
     test_settings_size();
     test_settings_body();
     test_settings_origin();
+    test_post_without_origin();
     test_settings_auth();
     test_login();
+    test_login_hold();
+    test_logout_guard();
     test_restart();
     test_firmware();
     test_pages();

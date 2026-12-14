@@ -18,6 +18,10 @@ static struct {
     unsigned method;
     int checking;
 } P[CFG_PORTS];
+/* an L2TP secret from RADIUS (Tunnel-Password) is copied whole, NUL and
+ * all, into the call's settings (on_answer): the settings' field must hold
+ * all that the result's can */
+typedef char tunnel_secret_fits[sizeof ((cfg_t *)0)->tunnel_secret >= sizeof ((radius_result_t *)0)->password ? 1 : -1];
 
 static const char *who(int port, char buf[12])
 {
@@ -30,13 +34,6 @@ static const char *method_name(unsigned m)
 {
     return m == PPP_AUTH_PAP ? "PAP" : m == PPP_AUTH_CHAP ? "CHAP"
          : m == PPP_AUTH_MSCHAPV1 ? "MS-CHAP v1" : m == PPP_AUTH_MSCHAPV2 ? "MS-CHAPv2" : "?";
-}
-
-static const char *addr_str(uint32_t a, char buf[16])
-{
-    snprintf(buf, 16, "%u.%u.%u.%u", (unsigned)(a >> 24), (unsigned)(a >> 16) & 255u,
-             (unsigned)(a >> 8) & 255u, (unsigned)a & 255u);
-    return buf;
 }
 
 /* 16 unpredictable octets for a Request Authenticator (RFC 2865 3): from
@@ -56,7 +53,7 @@ static int random16(uint8_t out[16])
 
 /* the name the peer gave, quoted and printable, for the log: none when the
  * login failed on a name that is nobody's (it may be a password typed in
- * the wrong field; ppp.c keeps it out of peer_name then) */
+ * the wrong field; ppp_auth.c keeps it out of peer_name then) */
 static void name_of(const srv_t *s, char out[PPP_NAME_MAX + 4])
 {
     ppp_status_t ps;
@@ -178,7 +175,7 @@ void radsvc_apply(const cfg_t *c)
                    strlen(c->radius_secret), (uint32_t)c->radius_timeout * 1000u, c->radius_tries,
                    c->radius_require_ma) < 0) {
         logf_(CFG_LOG_WARN, "RADIUS: no socket for %s:%d (%s): the local list decides the logins",
-              addr_str(c->radius_addr, a), c->radius_port, strerror(errno));
+              ip_str(c->radius_addr, a), c->radius_port, strerror(errno));
         on = 0;
         memset(&was, 0, sizeof was);
         return;
@@ -188,7 +185,7 @@ void radsvc_apply(const cfg_t *c)
               " = off): a forged one can let a caller in (BlastRADIUS, CVE-2024-3596)");
     if (!same)
         logf_(CFG_LOG_INFO, "RADIUS: each login goes to %s:%d first (%d s, %d tries); a reject or no"
-              " answer leaves it to the local list", addr_str(c->radius_addr, a), c->radius_port,
+              " answer leaves it to the local list", ip_str(c->radius_addr, a), c->radius_port,
               c->radius_timeout, c->radius_tries);
     on = 1;
     was = *c;

@@ -1,4 +1,5 @@
 /* See tdir.h. */
+#include <limits.h>
 #include <string.h>
 #include "tdir.h"
 #include "guide.h"
@@ -12,6 +13,8 @@ void tdir_init(tdir_t *d)
     d->cur = -1;
     d->with_info = 0;
     d->sorted = 0;
+    d->sort.g = -1;
+    d->compares = 0;
 }
 
 static uint32_t keep(tdir_t *d, const char *s, size_t n)
@@ -62,6 +65,7 @@ void tdir_bbs_line(tdir_t *d, const char *s, size_t n)
     size_t wn, ln, nn, at = 0, i;
     tdir_board *b;
     unsigned h;
+    uint32_t was;
     while (n && (s[n - 1] == '\r' || s[n - 1] == '\n')) n--;
     if (!word(s, n, &at, &w, &wn) || wn != 3 || memcmp(w, "bbs", 3) != 0) return;
     if (!word(s, n, &at, &login, &ln) || ln > BI_LOGIN_MAX) return;
@@ -72,15 +76,20 @@ void tdir_bbs_line(tdir_t *d, const char *s, size_t n)
     if (at >= n || d->n >= TDIR_MAX || lookup(d, login, ln) >= 0) return;
     b = &d->b[d->n];
     memset(b, 0, sizeof *b);
+    was = d->used;
     b->f[TD_LOGIN] = keep(d, login, ln);
     b->f[TD_NUMBER] = keep(d, num, nn);
     b->f[TD_NAME] = keep(d, s + at, n - at);
-    if (!b->f[TD_LOGIN] || !b->f[TD_NAME]) return;          /* the pool is full */
+    if (!b->f[TD_LOGIN] || !b->f[TD_NUMBER] || !b->f[TD_NAME]) {    /* the pool is full: */
+        d->used = was;                                      /* left out whole, taking no room */
+        return;
+    }
     for (h = hash_of(login, ln); d->hash[h]; h = (h + 1) & (TDIR_HASH - 1)) ;
     d->hash[h] = (uint16_t)(d->n + 1);
     d->order[d->n] = (uint16_t)d->n;
     d->n++;
     d->sorted = 0;
+    d->sort.g = -1;
 }
 
 void tdir_info_line(tdir_t *d, const char *s, size_t n)
@@ -174,21 +183,54 @@ static int name_cmp(const tdir_t *d, int a, int b)
     return (unsigned char)low(*x) - (unsigned char)low(*y);
 }
 
-void tdir_sort(tdir_t *d)
+/* Shell's method with Ciura's gaps, an insertion at a time; an insertion
+ * cut short by the budget keeps its place (gap, element, hole and the
+ * board being moved) in d->sort and goes on from there, so the slices
+ * make exactly the comparisons and moves of one go */
+int tdir_sort_step(tdir_t *d, int budget)
 {
     static const int gaps[] = { 701, 301, 132, 57, 23, 10, 4, 1 };   /* Ciura's */
-    size_t g;
-    int i, j;
-    for (i = 0; i < d->n; i++) d->order[i] = (uint16_t)i;
-    for (g = 0; g < sizeof gaps / sizeof gaps[0]; g++) {
-        int gap = gaps[g];
-        for (i = gap; i < d->n; i++) {
-            uint16_t t = d->order[i];
-            for (j = i; j >= gap && name_cmp(d, d->order[j - gap], t) > 0; j -= gap) d->order[j] = d->order[j - gap];
-            d->order[j] = t;
-        }
+    const int ngaps = (int)(sizeof gaps / sizeof gaps[0]);
+    int g = d->sort.g, i = d->sort.i, j = d->sort.j;
+    uint16_t t = d->sort.t;
+    if (d->sorted) return 1;
+    if (budget < 1) budget = 1;
+    if (g < 0) {
+        for (i = 0; i < d->n; i++) d->order[i] = (uint16_t)i;
+        g = 0; i = gaps[0]; j = -1;
+        d->compares = 0;
     }
+    while (g < ngaps) {
+        int gap = gaps[g];
+        if (i >= d->n) {
+            if (++g < ngaps) i = gaps[g];
+            continue;
+        }
+        if (j < 0) { t = d->order[i]; j = i; }
+        while (j >= gap) {
+            if (budget-- <= 0) {
+                d->sort.g = g; d->sort.i = i; d->sort.j = j; d->sort.t = t;
+                return 0;
+            }
+            d->compares++;
+            if (name_cmp(d, d->order[j - gap], t) <= 0) break;
+            d->order[j] = d->order[j - gap];
+            j -= gap;
+        }
+        d->order[j] = t;
+        j = -1;
+        i++;
+    }
+    d->sort.g = -1;
     d->sorted = 1;
+    return 1;
+}
+
+void tdir_sort(tdir_t *d)
+{
+    d->sorted = 0;
+    d->sort.g = -1;
+    (void)tdir_sort_step(d, INT_MAX);
 }
 
 int tdir_step(const tdir_t *d, tdir_view *v, int budget)

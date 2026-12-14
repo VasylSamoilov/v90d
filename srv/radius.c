@@ -363,8 +363,11 @@ int radius_reply(const uint8_t *pkt, size_t n, const uint8_t *req,
     r->verdict = RADIUS_REJECT;
     if (code != RADIUS_ACCESS_ACCEPT) return 0;
 
+    /* a refused set leaves no password behind, though it may have been
+     * unhidden before the attribute that refused it */
     if (tunnel_attributes(r, pkt, len, secret, sl, req+4) || (r->lns && !ma)) {
         r->bad_tunnel = 1; r->lns = 0;
+        wipe(r->password, sizeof r->password);
     }
     /* what MS-CHAP's logins need from an accept */
     for (at = 20; at < len; at += pkt[at + 1]) {

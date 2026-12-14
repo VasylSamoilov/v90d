@@ -9,7 +9,8 @@ structs with no allocation, no globals and no floating point:
 | `status.h`, `status.c` | the status struct the daemon fills in, HTML and JSON renderers |
 | `settings.h`, `settings.c` | the settings form: HTML page and decoder of the posted form |
 | `httpd.h`, `httpd.c` | non-blocking HTTP/1.0 server for the status views and the settings form |
-| `sbuf.h` | bounded string builder used by all four (internal) |
+| `sbuf.h`, `sbuf.c` | bounded string builder used by all four (internal) |
+| `page.h`, `pagetop.c` | what the pages share: style sheet, script, and the frame at the top of each (internal) |
 | `v90d.conf.example` | the example file below, loaded by the tests |
 
 Portable C99 and POSIX sockets, written from the RFCs (1945 for HTTP, 7617
@@ -958,7 +959,8 @@ event.
   towards and from the
   caller, `comp_tx_in` / `comp_tx_out`: octets of IP given to the compressor
   and octets sent for them, `comp_rx_in` / `comp_rx_out`: octets received
-  compressed and the IP in them),
+  compressed and the IP in them, `mppe_weak`: `true` when the MPPE in use
+  was keyed from MS-CHAP v1, the same key both ways, which is weak),
   `counters` (`rx_octets`, `tx_octets`, `rx_packets`, `tx_packets`,
   `rx_errors`, `tx_errors`), `calls_total` and `calls`, newest first, each
   with `number`, `log` (`true` when the call has a log, above), `start`
@@ -1038,7 +1040,8 @@ in the config file only.
 
 `POST /settings` takes the form back as
 `application/x-www-form-urlencoded`. A field that is absent keeps its
-current value, so `curl -d busy_chance=50 http://box/settings` works. The
+current value, so `curl -H 'Origin: http://box' -d busy_chance=50 http://box/settings`
+works (a post must say where it comes from, see below). The
 field names are the config keys (`number`, `tones`, `rings`, `busy_chance`,
 `drop_mean`, `session_limit`, `idle_timeout`, `auth`, `max_downstream`,
 `max_upstream`, `v92`, `compression`, `encryption`, `admin_password`), plus `user0`..`user15`, `pass0`..`pass15`,
@@ -1071,8 +1074,10 @@ included.
 | `GET` or `HEAD` on `/settings` | 200, or 401 (below) |
 | `POST` on `/settings` | 303, or one of the refusals below |
 | any view, an admin password is set, no session cookie and no `Authorization` header | 303 to `/login` for the pages, 401 for `/status.json`, `/calls/log.json`, `/calls/spec` and for posts |
-| `POST /login` with the user name `admin` and the admin password | 303 to `/` with the session cookie; wrong: 401 with the page again, then 429 for a second |
-| `GET /logout` | 303 to `/`, the session of that cookie is over |
+| `POST /login` with the user name `admin` and the admin password | 303 to `/` with the session cookie; wrong: 401 with the page again, then 429 (with `Retry-After`) for that client address, a second at first and twice as long after each further wrong login, up to a minute |
+| `GET /logout` from a page of the box (an `Origin` or `Referer` naming the host in `Host`, as the Logout link sends) | 303 to `/`, the session of that cookie is over |
+| `GET /logout` otherwise (another site's link, or no `Referer`) | 200, a page with a Log Out button that posts to `/logout`; the session goes on |
+| `POST /logout` | as the GET from a page of the box; refused (403) like any other post that comes from another site or does not say |
 | `POST /restart` (authorised, same origin) | 200, and `restart_asked` is set for the owner of the server |
 | `GET` or `HEAD` on `/cgi-bin/login` | 302 to `/` (the stock firmware of the HT802 sent browsers there for good, and browsers remember) |
 | `GET` or `HEAD` on any other path | 404 |
@@ -1088,7 +1093,7 @@ Refusals of a `POST /settings`, in the order they are checked:
 |---|---|
 | an admin password is set and the request lacks the right credentials | 401 with `WWW-Authenticate: Basic realm="v90d settings"` |
 | no save callback registered | 403 |
-| an `Origin` header that does not name the host in `Host` | 403 |
+| an `Origin` header that does not name the host in `Host`; without `Origin`, a `Referer` whose host is not the one in `Host`, or no `Referer` either | 403 |
 | `Transfer-Encoding` present; `Content-Type` or `Content-Length` twice | 400 |
 | `Content-Type` is not `application/x-www-form-urlencoded` (parameters allowed) | 415 |
 | no `Content-Length` | 411 |
@@ -1131,16 +1136,29 @@ Refusals of a `POST /settings`, in the order they are checked:
   form.
 - With a password set, `/settings` needs HTTP Basic authentication (RFC
   7617), user name `admin`. Credentials are compared in constant time. The
-  status page, the JSON and `/config` stay open. There is no limit on
-  attempts. Basic credentials, like the form itself, cross the LAN
-  unencrypted.
+  status page, the JSON and `/config` stay open. Wrong logins are held
+  per client address: after a wrong login (or the third wrong Basic
+  password in a row) that address is not heard for a second, then for
+  twice as long after each further wrong one, up to a minute, so guessing
+  slows to about one try a minute. A right login, or a minute without a
+  wrong one after the hold, starts it over. The server remembers 8
+  addresses; a ninth takes the place of the one whose last wrong login is
+  the oldest. An address with no wrong login is never held, so one host
+  cannot lock the admin out for everyone. Basic credentials, like the form
+  itself, cross the LAN unencrypted.
 - After the admin password was changed through the form, the browser asks
   for the new one on the next page.
 - Cross-site requests: a page on another site can make a browser post a
-  form here. Browsers that do this send an `Origin` header, and a post
-  whose `Origin` does not name the host it was sent to is refused. A
-  request without `Origin` (old browsers, `curl`) is accepted; old browsers
-  are covered only by the admin password.
+  form here, and the browser carries the session cookie or cached Basic
+  credentials with it (or needs none without a password). Current browsers
+  send an `Origin` header with every post, and a post whose `Origin` does
+  not name the host it was sent to is refused. Without `Origin` (an old
+  browser, a proxy that strips it) a `Referer` whose host is the one in
+  `Host` stands in for it; with neither header the post is refused (403),
+  since it cannot be told from a forged one. This holds for every post that
+  changes something: the settings pages, `/login`, `/restart`,
+  `/dreamcast/vpn`, the firmware posts and sending a recording. A script
+  sends `Origin: http://<box>` itself.
 
 ### Keeping it on the LAN
 

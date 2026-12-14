@@ -196,6 +196,8 @@ static void up(const ppp_config_t *c) { up_mru(c, 0); }
 
 #define O26(w)  26, 4, (uint8_t)((((w) - 8) << 4) | 8), 0
 #define O24(w)  24, 4, (uint8_t)((((w) - 8) << 4) | 8), 0
+/* the window the server asks for by default: what its decompressor holds */
+#define RXW     PPP_DEFLATE_RX_MAX_WBITS
 #define OBSD    21, 3, 0x2f
 #define OMPPC   18, 6, 0, 0, 0, 1
 #define OMPPE   18, 6, 0x01, 0, 0, 0x61   /* MPPC, 40 and 128 bit keys, stateless */
@@ -224,62 +226,87 @@ typedef struct {
 static const case_t cases[] = {
     { "pppd: deflate 15, deflate-draft 15, bsd", BOTH, 0, {
         { 'P', 11, { O26(15), O24(15), OBSD }, PPP_CONF_REJ, 7, { O24(15), OBSD } },
-        { 'S', 4, { O26(15) }, PPP_CONF_ACK, 0, { 0 } },
+        { 'S', 4, { O26(RXW) }, PPP_CONF_ACK, 0, { 0 } },
         { 'P', 4, { O26(15) }, PPP_CONF_ACK, 4, { O26(15) } },
-      }, PPP_COMP_DEFLATE, PPP_COMP_DEFLATE, 15, 15, 1 },
+      }, PPP_COMP_DEFLATE, PPP_COMP_DEFLATE, 15, RXW, 1 },
     { "pppd, the other order on the wire", BOTH, 0, {
         { 'P', 11, { OBSD, O24(15), O26(15) }, PPP_CONF_REJ, 7, { OBSD, O24(15) } },
         { 'P', 4, { O26(15) }, PPP_CONF_ACK, 4, { O26(15) } },
-        { 'S', 4, { O26(15) }, PPP_CONF_ACK, 0, { 0 } },
-      }, PPP_COMP_DEFLATE, PPP_COMP_DEFLATE, 15, 15, 1 },
+        { 'S', 4, { O26(RXW) }, PPP_CONF_ACK, 0, { 0 } },
+      }, PPP_COMP_DEFLATE, PPP_COMP_DEFLATE, 15, RXW, 1 },
     { "old pppd: the draft number only", BOTH, 0, {
         { 'P', 7, { O24(15), OBSD }, PPP_CONF_REJ, 3, { OBSD } },
-        { 'S', 4, { O26(15) }, PPP_CONF_REJ, 4, { O26(15) } },
-        { 'S', 4, { O24(15) }, PPP_CONF_ACK, 0, { 0 } },
+        { 'S', 4, { O26(RXW) }, PPP_CONF_REJ, 4, { O26(RXW) } },
+        { 'S', 4, { O24(RXW) }, PPP_CONF_ACK, 0, { 0 } },
         { 'P', 4, { O24(15) }, PPP_CONF_ACK, 4, { O24(15) } },
-      }, PPP_COMP_DEFLATE, PPP_COMP_DEFLATE, 15, 15, 1 },
+      }, PPP_COMP_DEFLATE, PPP_COMP_DEFLATE, 15, RXW, 1 },
+#if PPP_DEFLATE_RX_MAX_WBITS >= 10      /* the cases with window 10 */
     { "pppd with a small window each way", BOTH, 0, {
         { 'P', 4, { O26(9) }, PPP_CONF_ACK, 4, { O26(9) } },
-        { 'S', 4, { O26(15) }, PPP_CONF_NAK, 4, { O26(12) } },
-        { 'S', 4, { O26(12) }, PPP_CONF_ACK, 0, { 0 } },
-      }, PPP_COMP_DEFLATE, PPP_COMP_DEFLATE, 9, 12, 1 },
+        { 'S', 4, { O26(RXW) }, PPP_CONF_NAK, 4, { O26(10) } },
+        { 'S', 4, { O26(10) }, PPP_CONF_ACK, 0, { 0 } },
+      }, PPP_COMP_DEFLATE, PPP_COMP_DEFLATE, 9, 10, 1 },
+#endif
     { "window 8 is taken as offered", BOTH, 0, {
         { 'P', 4, { O26(8) }, PPP_CONF_ACK, 4, { O26(8) } },
-        { 'S', 4, { O26(15) }, PPP_CONF_NAK, 4, { O26(8) } },
+        { 'S', 4, { O26(RXW) }, PPP_CONF_NAK, 4, { O26(8) } },
         { 'S', 4, { O26(8) }, PPP_CONF_ACK, 0, { 0 } },
       }, PPP_COMP_DEFLATE, PPP_COMP_DEFLATE, 8, 8, 1 },
-    { "our window limited by configuration", BOTH, 12, {
-        { 'S', 4, { O26(12) }, PPP_CONF_ACK, 0, { 0 } },
+#if PPP_DEFLATE_RX_MAX_WBITS >= 10
+    { "our window limited by configuration", BOTH, 10, {
+        { 'S', 4, { O26(10) }, PPP_CONF_ACK, 0, { 0 } },
         { 'P', 4, { O26(15) }, PPP_CONF_ACK, 4, { O26(15) } },
-      }, PPP_COMP_DEFLATE, PPP_COMP_DEFLATE, 15, 12, 1 },
-    { "a Nak for more window than we have", BOTH, 12, {
-        { 'S', 4, { O26(12) }, PPP_CONF_NAK, 4, { O26(15) } },
-        { 'S', 4, { O24(12) }, PPP_CONF_ACK, 0, { 0 } },
+      }, PPP_COMP_DEFLATE, PPP_COMP_DEFLATE, 15, 10, 1 },
+    { "a Nak for more window than we have", BOTH, 10, {
+        { 'S', 4, { O26(10) }, PPP_CONF_NAK, 4, { O26(15) } },
+        { 'S', 4, { O24(10) }, PPP_CONF_ACK, 0, { 0 } },
         { 'P', 0, { 0 }, PPP_CONF_ACK, 0, { 0 } },
-      }, PPP_COMP_NONE, PPP_COMP_DEFLATE, 0, 12, 1 },
+      }, PPP_COMP_NONE, PPP_COMP_DEFLATE, 0, 10, 1 },
+#endif
+    { "a configured window over what the decompressor holds", BOTH, 15, {
+        { 'S', 4, { O26(RXW) }, PPP_CONF_ACK, 0, { 0 } },
+        { 'P', 4, { O26(15) }, PPP_CONF_ACK, 4, { O26(15) } },
+      }, PPP_COMP_DEFLATE, PPP_COMP_DEFLATE, 15, RXW, 1 },
+#if PPP_DEFLATE_RX_MAX_WBITS < 15
+    /* a peer that will compress towards us only with more window than our
+     * decompressor holds: MPPC that way, or nothing; its own direction and
+     * the link are not affected */
+    { "a peer that insists on a larger window: MPPC towards us", BOTH, 0, {
+        { 'P', 4, { O26(15) }, PPP_CONF_ACK, 4, { O26(15) } },
+        { 'S', 4, { O26(RXW) }, PPP_CONF_NAK, 4, { O26(15) } },
+        { 'S', 4, { O24(RXW) }, PPP_CONF_NAK, 4, { O24(15) } },
+        { 'S', 6, { OMPPC }, PPP_CONF_ACK, 0, { 0 } },
+      }, PPP_COMP_DEFLATE, PPP_COMP_MPPC, 15, 0, 1 },
+    { "a peer that insists on a larger window, Deflate only", PPP_COMP_DEFLATE, 0, {
+        { 'P', 4, { O26(15) }, PPP_CONF_ACK, 4, { O26(15) } },
+        { 'S', 4, { O26(RXW) }, PPP_CONF_NAK, 4, { O26(15) } },
+        { 'S', 4, { O24(RXW) }, PPP_CONF_NAK, 4, { O24(15) } },
+        { 'S', 0, { 0 }, PPP_CONF_ACK, 0, { 0 } },
+      }, PPP_COMP_DEFLATE, PPP_COMP_NONE, 15, 0, 1 },
+#endif
     { "Deflate options that are not valid get a Nak", BOTH, 0, {
         { 'P', 4, { 26, 4, 0x79, 0 }, PPP_CONF_NAK, 4, { O26(15) } },      /* method 9 */
         { 'P', 4, { 26, 4, 0x58, 1 }, PPP_CONF_NAK, 4, { O26(13) } },      /* check method 1 */
         { 'P', 3, { 26, 3, 0x78 }, PPP_CONF_NAK, 4, { O26(15) } },         /* "Length 3" of the RFC's text */
         { 'P', 4, { O26(15) }, PPP_CONF_ACK, 4, { O26(15) } },
-        { 'S', 4, { O26(15) }, PPP_CONF_ACK, 0, { 0 } },
-      }, PPP_COMP_DEFLATE, PPP_COMP_DEFLATE, 15, 15, 1 },
+        { 'S', 4, { O26(RXW) }, PPP_CONF_ACK, 0, { 0 } },
+      }, PPP_COMP_DEFLATE, PPP_COMP_DEFLATE, 15, RXW, 1 },
     { "Windows: MPPC only", BOTH, 0, {
         { 'P', 6, { OMPPC }, PPP_CONF_ACK, 6, { OMPPC } },
-        { 'S', 4, { O26(15) }, PPP_CONF_REJ, 4, { O26(15) } },
-        { 'S', 4, { O24(15) }, PPP_CONF_REJ, 4, { O24(15) } },
+        { 'S', 4, { O26(RXW) }, PPP_CONF_REJ, 4, { O26(RXW) } },
+        { 'S', 4, { O24(RXW) }, PPP_CONF_REJ, 4, { O24(RXW) } },
         { 'S', 6, { OMPPC }, PPP_CONF_ACK, 0, { 0 } },
       }, PPP_COMP_MPPC, PPP_COMP_MPPC, 0, 0, 1 },
     { "Windows: MPPC with MPPE bits, Nak down to MPPC", BOTH, 0, {
         { 'P', 6, { OMPPE }, PPP_CONF_NAK, 6, { OMPPC } },
-        { 'S', 4, { O26(15) }, PPP_CONF_REJ, 4, { O26(15) } },
+        { 'S', 4, { O26(RXW) }, PPP_CONF_REJ, 4, { O26(RXW) } },
         { 'P', 6, { OMPPC }, PPP_CONF_ACK, 6, { OMPPC } },
-        { 'S', 4, { O24(15) }, PPP_CONF_REJ, 4, { O24(15) } },
+        { 'S', 4, { O24(RXW) }, PPP_CONF_REJ, 4, { O24(RXW) } },
         { 'S', 6, { OMPPC }, PPP_CONF_ACK, 0, { 0 } },
       }, PPP_COMP_MPPC, PPP_COMP_MPPC, 0, 0, 1 },
     { "a peer that insists on encryption towards it", BOTH, 0, {
-        { 'S', 4, { O26(15) }, PPP_CONF_REJ, 4, { O26(15) } },
-        { 'S', 4, { O24(15) }, PPP_CONF_REJ, 4, { O24(15) } },
+        { 'S', 4, { O26(RXW) }, PPP_CONF_REJ, 4, { O26(RXW) } },
+        { 'S', 4, { O24(RXW) }, PPP_CONF_REJ, 4, { O24(RXW) } },
         { 'S', 6, { OMPPC }, PPP_CONF_NAK, 6, { OMPPE } },
         { 'S', 0, { 0 }, PPP_CONF_ACK, 0, { 0 } },
         { 'P', 6, { OMPPC }, PPP_CONF_ACK, 6, { OMPPC } },
@@ -287,37 +314,37 @@ static const case_t cases[] = {
     { "Deflate before MPPC when both are offered", BOTH, 0, {
         { 'P', 10, { OMPPC, O26(15) }, PPP_CONF_REJ, 6, { OMPPC } },
         { 'P', 4, { O26(15) }, PPP_CONF_ACK, 4, { O26(15) } },
-        { 'S', 4, { O26(15) }, PPP_CONF_ACK, 0, { 0 } },
-      }, PPP_COMP_DEFLATE, PPP_COMP_DEFLATE, 15, 15, 1 },
+        { 'S', 4, { O26(RXW) }, PPP_CONF_ACK, 0, { 0 } },
+      }, PPP_COMP_DEFLATE, PPP_COMP_DEFLATE, 15, RXW, 1 },
     { "the two directions differ", BOTH, 0, {
         { 'P', 6, { OMPPC }, PPP_CONF_ACK, 6, { OMPPC } },
-        { 'S', 4, { O26(15) }, PPP_CONF_ACK, 0, { 0 } },
-      }, PPP_COMP_MPPC, PPP_COMP_DEFLATE, 0, 15, 1 },
+        { 'S', 4, { O26(RXW) }, PPP_CONF_ACK, 0, { 0 } },
+      }, PPP_COMP_MPPC, PPP_COMP_DEFLATE, 0, RXW, 1 },
     { "options nobody here knows", BOTH, 0, {
         { 'P', 9, { 99, 2, 17, 5, 1, 2, 3, 1, 2 }, PPP_CONF_REJ, 9, { 99, 2, 17, 5, 1, 2, 3, 1, 2 } },
         { 'P', 0, { 0 }, PPP_CONF_ACK, 0, { 0 } },
-        { 'S', 4, { O26(15) }, PPP_CONF_ACK, 0, { 0 } },
-      }, PPP_COMP_NONE, PPP_COMP_DEFLATE, 0, 15, 1 },
+        { 'S', 4, { O26(RXW) }, PPP_CONF_ACK, 0, { 0 } },
+      }, PPP_COMP_NONE, PPP_COMP_DEFLATE, 0, RXW, 1 },
     { "MPPC with a wrong length is not MPPC", BOTH, 0, {
         { 'P', 5, { 18, 5, 0, 0, 1 }, PPP_CONF_REJ, 5, { 18, 5, 0, 0, 1 } },
       }, PPP_COMP_NONE, PPP_COMP_NONE, 0, 0, 0 },
     { "the peer rejects everything of ours", BOTH, 0, {
-        { 'S', 4, { O26(15) }, PPP_CONF_REJ, 4, { O26(15) } },
-        { 'S', 4, { O24(15) }, PPP_CONF_REJ, 4, { O24(15) } },
+        { 'S', 4, { O26(RXW) }, PPP_CONF_REJ, 4, { O26(RXW) } },
+        { 'S', 4, { O24(RXW) }, PPP_CONF_REJ, 4, { O24(RXW) } },
         { 'S', 6, { OMPPC }, PPP_CONF_REJ, 6, { OMPPC } },
         { 'S', 0, { 0 }, PPP_CONF_ACK, 0, { 0 } },
         { 'P', 0, { 0 }, PPP_CONF_ACK, 0, { 0 } },
       }, PPP_COMP_NONE, PPP_COMP_NONE, 0, 0, 1 },
     { "a Nak that names another algorithm", BOTH, 0, {
-        { 'S', 4, { O26(15) }, PPP_CONF_NAK, 6, { OMPPC } },
-        { 'S', 4, { O24(15) }, PPP_CONF_NAK, 6, { OMPPC } },
+        { 'S', 4, { O26(RXW) }, PPP_CONF_NAK, 6, { OMPPC } },
+        { 'S', 4, { O24(RXW) }, PPP_CONF_NAK, 6, { OMPPC } },
         { 'S', 6, { OMPPC }, PPP_CONF_ACK, 0, { 0 } },
         { 'P', 0, { 0 }, PPP_CONF_ACK, 0, { 0 } },
       }, PPP_COMP_NONE, PPP_COMP_MPPC, 0, 0, 1 },
     { "configured for Deflate only", PPP_COMP_DEFLATE, 0, {
         { 'P', 6, { OMPPC }, PPP_CONF_REJ, 6, { OMPPC } },
-        { 'S', 4, { O26(15) }, PPP_CONF_REJ, 4, { O26(15) } },
-        { 'S', 4, { O24(15) }, PPP_CONF_REJ, 4, { O24(15) } },
+        { 'S', 4, { O26(RXW) }, PPP_CONF_REJ, 4, { O26(RXW) } },
+        { 'S', 4, { O24(RXW) }, PPP_CONF_REJ, 4, { O24(RXW) } },
         { 'S', 0, { 0 }, PPP_CONF_ACK, 0, { 0 } },
         { 'P', 0, { 0 }, PPP_CONF_ACK, 0, { 0 } },
       }, PPP_COMP_NONE, PPP_COMP_NONE, 0, 0, 1 },
@@ -388,6 +415,7 @@ static void test_negotiation(void)
 
 static ppp_deflate_enc_t penc;      /* peer -> server */
 static ppp_deflate_dec_t pdec;      /* server -> peer */
+static uint8_t pdec_win[PPP_DEFLATE_WSIZE];
 static ppp_mppc_enc_t pmenc;
 static ppp_mppc_dec_t pmdec;
 static uint16_t ptx_seq, prx_seq;
@@ -418,8 +446,10 @@ static void ccp_open(unsigned alg, int w, unsigned mru)
     CHECK_EQ_I(status()->ccp_state, PPP_FSM_OPENED);
     CHECK_EQ_I(status()->comp_tx, alg);
     CHECK_EQ_I(status()->comp_rx, alg);
-    ppp_deflate_enc_init(&penc, w, NULL);
-    ppp_deflate_dec_init(&pdec);
+    /* the peer compresses with the window the server asked for, which is
+     * no more than its decompressor holds */
+    ppp_deflate_enc_init(&penc, w < RXW ? w : RXW, NULL);
+    ppp_deflate_dec_init(&pdec, pdec_win, w);
     ppp_mppc_enc_init(&pmenc);
     ppp_mppc_dec_init(&pmdec);
     ptx_seq = prx_seq = 0;
@@ -657,6 +687,64 @@ static void test_only_ip_is_compressed(void)
     CHECK_EQ_I(status()->counters.comp_rx_errors, 0);
 }
 
+/* A peer that Acked our window and then compresses with a larger one: a
+ * match further back than the window is an error like any other, with a
+ * Reset-Request, and after the Reset-Ack the link goes on. And what this
+ * buys: the decompressor and its window take no more room in ppp_t than
+ * MPPC's history does (they share it). */
+static void test_deflate_window(void)
+{
+    static uint8_t a[1000], f[1500], p[1100];
+    gen_t g;
+    frame_t *fr;
+    int i;
+
+#if PPP_DEFLATE_RX_MAX_WBITS <= 12
+    CHECK(sizeof S.cdec.d <= sizeof S.cdec.m);
+#endif
+#if PPP_DEFLATE_RX_MAX_WBITS < 15
+    ccp_open(PPP_COMP_DEFLATE, 15, 0);
+    CHECK_EQ_I(status()->counters.comp_rx_wbits, RXW);
+    /* the peer ignores what it agreed */
+    ppp_deflate_enc_init(&penc, 15, NULL);
+    gen_init(&g, 33);
+    mk(&g, GEN_RANDOM, a, sizeof a);
+    peer_send_deflate(a, sizeof a, 0);
+    for (i = 0; i < 2; i++) {                   /* 3002 octets in between */
+        mk(&g, GEN_RANDOM, f, sizeof f);
+        peer_send_deflate(f, sizeof f, 0);
+    }
+    CHECK_EQ_I(ip_count, 3);
+    pull();
+    CHECK_EQ_I(n_out, 0);
+    /* new octets in front, then the first packet again: matches from
+     * 4103 octets back, which the history still holds (4096 octets, and
+     * the 101 of this packet before them) */
+    mk(&g, GEN_RANDOM, p, 100);
+    memcpy(p + 100, a, sizeof a);
+    ip_len = 0;
+    peer_send_deflate(p, sizeof p, 0);
+    CHECK_EQ_I(ip_len, 0);
+    CHECK_EQ_I(ip_count, 3);
+    CHECK_EQ_I(status()->counters.comp_rx_errors, 1);
+    pull();
+    fr = find(P_CCP, RESET_REQ);
+    CHECK(fr != NULL);
+    /* the peer starts afresh (still with its own window, but nothing in
+     * the history to reach back to) and is understood again */
+    ppp_deflate_enc_reset(&penc);
+    ptx_seq = 0;
+    if (fr) push_cp(P_CCP, RESET_ACK, fr->d[1], NULL, 0);
+    ip_len = 0;
+    peer_send_deflate(p, sizeof p, 0);
+    CHECK(ip_len == sizeof p && memcmp(ip_got, p, sizeof p) == 0);
+    CHECK_EQ_I(status()->ccp_state, PPP_FSM_OPENED);
+    CHECK_EQ_I(status()->ip_up, 1);
+#else
+    (void)a; (void)f; (void)p; (void)g; (void)fr; (void)i;
+#endif
+}
+
 /* ---- loss, garbage and the reset exchange (RFC 1962 3.1, RFC 1979 2) ---- */
 static void test_deflate_reset(void)
 {
@@ -771,8 +859,8 @@ static void test_deflate_reset(void)
         pull();
         CHECK_EQ_I(status()->comp_rx, PPP_COMP_DEFLATE);
         CHECK_EQ_I(status()->counters.ccp_opens, 2);
-        ppp_deflate_enc_init(&penc, 15, NULL);
-        ppp_deflate_dec_init(&pdec);
+        ppp_deflate_enc_init(&penc, RXW, NULL);
+        ppp_deflate_dec_init(&pdec, pdec_win, 15);
         ptx_seq = prx_seq = 0;
         mk(&g, GEN_HTML, pkt, 800);
         ip_len = 0;
@@ -897,7 +985,7 @@ static void test_down_up(void)
     CHECK(scr_new && find(P_CCP, PPP_CONF_ACK));
     push_cp(P_CCP, PPP_CONF_ACK, scr.d[1], scr.d + 4, scr.n - 4);
     CHECK_EQ_I(status()->comp_tx, PPP_COMP_DEFLATE);
-    ppp_deflate_dec_init(&pdec);
+    ppp_deflate_dec_init(&pdec, pdec_win, 15);
     prx_seq = 0;
     f = server_send(pkt, 600);
     CHECK(f && f->proto == P_COMP);
@@ -1522,6 +1610,157 @@ static void test_credit(void)
     CHECK_EQ_I(status()->counters.tx_dropped, 0);
 }
 
+/* ---- a refused packet leaves Van Jacobson's slots as they were ----
+ * The same stream of TCP packets on two connections, ACKs of 40 octets
+ * among data, goes out twice: once plainly, once with ppp_send_ip
+ * refusing a VJ-compressible packet halfway (the compressor's allowance
+ * used up, its queue bound passed, the transmit buffer full with and
+ * without CCP). The refusal must change nothing: the slots are as before,
+ * and every octet on the line after it is as in the plain run. */
+static uint8_t vjr_log[2][65536];
+static size_t vjr_n[2];
+
+static void vjr_drain(int run)
+{
+    vjr_n[run] += ppp_output_bytes(&S, vjr_log[run] + vjr_n[run], sizeof vjr_log[run] - vjr_n[run]);
+}
+
+/* packet i of the stream: TCP on connection i % 2, an ACK alone (40
+ * octets) three times in four, else 40 + 60 octets of data */
+static size_t vjr_packet(unsigned i, uint8_t *ip)
+{
+    unsigned c = i % 2, k, len = i % 4 == 3 ? 100 : 40;
+    uint32_t seq = 5000 + 60 * (i / 4), ack = 9000 + 100 * i, sum = 0;
+
+    memset(ip, 0, len);
+    ip[0] = 0x45; ip[2] = 0; ip[3] = (uint8_t)len;
+    ip[4] = (uint8_t)(i >> 8); ip[5] = (uint8_t)i;
+    ip[6] = 0x40; ip[8] = 64; ip[9] = 6;
+    ip[12] = 10; ip[15] = 1; ip[16] = 192; ip[17] = 168; ip[19] = (uint8_t)(2 + c);
+    ip[20] = 0x1f; ip[21] = 0x90; ip[22] = 0x40; ip[23] = (uint8_t)(1 + c);
+    ip[24] = (uint8_t)(seq >> 24); ip[25] = (uint8_t)(seq >> 16); ip[26] = (uint8_t)(seq >> 8); ip[27] = (uint8_t)seq;
+    ip[28] = (uint8_t)(ack >> 24); ip[29] = (uint8_t)(ack >> 16); ip[30] = (uint8_t)(ack >> 8); ip[31] = (uint8_t)ack;
+    ip[32] = 0x50; ip[33] = 0x10; ip[34] = 0x20; ip[35] = 0x00;
+    ip[36] = (uint8_t)(0x55 + i); ip[37] = (uint8_t)(0xaa ^ i);       /* a TCP checksum, carried as it is */
+    for (k = 40; k < len; k++) ip[k] = (uint8_t)(k * 7 + i);
+    for (k = 0; k < 20; k += 2) sum += (uint32_t)ip[k] << 8 | ip[k + 1];
+    while (sum >> 16) sum = (sum & 0xffff) + (sum >> 16);
+    ip[10] = (uint8_t)(~sum >> 8); ip[11] = (uint8_t)~sum;
+    return len;
+}
+
+/* a UDP datagram of n octets that does not compress: plain IP, no VJ
+ * slot touched */
+static void vjr_udp(uint8_t *ip, size_t n)
+{
+    uint32_t x = 12345;
+    size_t k;
+
+    for (k = 0; k < n; k++) {
+        x = x * 1103515245u + 12345u;
+        ip[k] = (uint8_t)(x >> 16);
+    }
+    if (n < 20) return;
+    memset(ip, 0, 20);
+    ip[0] = 0x45; ip[2] = (uint8_t)(n >> 8); ip[3] = (uint8_t)n; ip[8] = 64; ip[9] = 17;
+    ip[12] = 10; ip[15] = 1; ip[16] = 10; ip[19] = 2;
+}
+
+enum { VJR_CREDIT, VJR_QUEUE, VJR_ROOM_CCP, VJR_ROOM, VJR_N };
+
+static void vjr_run(int how, int refuse)
+{
+    static uint8_t ip[1500];
+    static ppp_vj_t before;
+    ppp_config_t cfg;
+    unsigned i;
+    size_t len;
+    int r;
+
+    peer_vj = 1;
+    if (how == VJR_ROOM) {
+        base_cfg(&cfg);
+        cfg.comp = 0;
+        up(&cfg);
+    } else {
+        ccp_open(PPP_COMP_DEFLATE, 15, 0);
+    }
+    peer_vj = 0;
+    CHECK_EQ_I(S.vj.tx_slots, 16);
+    vjr_n[refuse] = 0;
+    if (how == VJR_QUEUE) ppp_set_comp_queue(&S, 200);
+    for (i = 0; i < 40; i++) {
+        tick(40);
+        len = vjr_packet(i, ip);
+        CHECK_EQ_I(ppp_send_ip(&S, ip, len), 0);
+        vjr_drain(refuse);
+    }
+    /* the moment: packet 40, an ACK, compressible against its slot */
+    switch (how) {
+    case VJR_CREDIT:
+        /* plain IP that uses up the allowance (no tick in between) */
+        vjr_udp(ip, 1500);
+        tick(40);
+        CHECK_EQ_I(ppp_send_ip(&S, ip, 1500), 0);
+        break;
+    case VJR_QUEUE:
+        /* more waiting than the bound */
+        vjr_udp(ip, 1000);
+        tick(40);
+        CHECK_EQ_I(ppp_send_ip(&S, ip, 1000), 0);
+        break;
+    default:
+        /* plain IP until the transmit buffer takes no more */
+        vjr_udp(ip, 300);
+        do {
+            tick(40);
+            r = ppp_send_ip(&S, ip, 300);
+        } while (r == 0);
+        CHECK_EQ_I(r, PPP_ERR_FULL);
+        /* and then one octet at a time, to the last octet it takes */
+        vjr_udp(ip, 1);
+        while (ppp_send_ip(&S, ip, 1) == 0)
+            ;
+        if (how == VJR_ROOM_CCP) CHECK(S.comp_credit > 0 && S.comp_queue == 0);
+        break;
+    }
+    len = vjr_packet(40, ip);
+    if (refuse) {
+        memcpy(&before, &S.vj, sizeof before);
+        CHECK_EQ_I(ppp_send_ip(&S, ip, len), PPP_ERR_FULL);
+        CHECK(memcmp(&before, &S.vj, sizeof before) == 0);
+    }
+    /* what lets it through: time, or the line taking what waits */
+    if (how == VJR_CREDIT) tick(40);
+    else vjr_drain(refuse);
+    CHECK_EQ_I(ppp_send_ip(&S, ip, len), 0);
+    for (i = 41; i < 80; i++) {
+        vjr_drain(refuse);
+        tick(40);
+        len = vjr_packet(i, ip);
+        CHECK_EQ_I(ppp_send_ip(&S, ip, len), 0);
+    }
+    vjr_drain(refuse);
+}
+
+static void test_vj_refused(void)
+{
+    int how;
+
+    for (how = 0; how < VJR_N; how++) {
+        unsigned vjc;
+        vjr_run(how, 0);
+        vjc = status()->counters.vj_tx_comp;
+        vjr_run(how, 1);
+        CHECK(vjc > 40);                    /* most of the ACKs went compressed */
+        CHECK_EQ_I(status()->counters.vj_tx_comp, vjc);
+        CHECK(vjr_n[0] > 1000 && vjr_n[0] == vjr_n[1]);
+        CHECK(memcmp(vjr_log[0], vjr_log[1], vjr_n[0]) == 0);
+        if (vjr_n[0] != vjr_n[1] || memcmp(vjr_log[0], vjr_log[1], vjr_n[0]) != 0)
+            printf("  refusal %d changed what went out\n", how);
+    }
+}
+
 /* ---- anything at all on the CCP and compressed-data protocols ---- */
 static void test_fuzz(void)
 {
@@ -1793,6 +2032,7 @@ static void test_mppe_on_request(void)
     CHECK_EQ_I(status()->comp_tx, PPP_COMP_MPPE);
     CHECK_EQ_I(status()->comp_rx, PPP_COMP_MPPE);
     CHECK_EQ_I(status()->counters.mppe_keybits, 128);
+    CHECK_EQ_I(status()->counters.mppe_v1, 0);                    /* not keyed from MS-CHAP v1 */
     CHECK_EQ_I(ppp_send_ip(&S, ip, sizeof ip), 0);
     pull();
     CHECK(find(P_COMP, 0) != NULL && find(PPP_PROTO_IP, 0) == NULL);
@@ -2639,6 +2879,7 @@ int main(void)
     test_deflate_data();
     test_only_ip_is_compressed();
     test_deflate_reset();
+    test_deflate_window();
     test_reset_queue();
     test_down_up();
     test_mppc_data();
@@ -2646,6 +2887,7 @@ int main(void)
     test_comp_queue();
     test_mru();
     test_credit();
+    test_vj_refused();
     test_fuzz();
     T_REPORT("test_ccp");
 }

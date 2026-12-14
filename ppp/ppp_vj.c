@@ -101,8 +101,9 @@ static void touch(ppp_vj_t *v, int s)
     v->tx_lru[0] = (uint8_t)s;
 }
 
-uint16_t ppp_vj_compress(ppp_vj_t *v, const uint8_t *ip, size_t len,
-                         uint8_t *out, size_t max, size_t *outlen)
+uint16_t ppp_vj_compress_begin(const ppp_vj_t *v, const uint8_t *ip, size_t len,
+                               uint8_t *out, size_t max, size_t *outlen,
+                               ppp_vj_pend_t *pend)
 {
     size_t ihl = 0, hlen, i;
     const uint8_t *th, *oip, *oth;
@@ -110,9 +111,10 @@ uint16_t ppp_vj_compress(ppp_vj_t *v, const uint8_t *ip, size_t len,
     unsigned changes = 0;
     uint32_t d;
     int s = -1;
-    ppp_vj_slot_t *cs;
+    const ppp_vj_slot_t *cs;
 
     *outlen = 0;
+    pend->slot = -1;
     if (max < len) return 0;
     hlen = v->tx_slots ? tcp_hlen(ip, len, &ihl) : 0;
     th = ip + ihl;
@@ -190,9 +192,6 @@ uint16_t ppp_vj_compress(ppp_vj_t *v, const uint8_t *ip, size_t len,
     d = (uint16_t)(g16(ip + 4) - g16(oip + 4));
     if (d != 1) { cp = encz(cp, d); changes |= VJ_I; }
     if (th[13] & TH_PSH) changes |= VJ_P;
-    /* the new header is the slot's from here on */
-    memcpy(cs->hdr, ip, hlen);
-    touch(v, s);
     {
         size_t dl = (size_t)(cp - deltas), at = 0, data = len - hlen;
         if (1 + 1 + 2 + dl + data > max) return 0;
@@ -204,23 +203,44 @@ uint16_t ppp_vj_compress(ppp_vj_t *v, const uint8_t *ip, size_t len,
         out[at++] = th[16]; out[at++] = th[17];     /* the TCP checksum as it is */
         memcpy(out + at, deltas, dl); at += dl;
         memcpy(out + at, ip + hlen, data); at += data;
-        v->tx_last = s;
+        /* the new header is the slot's from the commit on */
+        pend->slot = s;
+        pend->hlen = (uint16_t)hlen;
         *outlen = at;
         return PPP_PROTO_VJC;
     }
 
 uncompressed:
     /* the whole datagram, the slot number in place of the protocol, and
-     * the header kept for the packets that follow */
-    cs = &v->tx[s];
-    memcpy(cs->hdr, ip, hlen);
-    cs->hlen = (uint16_t)hlen;
-    touch(v, s);
+     * (from the commit on) the header kept for the packets that follow */
     memcpy(out, ip, len);
     out[9] = (uint8_t)s;
-    v->tx_last = s;
+    pend->slot = s;
+    pend->hlen = (uint16_t)hlen;
     *outlen = len;
     return PPP_PROTO_VJUC;
+}
+
+void ppp_vj_compress_commit(ppp_vj_t *v, const ppp_vj_pend_t *pend,
+                            const uint8_t *ip)
+{
+    int s = pend->slot;
+
+    if (s < 0) return;
+    memcpy(v->tx[s].hdr, ip, pend->hlen);
+    v->tx[s].hlen = pend->hlen;
+    touch(v, s);
+    v->tx_last = s;
+}
+
+uint16_t ppp_vj_compress(ppp_vj_t *v, const uint8_t *ip, size_t len,
+                         uint8_t *out, size_t max, size_t *outlen)
+{
+    ppp_vj_pend_t pend;
+    uint16_t proto = ppp_vj_compress_begin(v, ip, len, out, max, outlen, &pend);
+
+    ppp_vj_compress_commit(v, &pend, ip);
+    return proto;
 }
 
 int ppp_vj_uncompress(ppp_vj_t *v, uint16_t proto, const uint8_t *in, size_t n,

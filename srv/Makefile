@@ -17,8 +17,8 @@ include ../libv90m.mk
 # the daemon sees the library's public header only; the tests see its internals
 DAEMON_INC := -I. -I../tel -I../dce -I../cfg -I../ppp -I../term $(LIBV90M_INC)
 INC := -I. -I../tel -I../dce -I../dce/test -I../cfg -I../test -I../ppp -I../ppp/test $(LIBV90M_DEV_INC)
-PPP_SRC := $(addprefix ../ppp/,ppp_md5.c ppp_crypto.c ppp_hdlc.c ppp_fsm.c ppp_deflate.c ppp_mppc.c ppp_mppe.c ppp_vj.c ppp.c)
-CFG_SRC := ../cfg/config.c ../cfg/status.c
+PPP_SRC := $(addprefix ../ppp/,ppp_md5.c ppp_crypto.c ppp_hdlc.c ppp_fsm.c ppp_deflate.c ppp_mppc.c ppp_mppe.c ppp_vj.c ppp.c ppp_lcp.c ppp_auth.c ppp_ipcp.c ppp_ccp.c ppp_data.c)
+CFG_SRC := ../cfg/config.c ../cfg/status.c ../cfg/sbuf.c ../cfg/pagetop.c
 # everything portable that goes into the daemon
 # (the modem and V.42: libv90modem)
 CORE_SRC := srv.c diagcap.c dialout.c callspec.c rfc2217.c console.c dclist.c dcnow.c upnp.c saturn.c stun.c bbs.c svc.c bbssig.c ed25519.c telnet.c bbsdial.c line.c ../tel/tel.c ../dce/dce.c $(PPP_SRC) $(CFG_SRC)
@@ -30,20 +30,45 @@ HDRS := $(wildcard *.h ../tel/*.h ../dce/*.h ../dce/test/*.h ../cfg/*.h ../ppp/*
 # the terminal menu (shared with Netstalgia's nsdiald)
 TERM_SRC := $(addprefix ../term/,tscr.c tart.c guide.c tdir.c tmenu.c)
 
-DAEMON_SRC := main.c diagjson.c diagsvc.c radius.c radsvc.c webtv.c satlink.c bbslink.c termsvc.c dialsvc.c acts.c actsvc.c l2tp.c dnsrelay.c ra6.c xlat.c clat.c update.c netsvc.c tun.c nat.c ../cfg/httpd.c ../cfg/settings.c ../cfg/firmware.c ../cfg/vpn.c $(CORE_SRC) $(TERM_SRC)
+# The tests' objects: each source that every test compiles with the same
+# command ($(CC) $(CFLAGS) $(INC)) is compiled once, in $(OBJ), and the tests
+# link the objects in the order the sources had; the ARM twins have their
+# own directory. A source from a sibling directory goes under _/
+# (../tel/tel.c: $(OBJ)/_/tel/tel.o).
+OBJ      := $(BUILD)/obj
+OBJ_ARM  := $(BUILD)/obj-arm
+src2obj   = $(patsubst %.c,$(1)/%.o,$(subst ../,_/,$(2)))
+CORE_OBJ     := $(call src2obj,$(OBJ),$(CORE_SRC))
+CORE_OBJ_ARM := $(call src2obj,$(OBJ_ARM),$(CORE_SRC))
+SIM_OBJ      := $(call src2obj,$(OBJ),$(filter %.c,$(SIM_SRC))) $(LIBV90M_DEV)
+SIM_OBJ_ARM  := $(call src2obj,$(OBJ_ARM),$(filter %.c,$(SIM_SRC_ARM))) $(LIBV90M_DEV_ARM)
+$(OBJ)/%.o: %.c $(HDRS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INC) -c -o $@ $<
+$(OBJ)/_/%.o: ../%.c $(HDRS)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INC) -c -o $@ $<
+$(OBJ_ARM)/%.o: %.c $(HDRS)
+	@mkdir -p $(@D)
+	$(ARM_CC) $(CFLAGS) $(INC) -c -o $@ $<
+$(OBJ_ARM)/_/%.o: ../%.c $(HDRS)
+	@mkdir -p $(@D)
+	$(ARM_CC) $(CFLAGS) $(INC) -c -o $@ $<
+
+DAEMON_SRC := main.c job.c logout.c diagjson.c diagsvc.c radius.c radsvc.c webtv.c satlink.c bbslink.c lfile.c termsvc.c dialsvc.c acts.c actsvc.c l2tp.c dnsrelay.c ra6.c xlat.c clat.c update.c netsvc.c tun.c nat.c ../cfg/httpd.c ../cfg/settings.c ../cfg/firmware.c ../cfg/vpn.c $(CORE_SRC) $(TERM_SRC)
 # the firmware's version, shown on the pages: one place, fw/VERSION
 VERSION := $(shell cat ../fw/VERSION 2>/dev/null || echo dev)
 DAEMON_DEF := -DV90D_VERSION='"$(VERSION)"'
-NS_SRC := test/ns_call.c tun.c $(filter-out srv.c dialout.c ../tel/tel.c ../dce/dce.c,$(CORE_SRC)) $(SIM_SRC)
+NS_IN := test/ns_call.c tun.c $(filter-out $(call src2obj,$(OBJ),srv.c dialout.c ../tel/tel.c ../dce/dce.c),$(CORE_OBJ)) $(SIM_OBJ)
 
-RIG_SRC := ../rig/pppcall.c $(filter-out srv.c svc.c dialout.c ../tel/tel.c $(CFG_SRC),$(CORE_SRC)) $(SIM_SRC)
-RIG_SRC_ARM := ../rig/pppcall.c $(filter-out srv.c svc.c dialout.c ../tel/tel.c $(CFG_SRC),$(CORE_SRC)) $(SIM_SRC_ARM)
-$(BUILD)/test_rig: test/test_rig.c $(RIG_SRC) $(HDRS) ../rig/pppcall.h
+RIG_IN := ../rig/pppcall.c $(filter-out $(call src2obj,$(OBJ),srv.c svc.c dialout.c ../tel/tel.c $(CFG_SRC)),$(CORE_OBJ)) $(SIM_OBJ)
+RIG_IN_ARM := ../rig/pppcall.c $(filter-out $(call src2obj,$(OBJ_ARM),srv.c svc.c dialout.c ../tel/tel.c $(CFG_SRC)),$(CORE_OBJ_ARM)) $(SIM_OBJ_ARM)
+$(BUILD)/test_rig: test/test_rig.c $(RIG_IN) $(HDRS) ../rig/pppcall.h
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) $(INC) -I../rig -o $@ test/test_rig.c $(RIG_SRC) $(LDLIBS)
-$(BUILD)/arm_test_rig: test/test_rig.c $(RIG_SRC_ARM) $(HDRS) ../rig/pppcall.h
+	$(CC) $(CFLAGS) $(INC) -I../rig -o $@ test/test_rig.c $(RIG_IN) $(LDLIBS)
+$(BUILD)/arm_test_rig: test/test_rig.c $(RIG_IN_ARM) $(HDRS) ../rig/pppcall.h
 	@mkdir -p $(BUILD)
-	$(ARM_CC) $(CFLAGS) $(INC) -I../rig -static -o $@ test/test_rig.c $(RIG_SRC_ARM) $(LDLIBS)
+	$(ARM_CC) $(CFLAGS) $(INC) -I../rig -static -o $@ test/test_rig.c $(RIG_IN_ARM) $(LDLIBS)
 
 # ---- the start-up recording's TLS (capup.c) --------------------------------
 # mbed TLS 2.28.9, the release fw/setup.sh fetches (pinned) for the image's
@@ -59,6 +84,9 @@ MBEDTLS_A   := libmbedtls.a libmbedx509.a libmbedcrypto.a
 MB_HOST     := $(BUILD)/mbedtls-host
 MB_ARM      := $(BUILD)/mbedtls-arm
 MB_LIBS     := -lmbedtls -lmbedx509 -lmbedcrypto
+# the diagnostic upload test needs mbedtls built from fw/dl; a tree without
+# the tarball (a fresh clone before fw/setup.sh) skips it with a notice
+DIAGSVC_TEST := $(if $(wildcard $(MBEDTLS_TAR)),$(BUILD)/test_diagsvc)
 TLS_HOST    := -DV90CAPUP_TEST -I$(MB_HOST)/include -I$(BUILD)
 TLS_HOST_LD := -L$(MB_HOST)/library $(MB_LIBS)
 TLS_ARM     := -I$(MB_ARM)/include -I$(BUILD)
@@ -89,6 +117,13 @@ $(MB_ARM)/.built: $(MBEDTLS_TAR) capup_config.h
 	$(MAKE) -s -C $(MB_ARM)/library CC="$(ARM_CC)" AR="$(dir $(ARM_CC))arm-linux-ar" \
 	  CFLAGS="-Os -ffunction-sections -fdata-sections" $(MBEDTLS_A)
 	touch $@
+# the pages' style sheet and script, gzipped, for ../cfg/httpd.c (made by
+# ../cfg/mkpagegz.sh with the build machine's compiler, for the box too)
+HOSTCC  ?= cc
+PAGE_GZ := $(BUILD)/page_gz.h
+$(PAGE_GZ): ../cfg/mkpagegz.sh ../cfg/page.h ../cfg/sbuf.h
+	@mkdir -p $(BUILD)
+	sh ../cfg/mkpagegz.sh '$(HOSTCC)' $(BUILD) > $@.part && mv $@.part $@
 $(BUILD)/capup_roots.h: mkroots.sh roots/isrg-root-x1.pem roots/isrg-root-x2.pem
 	@mkdir -p $(BUILD)
 	sh mkroots.sh capup_roots roots/isrg-root-x1.pem roots/isrg-root-x2.pem > $@.part && mv $@.part $@
@@ -113,38 +148,38 @@ $(BUILD):
 .PHONY: test test-arm test-ns test-ns-nat test-ns-upnp test-ns-pppd v90d v90d-arm v90d-obi clean
 v90d: $(BUILD)/v90d
 v90d-arm: $(BUILD)/v90d-arm
-$(BUILD)/v90d: $(DAEMON_SRC) $(HDRS) ../fw/VERSION $(LIBV90M_A) $(CAPUP_DEPS) $(MB_HOST)/.built
+$(BUILD)/v90d: $(DAEMON_SRC) $(HDRS) ../fw/VERSION $(LIBV90M_A) $(CAPUP_DEPS) $(MB_HOST)/.built $(PAGE_GZ)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(DAEMON_DEF) $(DAEMON_INC) $(TLS_HOST) -DCAPUP_IN_DAEMON -o $@ $(DAEMON_SRC) capup.c $(LIBV90M_A) $(TLS_HOST_LD) $(LDLIBS)
 # the same daemon taking lists signed with the test key (test/bbskeys_test.h), for test/ns_call.c
-$(BUILD)/v90d-nstest: $(DAEMON_SRC) $(HDRS) test/bbskeys_test.h ../fw/VERSION $(LIBV90M_A) $(CAPUP_DEPS) $(MB_HOST)/.built
+$(BUILD)/v90d-nstest: $(DAEMON_SRC) $(HDRS) test/bbskeys_test.h ../fw/VERSION $(LIBV90M_A) $(CAPUP_DEPS) $(MB_HOST)/.built $(PAGE_GZ)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(DAEMON_DEF) $(DAEMON_INC) $(TLS_HOST) -DCAPUP_IN_DAEMON -DBBS_SIG_TEST_KEY -o $@ $(DAEMON_SRC) capup.c $(LIBV90M_A) $(TLS_HOST_LD) $(LDLIBS)
-$(BUILD)/v90d-arm: $(DAEMON_SRC) $(HDRS) ../fw/VERSION $(LIBV90M_A_ARM) $(CAPUP_DEPS) $(MB_ARM)/.built
+$(BUILD)/v90d-arm: $(DAEMON_SRC) $(HDRS) ../fw/VERSION $(LIBV90M_A_ARM) $(CAPUP_DEPS) $(MB_ARM)/.built $(PAGE_GZ)
 	@mkdir -p $(BUILD)
 	$(ARM_CC) $(CFLAGS) $(DAEMON_DEF) $(DAEMON_INC) $(TLS_ARM) -DCAPUP_IN_DAEMON -static -Os -o $@ $(DAEMON_SRC) capup.c $(LIBV90M_A_ARM) $(TLS_ARM_LD) $(LDLIBS)
 	$(dir $(ARM_CC))arm-linux-strip $@
 # the daemon for the Obihai OBi200 (fw/obi): the same, with the shims for its
 # Linux 2.6.30 (fw/obi/compat26.c)
 v90d-obi: $(BUILD)/v90d-obi
-$(BUILD)/v90d-obi: $(DAEMON_SRC) $(HDRS) ../fw/VERSION $(LIBV90M_A_ARM) ../fw/obi/compat26.c $(CAPUP_DEPS) $(MB_ARM)/.built
+$(BUILD)/v90d-obi: $(DAEMON_SRC) $(HDRS) ../fw/VERSION $(LIBV90M_A_ARM) ../fw/obi/compat26.c $(CAPUP_DEPS) $(MB_ARM)/.built $(PAGE_GZ)
 	@mkdir -p $(BUILD)
 	$(ARM_CC) $(CFLAGS) $(DAEMON_DEF) $(DAEMON_INC) $(TLS_ARM) -DCAPUP_IN_DAEMON -DHTTPD_FW_UPLOAD_MAX="(16u * 1024u * 1024u + 4096u)" -static -Os -o $@ ../fw/obi/compat26.c $(DAEMON_SRC) capup.c $(LIBV90M_A_ARM) $(TLS_ARM_LD) $(LDLIBS)
 	$(dir $(ARM_CC))arm-linux-strip $@
 # The real daemon in a private network namespace (needs unprivileged user
 # namespaces): TUN device, NAT rule, HTTP listener, a whole call.
-$(BUILD)/ns_call: $(NS_SRC) $(HDRS)
+$(BUILD)/ns_call: $(NS_IN) $(HDRS)
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) $(INC) -o $@ $(NS_SRC) $(LDLIBS)
+	$(CC) $(CFLAGS) $(INC) -o $@ $(NS_IN) $(LDLIBS)
 # The real daemon against the real pppd (test/ns_pppd.c): PPP compression
 # with a peer that was not written here. pppd needs /dev/ppp and the
 # kernel's ppp_deflate, so this part runs as root (sudo -n) in namespaces of
 # its own, and is left out, with a line that says so, where there is no
 # pppd, no password-less sudo or no ppp_deflate module.
-NSP_SRC := test/ns_pppd.c $(filter-out srv.c dialout.c ../tel/tel.c ../dce/dce.c,$(CORE_SRC)) $(SIM_SRC)
-$(BUILD)/ns_pppd: $(NSP_SRC) $(HDRS) ../ppp/test/gen.h
+NSP_IN := test/ns_pppd.c $(filter-out $(call src2obj,$(OBJ),srv.c dialout.c ../tel/tel.c ../dce/dce.c),$(CORE_OBJ)) $(SIM_OBJ)
+$(BUILD)/ns_pppd: $(NSP_IN) $(HDRS) ../ppp/test/gen.h
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) $(INC) -o $@ $(NSP_SRC) $(LDLIBS)
+	$(CC) $(CFLAGS) $(INC) -o $@ $(NSP_IN) $(LDLIBS)
 test-ns-pppd: $(BUILD)/v90d $(BUILD)/ns_pppd
 	@if ! command -v pppd >/dev/null 2>&1; then echo "  (no pppd here: the call with the real pppd is not tried)"; \
 	 elif ! sudo -n true 2>/dev/null; then echo "  (no sudo without a password: the call with the real pppd is not tried)"; \
@@ -155,9 +190,9 @@ test-ns-pppd: $(BUILD)/v90d $(BUILD)/ns_pppd
 # host and a file that stands for the flash (fw/tools); without python3 or
 # fw/ that part is left out.
 FW_NV := ../fw/tools/v90nv.host
-$(BUILD)/ns_nat: test/ns_nat.c nat.c nat.h tun.c tun.h ../ppp/ppp_hdlc.c
+$(BUILD)/ns_nat: test/ns_nat.c nat.c nat.h job.c job.h tun.c tun.h ../ppp/ppp_hdlc.c
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) $(INC) -o $@ test/ns_nat.c nat.c tun.c ../ppp/ppp_hdlc.c
+	$(CC) $(CFLAGS) $(INC) -o $@ test/ns_nat.c nat.c job.c tun.c ../ppp/ppp_hdlc.c
 test-ns-nat: $(BUILD)/ns_nat
 	unshare -Urn ./$(BUILD)/ns_nat
 $(BUILD)/ns_upnp: test/ns_upnp.c upnp.c upnp.h
@@ -173,44 +208,79 @@ test-ns: $(BUILD)/v90d-nstest $(BUILD)/ns_call test-ns-nat test-ns-upnp
 	@rm -f $(BUILD)/ns_flash.bin
 	@$(MAKE) -s test-ns-pppd
 
-test: $(BUILD)/test_l2tp $(BUILD)/test_reports $(BUILD)/test_srv $(BUILD)/test_rig $(BUILD)/test_orig $(BUILD)/test_dialout $(BUILD)/test_rfc2217 $(BUILD)/test_update $(BUILD)/test_acts $(BUILD)/test_dnsrelay $(BUILD)/test_ra6 $(BUILD)/test_xlat $(BUILD)/test_webtv $(BUILD)/test_radius $(BUILD)/test_radsvc $(BUILD)/test_diagsvc
+test: $(BUILD)/test_l2tp $(BUILD)/test_reports $(BUILD)/test_srv $(BUILD)/test_tickwork $(BUILD)/test_rig $(BUILD)/test_orig $(BUILD)/test_dialout $(BUILD)/test_rfc2217 $(BUILD)/test_update $(BUILD)/test_acts $(BUILD)/test_dnsrelay $(BUILD)/test_ra6 $(BUILD)/test_xlat $(BUILD)/test_webtv $(BUILD)/test_radius $(BUILD)/test_radsvc $(DIAGSVC_TEST) $(BUILD)/test_logout $(BUILD)/test_job $(BUILD)/test_tun $(BUILD)/test_nat $(BUILD)/test_dialsvc $(BUILD)/test_lfile
 	./$(BUILD)/test_l2tp
 	./$(BUILD)/test_reports
 	./$(BUILD)/test_srv
+	./$(BUILD)/test_tickwork
 	./$(BUILD)/test_xlat
 	./$(BUILD)/test_acts
 	./$(BUILD)/test_webtv
 	./$(BUILD)/test_dnsrelay
 	./$(BUILD)/test_ra6
 	./$(BUILD)/test_update
+	./$(BUILD)/test_logout
+	./$(BUILD)/test_job
+	./$(BUILD)/test_lfile
+	./$(BUILD)/test_tun
+	./$(BUILD)/test_nat
+ifneq ($(DIAGSVC_TEST),)
 	./$(BUILD)/test_diagsvc
+else
+	@echo "test_diagsvc: SKIPPED, $(MBEDTLS_TAR) is not here (fw/setup.sh fetches it)"
+endif
 	./$(BUILD)/test_rig
 	./$(BUILD)/test_orig
 	./$(BUILD)/test_rfc2217
 	./$(BUILD)/test_dialout
+	./$(BUILD)/test_dialsvc
 	./$(BUILD)/test_radius
 	./$(BUILD)/test_radsvc
-test-arm: $(BUILD)/arm_test_l2tp $(BUILD)/arm_test_srv $(BUILD)/arm_test_rig $(BUILD)/arm_test_orig $(BUILD)/arm_test_dialout $(BUILD)/arm_test_rfc2217 $(BUILD)/arm_test_update $(BUILD)/arm_test_acts $(BUILD)/arm_test_dnsrelay $(BUILD)/arm_test_ra6 $(BUILD)/arm_test_xlat $(BUILD)/arm_test_webtv $(BUILD)/arm_test_radius $(BUILD)/arm_test_radsvc
+# the same tests under AddressSanitizer and UndefinedBehaviorSanitizer, in a
+# build directory of their own; any report fails the run. Warnings are shown
+# but not fatal here: gcc's -fsanitize=undefined hides value ranges from its
+# warnings and they report what cannot happen (gcc's manual advises against
+# -Werror with sanitizers); the plain build keeps -Werror.
+ASAN_FLAGS ?= -fsanitize=address,undefined -fno-omit-frame-pointer -O1 -g -Wno-error
+.PHONY: test-asan
+test-asan:
+	@UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 $(MAKE) BUILD=build-asan CFLAGS="$(CFLAGS) $(ASAN_FLAGS)" test
+
+test-arm: $(BUILD)/arm_test_l2tp $(BUILD)/arm_test_srv $(BUILD)/arm_test_tickwork $(BUILD)/arm_test_rig $(BUILD)/arm_test_orig $(BUILD)/arm_test_dialout $(BUILD)/arm_test_rfc2217 $(BUILD)/arm_test_update $(BUILD)/arm_test_acts $(BUILD)/arm_test_dnsrelay $(BUILD)/arm_test_ra6 $(BUILD)/arm_test_xlat $(BUILD)/arm_test_webtv $(BUILD)/arm_test_radius $(BUILD)/arm_test_radsvc $(BUILD)/arm_test_logout $(BUILD)/arm_test_job $(BUILD)/arm_test_tun $(BUILD)/arm_test_nat $(BUILD)/arm_test_dialsvc $(BUILD)/arm_test_lfile
 	$(QEMU) ./$(BUILD)/arm_test_l2tp
 	$(QEMU) ./$(BUILD)/arm_test_srv
+	$(QEMU) ./$(BUILD)/arm_test_tickwork
 	$(QEMU) ./$(BUILD)/arm_test_xlat
 	$(QEMU) ./$(BUILD)/arm_test_acts
 	$(QEMU) ./$(BUILD)/arm_test_webtv
 	$(QEMU) ./$(BUILD)/arm_test_dnsrelay
 	$(QEMU) ./$(BUILD)/arm_test_ra6
 	$(QEMU) ./$(BUILD)/arm_test_update
+	$(QEMU) ./$(BUILD)/arm_test_logout
+	$(QEMU) ./$(BUILD)/arm_test_job
+	$(QEMU) ./$(BUILD)/arm_test_lfile
+	$(QEMU) ./$(BUILD)/arm_test_tun
+	$(QEMU) ./$(BUILD)/arm_test_nat
 	$(QEMU) ./$(BUILD)/arm_test_rig
 	$(QEMU) ./$(BUILD)/arm_test_orig
 	$(QEMU) ./$(BUILD)/arm_test_rfc2217
 	$(QEMU) ./$(BUILD)/arm_test_dialout
+	$(QEMU) ./$(BUILD)/arm_test_dialsvc
 	$(QEMU) ./$(BUILD)/arm_test_radius
 	$(QEMU) ./$(BUILD)/arm_test_radsvc
-$(BUILD)/test_dialout: test/test_dialout.c $(CORE_SRC) $(SIM_SRC) $(HDRS)
+$(BUILD)/test_dialout: test/test_dialout.c $(CORE_OBJ) $(SIM_OBJ) $(HDRS)
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) $(INC) -o $@ test/test_dialout.c $(CORE_SRC) $(SIM_SRC) $(LDLIBS)
-$(BUILD)/arm_test_dialout: test/test_dialout.c $(CORE_SRC) $(SIM_SRC_ARM) $(HDRS)
+	$(CC) $(CFLAGS) $(INC) -o $@ test/test_dialout.c $(CORE_OBJ) $(SIM_OBJ) $(LDLIBS)
+$(BUILD)/arm_test_dialout: test/test_dialout.c $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(HDRS)
 	@mkdir -p $(BUILD)
-	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_dialout.c $(CORE_SRC) $(SIM_SRC_ARM) $(LDLIBS)
+	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_dialout.c $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(LDLIBS)
+# the dial-out modem's glue (dialsvc.c) on a pseudo-terminal for its line
+$(BUILD)/test_dialsvc: test/test_dialsvc.c dialsvc.c $(CORE_OBJ) $(SIM_OBJ) $(HDRS)
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) $(INC) -o $@ test/test_dialsvc.c dialsvc.c $(CORE_OBJ) $(SIM_OBJ) $(LDLIBS)
+$(BUILD)/arm_test_dialsvc: test/test_dialsvc.c dialsvc.c $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(HDRS)
+	@mkdir -p $(BUILD)
+	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_dialsvc.c dialsvc.c $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(LDLIBS)
 # the RADIUS client's packets, and the client against a server on 127.0.0.1
 RAD_SRC := radius.c ../ppp/ppp_md5.c ../ppp/ppp_crypto.c
 $(BUILD)/test_radius: test/test_radius.c test/radsrv.h radius.c radius.h $(HDRS) | $(BUILD)
@@ -218,22 +288,22 @@ $(BUILD)/test_radius: test/test_radius.c test/radsrv.h radius.c radius.h $(HDRS)
 $(BUILD)/arm_test_radius: test/test_radius.c test/radsrv.h radius.c radius.h $(HDRS) | $(BUILD)
 	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_radius.c $(RAD_SRC) $(LDLIBS)
 # whole calls through the daemon's RADIUS glue (radsvc.c) to a server on 127.0.0.1
-$(BUILD)/test_radsvc: test/test_radsvc.c test/radsrv.h radsvc.c radsvc.h radius.c radius.h $(CORE_SRC) $(SIM_SRC) $(HDRS)
+$(BUILD)/test_radsvc: test/test_radsvc.c test/radsrv.h radsvc.c radsvc.h radius.c radius.h $(CORE_OBJ) $(SIM_OBJ) $(HDRS)
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) $(INC) -o $@ test/test_radsvc.c radsvc.c radius.c $(CORE_SRC) $(SIM_SRC) $(LDLIBS)
-$(BUILD)/arm_test_radsvc: test/test_radsvc.c test/radsrv.h radsvc.c radsvc.h radius.c radius.h $(CORE_SRC) $(SIM_SRC_ARM) $(HDRS)
+	$(CC) $(CFLAGS) $(INC) -o $@ test/test_radsvc.c radsvc.c radius.c $(CORE_OBJ) $(SIM_OBJ) $(LDLIBS)
+$(BUILD)/arm_test_radsvc: test/test_radsvc.c test/radsrv.h radsvc.c radsvc.h radius.c radius.h $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(HDRS)
 	@mkdir -p $(BUILD)
-	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_radsvc.c radsvc.c radius.c $(CORE_SRC) $(SIM_SRC_ARM) $(LDLIBS)
+	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_radsvc.c radsvc.c radius.c $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(LDLIBS)
 $(BUILD)/test_rfc2217: test/test_rfc2217.c rfc2217.c rfc2217.h | $(BUILD)
 	$(CC) $(CFLAGS) $(INC) -o $@ test/test_rfc2217.c rfc2217.c $(LDLIBS)
 $(BUILD)/arm_test_rfc2217: test/test_rfc2217.c rfc2217.c rfc2217.h | $(BUILD)
 	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_rfc2217.c rfc2217.c $(LDLIBS)
-$(BUILD)/test_orig: test/test_orig.c $(CORE_SRC) $(SIM_SRC) $(HDRS)
+$(BUILD)/test_orig: test/test_orig.c $(CORE_OBJ) $(SIM_OBJ) $(HDRS)
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) $(INC) -o $@ test/test_orig.c $(CORE_SRC) $(SIM_SRC) $(LDLIBS)
-$(BUILD)/arm_test_orig: test/test_orig.c $(CORE_SRC) $(SIM_SRC_ARM) $(HDRS)
+	$(CC) $(CFLAGS) $(INC) -o $@ test/test_orig.c $(CORE_OBJ) $(SIM_OBJ) $(LDLIBS)
+$(BUILD)/arm_test_orig: test/test_orig.c $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(HDRS)
 	@mkdir -p $(BUILD)
-	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_orig.c $(CORE_SRC) $(SIM_SRC_ARM) $(LDLIBS)
+	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_orig.c $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(LDLIBS)
 
 $(BUILD)/test_webtv: test/test_webtv.c webtv.c webtv.h | $(BUILD)
 	$(CC) $(CFLAGS) $(INC) -o $@ test/test_webtv.c webtv.c $(LDLIBS)
@@ -257,26 +327,73 @@ $(BUILD)/arm_test_xlat: test/test_xlat.c xlat.c xlat.h bbsdial.c bbsdial.h | $(B
 	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_xlat.c xlat.c bbsdial.c $(LDLIBS)
 
 # A synthetic credential, even when the developer has provisioned a real one.
-$(BUILD)/test_reports: test/test_reports.c main.c diagjson.c diagsvc.c ../cfg/httpd.c $(CORE_SRC) $(HDRS) $(LIBV90M_A) $(BUILD)/build_epoch.h
-	@mkdir -p $(BUILD)/synthetic
-	@echo '#define FIRMWARE_TOKEN "synthetic"' >$(BUILD)/synthetic/diagtoken.h
-	@echo '#define FULL_CALL_TOKEN "synthetic-full"' >>$(BUILD)/synthetic/diagtoken.h
-	$(CC) $(CFLAGS) $(DAEMON_INC) -I$(BUILD)/synthetic -I$(BUILD) $(DAEMON_DEF) -ffunction-sections -fdata-sections -Wl,--gc-sections -o $@ test/test_reports.c srv.c diagjson.c diagcap.c diagsvc.c callspec.c ../cfg/httpd.c $(CFG_SRC) ../dce/dce.c $(LIBV90M_A) $(LDLIBS)
+# test_reports has flags of its own (the daemon's includes, its version,
+# sections): its objects are in a directory of their own, compiled with them.
+OBJ_REP   := $(BUILD)/obj-reports
+REP_SRC   := test/test_reports.c job.c logout.c srv.c diagjson.c diagcap.c diagsvc.c callspec.c ../cfg/httpd.c $(CFG_SRC) ../dce/dce.c
+REP_OBJ   := $(call src2obj,$(OBJ_REP),$(REP_SRC))
+REP_FLAGS := $(CFLAGS) $(DAEMON_INC) -I$(BUILD)/synthetic -I$(BUILD) $(DAEMON_DEF) -ffunction-sections -fdata-sections
+REP_DEPS  := main.c logout.h $(HDRS) $(BUILD)/build_epoch.h $(PAGE_GZ) $(BUILD)/synthetic/diagtoken.h
+$(BUILD)/synthetic/diagtoken.h: FORCE
+	@mkdir -p $(@D)
+	@echo '#define FIRMWARE_TOKEN "synthetic"' >$@.part
+	@echo '#define FULL_CALL_TOKEN "synthetic-full"' >>$@.part
+	@if cmp -s $@.part $@; then rm -f $@.part; else mv $@.part $@; fi
+$(OBJ_REP)/%.o: %.c $(REP_DEPS)
+	@mkdir -p $(@D)
+	$(CC) $(REP_FLAGS) -c -o $@ $<
+$(OBJ_REP)/_/%.o: ../%.c $(REP_DEPS)
+	@mkdir -p $(@D)
+	$(CC) $(REP_FLAGS) -c -o $@ $<
+$(BUILD)/test_reports: $(REP_OBJ) $(LIBV90M_A)
+	$(CC) $(REP_FLAGS) -Wl,--gc-sections -o $@ $(REP_OBJ) $(LIBV90M_A) $(LDLIBS)
 
-$(BUILD)/test_diagsvc: test/test_diagsvc.c diagsvc.c diagsvc.h ../cfg/config.c $(HDRS) $(BUILD)/v90capup $(BUILD)/v90capup-late $(BUILD)/capup_roots.h $(MB_HOST)/.built $(wildcard test/tls/*.pem)
-	$(CC) $(CFLAGS) $(INC) $(TLS_HOST) $(TEST_FLOOR) -o $@ test/test_diagsvc.c diagsvc.c ../cfg/config.c $(TLS_HOST_LD) $(LDLIBS)
-$(BUILD)/test_update: test/test_update.c update.c update.h $(HDRS) | $(BUILD)
-	$(CC) $(CFLAGS) $(INC) -o $@ test/test_update.c update.c $(LDLIBS)
-$(BUILD)/arm_test_update: test/test_update.c update.c update.h $(HDRS) | $(BUILD)
-	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_update.c update.c $(LDLIBS)
-$(BUILD)/test_srv: test/test_srv.c diagjson.c $(CORE_SRC) $(SIM_SRC) $(HDRS)
+$(BUILD)/test_diagsvc: test/test_diagsvc.c diagsvc.c diagsvc.h job.c ../cfg/config.c ../cfg/sbuf.c $(HDRS) $(BUILD)/v90capup $(BUILD)/v90capup-late $(BUILD)/capup_roots.h $(MB_HOST)/.built $(wildcard test/tls/*.pem)
+	$(CC) $(CFLAGS) $(INC) $(TLS_HOST) $(TEST_FLOOR) -o $@ test/test_diagsvc.c diagsvc.c job.c ../cfg/config.c ../cfg/sbuf.c $(TLS_HOST_LD) $(LDLIBS)
+$(BUILD)/test_logout: test/test_logout.c logout.c logout.h | $(BUILD)
+	$(CC) $(CFLAGS) $(INC) -o $@ test/test_logout.c logout.c $(LDLIBS)
+$(BUILD)/arm_test_logout: test/test_logout.c logout.c logout.h | $(BUILD)
+	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_logout.c logout.c $(LDLIBS)
+# the daemon's jobs: programs run without fork() (job.h)
+$(BUILD)/test_job: test/test_job.c job.c job.h | $(BUILD)
+	$(CC) $(CFLAGS) $(INC) -o $@ test/test_job.c job.c $(LDLIBS)
+$(BUILD)/arm_test_job: test/test_job.c job.c job.h | $(BUILD)
+	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_job.c job.c $(LDLIBS)
+# the lists read through zcat (the image's list of boards is gzipped)
+LFILE_SRC := lfile.c job.c bbs.c bbssig.c ed25519.c
+$(BUILD)/test_lfile: test/test_lfile.c $(LFILE_SRC) lfile.h job.h bbs.h bbssig.h ../lists/bbs.txt | $(BUILD)
+	$(CC) $(CFLAGS) $(INC) -o $@ test/test_lfile.c $(LFILE_SRC) $(LDLIBS)
+$(BUILD)/arm_test_lfile: test/test_lfile.c $(LFILE_SRC) lfile.h job.h bbs.h bbssig.h ../lists/bbs.txt | $(BUILD)
+	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_lfile.c $(LFILE_SRC) $(LDLIBS)
+# a frame on a terminal (tun.c's PPP way) finished later, never waited for
+$(BUILD)/test_tun: test/test_tun.c tun.c tun.h ../ppp/ppp_hdlc.c | $(BUILD)
+	$(CC) $(CFLAGS) $(INC) -o $@ test/test_tun.c tun.c ../ppp/ppp_hdlc.c $(LDLIBS)
+$(BUILD)/arm_test_tun: test/test_tun.c tun.c tun.h ../ppp/ppp_hdlc.c | $(BUILD)
+	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_tun.c tun.c ../ppp/ppp_hdlc.c $(LDLIBS)
+# the nftables batches of nat.c, built and checked, never sent
+$(BUILD)/test_nat: test/test_nat.c nat.c nat.h job.c job.h | $(BUILD)
+	$(CC) $(CFLAGS) $(INC) -o $@ test/test_nat.c job.c $(LDLIBS)
+$(BUILD)/arm_test_nat: test/test_nat.c nat.c nat.h job.c job.h | $(BUILD)
+	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_nat.c job.c $(LDLIBS)
+$(BUILD)/test_update: test/test_update.c update.c update.h job.c $(HDRS) | $(BUILD)
+	$(CC) $(CFLAGS) $(INC) -o $@ test/test_update.c update.c job.c $(LDLIBS)
+$(BUILD)/arm_test_update: test/test_update.c update.c update.h job.c $(HDRS) | $(BUILD)
+	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_update.c update.c job.c $(LDLIBS)
+$(BUILD)/test_srv: test/test_srv.c diagjson.c $(CORE_OBJ) $(SIM_OBJ) $(HDRS)
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) $(INC) -o $@ test/test_srv.c diagjson.c $(CORE_SRC) $(SIM_SRC) $(LDLIBS)
-$(BUILD)/arm_test_srv: test/test_srv.c diagjson.c $(CORE_SRC) $(SIM_SRC_ARM) $(HDRS)
+	$(CC) $(CFLAGS) $(INC) -o $@ test/test_srv.c diagjson.c $(CORE_OBJ) $(SIM_OBJ) $(LDLIBS)
+# the work of one block of the daemon's loop, through two calls
+$(BUILD)/test_tickwork: test/test_tickwork.c $(CORE_OBJ) $(SIM_OBJ) $(HDRS)
 	@mkdir -p $(BUILD)
-	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_srv.c diagjson.c $(CORE_SRC) $(SIM_SRC_ARM) $(LDLIBS)
+	$(CC) $(CFLAGS) $(INC) -o $@ test/test_tickwork.c $(CORE_OBJ) $(SIM_OBJ) $(LDLIBS)
+$(BUILD)/arm_test_tickwork: test/test_tickwork.c $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(HDRS)
+	@mkdir -p $(BUILD)
+	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_tickwork.c $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(LDLIBS)
+$(BUILD)/arm_test_srv: test/test_srv.c diagjson.c $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(HDRS)
+	@mkdir -p $(BUILD)
+	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_srv.c diagjson.c $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(LDLIBS)
 clean:
-	rm -rf $(BUILD)
+	rm -rf $(BUILD) build-asan
 
 .PHONY: check-diag-token
 $(BUILD)/diagtoken.h: check-diag-token mkdiagtoken.py
@@ -289,3 +406,20 @@ $(BUILD)/test_l2tp: $(L2TP_TEST) l2tp.c $(HDRS) | $(BUILD)
 	$(CC) $(CFLAGS) $(INC) -o $@ $(L2TP_TEST)
 $(BUILD)/arm_test_l2tp: $(L2TP_TEST) l2tp.c $(HDRS) | $(BUILD)
 	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ $(L2TP_TEST)
+
+# ---- fuzz targets (fuzz/, test/fuzz.mk): make fuzz [FUZZ_SECONDS=60], make fuzz-smoke
+FUZZ_TARGETS         := fz_dnsrelay fz_radius fz_l2tp fz_ra6 fz_stun fz_upnp fz_saturn fz_xlat fz_telnet fz_lists
+FUZZ_SRC_fz_dnsrelay := dnsrelay.c
+FUZZ_SRC_fz_radius   := $(RAD_SRC)
+FUZZ_SRC_fz_l2tp     := ../ppp/ppp_hdlc.c ../ppp/ppp_md5.c
+FUZZ_DEP_fz_l2tp     := l2tp.c $(HDRS)
+FUZZ_SRC_fz_ra6      := ra6.c
+FUZZ_SRC_fz_stun     := stun.c
+FUZZ_SRC_fz_upnp     := upnp.c
+FUZZ_SRC_fz_saturn   := saturn.c
+FUZZ_SRC_fz_xlat     := xlat.c bbsdial.c
+FUZZ_SRC_fz_telnet   := telnet.c rfc2217.c bbs.c
+FUZZ_SRC_fz_lists    := bbs.c bbssig.c ed25519.c dclist.c
+FUZZ_MAX_fz_radius   := 4200
+FUZZ_MAX_fz_lists    := 16384
+include ../test/fuzz.mk

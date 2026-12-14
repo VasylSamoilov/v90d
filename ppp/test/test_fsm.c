@@ -287,6 +287,38 @@ static void test_normal_open(void)
     CHECK(strcmp(logbuf, "tlf") == 0);
 }
 
+/* recv_ack may be NULL (a protocol with nothing to do on an Ack): the
+ * automaton opens all the same, whichever of the two Ack transitions */
+static void test_null_ack(void)
+{
+    static const uint8_t good[] = { 9, 3, 'G' };
+    static const uint8_t mine[] = { 1, 4, 0x05, 0xdc };
+    ppp_fsm_ops_t ops = mock;
+
+    ops.recv_ack = NULL;
+    /* Req-Sent, Ack: Ack-Rcvd; then the peer's request: Opened */
+    ppp_fsm_init(&F, &ops, NULL, scratch, sizeof scratch);
+    logbuf[0] = 0; acks = 0;
+    ppp_fsm_open(&F);
+    ppp_fsm_up(&F);
+    pkt(PPP_CONF_ACK, F.req_id, mine, 4);
+    CHECK_EQ_I(F.state, PPP_FSM_ACK_RCVD);
+    pkt(PPP_CONF_REQ, 0x99, good, 3);
+    CHECK_EQ_I(F.state, PPP_FSM_OPENED);
+    CHECK(has(logbuf, "tlu"));
+    /* Ack-Sent, Ack: Opened */
+    ppp_fsm_init(&F, &ops, NULL, scratch, sizeof scratch);
+    logbuf[0] = 0;
+    ppp_fsm_open(&F);
+    ppp_fsm_up(&F);
+    pkt(PPP_CONF_REQ, 0x98, good, 3);
+    CHECK_EQ_I(F.state, PPP_FSM_ACK_SENT);
+    pkt(PPP_CONF_ACK, F.req_id, mine, 4);
+    CHECK_EQ_I(F.state, PPP_FSM_OPENED);
+    CHECK(has(logbuf, "tlu"));
+    CHECK_EQ_I(acks, 0);
+}
+
 static void test_nak_rej(void)
 {
     static const uint8_t bad[] = { 9, 3, 'B' };
@@ -478,6 +510,7 @@ int main(void)
     test_table();
     test_normal_open();
     test_nak_rej();
+    test_null_ack();
     test_retransmit();
     test_validation();
     T_REPORT("test_fsm");

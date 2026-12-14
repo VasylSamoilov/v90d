@@ -72,6 +72,7 @@
 #include "dcnow.h"
 #include "upnp.h"
 #include "daemon.h"
+#include "job.h"
 #include "satlink.h"
 #include "bbslink.h"
 #include "termsvc.h"
@@ -89,6 +90,7 @@
 #include "diagjson.h"
 #include "diagsvc.h"
 #include "capup.h"
+#include "logout.h"
 #include "settings.h"
 
 #define PORTS CFG_PORTS
@@ -118,7 +120,7 @@ static volatile sig_atomic_t stop;
  * about its last write. */
 static const char *fw_tool = "/usr/sbin/v90nv";
 static const char *fw_update_cmd = "sh /etc/fwupdate.sh";    /* run as CMD VERSION to install an update */
-static pid_t    fw_pid;
+static job_t    fw_job;
 static int      fw_restarting;
 
 /* The recent daemon log, kept in memory so the owner can read it on the /log
@@ -127,6 +129,9 @@ static int      fw_restarting;
 #define LOG_RING 8192
 static char   log_ring[LOG_RING];
 static size_t log_ring_len;
+static logout_t log_out;           /* stderr, non-blocking when it is the console */
+static int log_out_ready;
+
 static void log_ring_add(const char *s, size_t len)
 {
     if (len > LOG_RING) { s += len - LOG_RING; len = LOG_RING; }     /* a line longer than the ring: keep its tail */
@@ -156,7 +161,10 @@ void logf_(int level, const char *fmt, ...)
     if (p > (int)sizeof line - 2) p = (int)sizeof line - 2;          /* truncated: still leave room for \n and NUL */
     line[p++] = '\n';
     line[p] = 0;
-    fputs(line, stderr);
+    /* the serial console must never hold up the call loop (logout.h): on a
+     * tty a line that does not fit now is dropped there, kept in the ring */
+    if (!log_out_ready) { fflush(stderr); logout_open(&log_out, STDERR_FILENO); log_out_ready = 1; }
+    logout_write(&log_out, line, (size_t)p);
     log_ring_add(line, (size_t)p);
 }
 
@@ -169,8 +177,8 @@ static int diag_fill(void *ctx, char *buf, size_t cap)
     int n, k;
     (void)ctx;
     if (cap == 0) return 0;
-    n = snprintf(buf, cap, "v90d %s (built %s)\nlibv90modem %s\n\n=== daemon log ===\n",
-                 V90D_VERSION, __DATE__, v90m_version());
+    n = snprintf(buf, cap, "v90d %s (built %s)\nlibv90modem %s\nconsole lines dropped (all kept here): %lu\n\n=== daemon log ===\n",
+                 V90D_VERSION, __DATE__, v90m_version(), log_out.dropped);
     if (n < 0) n = 0;
     if ((size_t)n > cap - 1) n = (int)cap - 1;
     if (log_ring_len && (size_t)n + log_ring_len < cap) {
@@ -188,12 +196,6 @@ static int diag_fill(void *ctx, char *buf, size_t cap)
     }
     buf[n] = 0;
     return n;
-}
-
-const char *ip_str(uint32_t ip, char buf[16])
-{
-    snprintf(buf, 16, "%u.%u.%u.%u", (unsigned)(ip >> 24), (unsigned)(ip >> 16) & 255, (unsigned)(ip >> 8) & 255, (unsigned)ip & 255);
-    return buf;
 }
 
 static void on_term(int sig) { (void)sig; stop = 1; }
@@ -302,19 +304,35 @@ static void rec_release(int updating)
     rec_retry = 0;
 }
 
-static void rec_apply(void)
+/* rec_ports for the lines in mask, with the full-call cap when there is one */
+static int rec_ports_mask = -1; static uint32_t rec_ports_limit;
+static void rec_ports_fill(int mask, int with_limit)
 {
-    int i, want = 0;
-    char *w = rec_ports;
-    if (fw_pid > 0 || fw_restarting) return;
-    if (rec.buf && !!rec.full_limit != live.diag_full) rec_release(0);
+    char *w = rec_ports; int i, any = 0;
     rec_ports[0] = '\0';
     for (i = 0; i < n_ports; i++) {
-        if (!CFG_ON(&S[i].cfg, CFG_OPT_STARTUP_REC)) continue;
-        w += snprintf(w, (size_t)(rec_ports + sizeof rec_ports - w), "%sline %d", want ? " and " : "", i + 1);
-        want = 1;
+        if (!(mask & (1 << i))) continue;
+        w += snprintf(w, (size_t)(rec_ports + sizeof rec_ports - w), "%sline %d", any ? " and " : "", i + 1);
+        any = 1;
     }
-    if (!want) {
+    if (with_limit && rec.full_limit)
+        snprintf(w, (size_t)(rec_ports + sizeof rec_ports - w), ", max %u s", rec.full_limit / DIAGCAP_RATE);
+    rec_ports_mask = with_limit ? mask : -1;
+    rec_ports_limit = rec.full_limit;
+}
+
+/* Runs in every block with all lines free: the recorder's memory as the
+ * settings want it. The status text is rebuilt only when it changes (an
+ * snprintf per line per block was most of this function's cost). */
+static void rec_apply(void)
+{
+    int i, mask = 0;
+    if (fw_job.pid > 0 || fw_restarting) return;
+    if (rec.buf && !!rec.full_limit != live.diag_full) rec_release(0);
+    for (i = 0; i < n_ports; i++)
+        if (CFG_ON(&S[i].cfg, CFG_OPT_STARTUP_REC)) mask |= 1 << i;
+    if (!mask) {
+        rec_ports[0] = '\0';
         if (rec.buf) rec_release(0);
         rec_retry = 0;
         return;
@@ -338,11 +356,12 @@ static void rec_apply(void)
         diagcap_init(&rec, m);
         if (live.diag_full) rec.full_limit = (uint32_t)((bytes - DIAGCAP_HDR) / 3);
         for (i = 0; i < n_ports; i++) srv_set_recorder(&S[i], &rec);
+        rec_ports_fill(mask, 0);
         logf_(CFG_LOG_INFO, "%s recording on (%s): %u octets of memory",
               live.diag_full ? "full call" : "start-up", rec_ports, (unsigned)bytes);
     }
-    if (rec.full_limit)
-        snprintf(w, (size_t)(rec_ports + sizeof rec_ports - w), ", max %u s", rec.full_limit / DIAGCAP_RATE);
+    if (!rec_ports[0] || mask != rec_ports_mask || rec.full_limit != rec_ports_limit)
+        rec_ports_fill(mask, 1);
 }
 
 static const char *rec_submit(int port, uint32_t number, const char *dest, size_t len, uint32_t now, int automatic);
@@ -483,10 +502,8 @@ static int fw_text(void *ctx, int which, char *buf, size_t cap)
  * or writing an image. A failed helper leaves no restart note. */
 static int fw_busy(void)
 {
-    if (fw_pid > 0) {
-        pid_t done = waitpid(fw_pid, NULL, WNOHANG);
-        if (!done || (done < 0 && errno != ECHILD)) return 1;
-        fw_pid = 0;
+    if (fw_job.pid > 0) {
+        if (job_poll(&fw_job) == JOB_RUNNING) return 1;
         const char *note = getenv("V90NV_RESTART_NOTE");
         fw_restarting = access(note && *note ? note : RESTART_NOTE, F_OK) == 0;
     }
@@ -501,10 +518,29 @@ static void fw_clear_recordings(void)
     logf_(CFG_LOG_INFO, "firmware update: cleared recordings and call pictures");
 }
 
+/* this process's environment with V90NV_EARLY_FD=3 for the flash tool
+ * (its child cannot setenv: started with vfork, it would change the
+ * daemon's own); NULL when it does not fit */
+static const char *const *fw_env(void)
+{
+    static const char *env[512];
+    size_t n = 0;
+    char **e;
+    for (e = environ; e && *e; e++) {
+        if (strncmp(*e, "V90NV_EARLY_FD=", 15) == 0) continue;
+        if (n >= sizeof env / sizeof env[0] - 2) return NULL;
+        env[n++] = *e;
+    }
+    env[n++] = "V90NV_EARLY_FD=3";
+    env[n] = NULL;
+    return env;
+}
+
 static const char *fw_take(void *ctx, int what, int fd, const char *early, size_t early_len, size_t content_length, const char *ctype)
 {
     char len[24];
-    int pfd[2], i;
+    int pfd[2], fds[4], r;
+    const char *const *env = fw_env();
     (void)ctx;
     /* flash writes hold the processor in bursts: not under a call */
     if (!all_onhook()) return "A call is in progress. Try again when the lines are free.";
@@ -512,22 +548,19 @@ static const char *fw_take(void *ctx, int what, int fd, const char *early, size_
     if (what == HTTPD_FW_UPLOAD && !content_length) return "The firmware upload is empty.";
     /* what we have of the body goes ahead through a pipe (it holds 64 kB,
      * the request buffer is two) */
-    if (pipe(pfd) < 0) return "The box cannot start its flash tool just now.";
+    if (!env || pipe(pfd) < 0) return "The box cannot start its flash tool just now.";
     if (early_len && write(pfd[1], early, early_len) != (ssize_t)early_len) { close(pfd[0]); close(pfd[1]); return "The box cannot start its flash tool just now."; }
     snprintf(len, sizeof len, "%lu", (unsigned long)content_length);
     if (what == HTTPD_FW_UPLOAD) fw_clear_recordings();
-    fw_pid = fork();
-    if (fw_pid == 0) {
-        child_plain(-1, -1, 0);
-        if (dup2(fd, 0) < 0 || dup2(fd, 1) < 0 || dup2(pfd[0], 3) < 0) _exit(127);
-        for (i = 4; i < 256; i++) close(i);     /* the lines, the listener: none of its business */
-        (void)setenv("V90NV_EARLY_FD", "3", 1);
-        execl(fw_tool, fw_tool, what == HTTPD_FW_UPLOAD ? "serve-upgrade" : "serve-stock", len,
-              what == HTTPD_FW_UPLOAD ? ctype : (char *)NULL, (char *)NULL);
-        _exit(127);
+    fds[0] = fd; fds[1] = fd; fds[2] = -1; fds[3] = pfd[0];
+    {
+        /* the lines, the listener: none of its business (JOB_CLOSE_REST) */
+        const char *const argv[] = { fw_tool, what == HTTPD_FW_UPLOAD ? "serve-upgrade" : "serve-stock", len,
+                                     what == HTTPD_FW_UPLOAD ? ctype : NULL, NULL };
+        r = job_spawn(&fw_job, fw_tool, argv, env, fds, 4, JOB_CLOSE_REST);
     }
     close(pfd[0]); close(pfd[1]);
-    if (fw_pid < 0) { fw_pid = 0; return "The box cannot start its flash tool just now."; }
+    if (r < 0) return "The box cannot start its flash tool just now.";
     logf_(CFG_LOG_INFO, "firmware page: %s handed to %s", what == HTTPD_FW_UPLOAD ? "an upload" : "back to stock", fw_tool);
     return NULL;
 }
@@ -540,7 +573,8 @@ static const char *fw_take(void *ctx, int what, int fd, const char *early, size_
 static const char *fw_install(void *ctx)
 {
     char ver[32], cmd[160];
-    int i;
+    const char *st = getenv("V90NV_STATE");
+    int fd, fds[3], r;
     (void)ctx;
     if (!update_available(ver, sizeof ver)) return "There is no update to install.";
     if (!all_onhook()) return "A call is in progress. Try again when the lines are free.";
@@ -548,18 +582,12 @@ static const char *fw_install(void *ctx)
     /* ver is digits and dots only (update_available checks), so the command is safe to build */
     if (snprintf(cmd, sizeof cmd, "%s %s", fw_update_cmd, ver) >= (int)sizeof cmd) return "The box cannot start the update just now.";
     fw_clear_recordings();
-    fw_pid = fork();
-    if (fw_pid == 0) {
-        const char *st = getenv("V90NV_STATE"); int fd;
-        child_plain(-1, -1, 0);
-        if (!st) st = "/tmp/v90d.fwstate";
-        fd = open(st, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);   /* the script's words land where the page reads them */
-        if (fd >= 0) { (void)dup2(fd, 1); (void)dup2(fd, 2); }
-        for (i = 3; i < 256; i++) close(i);
-        execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
-        _exit(127);
-    }
-    if (fw_pid < 0) { fw_pid = 0; return "The box cannot start the update just now."; }
+    if (!st) st = "/tmp/v90d.fwstate";
+    fd = open(st, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);   /* the script's words land where the page reads them */
+    fds[0] = -1; fds[1] = fd; fds[2] = fd;  /* (-1 when it cannot be made: the daemon's own) */
+    r = job_shell(&fw_job, cmd, fds, 3, JOB_CLOSE_REST);
+    if (fd >= 0) close(fd);
+    if (r < 0) return "The box cannot start the update just now.";
     logf_(CFG_LOG_INFO, "firmware page: installing update %s with %s", ver, fw_update_cmd);
     return NULL;
 }
@@ -669,10 +697,10 @@ static void log_ppp_comp(const char *who, const ppp_t *ppp)
     if (!k->ccp_opens) return;
     at = k->comp_tx < 5 ? k->comp_tx : 0;
     ar = k->comp_rx < 5 ? k->comp_rx : 0;
-    char key[16] = "";
+    char key[48] = "";
     if (at == PPP_COMP_MPPE && (k->mppe_stateful & 1)) at = 5;
     if (ar == PPP_COMP_MPPE && (k->mppe_stateful & 2)) ar = 5;
-    if (k->mppe_keybits) snprintf(key, sizeof key, ", %u-bit keys", (unsigned)k->mppe_keybits);
+    if (k->mppe_keybits) snprintf(key, sizeof key, ", %u-bit keys%s", (unsigned)k->mppe_keybits, srv_mppe_weak(k));
     logf_(CFG_LOG_INFO, "%s  PPP compression: to caller %s %lu -> %lu octets (%lu packets sent as they were), from caller %s %lu -> %lu;"
           " resets asked of us %lu, by us %lu (%lu packets dropped), CCP opened %lu time(s)%s",
           who, alg[at], (unsigned long)k->comp_tx_in, (unsigned long)k->comp_tx_out,
@@ -967,6 +995,84 @@ static int phone_light(const srv_t *s, int offhook, unsigned *phase)
     return on;
 }
 
+/* main's work once per block of the first line, everything that is not a
+ * line: now_ms the loop's clock, *blocks the blocks counted to a second,
+ * *listen_addr and *listen_warned the status page's listener */
+static void block_services(uint32_t now_ms, int *blocks, uint32_t *listen_addr, int *listen_warned)
+{
+    int i;
+    if (all_onhook()) {
+        if (have_unsaved) { have_unsaved = 0; (void)store(&unsaved); }
+        if (net_dirty) netsvc_apply();
+    }
+    satlink_poll(now_ms);
+    bbslink_poll(now_ms);
+    termsvc_poll(now_ms);
+    dialsvc_poll(now_ms);
+    actsvc_poll();
+    l2tp_poll(now_ms);
+    dnsrelay_poll(now_ms);
+    radsvc_poll(now_ms);
+    ra6_poll(now_ms);
+    ra6_log();
+    clat_poll(now_ms);
+    update_poll(now_ms);
+    netsvc_poll(now_ms);
+    {
+        /* the start-up recorder: its memory as the settings want it,
+         * and the last recording sent, only with every line free */
+        int free_ = all_onhook();
+        if (free_) rec_apply();
+        diagsvc_poll(now_ms, free_, rec.seq);
+        status_diag(rec_ports, diagsvc_result());
+    }
+    if (fw_job.pid > 0 && *blocks == 50) (void)fw_busy();
+    /* the Restart button, once its answer has gone out */
+    if (H.restart_asked && httpd_active(&H) == 0) {
+        int fd;
+        H.restart_asked = 0;
+        logf_(CFG_LOG_INFO, "restart asked on the settings page");
+        /* The daemon does not restart the machine it runs on: it leaves a
+         * note, and the image's boot script (fw/rcS) keeps what must be
+         * kept and restarts. */
+        fd = open(RESTART_NOTE, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);
+        if (fd >= 0) close(fd);
+        else logf_(CFG_LOG_WARN, "cannot write %s: %s", RESTART_NOTE, strerror(errno));
+    }
+    /* once a second: wall clock, and the LAN address may have changed (DHCP) */
+    if (++*blocks >= 100) {
+        time_t t = time(NULL);
+        *blocks = 0;
+        for (i = 0; i < n_ports; i++)
+            if (t > 1600000000 && S[i].tel.state == TEL_ONHOOK) srv_set_clock(&S[i], (uint32_t)t);
+        radsvc_set_nas(if_address(lan_if));      /* NAS-IP-Address: DHCP may change it */
+        if (live.status_listen == CFG_LISTEN_LAN) {
+            uint32_t a = if_address(lan_if);
+            if (a != *listen_addr || H.listen_fd < 0) {
+                char b[16];
+                httpd_close(&H); *listen_addr = a;
+                /* on every address of the LAN interface where the system lets us
+                 * tie the socket to it, so also on the image's rescue address, and
+                 * so even while the interface has no address of its own (DHCP has
+                 * not answered, or cannot): the rescue address is the way in then.
+                 * Where the socket cannot be tied, on the interface's address. */
+                if (httpd_listen(&H, 0, (uint16_t)live.status_port, lan_if) == 0 ||
+                    (a && httpd_listen(&H, a, (uint16_t)live.status_port, lan_if) == 0)) {
+                    *listen_warned = 0;
+                    if (a) logf_(CFG_LOG_INFO, "status and settings on http://%s:%d/", ip_str(a, b), live.status_port);
+                    else logf_(CFG_LOG_INFO, "status and settings on %s (no address yet; the rescue address answers)", lan_if);
+                } else if (a && !*listen_warned) {
+                    *listen_warned = 1;
+                    logf_(CFG_LOG_WARN, "cannot listen on %s:%d: %s", ip_str(a, b), live.status_port, strerror(errno));
+                }
+            }
+        } else if (H.listen_fd >= 0) {
+            httpd_close(&H); *listen_addr = 0;
+        }
+    }
+    httpd_poll(&H, now_ms);
+}
+
 int main(int argc, char **argv)
 {
     static uint8_t pending[PORTS][1600]; static ssize_t pending_n[PORTS];
@@ -994,6 +1100,12 @@ int main(int argc, char **argv)
         const char *b = strrchr(argv[0], '/');
         if (strcmp(b ? b + 1 : argv[0], DIAGSVC_CAPUP_NAME) == 0) return capup_main(argc, argv);
     }
+    /* the modules whose tables start with descriptors of -1, set here
+     * rather than by initialisers that would put them in the image's
+     * data: before the options, which already reach two of them */
+    clat_init();
+    satlink_init();
+    bbslink_init();
     /* tests: the loop's millisecond clock may start anywhere, so that its
      * wrap at 2^32 can be crossed in a test run */
     { const char *c0 = getenv("V90D_CLOCK0"); if (c0) now_ms = (uint32_t)strtoul(c0, NULL, 0); }
@@ -1224,6 +1336,7 @@ int main(int argc, char **argv)
             }
             /* packets for the caller; one that does not fit yet is kept */
             if (tun_fd[p] >= 0) {
+                tun_flush(tun_fd[p]);               /* (the rest of a frame to the kernel, the PPP way) */
                 for (i = 0; i < 16; i++) {
                     if (pending_n[p] <= 0) pending_n[p] = tun_read(tun_fd[p], pending[p], sizeof pending[p]);
                     if (pending_n[p] <= 0) break;
@@ -1243,76 +1356,7 @@ int main(int argc, char **argv)
 
             /* once per block of the first line: everything that is not a line */
             now_ms += 10;
-            if (all_onhook()) {
-                if (have_unsaved) { have_unsaved = 0; (void)store(&unsaved); }
-                if (net_dirty) netsvc_apply();
-            }
-            satlink_poll(now_ms);
-            bbslink_poll(now_ms);
-            termsvc_poll(now_ms);
-            dialsvc_poll(now_ms);
-            actsvc_poll();
-            l2tp_poll(now_ms);
-            dnsrelay_poll(now_ms);
-            radsvc_poll(now_ms);
-            ra6_poll(now_ms);
-            ra6_log();
-            clat_poll(now_ms);
-            update_poll(now_ms);
-            netsvc_poll(now_ms);
-            {
-                /* the start-up recorder: its memory as the settings want it,
-                 * and the last recording sent, only with every line free */
-                int free_ = all_onhook();
-                if (free_) rec_apply();
-                diagsvc_poll(now_ms, free_, rec.seq);
-                status_diag(rec_ports, diagsvc_result());
-            }
-            if (fw_pid > 0 && blocks == 50) (void)fw_busy();
-            /* the Restart button, once its answer has gone out */
-            if (H.restart_asked && httpd_active(&H) == 0) {
-                int fd;
-                H.restart_asked = 0;
-                logf_(CFG_LOG_INFO, "restart asked on the settings page");
-                /* The daemon does not restart the machine it runs on: it leaves a
-                 * note, and the image's boot script (fw/rcS) keeps what must be
-                 * kept and restarts. */
-                fd = open(RESTART_NOTE, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);
-                if (fd >= 0) close(fd);
-                else logf_(CFG_LOG_WARN, "cannot write %s: %s", RESTART_NOTE, strerror(errno));
-            }
-            /* once a second: wall clock, and the LAN address may have changed (DHCP) */
-            if (++blocks >= 100) {
-                time_t t = time(NULL);
-                blocks = 0;
-                for (i = 0; i < n_ports; i++)
-                    if (t > 1600000000 && S[i].tel.state == TEL_ONHOOK) srv_set_clock(&S[i], (uint32_t)t);
-                radsvc_set_nas(if_address(lan_if));      /* NAS-IP-Address: DHCP may change it */
-                if (live.status_listen == CFG_LISTEN_LAN) {
-                    uint32_t a = if_address(lan_if);
-                    if (a != listen_addr || H.listen_fd < 0) {
-                        char b[16];
-                        httpd_close(&H); listen_addr = a;
-                        /* on every address of the LAN interface where the system lets us
-                         * tie the socket to it, so also on the image's rescue address, and
-                         * so even while the interface has no address of its own (DHCP has
-                         * not answered, or cannot): the rescue address is the way in then.
-                         * Where the socket cannot be tied, on the interface's address. */
-                        if (httpd_listen(&H, 0, (uint16_t)live.status_port, lan_if) == 0 ||
-                            (a && httpd_listen(&H, a, (uint16_t)live.status_port, lan_if) == 0)) {
-                            listen_warned = 0;
-                            if (a) logf_(CFG_LOG_INFO, "status and settings on http://%s:%d/", ip_str(a, b), live.status_port);
-                            else logf_(CFG_LOG_INFO, "status and settings on %s (no address yet; the rescue address answers)", lan_if);
-                        } else if (a && !listen_warned) {
-                            listen_warned = 1;
-                            logf_(CFG_LOG_WARN, "cannot listen on %s:%d: %s", ip_str(a, b), live.status_port, strerror(errno));
-                        }
-                    }
-                } else if (H.listen_fd >= 0) {
-                    httpd_close(&H); listen_addr = 0;
-                }
-            }
-            httpd_poll(&H, now_ms);
+            block_services(now_ms, &blocks, &listen_addr, &listen_warned);
         }
     }
 

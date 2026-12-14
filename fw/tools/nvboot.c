@@ -12,12 +12,12 @@ static const uint8_t GS_MAGIC_OCTETS[4] = { 0xF9, 0x7A, 0xC9, 0x23 };
 static const uint8_t UI_MAGIC_OCTETS[4] = { 0x27, 0x05, 0x19, 0x56 };
 static const uint8_t ZERO4[4] = { 0, 0, 0, 0 };
 
-static uint32_t core_of(int set) { return set ? LD_CORE_B : LD_CORE_A; }
-static uint32_t base_of(int set) { return set ? LD_BASE_B : LD_BASE_A; }
+/* Where the sets are, what counts as our loader and as our system image and
+ * how many starts the state word holds are the loader's own answers
+ * (ld_core_of, ld_loader_hdr, ld_image_hdr, ld_tries: fw/loader/boot.c,
+ * built into v90nv), so that `where` says what the loader will do. */
 static uint32_t prog_of(int set) { return set ? NV_PROG_B : NV_PROG_A; }
 static unsigned le16(const uint8_t *p) { return p[0] | ((unsigned)p[1] << 8); }
-/* starts the loader has counted: one bit of the state word cleared for each (fw/loader/boot.c) */
-static int tries_of(uint32_t w) { int n = 0; for (w = ~w; w; w &= w - 1) n++; return n; }
 
 /* the stock boot loader's whole test of a partition: the signature, and the
  * payload adding up with the header's checksum. A length that runs out of
@@ -45,7 +45,7 @@ static int has_loader(nvflash *f, uint32_t core, uint32_t *counter)
     uint8_t g[0x34], h[NV_UI_HDR];
     if (nf_read(f, core, g, sizeof g) != NV_OK || nf_read(f, core + LD_GS_HDR, h, sizeof h) != NV_OK) return 0;
     *counter = nv_le32(g + 0x30);
-    return nv_le32(g) == NV_GS_MAGIC && nv_uimage_hdr_ok(h) && !strcmp((const char *)h + 32, LD_LOADER_NAME);
+    return ld_loader_hdr(g, h);
 }
 
 /* a system image of ours at `at`, as the loader (and U-Boot's bootm) would
@@ -53,19 +53,15 @@ static int has_loader(nvflash *f, uint32_t core, uint32_t *counter)
 static int image_at(nvflash *f, uint32_t at, char name[33], uint32_t *len)
 {
     static uint8_t buf[65536];
-    uint8_t h[NV_UI_HDR]; uint32_t n, done, crc = 0xFFFFFFFFul; int k;
-    if (nf_read(f, at, h, sizeof h) != NV_OK || !nv_uimage_hdr_ok(h)) return 0;
-    if (h[28] != 5 || h[29] != 2 || h[30] != 2 || h[31] != 0 || nv_be32(h + 16) != LD_LOAD || nv_be32(h + 20) != LD_LOAD) return 0;
-    if (strncmp((const char *)h + 32, LD_SYSTEM_NAME, sizeof LD_SYSTEM_NAME - 1) || !strncmp((const char *)h + 32, LD_LOADER_NAME, sizeof LD_LOADER_NAME - 1)) return 0;
-    n = nv_be32(h + 12);
-    if (n == 0 || n > NV_IMAGE_MAX) return 0;
+    uint8_t h[NV_UI_HDR]; uint32_t n, done, crc = 0; int k;
+    if (nf_read(f, at, h, sizeof h) != NV_OK || !(n = ld_image_hdr(h))) return 0;
     for (done = 0; done < n; ) {
-        uint32_t c = n - done > sizeof buf ? (uint32_t)sizeof buf : n - done, i;
+        uint32_t c = n - done > sizeof buf ? (uint32_t)sizeof buf : n - done;
         if (nf_read(f, at + NV_UI_HDR + done, buf, c) != NV_OK) return 0;
-        for (i = 0; i < c; i++) { crc ^= buf[i]; for (k = 0; k < 8; k++) crc = (crc >> 1) ^ (0xEDB88320ul & (0ul - (crc & 1))); }
+        crc = nv_crc32_more(crc, buf, c);
         done += c;
     }
-    if (~crc != nv_be32(h + 24)) return 0;
+    if (crc != nv_be32(h + 24)) return 0;
     memcpy(name, h + 32, 32); name[32] = 0;
     for (k = 0; name[k]; k++) if (name[k] < 0x20 || name[k] > 0x7E) name[k] = '?';
     *len = n;
@@ -106,19 +102,19 @@ int nv_locate(nvflash *f, nv_where *w, int deep)
 
     if (w->set >= 0) {
         w->scheme = NV_LOADER;
-        w->core = core_of(w->set);
+        w->core = ld_core_of(w->set);
         w->state = w->core + LD_STATE_OFF;
         w->conf = w->core + NV_CONF_OFF;
-        w->target = base_of(w->set);
+        w->target = ld_base_of(w->set);
         if (nf_read(f, w->state, b, 4) != NV_OK) return NV_E_IO;
-        w->loader_tries = tries_of(nv_le32(b));
+        w->loader_tries = ld_tries(nv_le32(b));
         w->set_whole = gs_part_ok(f, w->core, NV_CORE_SIZE, hc) && gs_part_ok(f, prog_of(w->set), NV_PROG_SIZE, h) &&
                        nv_le32(h + 0x28) == nv_le32(hc + 4);
         w->stock_set = !w->set;
         /* where the loader looks, in its order */
         if (!deep) ;
-        else if (image_at(f, base_of(w->set) + LD_GS_HDR, w->image_name, &w->image_len)) w->image = base_of(w->set) + LD_GS_HDR;
-        else if (image_at(f, base_of(!w->set) + LD_GS_HDR, w->image_name, &w->image_len)) w->image = base_of(!w->set) + LD_GS_HDR;
+        else if (image_at(f, ld_base_of(w->set) + LD_GS_HDR, w->image_name, &w->image_len)) w->image = ld_base_of(w->set) + LD_GS_HDR;
+        else if (image_at(f, ld_base_of(!w->set) + LD_GS_HDR, w->image_name, &w->image_len)) w->image = ld_base_of(!w->set) + LD_GS_HDR;
         else if (image_at(f, LD_BASE_A, w->image_name, &w->image_len)) w->image = LD_BASE_A;
         (void)nf_allow(f, w->core, w->core + NV_SECTOR);
         (void)nf_allow(f, w->state, w->state + NV_SECTOR);
@@ -137,8 +133,8 @@ int nv_locate(nvflash *f, nv_where *w, int deep)
     }
     if (deep && w->stock_set >= 0) {
         uint32_t c;
-        w->stock_ok = gs_part_ok(f, core_of(w->stock_set), NV_CORE_SIZE, h) && gs_part_ok(f, base_of(w->stock_set), LD_BASE_SIZE, h) &&
-                      gs_part_ok(f, prog_of(w->stock_set), NV_PROG_SIZE, h) && !has_loader(f, core_of(w->stock_set), &c);
+        w->stock_ok = gs_part_ok(f, ld_core_of(w->stock_set), NV_CORE_SIZE, h) && gs_part_ok(f, ld_base_of(w->stock_set), LD_BASE_SIZE, h) &&
+                      gs_part_ok(f, prog_of(w->stock_set), NV_PROG_SIZE, h) && !has_loader(f, ld_core_of(w->stock_set), &c);
     }
     return NV_OK;
 }
@@ -348,24 +344,59 @@ out:
     return r;
 }
 
-/* ---- the settings: "V90D", length, CRC-32 (little endian), data ---- */
+/* ---- the settings -------------------------------------------------------
+ * A copy is "V90D", length, CRC-32 of the data (little endian), the data.
+ * The 64 KiB of the settings hold two: the first at the start, where every
+ * v90nv has read it, and its backup at NV_CONF_SLOT. A save writes one copy
+ * whole and reads it back before it touches the other, so a power cut at
+ * any moment leaves at least one copy whole: the old settings or the new.
+ * The first copy is the one read; the backup only when the first does not
+ * add up. Written in that order, the first copy holds the newest settings
+ * whenever it is whole, which is also what a v90nv from before the backup
+ * reads (a box taken back to such a firmware keeps its settings).
+ *
+ * A copy too large for half the area (the older v90nv took up to
+ * NV_BLOB_MAX) still goes to the start alone, as before, with no backup:
+ * a cut while it is written leaves no settings. */
 static uint8_t blob[12 + NV_BLOB_MAX], blob_now[12 + NV_BLOB_MAX];
+
+/* the copy at `at` adds up: its length (header included), else 0 */
+static uint32_t conf_copy(nvflash *f, uint32_t at, uint32_t max, uint8_t *b)
+{
+    uint32_t n;
+    if (nf_read(f, at, b, 12) != NV_OK || memcmp(b, "V90D", 4)) return 0;
+    n = nv_le32(b + 4);
+    if (n > max || nf_read(f, at + 12, b + 12, n) != NV_OK || nv_le32(b + 8) != nv_crc32(b + 12, n)) return 0;
+    return 12 + n;
+}
+
+/* the copy at `at` becomes blob[0..total): the old one stops being one, the
+ * new one becomes one with its last write, and is read back whole */
+static int conf_write(nvflash *f, uint32_t at, uint32_t total)
+{
+    uint8_t b[4]; int r;
+    if (nf_read(f, at, b, 4) != NV_OK) return NV_E_IO;
+    if (!memcmp(b, "V90D", 4) && (r = nf_program(f, at, ZERO4, 4)) != NV_OK) return r;
+    if ((r = nf_erase(f, at, (total + NV_SECTOR - 1) & ~(uint32_t)(NV_SECTOR - 1))) != NV_OK) return r;
+    if ((r = nf_program(f, at + 4, blob + 4, total - 4)) != NV_OK) return r;
+    if ((r = nf_program(f, at, blob, 4)) != NV_OK) return r;
+    if (conf_copy(f, at, NV_BLOB_MAX, blob_now) != total || memcmp(blob_now, blob, total)) return NV_E_VERIFY;
+    return NV_OK;
+}
 
 int nv_conf_load(nvflash *f, const nv_where *w, const char *path)
 {
-    uint32_t n; FILE *o;
+    uint32_t total; FILE *o;
     if (w->scheme == NV_NONE) return 1;
-    if (nf_read(f, w->conf, blob, sizeof blob) != NV_OK) return NV_E_IO;
-    n = nv_le32(blob + 4);
-    if (memcmp(blob, "V90D", 4) || n > NV_BLOB_MAX || nv_le32(blob + 8) != nv_crc32(blob + 12, n)) return 1;
+    if (!(total = conf_copy(f, w->conf, NV_BLOB_MAX, blob)) && !(total = conf_copy(f, w->conf + NV_CONF_SLOT, NV_CONF_SLOT - 12, blob))) return 1;
     if (!(o = fopen(path, "wb"))) return NV_E_IO;
-    if (fwrite(blob + 12, 1, n, o) != n) { fclose(o); return NV_E_IO; }
+    if (fwrite(blob + 12, 1, total - 12, o) != total - 12) { fclose(o); return NV_E_IO; }
     return fclose(o) ? NV_E_IO : 0;
 }
 
 int nv_conf_save(nvflash *f, const nv_where *w, const char *path)
 {
-    FILE *i; size_t n; uint32_t total; int r;
+    FILE *i; size_t n; uint32_t total, first, back, at[2]; int r, k, same[2];
     if (w->scheme == NV_NONE) return 1;
     if (!(i = fopen(path, "rb"))) return NV_E_IO;
     n = fread(blob + 12, 1, NV_BLOB_MAX, i);
@@ -373,11 +404,23 @@ int nv_conf_save(nvflash *f, const nv_where *w, const char *path)
     fclose(i);
     memcpy(blob, "V90D", 4); nv_put_le32(blob + 4, (uint32_t)n); nv_put_le32(blob + 8, nv_crc32(blob + 12, n));
     total = 12 + (uint32_t)n;
-    if (nf_read(f, w->conf, blob_now, total) != NV_OK) return NV_E_IO;
-    if (!memcmp(blob_now, blob, total)) return 0;
-    /* the old one stops being one, the new one becomes one with its last write */
-    if (!memcmp(blob_now, "V90D", 4) && (r = nf_program(f, w->conf, ZERO4, 4)) != NV_OK) return r;
-    if ((r = nf_erase(f, w->conf, (total + NV_SECTOR - 1) & ~(uint32_t)(NV_SECTOR - 1))) != NV_OK) return r;
-    if ((r = nf_program(f, w->conf + 4, blob + 4, total - 4)) != NV_OK) return r;
-    return nf_program(f, w->conf, blob, 4);
+
+    /* what is there: a first copy, larger than half the area, has no backup */
+    first = conf_copy(f, w->conf, NV_BLOB_MAX, blob_now);
+    same[0] = first == total && !memcmp(blob_now, blob, total);
+    back = first > NV_CONF_SLOT ? 0 : conf_copy(f, w->conf + NV_CONF_SLOT, NV_CONF_SLOT - 12, blob_now);
+    same[1] = back == total && !memcmp(blob_now, blob, total);
+    if (total > NV_CONF_SLOT) return same[0] ? 0 : conf_write(f, w->conf, total);
+
+    /* Two copies. The one written first is the one that is not the only
+     * whole copy there is: the backup, unless it is that one. (A first copy
+     * too large for half the area lies under the backup: then nothing is
+     * safe to write first, and the first copy goes first, as it always did.) */
+    k = (!first && back) || first > NV_CONF_SLOT;
+    at[k] = w->conf + NV_CONF_SLOT; at[!k] = w->conf;
+    for (k = 0; k < 2; k++) {
+        if (same[at[k] != w->conf]) continue;
+        if ((r = conf_write(f, at[k], total)) != NV_OK) return r;
+    }
+    return 0;
 }

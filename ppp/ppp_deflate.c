@@ -36,6 +36,15 @@
 #define FAR_3      4096u
 /* packets with fewer symbols than this are not worth a code of their own */
 #define DYN_MIN    24
+/* this many octets in a row without a match: the packet looks
+ * incompressible and the rest of it is not searched (its strings still go
+ * into the hash chains, so the history is the same) */
+#define GIVE_UP    384u
+/* a packet with matches for fewer than 1/DYN_FEW of its symbols and at
+ * least DYN_SPREAD different literals gains too little from a code of its
+ * own to come under max when the fixed code does not */
+#define DYN_FEW    16u
+#define DYN_SPREAD 160u
 
 /* 3.2.5: base length / distance and extra bits of each code */
 static const uint16_t len_base[29] = {
@@ -288,11 +297,12 @@ static void token(ppp_deflate_enc_t *e, unsigned dist, unsigned val)
 
 /* section 4: literals and matches for win[start..end), lazily: a match is
  * held back for one position and dropped for a literal if the next
- * position has a longer one */
+ * position has a longer one. Once GIVE_UP octets have gone by since the
+ * last match was found (or the start), no more matches are looked for. */
 static void tokenize(ppp_deflate_enc_t *e, uint32_t start, uint32_t end)
 {
     const ppp_deflate_effort_t *ef = &e->effort;
-    uint32_t i = start, work = 0, k;
+    uint32_t i = start, work = 0, k, found = start;
     unsigned held = 0, held_dist = 0;
 
     e->ntok = 0;
@@ -304,11 +314,14 @@ static void tokenize(ppp_deflate_enc_t *e, uint32_t start, uint32_t end)
             unsigned h = hash3(e->win + i);
             unsigned maxlen = left < MAX_MATCH ? (unsigned)left : MAX_MATCH;
 
-            if (held < maxlen && !(held && held >= ef->lazy_len)) {
+            if (held < maxlen && !(held && held >= ef->lazy_len) &&
+                (held || i - found < GIVE_UP)) {
                 unsigned chain = ef->max_chain;
                 if (held >= ef->good_len) chain = (chain >> 2) + 1;
                 if (work >= ef->work) chain = 1;      /* out of time: one look */
                 len = longest(e, i, h, maxlen, held ? held : MIN_MATCH - 1, chain, &dist, &work);
+                if (len)
+                    found = i;
             }
             insert(e, i, h);
         }
@@ -443,6 +456,16 @@ size_t ppp_deflate_compress(ppp_deflate_enc_t *e,
     e->lfreq[EOB] = 1;
     fixed_bits += 3u + e->fix_llen[EOB];
 
+    /* the dynamic code is not even built for what looks incompressible
+     * and does not fit in the fixed one: it would come out too long too */
+    if (ndist * DYN_FEW < e->ntok && (fixed_bits + 3u + 7u) / 8u > max) {
+        unsigned nlit = 0;
+        for (i = 0; i < 256; i++)
+            nlit += e->lfreq[i] != 0;
+        if (nlit >= DYN_SPREAD)
+            return 0;
+    }
+
     if (e->ntok >= DYN_MIN) {
         huff_lengths(e->lfreq, NLIT, 15, e->llen);
         huff_lengths(e->dfreq, NDIST, 15, e->dlen);
@@ -554,7 +577,16 @@ size_t ppp_deflate_compress(ppp_deflate_enc_t *e,
 /* ================================================================== */
 /* decompressor                                                        */
 
-void ppp_deflate_dec_init(ppp_deflate_dec_t *d)
+void ppp_deflate_dec_init(ppp_deflate_dec_t *d, uint8_t *win, int wbits)
+{
+    if (wbits < PPP_DEFLATE_MIN_WBITS) wbits = PPP_DEFLATE_MIN_WBITS;
+    if (wbits > PPP_DEFLATE_MAX_WBITS) wbits = PPP_DEFLATE_MAX_WBITS;
+    d->win = win;
+    d->wsize = 1u << wbits;
+    ppp_deflate_dec_reset(d);
+}
+
+void ppp_deflate_dec_reset(ppp_deflate_dec_t *d)
 {
     d->wpos = 0;
     d->whave = 0;
@@ -570,22 +602,22 @@ void ppp_deflate_dec_add(ppp_deflate_dec_t *d, const uint8_t *a, size_t an,
         const uint8_t *p = part ? b : a;
         size_t n = part ? bn : an;
 
-        if (n > PPP_DEFLATE_WSIZE) {            /* only the end can matter */
-            p += n - PPP_DEFLATE_WSIZE;
-            n = PPP_DEFLATE_WSIZE;
+        if (n > d->wsize) {                     /* only the end can matter */
+            p += n - d->wsize;
+            n = d->wsize;
         }
         while (n > 0) {
-            size_t k = PPP_DEFLATE_WSIZE - d->wpos;
+            size_t k = d->wsize - d->wpos;
             if (k > n) k = n;
             memcpy(d->win + d->wpos, p, k);
-            d->wpos = (d->wpos + (uint32_t)k) & PMASK;
+            d->wpos = (d->wpos + (uint32_t)k) & (d->wsize - 1u);
             d->whave += (uint32_t)k;
             p += k;
             n -= k;
         }
     }
-    if (d->whave > PPP_DEFLATE_WSIZE)
-        d->whave = PPP_DEFLATE_WSIZE;
+    if (d->whave > d->wsize)
+        d->whave = d->wsize;
 }
 
 /* The input: the packet, then the four octets the sender left off
@@ -795,11 +827,14 @@ int ppp_deflate_decompress(ppp_deflate_dec_t *d, const uint8_t *in, size_t n,
             if (s < 0 || s >= NDIST)
                 return -1;
             dist = dist_base[s] + get(&r, dist_extra[s]);
-            if (r.bad || dist > o + d->whave || len > max - o)
+            /* no further back than the history, nor than the window agreed:
+             * a peer that reaches beyond it compresses with a larger one,
+             * and what it refers to may be gone from the other end too */
+            if (r.bad || dist > o + d->whave || dist > d->wsize || len > max - o)
                 return -1;
             /* the part that lies before this packet comes from the window */
             while (dist > o && len > 0) {
-                out[o] = d->win[(d->wpos - (uint32_t)(dist - o)) & PMASK];
+                out[o] = d->win[(d->wpos - (uint32_t)(dist - o)) & (d->wsize - 1u)];
                 o++; len--;
             }
             while (len-- > 0) {
