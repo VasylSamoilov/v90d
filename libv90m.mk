@@ -40,6 +40,10 @@ endif
 # The library's own Makefile decides what is out of date.
 .PHONY: .libv90m-force
 .libv90m-force:
+# the archives are made by a pattern rule, so where only a pattern rule
+# names them (a test_% rule) make would delete them as intermediates after
+# every run, and the next run would archive and link everything again
+.SECONDARY: $(LIBV90M_A) $(LIBV90M_A_ARM) $(LIBV90M_DEV) $(LIBV90M_DEV_ARM)
 $(LIBV90M_OUT)/host/%.a: .libv90m-force
 	@$(MAKE) -s -C $(LIBV90M) BUILD=$(LIBV90M_OUT)/host EXTRA_CPPFLAGS="$(LIBV90M_DEFS)" $@
 $(LIBV90M_OUT)/arm/%.a: .libv90m-force
