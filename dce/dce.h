@@ -6,7 +6,7 @@
  *                  <-> PPP server
  *                  <-> IP packets (cfg.ppp.ip_rx up, dce_send_ip down)
  *
- * The caller owns a dce_t (about 160 kB), calls dce_init() when the line has been answered
+ * The caller owns a dce_t (about 350 kB), calls dce_init() when the line has been answered
  * and then dce_tick_pcm() once per 8 kHz sample (dce_tick() is the same at
  * a linear sample interface, without V.90). The tick is the only clock: it
  * also advances the millisecond timers of V.42 and PPP.
@@ -352,7 +352,7 @@ void dce_note_decision(dce_t *d, const v90m_decision *r);
 void dce_init(dce_t *d, const dce_cfg_t *cfg);
 /* The same for an object every octet of which is already 0 (its owner
  * cleared it ahead of time, a piece at a time while the line waited):
- * dce_init without its clear of the whole object (about 370 kB) and of
+ * dce_init without its clear of the whole object (about 350 kB) and of
  * the PPP session in it. */
 void dce_init_zeroed(dce_t *d, const dce_cfg_t *cfg);
 
