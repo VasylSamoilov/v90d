@@ -544,6 +544,7 @@ Tests (no box needed):
 ```
 sh fw/setup-libv90m.sh  # enough for make check alone: fetches only libv90modem
 make check              # everything on the PC (libv90modem's suite first)
+make check-host         # the same without libv90modem's own suite (what CI runs)
 make check-arm          # the same code built for the box, under qemu-arm (needs qemu-user-static)
 make -C fw test-release # the firmware file, the flash tools and the loader against models of the box
 ```

@@ -835,7 +835,7 @@ box whose trial script still finds the old image. Then the scheme is
 |---|---|---|
 | the signature that makes the box ours | X, 4 octets | `v90d_tries` in the environment |
 | count of unconfirmed starts | X + 0x10000, one word | `v90d_tries` |
-| settings | X + 0x20000, 64 KiB | 0x060000, 64 KiB |
+| settings | X + 0x20000, 64 KiB (copy at the start, backup at + 0x8000) | 0x060000, 64 KiB (same two copies) |
 | system image | our set's `base` + 0x200, behind a stock header | 0x2E0000, bare |
 
 **Settings in the loader scheme are inside our own `core`**, beyond the

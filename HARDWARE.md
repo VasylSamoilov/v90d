@@ -316,7 +316,10 @@ from RAM; nothing was written to the flash.
     U-Boot image (about 6 KiB).
   - X + 0x10000: the loader's count of unconfirmed starts (one word, one bit
     cleared per start; the sector is erased to confirm).
-  - X + 0x20000, 64 KiB: our settings.
+  - X + 0x20000, 64 KiB: our settings, written twice: the copy at the start
+    and a backup at + 0x8000. A save writes the backup first, reads it back,
+    then the first copy, so a power cut leaves one whole copy (settings up to
+    32,756 octets; a larger file is still kept as one copy).
   - `base` of the same set (0x2E0000 or 0x5E0000): stock header, at + 0x200
     the system image.
   - `prog` of the same set: stock header and a few octets of text.
