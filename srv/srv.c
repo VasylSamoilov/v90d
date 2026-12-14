@@ -1077,7 +1077,8 @@ static void call_start(srv_t *s)
     d.ppp.mru = (uint16_t)c->mru;
     /* TCP held to what the tunnel takes (srv_tun_mtu): on a port that may
      * encrypt it is 4 octets short of the MRU even when this call does not */
-    d.ppp.mss_max = (uint16_t)(srv_tun_mtu(c) > 40 ? srv_tun_mtu(c) - 40 : 0);    /* LCP echo keepalive; never for a WebTV box, which answers no
+    d.ppp.mss_max = (uint16_t)(srv_tun_mtu(c) > 40 ? srv_tun_mtu(c) - 40 : 0);
+    /* LCP echo keepalive; never for a WebTV box, which answers no
      * Echo-Request (a lost line still ends the call through the modem) */
     d.ppp.echo_interval_ms = s->webtv ? 0 : (uint32_t)c->echo_interval * 1000u;
     /* [ppp] compression: CCP with Deflate and MPPC; off, CCP only for a
