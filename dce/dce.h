@@ -110,7 +110,8 @@ typedef struct {
      *   LAPM T401 to one maximum frame at the transmit rate plus two at the
      *   receive rate plus 300 ms (1.66 s at 2400 bit/s),
      *   PPP Restart to 1000000 / transmit rate + 1000000 / receive rate
-     *   + 1500 ms (8.2 s at 300 bit/s);
+     *   + 1500 ms (8.2 s at 300 bit/s), and again from the new rates when
+     *   a renegotiation or retrain changes them;
      * at V.90 rates both stay at their defaults;
      * 1 = use v42.lapm.t401_ms and ppp.restart_ms exactly as given */
     int      fixed_timers;

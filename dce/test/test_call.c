@@ -1178,6 +1178,86 @@ static void test_v90_endings(void)
     check_all_down();
 }
 
+/* ------------------------------------------------------------------ (y) */
+/* What dce.c derives for PPP from the line's rates: the Restart timer (a
+ * request and its answer on the line), the wait for a CCP Reset-Ack (a full
+ * frame each way on top) and, without error control, the bound on what may
+ * wait behind a compressed packet (two seconds of line). */
+static void check_ppp_rates(const dce_status_t *s, uint32_t cfg_restart)
+{
+    uint32_t tx = (uint32_t)s->bitrate, rx = (uint32_t)s->rx_bitrate;
+    uint32_t rt = 1000000u / tx + 1000000u / rx + 1500u;
+    uint32_t restart = cfg_restart > rt ? cfg_restart : rt;
+    size_t q = tx / 5 < 600 ? 600 : tx / 5;
+
+    CHECK_EQ_I((int)D.ppp.cfg.restart_ms, (int)restart);
+    CHECK_EQ_I((int)D.ppp.lcp.restart_ms, (int)restart);
+    CHECK_EQ_I((int)D.ppp.ipcp.restart_ms, (int)restart);
+    CHECK_EQ_I((int)D.ppp.ccp.restart_ms, (int)restart);
+    CHECK_EQ_I((int)D.ppp.cfg.comp_reset_ms, (int)(restart + 15000000u / tx + 15000000u / rx));
+    CHECK_EQ_I((int)D.ppp.comp_queue, (int)q);
+}
+
+static void test_v90_rate_change_ppp(void)
+{
+    dce_cfg_t sc; caller_cfg_t cc;
+    dce_status_t *s;
+    long r[2];
+    uint32_t sent;
+    int before;
+
+    printf("(y) V.90 without V.42: PPP's timers and queue bound follow a rate renegotiation\n");
+    v90_cfgs(&sc, &cc);
+    cc.use_v42 = 0;
+    /* the shortest Restart timer the configuration takes: what the line
+     * needs, which then moves with its rate */
+    sc.ppp.restart_ms = 1;
+    call_begin(&sc, &cc, &line_clean);
+    CHECK(run_until(p_ip_up, 60000) > 0);
+    s = status();
+    CHECK_EQ_I(s->v42_state, V42EC_ASYNC);
+    check_ppp_rates(s, 1);
+
+    /* a renegotiation to the rate already in use changes nothing */
+    {
+        uint32_t rs = D.ppp.cfg.restart_ms, cr = D.ppp.cfg.comp_reset_ms;
+        size_t q = D.ppp.comp_queue;
+        before = s->bitrate;
+        CHECK_EQ_I(p34a_renegotiate(&C.p34, 0, 0), 0);
+        run_ms(2000);
+        s = status();
+        CHECK_EQ_I(C.p34.renegs, 1);
+        CHECK_EQ_I(s->state, DCE_ONLINE);
+        CHECK_EQ_I(s->bitrate, before);
+        CHECK_EQ_I((int)D.ppp.cfg.restart_ms, (int)rs);
+        CHECK_EQ_I((int)D.ppp.cfg.comp_reset_ms, (int)cr);
+        CHECK_EQ_I((int)D.ppp.comp_queue, (int)q);
+    }
+
+    /* to a lower one: everything derived from it moves, and PPP goes on
+     * where it was (no new negotiation, the same session) */
+    sent = D.ppp.cnt.tx_ip;
+    CHECK_EQ_I(p34a_renegotiate(&C.p34, C.p34.cfg.Kd - 6, 0), 0);
+    run_ms(2000);
+    s = status();
+    printf("    renegotiated %d -> %d bit/s down: Restart %u ms, Reset-Ack wait %u ms, queue %u octets\n",
+           before, s->bitrate, (unsigned)D.ppp.cfg.restart_ms, (unsigned)D.ppp.cfg.comp_reset_ms,
+           (unsigned)D.ppp.comp_queue);
+    CHECK_EQ_I(C.p34.renegs, 2);
+    CHECK_EQ_I(s->state, DCE_ONLINE);
+    CHECK_EQ_I(s->bitrate, before - 6 * 8000 / 6);
+    check_ppp_rates(s, 1);
+    CHECK_EQ_I(D.ppp.phase, PPP_PHASE_NETWORK);
+    CHECK_EQ_I(D.ppp.lcp.state, PPP_FSM_OPENED);
+    CHECK_EQ_I(D.ppp.ipcp.state, PPP_FSM_OPENED);
+    CHECK(D.ppp.cnt.tx_ip >= sent);
+    traffic_lossy = 1;
+    CHECK(traffic(TEXT, 10, 0, 60000, r) > 0);
+    traffic_lossy = 0;
+    CHECK_EQ_I(F[DN].n_rx, 10); CHECK_EQ_I(F[DN].n_bad, 0);
+    CHECK_EQ_I(status()->state, DCE_ONLINE);
+}
+
 /* ------------------------------------------------------------------ (l) */
 typedef struct { int t_ip; long r[2]; dce_status_t st; } v90_run_t;
 
@@ -1821,6 +1901,7 @@ int main(int argc, char **argv)
         RUN('j', test_v90_caller_hangs_up);
         RUN('k', test_v90_endings);
         RUN('l', test_back_to_back);
+        RUN('y', test_v90_rate_change_ppp);
     }
     RUN('m', test_v90_disabled);
     if (!quick) RUN('n', test_v90_alaw);
