@@ -505,15 +505,43 @@ static int same_origin(const hdr_t *origin, const hdr_t *host)
     return origin->len - i == host->len && ieq(origin->v + i, host->v, host->len);
 }
 
-/* a post with an Origin of another site (a form there, posting through the
- * user's browser): answered 403 here, and 1 returned */
-static int cross_site(httpd_t *h, httpd_conn_t *c, const char *p, size_t n, uint32_t now)
+/* 1 if the Referer header names the host the request was sent to: it
+ * starts with a scheme of letters and "://", and what follows up to the
+ * first '/', '?' or '#' is the Host header, apart from case. A missing,
+ * empty or repeated Host is not the same host. */
+static int same_referer(const hdr_t *ref, const hdr_t *host)
 {
-    hdr_t og, host;
+    size_t i = 0, e;
+    if (ref->count != 1 || host->count != 1 || host->len == 0) return 0;
+    while (i < ref->len && ((ref->v[i] >= 'a' && ref->v[i] <= 'z') || (ref->v[i] >= 'A' && ref->v[i] <= 'Z'))) i++;
+    if (i == 0 || ref->len - i < 3 || memcmp(ref->v + i, "://", 3) != 0) return 0;
+    i += 3;
+    for (e = i; e < ref->len && ref->v[e] != '/' && ref->v[e] != '?' && ref->v[e] != '#'; e++) ;
+    return e - i == host->len && ieq(ref->v + i, host->v, host->len);
+}
+
+#define NO_ORIGIN "This request does not say which page it comes from. A script can send" \
+                  " an Origin header naming this box, for example Origin: http://192.168.1.2."
+
+/* A request that may come from another site (a form there, posting through
+ * the user's browser, which carries the session cookie or cached Basic
+ * credentials, or needs none without a password): answered 403 here, and 1
+ * returned. An Origin decides when there is one. Without it a Referer of
+ * this host stands in, since an old browser or a proxy may drop the Origin.
+ * With neither, a post (post 1) is refused, as it cannot be told from a
+ * forged one; any other request (a download) is let through. */
+static int cross_site(httpd_t *h, httpd_conn_t *c, const char *p, size_t n, int post, uint32_t now)
+{
+    hdr_t og, ref, host;
     hdr_find(p, n, "origin", &og);
-    if (!og.count) return 0;
     hdr_find(p, n, "host", &host);
-    if (same_origin(&og, &host)) return 0;
+    if (og.count) {
+        if (same_origin(&og, &host)) return 0;
+    } else {
+        hdr_find(p, n, "referer", &ref);
+        if (ref.count ? same_referer(&ref, &host) : !post) return 0;
+        if (!ref.count) { respond_text(h, c, 403, NULL, NO_ORIGIN, 0, now); return 1; }
+    }
     respond_text(h, c, 403, NULL, "This request comes from another site.", 0, now);
     return 1;
 }
@@ -947,7 +975,7 @@ static void take_body(httpd_t *h, httpd_conn_t *c, size_t n, size_t max, int log
     c->post_login = login;
     /* a form on some other site must not be able to post here through the
      * user's browser */
-    if (cross_site(h, c, p, n, now)) return;
+    if (cross_site(h, c, p, n, 1, now)) return;
     hdr_find(p, n, "transfer-encoding", &hd);
     if (hd.count) goto bad;
     hdr_find(p, n, "content-type", &hd);
@@ -1010,7 +1038,7 @@ static void firmware_request(httpd_t *h, httpd_conn_t *c, size_t n, int method, 
     }
 
     /* a post: everything about it is checked here, its body is not ours */
-    if (cross_site(h, c, p, n, now)) return;
+    if (cross_site(h, c, p, n, 1, now)) return;
     if (sub == 3) {
         const char *why;
         if (!h->fw.install) { respond_text(h, c, 501, NULL, "This firmware cannot update itself.", 0, now); return; }
@@ -1137,7 +1165,7 @@ static void handle(httpd_t *h, httpd_conn_t *c, size_t n, uint32_t now)
             respond_text(h, c, 403, NULL, BY_ADDRESS, 0, now); return;
         }
         if (method == M_POST) {
-            if (cross_site(h, c, c->rx, n, now)) return;
+            if (cross_site(h, c, c->rx, n, 1, now)) return;
             hdr_find(c->rx, n, "x-send-recording", &dest);
             if (dest.count != 1 || !dest.len) { respond_text(h, c, 403, NULL, NULL, 0, now); return; }
         }
@@ -1148,7 +1176,7 @@ static void handle(httpd_t *h, httpd_conn_t *c, size_t n, uint32_t now)
                h->full_audio(port, number, &bytes, &truncated);
         if (plen == 12) {
             if (!full) { respond_text(h, c, 404, NULL, NULL, 0, now); return; }
-            if (cross_site(h, c, c->rx, n, now)) return;
+            if (cross_site(h, c, c->rx, n, 0, now)) return;
             c->audio_port = port; c->audio_call = number; c->audio_len = bytes; c->audio_off = 0;
             finish_len(h, c, 200, CT_BIN, truncated ?
                 "Content-Disposition: attachment; filename=\"full-call-truncated.cap\"\r\n" :
@@ -1182,7 +1210,7 @@ static void handle(httpd_t *h, httpd_conn_t *c, size_t n, uint32_t now)
             respond_text(h, c, 403, NULL, BY_ADDRESS, 0, now);
             return;
         }
-        if (cross_site(h, c, c->rx, n, now)) return;
+        if (cross_site(h, c, c->rx, n, 1, now)) return;
         /* the owner of the server looks at restart_asked and does it, once
          * this answer is out; whatever body came with the post is not read */
         h->restart_asked = 1;

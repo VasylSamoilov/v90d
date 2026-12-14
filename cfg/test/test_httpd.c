@@ -812,13 +812,33 @@ static int on_save(void *ctx, const cfg_t *newcfg)
 
 static char reqbuf[HTTPD_REQ_MAX + 2 * HTTPD_POST_MAX];
 
+/* 1 if one of the header lines in hdrs is named name (any case) */
+static int has_hdr(const char *hdrs, const char *name)
+{
+    size_t nl = strlen(name);
+    const char *l = hdrs;
+    while (*l) {
+        size_t i;
+        for (i = 0; i < nl && l[i] && (l[i] | 32) == (name[i] | 32); i++) ;
+        if (i == nl && l[i] == ':') return 1;
+        l = strchr(l, '\n');
+        if (!l) break;
+        l++;
+    }
+    return 0;
+}
+
 /* POST /settings with extra header lines (each ending in CR LF) and a
- * body; the status code */
+ * body; the status code. When hdrs name neither Host, Origin nor Referer,
+ * the post comes as a current browser on the box's page sends it: with a
+ * Host of the box's address and an Origin of that host. */
 static int post_to(const char *path, const char *hdrs, const char *body)
 {
+    const char *site = has_hdr(hdrs, "host") || has_hdr(hdrs, "origin") || has_hdr(hdrs, "referer")
+                       ? "" : "Host: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n";
     int n = snprintf(reqbuf, sizeof reqbuf,
                      "POST %s HTTP/1.0\r\nContent-Type: application/x-www-form-urlencoded\r\n"
-                     "Content-Length: %d\r\n%s\r\n%s", path, (int)strlen(body), hdrs, body);
+                     "Content-Length: %d\r\n%s%s\r\n%s", path, (int)strlen(body), site, hdrs, body);
     return code_of_n(reqbuf, (size_t)n);
 }
 static int post(const char *hdrs, const char *body) { return post_to("/settings", hdrs, body); }
@@ -987,7 +1007,7 @@ static void test_settings_post(void)
         }
     }
     {
-        static const char nul[] = "POST /settings HTTP/1.0\r\nContent-Type: application/x-www-form-urlencoded\r\n"
+        static const char nul[] = "POST /settings HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nContent-Type: application/x-www-form-urlencoded\r\n"
                                   "Content-Length: 8\r\n\r\nrings=3\0";
         CHECK_EQ_I(code_of_n(nul, sizeof nul - 1), 400);
         CHECK(strstr(resp, "\r\n\r\n400 Bad Request\n") != NULL);
@@ -1013,27 +1033,27 @@ static void test_settings_post(void)
     sv.rc = 0;
 
     /* Content-Type: ours, in any case, with parameters; anything else 415 */
-    CHECK_EQ_I(code_of("POST /settings HTTP/1.0\r\ncontent-type:APPLICATION/X-WWW-FORM-URLENCODED; charset=UTF-8\r\n"
+    CHECK_EQ_I(code_of("POST /settings HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\ncontent-type:APPLICATION/X-WWW-FORM-URLENCODED; charset=UTF-8\r\n"
                        "CONTENT-LENGTH:  7 \r\n\r\nrings=3"), 303);
     CHECK_EQ_I(C.rings, 3);
-    CHECK_EQ_I(code_of("POST /settings HTTP/1.0\r\nContent-Length: 7\r\n\r\nrings=4"), 415);
-    CHECK_EQ_I(code_of("POST /settings HTTP/1.0\r\nContent-Type: text/plain\r\nContent-Length: 7\r\n\r\nrings=4"), 415);
-    CHECK_EQ_I(code_of("POST /settings HTTP/1.0\r\nContent-Type: multipart/form-data; boundary=x\r\n"
+    CHECK_EQ_I(code_of("POST /settings HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nContent-Length: 7\r\n\r\nrings=4"), 415);
+    CHECK_EQ_I(code_of("POST /settings HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nContent-Type: text/plain\r\nContent-Length: 7\r\n\r\nrings=4"), 415);
+    CHECK_EQ_I(code_of("POST /settings HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nContent-Type: multipart/form-data; boundary=x\r\n"
                        "Content-Length: 7\r\n\r\nrings=4"), 415);
-    CHECK_EQ_I(code_of("POST /settings HTTP/1.0\r\nContent-Type: application/x-www-form-urlencodedx\r\n"
+    CHECK_EQ_I(code_of("POST /settings HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nContent-Type: application/x-www-form-urlencodedx\r\n"
                        "Content-Length: 7\r\n\r\nrings=4"), 415);
-    CHECK_EQ_I(code_of("POST /settings HTTP/1.0\r\nContent-Type: application/json\r\n"
+    CHECK_EQ_I(code_of("POST /settings HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nContent-Type: application/json\r\n"
                        "Content-Length: 11\r\n\r\n{\"rings\":4}"), 415);
     CHECK_EQ_I(C.rings, 3);
 
     /* Content-Length: needed, one, a plain number */
-    CHECK_EQ_I(code_of("POST /settings HTTP/1.0\r\nContent-Type: application/x-www-form-urlencoded\r\n\r\nrings=4"), 411);
+    CHECK_EQ_I(code_of("POST /settings HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nContent-Type: application/x-www-form-urlencoded\r\n\r\nrings=4"), 411);
     CHECK(strncmp(resp, "HTTP/1.0 411 Length Required\r\n", 30) == 0);
     {
         static const char *const cl[] = { "", "x", "-1", "+7", "7 7", "0x7", "7,7", "7.0", " " };
         size_t i;
         for (i = 0; i < sizeof cl / sizeof cl[0]; i++) {
-            snprintf(reqbuf, sizeof reqbuf, "POST /settings HTTP/1.0\r\n"
+            snprintf(reqbuf, sizeof reqbuf, "POST /settings HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n"
                      "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: %s\r\n\r\nrings=4", cl[i]);
             CHECK_EQ_I(code_of(reqbuf), 400);
         }
@@ -1043,10 +1063,10 @@ static void test_settings_post(void)
     }
     CHECK_EQ_I(C.rings, 3);
     /* a short Content-Length cuts the body there */
-    CHECK_EQ_I(code_of("POST /settings HTTP/1.0\r\nContent-Type: application/x-www-form-urlencoded\r\n"
+    CHECK_EQ_I(code_of("POST /settings HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nContent-Type: application/x-www-form-urlencoded\r\n"
                        "Content-Length: 7\r\n\r\nrings=5&bogus=1"), 303);
     CHECK_EQ_I(C.rings, 5);
-    CHECK_EQ_I(code_of("POST /settings HTTP/1.0\r\nContent-Type: application/x-www-form-urlencoded\r\n"
+    CHECK_EQ_I(code_of("POST /settings HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nContent-Type: application/x-www-form-urlencoded\r\n"
                        "Content-Length: 0\r\n\r\nrings=6"), 303);
     CHECK_EQ_I(C.rings, 5);
     CHECK_EQ_I(httpd_active(&H), 0);
@@ -1112,9 +1132,9 @@ static void test_settings_post(void)
     {
         static status_t st2; const status_t *had2 = H.status2; int rings = C.rings;
         httpd_status2(&H, &st2);                    /* a two-port box: the port-2 pages are there */
-        CHECK_EQ_I(code_of("POST /line2 HTTP/1.0\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 7\r\n\r\nrings=9"), 400);
-        CHECK_EQ_I(code_of("POST /line HTTP/1.0\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 14\r\n\r\nrings=9&port=2"), 400);
-        CHECK_EQ_I(code_of("POST /line2 HTTP/1.0\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 16\r\n\r\nrings=9&port=%32"), 400);
+        CHECK_EQ_I(code_of("POST /line2 HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 7\r\n\r\nrings=9"), 400);
+        CHECK_EQ_I(code_of("POST /line HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 14\r\n\r\nrings=9&port=2"), 400);
+        CHECK_EQ_I(code_of("POST /line2 HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 16\r\n\r\nrings=9&port=%32"), 400);
         CHECK_EQ_I(C.rings, rings);
         httpd_status2(&H, had2);
     }
@@ -1144,7 +1164,7 @@ static void test_settings_size(void)
     /* more than HTTPD_POST_MAX is refused from the head alone, at once */
     CHECK(open_conn(&c) >= 0);
     t0 = now;
-    n = snprintf(reqbuf, sizeof reqbuf, "POST /settings HTTP/1.0\r\n"
+    n = snprintf(reqbuf, sizeof reqbuf, "POST /settings HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n"
                  "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: %d\r\n\r\n", HTTPD_POST_MAX + 1);
     csend(c, reqbuf, (size_t)n);
     len = cread(c, resp, sizeof resp, 20);
@@ -1160,9 +1180,9 @@ static void test_settings_size(void)
     now += H.linger_ms;                         /* at the latest */
     step(1);
     CHECK_EQ_I(httpd_active(&H), 0);
-    CHECK_EQ_I(code_of("POST /settings HTTP/1.0\r\nContent-Type: application/x-www-form-urlencoded\r\n"
+    CHECK_EQ_I(code_of("POST /settings HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nContent-Type: application/x-www-form-urlencoded\r\n"
                        "Content-Length: 99999999999999999999999999\r\n\r\n"), 413);
-    CHECK_EQ_I(code_of("POST /settings HTTP/1.0\r\nContent-Type: application/x-www-form-urlencoded\r\n"
+    CHECK_EQ_I(code_of("POST /settings HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nContent-Type: application/x-www-form-urlencoded\r\n"
                        "Content-Length: 4294967303\r\n\r\nrings=3"), 413);      /* 2^32 + 7 */
 
     /* exactly HTTPD_POST_MAX is read and decoded: here found malformed ... */
@@ -1242,7 +1262,7 @@ static void test_settings_size(void)
 
 static void test_settings_body(void)
 {
-    static const char head[] = "POST /settings HTTP/1.0\r\nContent-Type: application/x-www-form-urlencoded\r\n"
+    static const char head[] = "POST /settings HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nContent-Type: application/x-www-form-urlencoded\r\n"
                                "Content-Length: 28\r\n\r\n";
     static const char body[] = "rings=2&busy_chance=9&pass0=";       /* 28 octets */
     char full[sizeof head + sizeof body];
@@ -1375,13 +1395,10 @@ static void test_settings_origin(void)
     cfg_t before = C;
     int calls = sv.calls;
 
-    /* no Origin (old browsers, command line clients): allowed */
-    CHECK_EQ_I(post("Host: 192.168.1.2\r\n", "rings=2"), 303);
-    CHECK_EQ_I(post("", "rings=2"), 303);
     /* Origin of this very host: allowed */
     CHECK_EQ_I(post("Host: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n", "rings=2"), 303);
     CHECK_EQ_I(post("Origin: http://192.168.1.2:8080\r\nHost: 192.168.1.2:8080\r\n", "rings=2"), 303);
-    CHECK_EQ_I(sv.calls, calls + 4);
+    CHECK_EQ_I(sv.calls, calls + 2);
     C = before;
     calls = sv.calls;
     /* DNS rebinding: a hostile page whose name is pointed at our address is
@@ -1404,7 +1421,7 @@ static void test_settings_origin(void)
     CHECK_EQ_I(sv.calls, calls);
     /* with an admin password a name is fine: the hostile page has no credentials */
     strcpy(C.admin_password, "pw");
-    CHECK_EQ_I(post("Host: v90d.lan\r\nAuthorization: Basic YWRtaW46cHc=\r\n", "rings=2"), 303);
+    CHECK_EQ_I(post("Host: v90d.lan\r\nOrigin: http://v90d.lan\r\nAuthorization: Basic YWRtaW46cHc=\r\n", "rings=2"), 303);
     CHECK_EQ_I(post("Host: v90d.lan\r\n", "rings=2"), 401);
     C = before;
     calls = sv.calls;
@@ -1443,6 +1460,120 @@ static void test_settings_origin(void)
     CHECK_EQ_I(code_of("GET /settings HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://evil.example\r\n\r\n"), 200);
 }
 
+/* A post that names neither its Origin nor its Referer (an old browser, a
+ * proxy that strips both, a script) cannot be told from another site's form
+ * posted through the user's browser, which carries the session cookie or
+ * cached Basic credentials, or needs none when there is no password. It is
+ * refused on every path that changes something. Without an Origin, a Referer
+ * of this very host is enough. */
+static int fw_installs, vpn_probe_calls, rec_probe_calls;
+static const char *fw_install_ok(void *ctx) { (void)ctx; fw_installs++; return NULL; }
+static int vpn_keep_probe(void *ctx, const char *t, size_t n) { (void)ctx; (void)t; (void)n; vpn_probe_calls++; return 0; }
+static const char *recording_probe(int port, uint32_t number, const char *dest, size_t len, uint32_t t)
+{
+    (void)port; (void)number; (void)dest; (void)len; (void)t;
+    rec_probe_calls++;
+    return "queued\n";
+}
+
+static void test_post_without_origin(void)
+{
+    cfg_t before = C;
+    int calls = sv.calls, len;
+    resp_t r;
+
+    CHECK_EQ_I(post("Host: 192.168.1.2\r\n", "rings=2"), 403);
+    CHECK(strstr(resp, "\r\n\r\n403 Forbidden\n") != NULL);
+    CHECK(strstr(resp, "Origin") != NULL);             /* and says what a script should send */
+    CHECK_EQ_I(post("Host: 192.168.1.2\r\nUser-Agent: curl/8.0\r\n", "rings=2"), 403);
+    CHECK_EQ_I(code_of("POST /settings HTTP/1.0\r\nContent-Type: application/x-www-form-urlencoded\r\n"
+                       "Content-Length: 7\r\n\r\nrings=2"), 403);       /* no Host either */
+    CHECK_EQ_I(sv.calls, calls);
+    /* a Referer of this very host stands in for the Origin */
+    CHECK_EQ_I(post("Host: 192.168.1.2\r\nReferer: http://192.168.1.2/settings?saved=1\r\n", "rings=2"), 303);
+    CHECK_EQ_I(post("Host: 192.168.1.2:8080\r\nReferer: http://192.168.1.2:8080/line\r\n", "rings=2"), 303);
+    CHECK_EQ_I(post("Host: 192.168.1.2\r\nReferer: HTTP://192.168.1.2\r\n", "rings=2"), 303);
+    CHECK_EQ_I(post("Host: 192.168.1.2\r\nReferer: http://192.168.1.2?x=1\r\n", "rings=2"), 303);
+    CHECK_EQ_I(sv.calls, calls + 4);
+    C = before;
+    calls = sv.calls;
+    {
+        static const char *const cross[] = {
+            "Host: 192.168.1.2\r\nReferer: http://evil.example/\r\n",
+            "Host: 192.168.1.2\r\nReferer: http://192.168.1.20/settings\r\n",
+            "Host: 192.168.1.2\r\nReferer: http://192.168.1.2.evil.example/\r\n",
+            "Host: 192.168.1.2\r\nReferer: http://192.168.1.2:8080/\r\n",
+            "Host: 192.168.1.2:8080\r\nReferer: http://192.168.1.2/\r\n",
+            "Host: 192.168.1.2\r\nReferer: http://192.168.1.2@evil.example/\r\n",
+            "Host: 192.168.1.2\r\nReferer: http://evil.example/http://192.168.1.2/\r\n",
+            "Host: 192.168.1.2\r\nReferer: evil.example/?u=http://192.168.1.2\r\n",
+            "Host: 192.168.1.2\r\nReferer: //192.168.1.2/\r\n",
+            "Host: 192.168.1.2\r\nReferer: /settings\r\n",
+            "Host: 192.168.1.2\r\nReferer: 192.168.1.2\r\n",
+            "Host: 192.168.1.2\r\nReferer:\r\n",
+            "Host: 192.168.1.2\r\nReferer: http://\r\n",
+            "Referer: http://192.168.1.2/\r\n",                           /* no Host to compare with */
+            "Host: 192.168.1.2\r\nReferer: http://192.168.1.2/\r\nReferer: http://evil.example/\r\n",
+            /* an Origin decides when there is one, whatever the Referer says */
+            "Host: 192.168.1.2\r\nOrigin: http://evil.example\r\nReferer: http://192.168.1.2/\r\n",
+            "Host: 192.168.1.2\r\nOrigin: null\r\nReferer: http://192.168.1.2/\r\n",
+        };
+        size_t i;
+        for (i = 0; i < sizeof cross / sizeof cross[0]; i++) {
+            int code = post(cross[i], "rings=9");
+            CHECK_EQ_I(code, 403);
+            if (code != 403) printf("  referer cross[%d]\n", (int)i);
+        }
+    }
+    CHECK_EQ_I(sv.calls, calls);
+    CHECK(memcmp(&C, &before, sizeof C) == 0);
+
+    /* the same for every other post that changes something */
+    CHECK_EQ_I(post_to("/restart", "Host: 192.168.1.2\r\n", ""), 403);
+    CHECK_EQ_I(H.restart_asked, 0);
+    CHECK_EQ_I(post_to("/restart", "Host: 192.168.1.2\r\nReferer: http://evil.example/\r\n", ""), 403);
+    CHECK_EQ_I(H.restart_asked, 0);
+    CHECK_EQ_I(post_to("/restart", "Host: 192.168.1.2\r\nReferer: http://192.168.1.2/system\r\n", ""), 200);
+    CHECK_EQ_I(H.restart_asked, 1);
+    H.restart_asked = 0;
+    {
+        httpd_fw_t fw;
+        memset(&fw, 0, sizeof fw);
+        fw.install = fw_install_ok;
+        httpd_on_firmware(&H, &fw);
+        fw_installs = 0;
+        CHECK_EQ_I(code_of("POST /firmware/update HTTP/1.0\r\nHost: 192.168.1.2\r\nContent-Length: 0\r\n\r\n"), 403);
+        CHECK_EQ_I(fw_installs, 0);
+        CHECK_EQ_I(code_of("POST /firmware/update HTTP/1.0\r\nHost: 192.168.1.2\r\n"
+                           "Referer: http://192.168.1.2/firmware\r\nContent-Length: 0\r\n\r\n"), 200);
+        CHECK_EQ_I(fw_installs, 1);
+        httpd_on_firmware(&H, NULL);
+    }
+    httpd_on_vpn(&H, vpn_keep_probe, NULL);
+    vpn_probe_calls = 0;
+    len = exchange("POST /dreamcast/vpn HTTP/1.0\r\nHost: 192.168.1.2\r\nContent-Type: text/plain\r\n"
+                   "Content-Length: 10\r\n\r\nremove=1\r\n", resp, sizeof resp);
+    CHECK(parse_resp(resp, len, &r) && r.code == 403);
+    CHECK_EQ_I(vpn_probe_calls, 0);
+    httpd_on_vpn(&H, NULL, NULL);
+    H.recording = recording_probe;
+    rec_probe_calls = 0;
+    CHECK_EQ_I(code_of("POST /calls/recording?port=1&call=7 HTTP/1.0\r\nHost: 192.168.1.2\r\n"
+                       "X-Send-Recording: https://example.org\r\n\r\n"), 403);
+    CHECK_EQ_I(rec_probe_calls, 0);
+    H.recording = NULL;
+    strcpy(C.admin_password, "pw");
+    CHECK_EQ_I(post_to("/login", "Host: 192.168.1.2\r\n", "user=admin&password=pw"), 403);
+    CHECK(strstr(resp, "Set-Cookie") == NULL);
+    CHECK_EQ_I(post_to("/login", "Host: 192.168.1.2\r\nReferer: http://192.168.1.2/login\r\n", "user=admin&password=pw"), 303);
+    /* cached Basic credentials do not make such a post safe either */
+    CHECK_EQ_I(post("Host: 192.168.1.2\r\nAuthorization: Basic YWRtaW46cHc=\r\n", "rings=2"), 403);
+    CHECK_EQ_I(sv.calls, calls);
+    C = before;
+    fixture();
+    httpd_on_save(&H, on_save, &sv);
+}
+
 static void test_settings_auth(void)
 {
     static const char pw[] = "s3cret: \"x\"";
@@ -1472,7 +1603,7 @@ static void test_settings_auth(void)
     CHECK(strstr(resp, "\r\nWWW-Authenticate: Basic realm=\"v90d settings\"\r\n") != NULL);
     /* the challenge comes before every other objection to a post */
     CHECK_EQ_I(post("Origin: http://evil.example\r\nHost: x\r\n", "rings=9"), 401);
-    CHECK_EQ_I(code_of("POST /settings HTTP/1.0\r\nContent-Length: 999999\r\n\r\n"), 401);
+    CHECK_EQ_I(code_of("POST /settings HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nContent-Length: 999999\r\n\r\n"), 401);
     /* but a method that is never served needs no password to be told so */
     CHECK_EQ_I(code_of("DELETE /settings HTTP/1.0\r\n\r\n"), 405);
 
@@ -1890,13 +2021,13 @@ static const uint8_t *fake_audio(int port, uint32_t call, size_t *len, int *trun
 
 static void test_recording(void)
 {
-#define REC_PATH " /calls/recording?port=1&call=7 HTTP/1.0\r\nHost: 192.168.1.2\r\n"
+#define REC_PATH " /calls/recording?port=1&call=7 HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n"
 #define DEST "X-Send-Recording: https://example.org\r\n\r\n"
     H.recording = recording;
     CHECK_EQ_I(code_of("GET" REC_PATH "\r\n"), 200);
     CHECK_EQ_I(code_of("POST" REC_PATH "\r\n"), 403);
     CHECK_EQ_I(code_of("POST" REC_PATH "Origin: https://elsewhere.org\r\n" DEST), 403);
-    CHECK_EQ_I(code_of("POST /calls/recording?port=1&call=6 HTTP/1.0\r\nHost: 192.168.1.2\r\n" DEST), 404);
+    CHECK_EQ_I(code_of("POST /calls/recording?port=1&call=6 HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n" DEST), 404);
     CHECK_EQ_I(code_of("POST" REC_PATH "X-Send-Recording: https://elsewhere.org\r\n\r\n"), 404);
     CHECK_EQ_I(requests, 0);
     CHECK_EQ_I(code_of("POST" REC_PATH DEST), 200);
@@ -2057,16 +2188,16 @@ static void test_pages(void)
     CHECK_EQ_I(code_of("GET /lines HTTP/1.0\r\n\r\n"), 404);
     CHECK_EQ_I(code_of("DELETE /line HTTP/1.0\r\n\r\n"), 405);
     /* saving leads back to the page it came from */
-    CHECK_EQ_I(post_to("/line", "Host: 192.168.1.2\r\n", "rings=5"), 303);
+    CHECK_EQ_I(post_to("/line", "Host: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n", "rings=5"), 303);
     CHECK(strstr(resp, "\r\nLocation: /line?saved=1\r\n") != NULL);
     CHECK_EQ_I(C.rings, 5);
     len = exchange("GET /line?saved=1 HTTP/1.0\r\nHost: 192.168.1.2\r\n\r\n", resp, sizeof resp);
     CHECK(strstr(resp, "<p><b>Settings saved.</b></p>") != NULL && strstr(resp, "action=\"/line\"") != NULL);
-    CHECK_EQ_I(post_to("/network", "Host: 192.168.1.2\r\n", "gateway=192.168.1.1&lan=static"), 303);
+    CHECK_EQ_I(post_to("/network", "Host: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n", "gateway=192.168.1.1&lan=static"), 303);
     CHECK(strstr(resp, "\r\nLocation: /network?saved=1\r\n") != NULL);
     CHECK(C.lan_gateway == 0xC0A80101u);
     /* a value that will not do: the same page again with what was typed */
-    CHECK_EQ_I(post_to("/network", "Host: 192.168.1.2\r\n", "address=10.1.2"), 400);
+    CHECK_EQ_I(post_to("/network", "Host: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n", "address=10.1.2"), 400);
     CHECK(strstr(resp, "Not saved:</b> [network] address: &#39;10.1.2&#39; is not an IPv4 address</p>") != NULL);
     CHECK(strstr(resp, "action=\"/network\"") != NULL && strstr(resp, "name=\"number\"") == NULL);
     /* the RADIUS page: under Users, saved like the others, its secret never sent back */
@@ -2074,7 +2205,7 @@ static void test_pages(void)
     CHECK(parse_resp(resp, len, &r) && r.code == 200);
     CHECK(strstr(resp, "<form method=\"post\" action=\"/radius\">") != NULL);
     CHECK(strstr(resp, "<a href=\"/dreamcast\">Consoles</a><a class=\"sel\" aria-current=page href=\"/radius\">RADIUS</a>") != NULL);
-    CHECK_EQ_I(post_to("/radius", "Host: 192.168.1.2\r\n",
+    CHECK_EQ_I(post_to("/radius", "Host: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n",
                        "radius=on&radius_server=192.168.1.20&radius_secret=RADSECRET&radius_tries=3"), 303);
     CHECK(strstr(resp, "\r\nLocation: /radius?saved=1\r\n") != NULL);
     CHECK_EQ_I(C.radius_on, 1); CHECK(C.radius_addr == 0xC0A80114u); CHECK_EQ_I(C.radius_tries, 3);
@@ -2087,7 +2218,7 @@ static void test_pages(void)
     CHECK_EQ_I(code_of("GET /config HTTP/1.0\r\nHost: 192.168.1.2\r\n\r\n"), 200);
     CHECK(strstr(resp, "\n[radius]\nenabled = on\nserver = 192.168.1.20\n") != NULL);
     CHECK(strstr(resp, "\nsecret = <redacted>\n") != NULL && strstr(resp, "RADSECRET") == NULL);
-    CHECK_EQ_I(post_to("/radius", "Host: 192.168.1.2\r\n", "radius_port=70000"), 400);
+    CHECK_EQ_I(post_to("/radius", "Host: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n", "radius_port=70000"), 400);
     CHECK(strstr(resp, "Not saved:</b> [radius] port: 70000 is out of range 1..65535</p>") != NULL);
     CHECK(strstr(resp, "action=\"/radius\"") != NULL && strstr(resp, "RADSECRET") == NULL);
     /* behind the login like everything else */
@@ -2119,9 +2250,9 @@ static void test_restart(void)
     CHECK_EQ_I(H.restart_asked, 0);
     /* with a password set and none given: no */
     strcpy(C.admin_password, "pw");
-    CHECK_EQ_I(post_to("/restart", "Host: 192.168.1.2\r\n", ""), 401);
+    CHECK_EQ_I(post_to("/restart", "Host: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n", ""), 401);
     CHECK_EQ_I(H.restart_asked, 0);
-    snprintf(hdr, sizeof hdr, "Host: 192.168.1.2\r\n%s", basic("admin", "pw"));
+    snprintf(hdr, sizeof hdr, "Host: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n%s", basic("admin", "pw"));
     CHECK_EQ_I(post_to("/restart", hdr, ""), 200);
     CHECK_EQ_I(H.restart_asked, 1);
     CHECK(strstr(resp, "<title>V.9x-OS restart</title>") != NULL);
@@ -2169,7 +2300,7 @@ static const char *fw_install(void *ctx)
 
 static void test_firmware(void)
 {
-    static const char UP[] = "POST /firmware/upload HTTP/1.0\r\nHost: 192.168.1.2\r\n";
+    static const char UP[] = "POST /firmware/upload HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n";
     httpd_fw_t f;
     char req[1200], hdr[400], got[64];
     resp_t r;
@@ -2185,7 +2316,7 @@ static void test_firmware(void)
     CHECK(strstr(resp, "GitHub Software Updates") && strstr(resp, "/firmware/upload") == NULL);
     snprintf(req, sizeof req, "%sContent-Length: 4\r\n\r\nabcd", UP);
     CHECK_EQ_I(code_of(req), 403);
-    CHECK_EQ_I(code_of("POST /firmware/stock HTTP/1.0\r\nHost: 192.168.1.2\r\nContent-Type: application/x-www-form-urlencoded\r\n"
+    CHECK_EQ_I(code_of("POST /firmware/stock HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nContent-Type: application/x-www-form-urlencoded\r\n"
                        "Content-Length: 13\r\n\r\nconfirm=stock"), 403);
 
     memset(&f, 0, sizeof f);
@@ -2208,7 +2339,7 @@ static void test_firmware(void)
     /* paths and methods */
     CHECK_EQ_I(code_of("GET /firmware/upload HTTP/1.0\r\nHost: 192.168.1.2\r\n\r\n"), 405);
     CHECK(strstr(resp, "\r\nAllow: POST\r\n") != NULL);
-    CHECK_EQ_I(code_of("POST /firmware HTTP/1.0\r\nHost: 192.168.1.2\r\nContent-Length: 0\r\n\r\n"), 405);
+    CHECK_EQ_I(code_of("POST /firmware HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nContent-Length: 0\r\n\r\n"), 405);
     CHECK_EQ_I(code_of("DELETE /firmware/stock HTTP/1.0\r\n\r\n"), 405);
     CHECK_EQ_I(code_of("GET /firmware/ HTTP/1.0\r\n\r\n"), 404);
     CHECK_EQ_I(code_of("GET /firmwares HTTP/1.0\r\n\r\n"), 404);
@@ -2219,13 +2350,13 @@ static void test_firmware(void)
     CHECK_EQ_I(code_of("GET /firmware/update HTTP/1.0\r\nHost: 192.168.1.2\r\n\r\n"), 405);
     CHECK(strstr(resp, "\r\nAllow: POST\r\n") != NULL);
     fw_inst_calls = fw_inst_refuse = 0;
-    CHECK_EQ_I(code_of("POST /firmware/update HTTP/1.0\r\nHost: 192.168.1.2\r\nContent-Length: 0\r\n\r\n"), 200);
+    CHECK_EQ_I(code_of("POST /firmware/update HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nContent-Length: 0\r\n\r\n"), 200);
     CHECK_EQ_I(fw_inst_calls, 1);
     fw_inst_refuse = 1;                 /* a call in progress: the reason is sent, 409 */
-    CHECK_EQ_I(code_of("POST /firmware/update HTTP/1.0\r\nHost: 192.168.1.2\r\nContent-Length: 0\r\n\r\n"), 409);
+    CHECK_EQ_I(code_of("POST /firmware/update HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nContent-Length: 0\r\n\r\n"), 409);
     CHECK_EQ_I(fw_inst_calls, 2);
     f.install = NULL; httpd_on_firmware(&H, &f);     /* no installer behind it: not implemented */
-    CHECK_EQ_I(code_of("POST /firmware/update HTTP/1.0\r\nHost: 192.168.1.2\r\nContent-Length: 0\r\n\r\n"), 501);
+    CHECK_EQ_I(code_of("POST /firmware/update HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nContent-Length: 0\r\n\r\n"), 501);
     CHECK_EQ_I(fw_inst_calls, 2);
     f.install = fw_install; httpd_on_firmware(&H, &f);
     fw_inst_refuse = 0;
@@ -2252,8 +2383,8 @@ static void test_firmware(void)
         snprintf(req, sizeof req, "%sContent-Type: %s\r\nContent-Length: 4\r\n\r\nabcd", UP, longct);
         CHECK_EQ_I(code_of(req), 400);
     }
-    CHECK_EQ_I(code_of("POST /firmware/stock HTTP/1.0\r\nHost: 192.168.1.2\r\nContent-Type: text/plain\r\nContent-Length: 13\r\n\r\nconfirm=stock"), 415);
-    CHECK_EQ_I(code_of("POST /firmware/stock HTTP/1.0\r\nHost: 192.168.1.2\r\nContent-Type: application/x-www-form-urlencoded\r\n"
+    CHECK_EQ_I(code_of("POST /firmware/stock HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nContent-Type: text/plain\r\nContent-Length: 13\r\n\r\nconfirm=stock"), 415);
+    CHECK_EQ_I(code_of("POST /firmware/stock HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nContent-Type: application/x-www-form-urlencoded\r\n"
                        "Content-Length: 65\r\n\r\nconfirm=stock"), 413);
     CHECK_EQ_I(fw.calls, 0);
     /* behind the login like the settings */
@@ -2263,14 +2394,14 @@ static void test_firmware(void)
     CHECK_EQ_I(code_of("GET /firmware/stock HTTP/1.0\r\n\r\n"), 303);
     snprintf(req, sizeof req, "%sContent-Length: 4\r\n\r\nabcd", UP);
     CHECK_EQ_I(code_of(req), 401);
-    snprintf(req, sizeof req, "POST /firmware/upload HTTP/1.0\r\nHost: 192.168.1.2\r\n%sContent-Length: 4\r\n\r\nabcd", basic("admin", "no"));
+    snprintf(req, sizeof req, "POST /firmware/upload HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n%sContent-Length: 4\r\n\r\nabcd", basic("admin", "no"));
     CHECK_EQ_I(code_of(req), 401);
     CHECK_EQ_I(fw.calls, 0);
 
     /* the taker says no: the browser is told why, by us */
     fw.refuse = 1;
     snprintf(hdr, sizeof hdr, "%s", basic("admin", "pw"));
-    snprintf(req, sizeof req, "POST /firmware/upload HTTP/1.0\r\nHost: 192.168.1.2\r\n%sContent-Length: 4\r\n\r\nabcd", hdr);
+    snprintf(req, sizeof req, "POST /firmware/upload HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n%sContent-Length: 4\r\n\r\nabcd", hdr);
     CHECK_EQ_I(code_of(req), 409);
     CHECK(strstr(resp, "A call is in progress.") != NULL);
     CHECK_EQ_I(fw.calls, 1);
@@ -2280,7 +2411,7 @@ static void test_firmware(void)
     fw.refuse = 0;
     fds = count_fds();
     CHECK(open_conn(&c) >= 0);
-    snprintf(req, sizeof req, "POST /firmware/upload HTTP/1.0\r\nHost: 192.168.1.2\r\n%s"
+    snprintf(req, sizeof req, "POST /firmware/upload HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n%s"
              "Content-Type: multipart/form-data; boundary=----x\r\nContent-Length: 10\r\n\r\nabcd", hdr);
     cputs(c, req);
     step(3);
@@ -2305,7 +2436,7 @@ static void test_firmware(void)
 
     /* a body longer than it says: only what belongs to it is passed on */
     CHECK(open_conn(&c) >= 0);
-    snprintf(req, sizeof req, "POST /firmware/stock HTTP/1.0\r\nHost: 192.168.1.2\r\n%s"
+    snprintf(req, sizeof req, "POST /firmware/stock HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n%s"
              "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: 13\r\n\r\nconfirm=stockGET / HTTP/1.0\r\n\r\n", hdr);
     cputs(c, req);
     step(3);
@@ -2319,7 +2450,7 @@ static void test_firmware(void)
 
     /* taken away again */
     httpd_on_firmware(&H, NULL);
-    snprintf(req, sizeof req, "POST /firmware/upload HTTP/1.0\r\nHost: 192.168.1.2\r\n%sContent-Length: 4\r\n\r\nabcd", hdr);
+    snprintf(req, sizeof req, "POST /firmware/upload HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n%sContent-Length: 4\r\n\r\nabcd", hdr);
     CHECK_EQ_I(code_of(req), 403);
     fixture();
     httpd_on_save(&H, on_save, &sv);
@@ -2391,7 +2522,7 @@ static void test_login(void)
     CHECK_EQ_I(post_to("/login", "", "user=admin&user=admin&password=x"), 400);
     CHECK_EQ_I(post_to("/login", "Origin: http://evil.example\r\nHost: 192.168.1.2\r\n",
                        "user=admin&password=s3cret%2B%26%3D"), 403);
-    CHECK_EQ_I(code_of("POST /login HTTP/1.0\r\nContent-Type: application/x-www-form-urlencoded\r\n"
+    CHECK_EQ_I(code_of("POST /login HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nContent-Type: application/x-www-form-urlencoded\r\n"
                        "Content-Length: 5000\r\n\r\n"), 413);
     CHECK(strstr(resp, "Set-Cookie") == NULL);
 
@@ -2644,7 +2775,7 @@ static int on_vpn(void *ctx, const char *t, size_t n)
 static int vpn_post(const char *ctype, const char *body, char *out, size_t cap)
 {
     static char req[20000];
-    int n = snprintf(req, sizeof req, "POST /dreamcast/vpn HTTP/1.0\r\nHost: 192.168.1.2\r\nContent-Type: %s\r\nContent-Length: %u\r\n\r\n%s",
+    int n = snprintf(req, sizeof req, "POST /dreamcast/vpn HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\nContent-Type: %s\r\nContent-Length: %u\r\n\r\n%s",
                      ctype, (unsigned)strlen(body), body);
     return exchange_n(req, (size_t)n, out, cap);
 }
@@ -2818,6 +2949,7 @@ int main(void)
     test_settings_size();
     test_settings_body();
     test_settings_origin();
+    test_post_without_origin();
     test_settings_auth();
     test_login();
     test_restart();

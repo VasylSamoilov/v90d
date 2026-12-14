@@ -54,7 +54,9 @@
  *
  *   401  an admin password is set and the request does not carry it
  *   403  no save callback is registered (httpd_on_save)
- *   403  there is an Origin header and it names another host than Host
+ *   403  there is an Origin header and it names another host than Host;
+ *        or there is none and the Referer names another host, or there is
+ *        no Referer either (a script sends an Origin of the box itself)
  *   400  Transfer-Encoding, or one of the headers used here twice
  *   415  Content-Type is not the form type
  *   411  no Content-Length; 400 if it is not a plain number

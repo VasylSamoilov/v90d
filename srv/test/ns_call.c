@@ -407,7 +407,7 @@ static int upload(const uint8_t *img, size_t n, char *resp, size_t cap)
     hl = (size_t)snprintf(head, sizeof head, "--%s\r\nContent-Disposition: form-data; name=\"image\"; filename=\"v90d.bin\"\r\n"
                           "Content-Type: application/octet-stream\r\n\r\n", B);
     tl = (size_t)snprintf(tail, sizeof tail, "\r\n--%s--\r\n", B);
-    at = (size_t)snprintf(req, sizeof req, "POST /firmware/upload HTTP/1.0\r\nHost: 127.0.0.1:8080\r\n"
+    at = (size_t)snprintf(req, sizeof req, "POST /firmware/upload HTTP/1.0\r\nHost: 127.0.0.1:8080\r\nOrigin: http://127.0.0.1:8080\r\n"
                           "Content-Type: multipart/form-data; boundary=%s\r\nContent-Length: %u\r\n\r\n", B, (unsigned)(hl + n + tl));
     if (at + hl + n + tl > sizeof req) return -1;
     memcpy(req + at, head, hl); at += hl; memcpy(req + at, img, n); at += n; memcpy(req + at, tail, tl); at += tl;
@@ -530,7 +530,7 @@ int main(int argc, char **argv)
 
     /* 3. the settings form during the call: accepted, written once the line is free */
     body = "number=42&busy_chance=0&service=archive&v92=on&compression=off";
-    snprintf(post, sizeof post, "POST /settings HTTP/1.0\r\nHost: 127.0.0.1:8080\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: %d\r\n\r\n%s",
+    snprintf(post, sizeof post, "POST /settings HTTP/1.0\r\nHost: 127.0.0.1:8080\r\nOrigin: http://127.0.0.1:8080\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: %d\r\n\r\n%s",
              (int)strlen(body), body);
     CHECK(http(post, resp, sizeof resp) > 0);
     CHECK(strstr(resp, " 303 ") != NULL);
@@ -655,7 +655,7 @@ int main(int argc, char **argv)
 
     if (fw_nv) {
         /* 4c. back to the stock firmware: asked first, then one write */
-        static const char STOCK[] = "POST /firmware/stock HTTP/1.0\r\nHost: 127.0.0.1:8080\r\nContent-Type: application/x-www-form-urlencoded\r\n";
+        static const char STOCK[] = "POST /firmware/stock HTTP/1.0\r\nHost: 127.0.0.1:8080\r\nOrigin: http://127.0.0.1:8080\r\nContent-Type: application/x-www-form-urlencoded\r\n";
         CHECK(http("GET /firmware/stock HTTP/1.0\r\nHost: 127.0.0.1:8080\r\n\r\n", resp, sizeof resp) > 0);
         CHECK(strstr(resp, "name=\"confirm\" value=\"stock\"") != NULL);
         snprintf(cmd, sizeof cmd, "%sContent-Length: 9\r\n\r\nconfirm=1", STOCK);
@@ -797,7 +797,7 @@ int main(int argc, char **argv)
         CHECK(file_has(dnout, "https://dcnow-2016.appspot.com/api/update/38fbdde984330e50c02382e647c576b71f41cc5c45b193d4f3177e6ee8f22a78/ []"));
         /* port 2's Line page during its call */
         body = "port=2&number=778";
-        snprintf(post, sizeof post, "POST /line2 HTTP/1.0\r\nHost: 127.0.0.1:8080\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: %d\r\n\r\n%s",
+        snprintf(post, sizeof post, "POST /line2 HTTP/1.0\r\nHost: 127.0.0.1:8080\r\nOrigin: http://127.0.0.1:8080\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: %d\r\n\r\n%s",
                  (int)strlen(body), body);
         CHECK(http(post, resp, sizeof resp) > 0);
         CHECK(strstr(resp, " 303 ") != NULL && strstr(resp, "Location: /line2?saved=1") != NULL);
@@ -1108,7 +1108,7 @@ int main(int argc, char **argv)
         CHECK(http("GET /dreamcast HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n", resp, sizeof resp) > 0);
         CHECK(strstr(resp, "No profile is stored.") != NULL);
         /* a profile is given on the page: kept in the file, the program started on it */
-        k = snprintf(req, sizeof req, "POST /dreamcast/vpn HTTP/1.0\r\nHost: 127.0.0.1\r\nContent-Type: text/plain\r\nContent-Length: %d\r\n\r\n%s",
+        k = snprintf(req, sizeof req, "POST /dreamcast/vpn HTTP/1.0\r\nHost: 127.0.0.1\r\nOrigin: http://127.0.0.1\r\nContent-Type: text/plain\r\nContent-Length: %d\r\n\r\n%s",
                      (int)strlen("profile=client\r\nremote vpn.example 1194\r\n\r\n"), "profile=client\r\nremote vpn.example 1194\r\n\r\n");
         CHECK(http_n(req, (size_t)k, resp, sizeof resp) > 0);
         CHECK(strstr(resp, " 303 ") != NULL);
@@ -1125,13 +1125,13 @@ int main(int argc, char **argv)
         CHECK(http("GET /dreamcast HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n", resp, sizeof resp) > 0);
         CHECK(strstr(resp, "A profile is stored (server vpn.example 1194).") != NULL);
         /* another profile: the program is started again on the new one */
-        k = snprintf(req, sizeof req, "POST /dreamcast/vpn HTTP/1.0\r\nHost: 127.0.0.1\r\nContent-Type: text/plain\r\nContent-Length: %d\r\n\r\n%s",
+        k = snprintf(req, sizeof req, "POST /dreamcast/vpn HTTP/1.0\r\nHost: 127.0.0.1\r\nOrigin: http://127.0.0.1\r\nContent-Type: text/plain\r\nContent-Length: %d\r\n\r\n%s",
                      (int)strlen("profile=client\r\nremote other.example 443\r\n\r\n"), "profile=client\r\nremote other.example 443\r\n\r\n");
         CHECK(http_n(req, (size_t)k, resp, sizeof resp) > 0);
         for (i = 0; i < 50 && !file_has(argsf, "other.example"); i++) { run_ms(200); usleep(50000); }
         CHECK(file_has(argsf, "remote other.example 443"));
         /* the profile is taken away: stopped */
-        k = snprintf(req, sizeof req, "POST /dreamcast/vpn HTTP/1.0\r\nHost: 127.0.0.1\r\nContent-Type: text/plain\r\nContent-Length: 10\r\n\r\nremove=1\r\n");
+        k = snprintf(req, sizeof req, "POST /dreamcast/vpn HTTP/1.0\r\nHost: 127.0.0.1\r\nOrigin: http://127.0.0.1\r\nContent-Type: text/plain\r\nContent-Length: 10\r\n\r\nremove=1\r\n");
         CHECK(http_n(req, (size_t)k, resp, sizeof resp) > 0);
         for (i = 0; i < 50 && !file_has(lanlog, "IWANGO games: the VPN is stopped"); i++) { run_ms(200); usleep(50000); }
         CHECK(file_has(lanlog, "IWANGO games: the VPN is stopped"));
@@ -1688,7 +1688,7 @@ int main(int argc, char **argv)
         CHECK(strstr(resp, "name=\"snum1\" size=\"13\" maxlength=\"15\" value=\"5550002\"") != NULL);
         CHECK(strstr(resp, "<tr><td>13855961775</td><td>NWN</td><td>raw</td><td>nwn.example:5000</td></tr>") != NULL);
         /* (f) the switch off: Netstalgia's numbers no longer answer, the owner's do */
-        snprintf(post, sizeof post, "POST /services HTTP/1.0\r\nHost: 127.0.0.1:8080\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: %d\r\n\r\n%s",
+        snprintf(post, sizeof post, "POST /services HTTP/1.0\r\nHost: 127.0.0.1:8080\r\nOrigin: http://127.0.0.1:8080\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: %d\r\n\r\n%s",
                  (int)strlen(body), body);
         CHECK(http(post, resp, sizeof resp) > 0);
         CHECK(strstr(resp, " 303 ") != NULL || strstr(resp, "Settings saved") != NULL);
