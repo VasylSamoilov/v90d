@@ -1,0 +1,4 @@
+GET /settings HTTP/1.0
+Host: 192.168.1.2
+Authorization: Basic YWRtaW46c2VjcmV0
+

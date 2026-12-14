@@ -70,3 +70,16 @@ test-arm: $(addprefix $(BUILD)/arm_,$(TESTS))
 
 clean:
 	rm -rf $(BUILD) build-asan
+
+# ---- fuzz targets (fuzz/, test/fuzz.mk): make fuzz [FUZZ_SECONDS=60], make fuzz-smoke
+FUZZ_TARGETS         := fz_httpd fz_config fz_settings fz_vpn
+FUZZ_SRC_fz_httpd    := $(LIB_SRC)
+FUZZ_SRC_fz_config   := $(LIB_SRC)
+FUZZ_SRC_fz_settings := $(LIB_SRC)
+FUZZ_SRC_fz_vpn      := vpn.c
+FUZZ_DEPS            := $(GEN_HDR) $(LIB_HDR)
+FUZZ_MAX_fz_httpd    := 12288
+FUZZ_MAX_fz_config   := 16384
+FUZZ_MAX_fz_settings := 8193
+FUZZ_MAX_fz_vpn      := 12288
+include ../test/fuzz.mk
