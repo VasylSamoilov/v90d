@@ -502,6 +502,10 @@ void ppp_config_default(ppp_config_t *cfg);
 /* Initialise a session (phase Dead). cfg is copied; the strings, the user
  * table and the callbacks it points to must stay valid. */
 void ppp_init(ppp_t *p, const ppp_config_t *cfg);
+/* The same for a session every octet of which is already 0 (its owner
+ * cleared it ahead of time): ppp_init without its clear of the whole
+ * object (about 200 kB). */
+void ppp_init_zeroed(ppp_t *p, const ppp_config_t *cfg);
 
 /* Carrier is up: start LCP. Carrier is gone: drop everything, phase Dead.
  * Once a session has ended (phase Dead) all input is ignored until the

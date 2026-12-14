@@ -2698,9 +2698,14 @@ static void fsm_setup(ppp_t *p, ppp_fsm_t *f, const ppp_fsm_ops_t *ops)
 
 void ppp_init(ppp_t *p, const ppp_config_t *cfg)
 {
+    memset(p, 0, sizeof *p);
+    ppp_init_zeroed(p, cfg);
+}
+
+void ppp_init_zeroed(ppp_t *p, const ppp_config_t *cfg)
+{
     uint8_t seed[4];
 
-    memset(p, 0, sizeof *p);
     p->cfg = *cfg;
     /* zero means "default" for these */
     if (!p->cfg.hostname) p->cfg.hostname = "v90d";

@@ -369,6 +369,30 @@ static void test_first_request(void)
     }
 }
 
+/* ppp_init_zeroed on memory that is all 0 is ppp_init: the same first
+ * request on the wire, octet for octet, as ppp_init on memory full of junk */
+static void test_init_zeroed(void)
+{
+    static ppp_t z;
+    static uint8_t a[PPP_TX_BUF], b[PPP_TX_BUF];
+    ppp_config_t c;
+    size_t na, nb;
+
+    base_cfg(&c);
+    memset(&S, 0xA5, sizeof S);
+    ppp_init(&S, &c);
+    ppp_lower_up(&S);
+    na = ppp_output_bytes(&S, a, sizeof a);
+    memset(&z, 0, sizeof z);
+    ppp_init_zeroed(&z, &c);
+    ppp_lower_up(&z);
+    nb = ppp_output_bytes(&z, b, sizeof b);
+    CHECK(na > 0);
+    CHECK_EQ_I(nb, na);
+    CHECK(memcmp(a, b, na) == 0);
+    CHECK_EQ_I(z.phase, S.phase);
+}
+
 static void test_peer_request(void)
 {
     ppp_config_t c;
@@ -2595,6 +2619,7 @@ static void test_fuzz(void)
 int main(void)
 {
     test_first_request();
+    test_init_zeroed();
     test_peer_request();
     test_auth_negotiation();
     test_chap();
