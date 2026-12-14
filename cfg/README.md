@@ -9,7 +9,8 @@ structs with no allocation, no globals and no floating point:
 | `status.h`, `status.c` | the status struct the daemon fills in, HTML and JSON renderers |
 | `settings.h`, `settings.c` | the settings form: HTML page and decoder of the posted form |
 | `httpd.h`, `httpd.c` | non-blocking HTTP/1.0 server for the status views and the settings form |
-| `sbuf.h` | bounded string builder used by all four (internal) |
+| `sbuf.h`, `sbuf.c` | bounded string builder used by all four (internal) |
+| `page.h`, `pagetop.c` | what the pages share: style sheet, script, and the frame at the top of each (internal) |
 | `v90d.conf.example` | the example file below, loaded by the tests |
 
 Portable C99 and POSIX sockets, written from the RFCs (1945 for HTTP, 7617

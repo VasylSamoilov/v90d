@@ -7,6 +7,8 @@ CFLAGS  ?= -std=gnu99 -O2 -Wall -Wextra -Werror
 DRV     := ../drv
 BUILD   := build
 VERSION := $(shell cat ../VERSION)
+# the pages' string builder and frame (cfg/sbuf.h, cfg/page.h)
+OBINV_CFG := ../../cfg/sbuf.c ../../cfg/pagetop.c
 .PHONY: files image-rootfs all image test clean kernel
 all: $(BUILD)/obiline $(BUILD)/obinv $(BUILD)/kernel.xz
 $(BUILD):
@@ -14,8 +16,8 @@ $(BUILD):
 $(BUILD)/obiline: obiline.c compat26.c $(DRV)/pump.c $(DRV)/proslic.c $(DRV)/slic.c $(wildcard $(DRV)/*.h) | $(BUILD)
 	$(ARM_CC) $(CFLAGS) -static -pthread -I$(DRV) -o $@ obiline.c compat26.c $(DRV)/pump.c $(DRV)/proslic.c $(DRV)/slic.c
 	$(dir $(ARM_CC))arm-linux-strip $@
-$(BUILD)/obinv: obinv.c compat26.c ../../ppp/ppp_md5.c ../../cfg/page.h ../../cfg/sbuf.h ../tools/fwserve.h | $(BUILD)
-	$(ARM_CC) $(CFLAGS) -static -I../../ppp -I../../cfg -I../tools -o $@ obinv.c compat26.c ../../ppp/ppp_md5.c
+$(BUILD)/obinv: obinv.c compat26.c ../../ppp/ppp_md5.c $(OBINV_CFG) ../../cfg/page.h ../../cfg/sbuf.h ../tools/fwserve.h | $(BUILD)
+	$(ARM_CC) $(CFLAGS) -static -I../../ppp -I../../cfg -I../tools -o $@ obinv.c compat26.c ../../ppp/ppp_md5.c $(OBINV_CFG)
 	$(dir $(ARM_CC))arm-linux-strip $@
 $(BUILD)/oinit: $(BUILD)/%: %.c | $(BUILD)
 	$(ARM_CC) $(CFLAGS) -static -Os -o $@ $<
@@ -76,8 +78,8 @@ image: files $(BUILD)/rootfs.sqsh mkobifw.py
 	python3 mkobifw.py --full --rootfs $(BUILD)/rootfs.sqsh --files $(BUILD)/image "$(BASE)" $(BUILD)/v90d-obi200.fw
 image-rootfs: image
 # obinv and the builder on the host, against a stand-in flash (needs BASE and the image)
-$(BUILD)/obinv.host: obinv.c ../../ppp/ppp_md5.c ../../cfg/page.h ../../cfg/sbuf.h ../tools/fwserve.h | $(BUILD)
-	cc -std=gnu99 -O2 -Wall -Wextra -Werror -I../../ppp -I../../cfg -I../tools -o $@ obinv.c ../../ppp/ppp_md5.c
+$(BUILD)/obinv.host: obinv.c ../../ppp/ppp_md5.c $(OBINV_CFG) ../../cfg/page.h ../../cfg/sbuf.h ../tools/fwserve.h | $(BUILD)
+	cc -std=gnu99 -O2 -Wall -Wextra -Werror -I../../ppp -I../../cfg -I../tools -o $@ obinv.c ../../ppp/ppp_md5.c $(OBINV_CFG)
 test: $(BUILD)/obinv.host image
 	python3 test_obinv.py $(BUILD)/obinv.host "$(BASE)" $(BUILD)/v90d-obi200.fw
 	python3 test_scripts.py $(BUILD)/rootfs.sqsh $(BUSYBOX)/busybox
