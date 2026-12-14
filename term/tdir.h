@@ -5,8 +5,9 @@
  * Never a host or a port: those stay in the BBS list.
  *
  * Filled a line at a time (tdir_bbs_line for the BBS list, then
- * tdir_info_line for the details), searched a slice at a time (tdir_step),
- * so that an owner with a real-time loop can spread the work. The strings
+ * tdir_info_line for the details), sorted and searched a slice at a time
+ * (tdir_sort_step, tdir_step), so that an owner with a real-time loop can
+ * spread the work. The strings
  * live in one pool inside tdir_t, about 300 KB in all. Once filled it is
  * only read: each caller's search is a tdir_view of its own.
  *
@@ -35,6 +36,8 @@ typedef struct {
     int        with_info;               /* boards that got details */
     uint16_t   order[TDIR_MAX];         /* the boards by name (tdir_sort) */
     int        sorted;
+    struct { int g, i, j; uint16_t t; } sort;   /* where tdir_sort_step is; g < 0: not under way */
+    uint32_t   compares;                /* name comparisons of the sort so far */
 } tdir_t;
 
 /* one caller's search */
@@ -51,8 +54,14 @@ void tdir_bbs_line(tdir_t *d, const char *line, size_t len);
 void tdir_info_line(tdir_t *d, const char *line, size_t len);
 /* once filled: the boards in the order of their names (letters without
  * case), which searches and the letter jumps follow. Shell sort: some
- * 15 000 comparisons for 1 000 boards. */
+ * 15 000 comparisons for 1 000 boards, all in one go. */
 void tdir_sort(tdir_t *d);
+/* the same sort a slice at a time, ending in the same order: at most
+ * `budget` comparisons (at least 1) per call; returns 1 once the boards
+ * are in order (sorted set), at once when they already are. Until then
+ * order[] is half sorted and nothing may search it. A board added
+ * meanwhile starts the sort over at the next call. */
+int  tdir_sort_step(tdir_t *d, int budget);
 
 /* a new search (q "" = every board, by name once sorted); the results grow
  * with each tdir_step(), which looks at up to `budget` boards and returns 1

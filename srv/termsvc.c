@@ -1,6 +1,7 @@
 /* See termsvc.h. */
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -13,6 +14,7 @@
 #define GREET_MS    1500u      /* after the modems connect: Dial-Up Networking speaks first, a terminal program is listening */
 #define MENU_IDLE_MS (10u * 60u * 1000u)    /* no key for this long: goodbye (the clocks would keep the line busy) */
 #define LOAD_CHUNK  2048       /* octets of a list read per block */
+#define SORT_STEP   1000       /* name comparisons of the directory's sort per block (some 12 000 in all) */
 
 /* ---- the directory, made again a piece per block --------------------- */
 
@@ -80,8 +82,10 @@ static void load_poll(void)
         if (ld.phase == 2 && load_open(bbslink_info_path()) < 0) ld.phase = 3;
         return;
     }
-    if (ld.phase == 3) {                       /* done: by name, once */
-        tdir_sort(&dir);
+    if (ld.phase == 3) {
+        /* done: by name, a slice per block; all at once when a menu has
+         * come meanwhile, which must never search a half-sorted list */
+        if (!tdir_sort_step(&dir, any_menu() ? INT_MAX : SORT_STEP)) return;
         ld.loaded_gen = ld.gen;
         ld.phase = 0;
         logf_(CFG_LOG_INFO, "menu: the BBS directory has %d boards, %d with the guide's details", dir.n, dir.with_info);
@@ -233,6 +237,7 @@ static void start(int k, uint32_t now, int op)
     c.items[0] = (tmenu_item){ '1', "Start PPP", "the Internet", TM_PPP };
     c.items[1] = (tmenu_item){ '2', "Who's online", "who is dialed in", TM_WHO };
     c.items[2] = (tmenu_item){ '3', "BBS directory", t->items_hint, TM_BBS };
+    if (ld.phase == 3) (void)tdir_sort_step(&dir, INT_MAX);   /* a sort under way: finished first */
     c.dir = &dir;
     c.dir_source = ld.has_info ? "from the Telnet BBS Guide" : "names and numbers";
     c.dir_note = op ? "Or dial a board's own 227 number: straight through to it."
