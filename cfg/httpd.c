@@ -27,6 +27,7 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include "httpd.h"
+#include "cfg_util.h"
 #include "sbuf.h"
 #include "page.h"
 #include "page_gz.h"          /* made by mkpagegz.sh: /ui.css and /ui.js, gzipped */
@@ -405,8 +406,6 @@ typedef struct {
     int         count;  /* how many lines carry this name */
 } hdr_t;
 
-static int is_blank(char ch) { return ch == ' ' || ch == '\t'; }
-
 /* 1 if a[0..n) is b[0..n) apart from the case of ASCII letters */
 static int ieq(const char *a, const char *b, size_t n)
 {
@@ -438,8 +437,8 @@ static void hdr_find(const char *p, size_t n, const char *name, hdr_t *o)
         if (e - b <= nl || p[b + nl] != ':' || !ieq(p + b, name, nl)) continue;
         if (o->count++) continue;
         b += nl + 1;
-        while (b < e && is_blank(p[b])) b++;
-        while (e > b && is_blank(p[e - 1])) e--;
+        while (b < e && cfg_is_blank(p[b])) b++;
+        while (e > b && cfg_is_blank(p[e - 1])) e--;
         o->v = p + b;
         o->len = e - b;
     }
@@ -486,18 +485,17 @@ static int b64_decode(const char *p, size_t n, unsigned char *out, size_t cap, s
 static int auth_ok(const char *v, size_t len, const char *pw)
 {
     unsigned char got[CRED_MAX], want[CRED_MAX];
-    size_t glen, pl = 0, i;
+    size_t glen, pl = 0;
     unsigned diff;
 
-    if (len < 6 || !ieq(v, "basic", 5) || !is_blank(v[5])) return 0;
-    for (v += 5, len -= 5; len && is_blank(*v); v++, len--) ;
+    if (len < 6 || !ieq(v, "basic", 5) || !cfg_is_blank(v[5])) return 0;
+    for (v += 5, len -= 5; len && cfg_is_blank(*v); v++, len--) ;
     memset(got, 0, sizeof got);
     if (b64_decode(v, len, got, sizeof got, &glen)) return 0;
     memset(want, 0, sizeof want);
     memcpy(want, "admin:", 6);
     while (pl < CFG_SECRET_MAX && pw[pl]) { want[6 + pl] = (unsigned char)pw[pl]; pl++; }
-    diff = (unsigned)(glen ^ (6 + pl));
-    for (i = 0; i < CRED_MAX; i++) diff |= (unsigned)(got[i] ^ want[i]);
+    diff = (unsigned)(glen ^ (6 + pl)) | cfg_ct_diff(got, want, CRED_MAX);
     return diff == 0;
 }
 
@@ -582,7 +580,7 @@ typedef char page_style_fits[sizeof page_style_gz <= HTTPD_BODY_MAX ? 1 : -1];
 static int media_is(const hdr_t *hd, const char *t)
 {
     size_t l = strlen(t);
-    return hd->len >= l && ieq(hd->v, t, l) && (hd->len == l || hd->v[l] == ';' || is_blank(hd->v[l]));
+    return hd->len >= l && ieq(hd->v, t, l) && (hd->len == l || hd->v[l] == ';' || cfg_is_blank(hd->v[l]));
 }
 
 /* the Content-Length of a post, at most max, into *cl: 1. Otherwise it
@@ -621,11 +619,11 @@ static int theme_of(const char *p, size_t n)
     hdr_find(p, n, "cookie", &ck);
     while (i < ck.len) {
         size_t b, e;
-        while (i < ck.len && (is_blank(ck.v[i]) || ck.v[i] == ';')) i++;
+        while (i < ck.len && (cfg_is_blank(ck.v[i]) || ck.v[i] == ';')) i++;
         b = i;
         while (i < ck.len && ck.v[i] != ';') i++;
         e = i;
-        while (e > b && is_blank(ck.v[e - 1])) e--;
+        while (e > b && cfg_is_blank(ck.v[e - 1])) e--;
         if (e - b == 11 && memcmp(ck.v + b, "theme=light", 11) == 0) return 1;
         if (e - b == 10 && memcmp(ck.v + b, "theme=dark", 10) == 0) return 2;
     }
@@ -682,11 +680,11 @@ static int session_find(httpd_t *h, const char *p, size_t n, uint32_t now)
     if (ck.count != 1) return -1;
     while (i < ck.len) {
         size_t b, e;
-        while (i < ck.len && (is_blank(ck.v[i]) || ck.v[i] == ';')) i++;
+        while (i < ck.len && (cfg_is_blank(ck.v[i]) || ck.v[i] == ';')) i++;
         b = i;
         while (i < ck.len && ck.v[i] != ';') i++;
         e = i;
-        while (e > b && is_blank(ck.v[e - 1])) e--;
+        while (e > b && cfg_is_blank(ck.v[e - 1])) e--;
         if (e - b == 4 + SID_LEN && memcmp(ck.v + b, "sid=", 4) == 0) {
             int hit = -1;
             /* every session is compared in full, so that the time taken

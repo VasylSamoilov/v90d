@@ -114,12 +114,6 @@ static void put_hms(sbuf_t *b, uint32_t sec, int pad_hours)
     sb_putc(b, ':'); sb_pad(b, sec % 60u, 2);
 }
 
-/* octets from outside, at most max of them, stopping at NUL */
-static void html_text(sbuf_t *b, const char *z, size_t max)
-{
-    sb_html(b, z, max, 0);
-}
-
 /* The same as a JSON string with its quotes. Besides what JSON demands,
  * < > & are written as \u escapes so the text stays inert if somebody
  * pastes it into a page, and 8-bit octets become \u00HH (the name is an
@@ -350,7 +344,7 @@ static void put_call(sbuf_t *b, const st_call_t *c, int port)
     if (c->start_time) put_time(b, c->start_time, ' ', ""); else sb_putc(b, '-');
     sb_puts(b, "</td><td>"); put_port(b, port);
     sb_puts(b, "</td><td title=\"Dialed: ");
-    if (c->dialed[0]) html_text(b, c->dialed, sizeof c->dialed); else sb_putc(b, '-');
+    if (c->dialed[0]) sb_html(b, c->dialed, sizeof c->dialed, 0); else sb_putc(b, '-');
     sb_puts(b, ", "); sb_puts(b, name_of(tel_html, COUNT(tel_html), (long)c->tel_result));
     sb_puts(b, ", "); sb_u64(b, c->down_bps); sb_puts(b, " / "); sb_u64(b, c->up_bps);
     sb_puts(b, " bit/s\">");
@@ -1158,14 +1152,14 @@ static int render(const status_t *s, const status_t *const *ports, int sel, char
      * of sending the last recording */
     h_open(&b, page_full_recording ? "Full call recording" : "Start-up recording");
     if (diag_ports && diag_ports[0]) {
-        html_text(&b, diag_ports, 32);
+        sb_html(&b, diag_ports, 32, 0);
         sb_puts(&b, " &middot; In memory");
     } else sb_puts(&b, page_full_recording ? "Unavailable" : "Off");
     h_close(&b);
     h_open(&b, "Automatic reports");
     sb_puts(&b, page_auto_reports ? "On for failed calls" : "Off");
     sb_puts(&b, " &nbsp;&middot;&nbsp; <a href=/diagnostics>Diagnostics</a>"); h_close(&b);
-    h_open(&b, "Last upload"); html_text(&b, diag_upload ? diag_upload : "None", STATUS_DIAG_UPLOAD_MAX); h_close(&b);
+    h_open(&b, "Last upload"); sb_html(&b, diag_upload ? diag_upload : "None", STATUS_DIAG_UPLOAD_MAX, 0); h_close(&b);
     sb_puts(&b, "</table></section>" PAGE_RAIL_END "<div id=statusDetails><div class=head><div class=tabs>");
     if (ports)
         sb_puts(&b, sel ? "<a href=/#statusDetails>Line 1</a><a class=sel>Line 2</a>" : "<a class=sel>Line 1</a><a href=/port2#statusDetails>Line 2</a>");
@@ -1201,13 +1195,13 @@ static int render(const status_t *s, const status_t *const *ports, int sel, char
         h_close(&b);
         h_open(&b, "Last duration"); if (last) length_text(&b, last->duration_s); else sb_puts(&b, "&mdash;"); h_close(&b);
         h_open(&b, "Last modem error");
-        if (last && last->neg.valid == 1 && last->neg.error && last->neg.error[0]) html_text(&b, last->neg.error, 80);
+        if (last && last->neg.valid == 1 && last->neg.error && last->neg.error[0]) sb_html(&b, last->neg.error, 80, 0);
         else sb_puts(&b, "&mdash;");
         h_close(&b);
     }
     sb_puts(&b, "</table></section></div><div><section><h2>PPP<a href=/users>Users</a></h2>\n<table>\n");
     h_str(&b, "Phase", name_of(ppp_names, COUNT(ppp_names), (long)s->ppp));
-    h_open(&b, "Peer name"); html_text(&b, s->peer_name, sizeof s->peer_name); h_close(&b);
+    h_open(&b, "Peer name"); sb_html(&b, s->peer_name, sizeof s->peer_name, 0); h_close(&b);
     h_ip(&b, "Peer address", s->peer_ip);
     h_ip(&b, "Local address", s->local_ip);
     h_comp(&b, "Compressed to caller", s->ppp_comp_tx, s->comp_tx_in, s->comp_tx_out, "sent", s);

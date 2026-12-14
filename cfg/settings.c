@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "settings.h"
+#include "cfg_util.h"
 #include "sbuf.h"
 #include "page.h"
 
@@ -61,16 +62,11 @@ static const struct { const char *name; const char *sec; } fields[F_COUNT] = {
     { "lns", "services" }, { "tunnel_secret", "services" }, { "tunnel_clear", "services" }, { "realm", "services" },
 };
 
-static const char *const n_tones[] = { "us", "eu" };
 static const char *const t_tones[] = { "North America", "Europe" };
-static const char *const n_auth[]  = { "none", "pap", "chap" };
 static const char *const t_auth[]  = { "none", "PAP", "CHAP" };
-static const char *const n_lan[]   = { "static", "dhcp" };      /* the value of lan_dhcp */
 static const char *const t_lan[]   = { "Static address", "DHCP" };
-static const char *const n_service[] = { "internet", "archive", "dreamcast", "saturn", "webtv" };
 static const char *const t_service[] = { "Internet: as it is", "Archive: the old web (Protoweb)", "Dreamcast: for the game console",
                                          "Saturn: console to console (NetLink)", "WebTV: for a WebTV or MSN TV box" };
-static const char *const n_v92[]   = { "off", "on" };
 static const char *const t_dcnow[]  = { "Off", "On: tell the Dreamcast Now site that a console is online and which game server it asked for" };
 static const char *const t_dclan[]  = { "Off: the console is behind this box's address", "On: the console gets an address of its own on the network" };
 static const char *const t_dcupnp[] = { "Off", "On: ask the router to send the game ports here (UPnP)" };
@@ -81,7 +77,6 @@ static const char *const t_v8[] = { "Off", "Automatic negotiation" };
 static const char *const t_v42[] = { "Off", "LAPM when supported" };
 static const char *const t_mnp[] = { "Off", "On" };
 static const char *const t_v42bis[] = { "Off", "V.42bis or V.44" };
-static const char *const n_comp[] = { "off", "on" };
 static const char *const t_comp[] = { "Off", "Deflate or MPPC" };
 static const char *const t_mods[]  = { "V.90", "V.34", "V.32bis", "V.22bis", "V.22", "V.21" };     /* bit i */
 static const char *const service_labels[] = { "Raw TCP", "Telnet", "Local PPP", "WebTV", "L2TP", "Archive", "RADIUS" };        /* CFG_SVC_* */
@@ -299,7 +294,7 @@ static void opt_section(sbuf_t *b, const cfg_t *c, const char *title, const opt_
     int i;
     sb_puts(b, "<section><h2>"); sb_puts(b, title); sb_puts(b, "</h2>\n<table>\n");
     for (i = 0; i < n; i++)
-        in_select(b, rows[i].label, F_OPT + rows[i].opt, CFG_ON(c, rows[i].opt), n_v92, rows[i].t, 2);
+        in_select(b, rows[i].label, F_OPT + rows[i].opt, CFG_ON(c, rows[i].opt), cfg_n_onoff, rows[i].t, 2);
     sb_puts(b, "</table>\n");
     sb_puts(b, text);
 }
@@ -600,8 +595,8 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
     in_open(&b, "text", fields[F_NUMBER].name, -1, 22, CFG_NUMBER_MAX);
     sb_puts(&b, " value=\""); sb_html(&b, c->line_number, sizeof c->line_number, 0); sb_puts(&b, "\">");
     row_close(&b, "digits, * and #; empty: every number connects");
-    in_select(&b, "Service", F_SERVICE, c->service, n_service, t_service, CFG_SERVICE_COUNT);
-    in_select(&b, "Tones", F_TONES, c->line_tones, n_tones, t_tones, 2);
+    in_select(&b, "Service", F_SERVICE, c->service, cfg_n_service, t_service, CFG_SERVICE_COUNT);
+    in_select(&b, "Tones", F_TONES, c->line_tones, cfg_n_tones, t_tones, 2);
     in_int(&b, "Rings before answer", F_RINGS, c->rings, "1 to 10");
     if (page) {
         sb_puts(&b, "</table></section><div class=report id=serviceNote><b>WebTV / MSN TV</b>Any number and login are accepted. PPP encryption is off.<br>Server: ");
@@ -626,17 +621,17 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
         sb_puts(&b, " value=\""); sb_html(&b, c->dc.host, sizeof c->dc.host, 0); sb_puts(&b, "\">");
         row_close(&b, "host name or IPv4 address");
         in_int(&b, "TCP port", F_DCPORT, c->dc.port, "1 to 65535");
-        in_select(&b, "Dialing prefixes", F_DCPREFIX, c->dc.prefixes, n_v92, prefixes, 2);
+        in_select(&b, "Dialing prefixes", F_DCPREFIX, c->dc.prefixes, cfg_n_onoff, prefixes, 2);
     }
     sb_puts(&b, "</table><p>Dial the usual number for the selected server. With prefixes on, add <b>*69</b> for DC-Net"
                 " or <b>*68</b> for Dreamcast Live for one call.</p>"
                 "<p>DC-Net (" CFG_DC_HOST ":7654) requires a patched game and the ISP password <b>password</b>."
                 " DC-Net and Other send PPP login and game traffic directly to the server over unencrypted TCP."
                 " Only use trusted servers. Never reuse a personal password.</p><h2>Dreamcast Live</h2><table>\n");
-    in_select(&b, "Dreamcast Now", F_DCNOW, c->dc_now, n_v92, t_dcnow, 2);
-    in_select(&b, "Console on the network", F_DCLAN, c->dc_lan, n_v92, t_dclan, 2);
-    in_select(&b, "Game ports from the router", F_DCUPNP, c->dc_upnp, n_v92, t_dcupnp, 2);
-    in_select(&b, "IWANGO games", F_DCIWANGO, c->dc_iwango, n_v92, t_dciwango, 2);
+    in_select(&b, "Dreamcast Now", F_DCNOW, c->dc_now, cfg_n_onoff, t_dcnow, 2);
+    in_select(&b, "Console on the network", F_DCLAN, c->dc_lan, cfg_n_onoff, t_dclan, 2);
+    in_select(&b, "Game ports from the router", F_DCUPNP, c->dc_upnp, cfg_n_onoff, t_dcupnp, 2);
+    in_select(&b, "IWANGO games", F_DCIWANGO, c->dc_iwango, cfg_n_onoff, t_dciwango, 2);
     sb_puts(&b, "</table>\n<p>");
     if (page == SETTINGS_CONSOLES)
         sb_puts(&b, c->service == CFG_SERVICE_DREAMCAST ? "The service of this port is Dreamcast: these switches apply to Dreamcast Live. "
@@ -654,7 +649,7 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
     }
     if (ON(SETTINGS_CONSOLES)) {
     sb_puts(&b, "<section data-pane=saturn><h2>Saturn</h2>\n<table>\n");
-    in_select(&b, "Matchmaking", F_SATMATCH, c->sat_match, n_v92, t_satmatch, 2);
+    in_select(&b, "Matchmaking", F_SATMATCH, c->sat_match, cfg_n_onoff, t_satmatch, 2);
     sb_puts(&b, "</table>\n<p>");
     if (page == SETTINGS_CONSOLES)
         sb_puts(&b, c->service == CFG_SERVICE_SATURN ? "The service of this port is Saturn: this switch is in force. "
@@ -694,11 +689,11 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
     in_int(&b, "Max downstream", F_DOWN, c->max_down, "bit/s");
     in_int(&b, "Max upstream", F_UP, c->max_up, "bit/s");
     in_int(&b, "Transmit level", F_TXLEVEL, c->tx_level, "dBm0");
-    in_select(&b, "V.8", F_V8, c->v8, n_v92, t_v8, 2);
-    in_select(&b, "V.42", F_V42, c->v42, n_v92, t_v42, 2);
-    in_select(&b, "MNP", F_MNP, c->mnp, n_v92, t_mnp, 2);
-    in_select(&b, "Modem compression", F_V42BIS, c->v42bis, n_v92, t_v42bis, 2);
-    in_select(&b, "PPP compression", F_COMPRESSION, c->compression, n_comp, t_comp, 2);
+    in_select(&b, "V.8", F_V8, c->v8, cfg_n_onoff, t_v8, 2);
+    in_select(&b, "V.42", F_V42, c->v42, cfg_n_onoff, t_v42, 2);
+    in_select(&b, "MNP", F_MNP, c->mnp, cfg_n_onoff, t_mnp, 2);
+    in_select(&b, "Modem compression", F_V42BIS, c->v42bis, cfg_n_onoff, t_v42bis, 2);
+    in_select(&b, "PPP compression", F_COMPRESSION, c->compression, cfg_n_onoff, t_comp, 2);
     sb_puts(&b, "</table></section>\n");
     if (page == SETTINGS_MODEM) {
         sb_puts(&b, "</div><div data-pane=repair>");
@@ -722,7 +717,7 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
     }
     if (ON(SETTINGS_USERS)) {
     sb_puts(&b, "<section class=wide><h2>PPP Login</h2>\n<table>\n");
-    in_select(&b, "Authentication", F_AUTH, c->auth, n_auth, t_auth, 3);
+    in_select(&b, "Authentication", F_AUTH, c->auth, cfg_n_auth, t_auth, 3);
     row_open(&b, "RADIUS");
     if (c->radius_on) { sb_puts(&b, "Enabled &middot; "); sb_ip(&b, c->radius_addr); }
     else sb_puts(&b, "Disabled");
@@ -747,7 +742,7 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
     }
     if (page == SETTINGS_RADIUS) {
     sb_puts(&b, "<section><h2>RADIUS</h2>\n<table>\n");
-    in_select(&b, "RADIUS", F_RADON, c->radius_on, n_v92, t_radius, 2);
+    in_select(&b, "RADIUS", F_RADON, c->radius_on, cfg_n_onoff, t_radius, 2);
     in_addr(&b, "Server address", F_RADSERVER, c->radius_addr, "IPv4; empty: none");
     in_int(&b, "Port", F_RADPORT, c->radius_port, "1 to 65535; the standard one is 1812");
     row_open(&b, "Shared secret");
@@ -756,7 +751,7 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
                                       : "No secret is set: one is needed to turn RADIUS on.");
     in_int(&b, "Timeout", F_RADTIMEOUT, c->radius_timeout, "seconds to wait for an answer, 1 to 10");
     in_int(&b, "Tries", F_RADTRIES, c->radius_tries, "times a login is sent, 1 to 5");
-    in_select(&b, "Require Message-Authenticator", F_RADREQMA, c->radius_require_ma, n_v92, t_reqma, 2);
+    in_select(&b, "Require Message-Authenticator", F_RADREQMA, c->radius_require_ma, cfg_n_onoff, t_reqma, 2);
     sb_puts(&b, "</table>\n<p>The order: each PPP login (PAP, CHAP, MS-CHAP) goes to the RADIUS server"
                 " first, and when it accepts, the caller is in. When it rejects the login, or does not"
                 " answer within the timeout times the tries, the user list on the Users page decides: a"
@@ -776,7 +771,7 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
     row_open(&b, "Address from");
     sb_puts(&b, "<select name=\"lan\">");
     for (i = 1; i >= 0; i--) {
-        sb_puts(&b, "<option value=\""); sb_puts(&b, n_lan[i]);
+        sb_puts(&b, "<option value=\""); sb_puts(&b, cfg_n_lan[i]);
         sb_puts(&b, c->lan_dhcp == i ? "\" selected>" : "\">");
         sb_puts(&b, t_lan[i]); sb_puts(&b, "</option>");
     }
@@ -785,8 +780,8 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
     in_addr(&b, "Address", F_ADDRESS, c->lan_addr, "static only");
     in_addr(&b, "Netmask", F_NETMASK, c->lan_netmask, "static only");
     in_addr(&b, "Gateway", F_GATEWAY, c->lan_gateway, "static only; empty: none");
-    in_select(&b, "IPv6", F_IPV6, c->ipv6, n_v92, t_ipv6, 2);
-    in_select(&b, "Callers' names", F_DNSRELAY, c->dns_relay, n_v92, t_dnsrelay, 2);
+    in_select(&b, "IPv6", F_IPV6, c->ipv6, cfg_n_onoff, t_ipv6, 2);
+    in_select(&b, "Callers' names", F_DNSRELAY, c->dns_relay, cfg_n_onoff, t_dnsrelay, 2);
     in_addr(&b, "DNS server 1", F_DNS1, c->dns[0], "empty: none");
     in_addr(&b, "DNS server 2", F_DNS2, c->dns[1], "both empty, with the box answering: the network's own");
     sb_puts(&b, "</table>\n<p>The Ethernet settings are used from the next restart on. Whatever is"
@@ -839,8 +834,8 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
                 "</section><div class=actions><input class=action type=submit value=\"Save Settings\">"
                 "<input class=secondary type=reset value=Cancel></div><details><summary>Local recording and manual uploads</summary>"
                 "<section><h2>Recording by line</h2><table>");
-    in_select(&b, "Line 1", F_OPT + CFG_OPT_STARTUP_REC, CFG_ON(c, CFG_OPT_STARTUP_REC), n_v92, rec_labels, 2);
-    if (two_ports) in_select(&b, "Line 2", F_REC2, CFG_ON(&c->port2, CFG_OPT_STARTUP_REC), n_v92, rec_labels, 2);
+    in_select(&b, "Line 1", F_OPT + CFG_OPT_STARTUP_REC, CFG_ON(c, CFG_OPT_STARTUP_REC), cfg_n_onoff, rec_labels, 2);
+    if (two_ports) in_select(&b, "Line 2", F_REC2, CFG_ON(&c->port2, CFG_OPT_STARTUP_REC), cfg_n_onoff, rec_labels, 2);
     sb_puts(&b, "</table><p>In start-up mode you can also send a recording manually if a call reached data mode, retrained at least twice and ended normally. The next recording replaces the previous one in memory.</p>"
                 "</section><section><h2>Manual uploads</h2><table>");
     row_open(&b, "Upload address");
@@ -867,8 +862,8 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
     if (page == SETTINGS_PROFILES) profiles(&b, c);
     if (page == SETTINGS_PPP) {
         sb_puts(&b, "<section><h2>Internet / PPP</h2><table>");
-        in_select(&b, "Authentication", F_AUTH, c->auth, n_auth, t_auth, 3);
-        in_select(&b, "PPP compression", F_COMPRESSION, c->compression, n_comp, t_comp, 2);
+        in_select(&b, "Authentication", F_AUTH, c->auth, cfg_n_auth, t_auth, 3);
+        in_select(&b, "PPP compression", F_COMPRESSION, c->compression, cfg_n_onoff, t_comp, 2);
         sb_puts(&b, "</table><div class=bottom><a href=/users>PPP Users</a> &middot; <a href=/network>Network settings</a></div></section>");
     }
     if (page == SETTINGS_L2TP) {
@@ -900,8 +895,8 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
         add_button(&b, "stpl", "srows", CFG_MAX_SERVICES, i >= CFG_MAX_SERVICES);
         sb_puts(&b, "<noscript>Clear all the fields in a row and save to remove it.</noscript></section>"
                     "<section><h2>Dialing options</h2><table>");
-        in_select(&b, "Netstalgia's numbers", F_SVCNET, c->svc_netstalgia, n_v92, t_svcnet, 2);
-        in_select(&b, "Terminal menu", F_SVCMENU, c->svc_menu, n_v92, t_svcmenu, 2);
+        in_select(&b, "Netstalgia's numbers", F_SVCNET, c->svc_netstalgia, cfg_n_onoff, t_svcnet, 2);
+        in_select(&b, "Terminal menu", F_SVCMENU, c->svc_menu, cfg_n_onoff, t_svcmenu, 2);
         sb_puts(&b, "</table></section>\n");
     }
     if (page == SETTINGS_WEBTV) {
@@ -1039,24 +1034,6 @@ static void fail(form_t *f, const char *fmt, ...)
     va_end(ap);
 }
 
-/* a value for a message: at most 40 octets, anything unprintable as '?' */
-static const char *safe(const char *z, char out[41])
-{
-    size_t i;
-    for (i = 0; i < 40 && z[i]; i++)
-        out[i] = (z[i] >= 0x20 && z[i] < 0x7f) ? z[i] : '?';
-    out[i] = '\0';
-    return out;
-}
-
-static int hexval(char ch)
-{
-    if (ch >= '0' && ch <= '9') return ch - '0';
-    if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
-    if (ch >= 'A' && ch <= 'F') return ch - 'A' + 10;
-    return -1;
-}
-
 /* Decode the urlencoded value p[0..n) into out (NUL terminated, at most
  * max octets; *len gets the full decoded length, which may be more).
  * -1 if it is malformed: a broken percent escape, a NUL however written,
@@ -1067,8 +1044,8 @@ static int decode_max(const char *p, size_t n, char *out, size_t max, size_t *le
     while (i < n) {
         unsigned ch = (unsigned char)p[i++];
         if (ch == '%') {
-            int hi = i < n ? hexval(p[i]) : -1;
-            int lo = i + 1 < n ? hexval(p[i + 1]) : -1;
+            int hi = i < n ? cfg_hexval(p[i]) : -1;
+            int lo = i + 1 < n ? cfg_hexval(p[i + 1]) : -1;
             if (hi < 0 || lo < 0 || (hi == 0 && lo == 0)) return -1;
             ch = (unsigned)(hi * 16 + lo);
             i += 2;
@@ -1160,14 +1137,14 @@ static void set_num(form_t *f, int fi, int *field, const char *v)
 {
     char sv[41];
     if (get_num(v, field))
-        fail(f, "[%s] %s: '%s' is not a number", sec_of(f, fi), key_of(f, fi), safe(v, sv));
+        fail(f, "[%s] %s: '%s' is not a number", sec_of(f, fi), key_of(f, fi), cfg_safe(v, sv));
 }
 
 static void set_snum(form_t *f, int fi, int *field, const char *v)
 {
     char sv[41];
     if (get_snum(v, field))
-        fail(f, "[%s] %s: '%s' is not a number", sec_of(f, fi), key_of(f, fi), safe(v, sv));
+        fail(f, "[%s] %s: '%s' is not a number", sec_of(f, fi), key_of(f, fi), cfg_safe(v, sv));
 }
 
 /* an address field: blanks around it allowed; empty = none where that is allowed */
@@ -1183,7 +1160,7 @@ static void set_addr(form_t *f, int fi, uint32_t *field, const char *v, int none
     if (n == 0 && none_ok) { *field = 0; return; }
     if (n < sizeof t) { memcpy(t, v, n); t[n] = '\0'; }
     if (n >= sizeof t || cfg_parse_ip(t, &a))
-        fail(f, "[%s] %s: '%s' is not an IPv4 address", sec_of(f, fi), key_of(f, fi), safe(v, sv));
+        fail(f, "[%s] %s: '%s' is not an IPv4 address", sec_of(f, fi), key_of(f, fi), cfg_safe(v, sv));
     else
         *field = a;
 }
@@ -1195,7 +1172,7 @@ static void set_enum(form_t *f, int fi, int *field, const char *v, const char *c
     int i;
     for (i = 0; i < count; i++)
         if (strcmp(names[i], v) == 0) { *field = i; return; }
-    fail(f, "[%s] %s: '%s' is not one of: %s", sec_of(f, fi), key_of(f, fi), safe(v, sv), list);
+    fail(f, "[%s] %s: '%s' is not one of: %s", sec_of(f, fi), key_of(f, fi), cfg_safe(v, sv), list);
 }
 
 /* one decoded field into the form */
@@ -1227,7 +1204,7 @@ static void set_field(form_t *f, int fi, const char *v, size_t len)
     if (fi >= F_OPT && fi <= F_OPT_LAST && !OPT_CHECKBOX(fi - F_OPT)) {
         /* a further switch's select: on or off */
         int on = CFG_ON(c, fi - F_OPT);
-        set_enum(f, fi, &on, v, n_v92, 2, "on, off");
+        set_enum(f, fi, &on, v, cfg_n_onoff, 2, "on, off");
         c->opts = on ? c->opts | CFG_OPT(fi - F_OPT) : c->opts & ~CFG_OPT(fi - F_OPT);
         return;
     }
@@ -1235,7 +1212,7 @@ static void set_field(form_t *f, int fi, const char *v, size_t len)
     case F_REC2: {
         int on = CFG_ON(&c->port2, CFG_OPT_STARTUP_REC);
         if (!two_ports || f->port2) { f->bad = 1; break; }
-        set_enum(f, fi, &on, v, n_v92, 2, "on, off");
+        set_enum(f, fi, &on, v, cfg_n_onoff, 2, "on, off");
         if (on) c->port2.opts |= CFG_OPT(CFG_OPT_STARTUP_REC);
         else c->port2.opts &= ~CFG_OPT(CFG_OPT_STARTUP_REC);
         break;
@@ -1248,35 +1225,35 @@ static void set_field(form_t *f, int fi, const char *v, size_t len)
         memset(c->line_number, 0, sizeof c->line_number);
         if (strcmp(v, "any") != 0) memcpy(c->line_number, v, len);
         break;
-    case F_TONES:   set_enum(f, fi, &c->line_tones, v, n_tones, 2, "us, eu"); break;
-    case F_AUTH:    set_enum(f, fi, &c->auth, v, n_auth, 3, "none, pap, chap"); break;
-    case F_LAN:     set_enum(f, fi, &c->lan_dhcp, v, n_lan, 2, "dhcp, static"); break;
-    case F_SERVICE: set_enum(f, fi, &c->service, v, n_service, CFG_SERVICE_COUNT, "internet, archive, dreamcast, saturn, webtv"); break;
-    case F_V42:     set_enum(f, fi, &c->v42, v, n_v92, 2, "on, off"); break;
-    case F_V42BIS:  set_enum(f, fi, &c->v42bis, v, n_v92, 2, "on, off"); break;
-    case F_MNP:     set_enum(f, fi, &c->mnp, v, n_v92, 2, "on, off"); break;
-    case F_V8:      set_enum(f, fi, &c->v8, v, n_v92, 2, "on, off"); break;
+    case F_TONES:   set_enum(f, fi, &c->line_tones, v, cfg_n_tones, 2, "us, eu"); break;
+    case F_AUTH:    set_enum(f, fi, &c->auth, v, cfg_n_auth, 3, "none, pap, chap"); break;
+    case F_LAN:     set_enum(f, fi, &c->lan_dhcp, v, cfg_n_lan, 2, "dhcp, static"); break;
+    case F_SERVICE: set_enum(f, fi, &c->service, v, cfg_n_service, CFG_SERVICE_COUNT, "internet, archive, dreamcast, saturn, webtv"); break;
+    case F_V42:     set_enum(f, fi, &c->v42, v, cfg_n_onoff, 2, "on, off"); break;
+    case F_V42BIS:  set_enum(f, fi, &c->v42bis, v, cfg_n_onoff, 2, "on, off"); break;
+    case F_MNP:     set_enum(f, fi, &c->mnp, v, cfg_n_onoff, 2, "on, off"); break;
+    case F_V8:      set_enum(f, fi, &c->v8, v, cfg_n_onoff, 2, "on, off"); break;
     case F_DCSERVER: set_enum(f, fi, &c->dc.server, v, cfg_dc_servers, CFG_DC_COUNT, "live, dcnet, other"); break;
     case F_DCPORT:   set_num(f, fi, &c->dc.port, v); break;
-    case F_DCPREFIX: set_enum(f, fi, &c->dc.prefixes, v, n_v92, 2, "on, off"); break;
+    case F_DCPREFIX: set_enum(f, fi, &c->dc.prefixes, v, cfg_n_onoff, 2, "on, off"); break;
     case F_DCHOST:
         if (len >= sizeof c->dc.host) { fail(f, "[%s] dreamcast_host: server name too long", sec_of(f, fi)); break; }
         memset(c->dc.host, 0, sizeof c->dc.host);
         memcpy(c->dc.host, v, len);
         break;
-    case F_DCNOW:   set_enum(f, fi, &c->dc_now, v, n_v92, 2, "on, off"); break;
-    case F_DCLAN:   set_enum(f, fi, &c->dc_lan, v, n_v92, 2, "on, off"); break;
-    case F_DCUPNP:  set_enum(f, fi, &c->dc_upnp, v, n_v92, 2, "on, off"); break;
-    case F_DCIWANGO: set_enum(f, fi, &c->dc_iwango, v, n_v92, 2, "on, off"); break;
-    case F_SATMATCH: set_enum(f, fi, &c->sat_match, v, n_v92, 2, "on, off"); break;
-    case F_COMPRESSION: set_enum(f, fi, &c->compression, v, n_comp, 2, "on, off"); break;
-    case F_UPDATE_CHECK: set_enum(f, fi, &c->update_check, v, n_v92, 2, "on, off"); break;
-    case F_SVCNET:  set_enum(f, fi, &c->svc_netstalgia, v, n_v92, 2, "on, off"); break;
-    case F_SVCMENU: set_enum(f, fi, &c->svc_menu, v, n_v92, 2, "on, off"); break;
+    case F_DCNOW:   set_enum(f, fi, &c->dc_now, v, cfg_n_onoff, 2, "on, off"); break;
+    case F_DCLAN:   set_enum(f, fi, &c->dc_lan, v, cfg_n_onoff, 2, "on, off"); break;
+    case F_DCUPNP:  set_enum(f, fi, &c->dc_upnp, v, cfg_n_onoff, 2, "on, off"); break;
+    case F_DCIWANGO: set_enum(f, fi, &c->dc_iwango, v, cfg_n_onoff, 2, "on, off"); break;
+    case F_SATMATCH: set_enum(f, fi, &c->sat_match, v, cfg_n_onoff, 2, "on, off"); break;
+    case F_COMPRESSION: set_enum(f, fi, &c->compression, v, cfg_n_onoff, 2, "on, off"); break;
+    case F_UPDATE_CHECK: set_enum(f, fi, &c->update_check, v, cfg_n_onoff, 2, "on, off"); break;
+    case F_SVCNET:  set_enum(f, fi, &c->svc_netstalgia, v, cfg_n_onoff, 2, "on, off"); break;
+    case F_SVCMENU: set_enum(f, fi, &c->svc_menu, v, cfg_n_onoff, 2, "on, off"); break;
     case F_WTV:     set_enum(f, fi, &c->webtv_server, v, n_wtv, CFG_WTV_COUNT, "redialed, hacktv, zefie, other"); break;
     case F_WTVADDR: snprintf(f->wtv_addr, sizeof f->wtv_addr, "%.*s", VAL_MAX, v); break;
-    case F_DNSRELAY: set_enum(f, fi, &c->dns_relay, v, n_v92, 2, "on, off"); break;
-    case F_IPV6:    set_enum(f, fi, &c->ipv6, v, n_v92, 2, "on, off"); break;
+    case F_DNSRELAY: set_enum(f, fi, &c->dns_relay, v, cfg_n_onoff, 2, "on, off"); break;
+    case F_IPV6:    set_enum(f, fi, &c->ipv6, v, cfg_n_onoff, 2, "on, off"); break;
     case F_ADD:     f->add = 1; break;          /* the button's label, whatever it is */
     case F_ADDRESS: set_addr(f, fi, &c->lan_addr, v, 0); break;
     case F_NETMASK: set_addr(f, fi, &c->lan_netmask, v, 0); break;
@@ -1300,12 +1277,12 @@ static void set_field(form_t *f, int fi, const char *v, size_t len)
         if (len > CFG_SECRET_MAX) fail(f, "Tunnel secret is too long");
         else if (len) memcpy(f->tunnel_secret, v, len);
         break;
-    case F_RADON:   set_enum(f, fi, &c->radius_on, v, n_v92, 2, "on, off"); break;
+    case F_RADON:   set_enum(f, fi, &c->radius_on, v, cfg_n_onoff, 2, "on, off"); break;
     case F_RADSERVER: set_addr(f, fi, &c->radius_addr, v, 1); break;
     case F_RADPORT: set_num(f, fi, &c->radius_port, v); break;
     case F_RADTIMEOUT: set_num(f, fi, &c->radius_timeout, v); break;
     case F_RADTRIES: set_num(f, fi, &c->radius_tries, v); break;
-    case F_RADREQMA: set_enum(f, fi, &c->radius_require_ma, v, n_v92, 2, "on, off"); break;
+    case F_RADREQMA: set_enum(f, fi, &c->radius_require_ma, v, cfg_n_onoff, 2, "on, off"); break;
     case F_RADSECRET:
         if (len > CFG_SECRET_MAX)
             fail(f, "[radius] secret: longer than %d octets", CFG_SECRET_MAX);
@@ -1358,7 +1335,7 @@ static void set_field(form_t *f, int fi, const char *v, size_t len)
         /* the remove-token box, posted by a form that left its value out
          * (a browser sends "on" for a checked box without one) */
         else if (fi == F_DIAGTOKCLR && len == 2 && v[0] == 'o' && v[1] == 'n') f->sw[fi] = 1;
-        else fail(f, "[%s] %s: '%s' is not 0 or 1", sec_of(f, fi), key_of(f, fi), safe(v, sv));
+        else fail(f, "[%s] %s: '%s' is not 0 or 1", sec_of(f, fi), key_of(f, fi), cfg_safe(v, sv));
         break;
     }
 }
@@ -1390,7 +1367,7 @@ static void build_users(form_t *f, const cfg_t *cur)
         strcpy(u->name, name);
         if (pw[0]) strcpy(u->secret, pw);
         else if (j < ncur) strcpy(u->secret, cur->users[j].secret);
-        else fail(f, "[ppp] user '%s': a new user needs a password", safe(name, sn));
+        else fail(f, "[ppp] user '%s': a new user needs a password", cfg_safe(name, sn));
     }
     /* Closed up when all is well. On an error the page comes back with the
      * rows where they were posted, so the next post's row numbers still
@@ -1623,7 +1600,7 @@ int settings_apply(const cfg_t *cur, const char *body, size_t len, cfg_t *out,
             while (n && v[n - 1] == ' ') n--;
             if (n < sizeof t) { memcpy(t, v, n); t[n] = '\0'; }
             if (n >= sizeof t || cfg_parse_ip(t, &a) || !cfg_webtv_usable(a))
-                fail(&f, "[services] webtv_server: the address '%s' cannot be a WebTV server", safe(v, sv));
+                fail(&f, "[services] webtv_server: the address '%s' cannot be a WebTV server", cfg_safe(v, sv));
             else out->webtv_addr = a;
         }
     }
@@ -1701,7 +1678,6 @@ int login_check(const char *body, size_t len, const char *pw)
     if (seen != 3) diff = 1;
     strcpy(wu, "admin");
     for (i = 0; i < VAL_MAX && pw[i]; i++) wp[i] = pw[i];
-    for (i = 0; i < sizeof user; i++)
-        diff |= (unsigned)(unsigned char)(user[i] ^ wu[i]) | (unsigned)(unsigned char)(pass[i] ^ wp[i]);
+    diff |= cfg_ct_diff(user, wu, sizeof user) | cfg_ct_diff(pass, wp, sizeof pass);
     return diff == 0;
 }
