@@ -581,7 +581,9 @@ static int body_length(httpd_t *h, httpd_conn_t *c, const char *p, size_t n, siz
 /* ---- who may see the pages -------------------------------------------------- */
 
 #define SESSION_MS    (15u * 60u * 1000u)   /* a session ends this long after its last use */
-#define LOGIN_HOLD_MS 1000u                 /* after a wrong login nobody is heard this long */
+#define LOGIN_HOLD_MS     1000u             /* the first hold of an address after a wrong login */
+#define LOGIN_HOLD_MAX_MS 60000u            /* holds double up to this; an address quiet this
+                                               long after its hold is forgotten */
 #define SID_LEN       32
 
 /* The look the request's theme cookie asks for (page.h, page_theme): 1
@@ -689,11 +691,79 @@ static void sessions_end(httpd_t *h)
     for (j = 0; j < HTTPD_SESSIONS; j++) h->sess[j].on = 0;
 }
 
+/* ---- wrong logins, held per client address --------------------------------- */
+
+/* the milliseconds left of the hold of place j; 0 when none runs (a hold is
+ * never longer than LOGIN_HOLD_MAX_MS, which keeps this right across wrap) */
+static uint32_t hold_left(const httpd_t *h, int j, uint32_t now)
+{
+    uint32_t left = h->hold[j].until - now;
+    return h->hold[j].on && left <= LOGIN_HOLD_MAX_MS ? left : 0;
+}
+
+/* The place of addr in the table, or -1. A place whose hold ended
+ * LOGIN_HOLD_MAX_MS ago with no wrong login since is freed on the way. */
+static int hold_find(httpd_t *h, uint32_t addr, uint32_t now)
+{
+    int j, at = -1;
+    for (j = 0; j < HTTPD_HOLD_HOSTS; j++) {
+        if (h->hold[j].on && !hold_left(h, j, now) && (uint32_t)(now - h->hold[j].until) >= LOGIN_HOLD_MAX_MS)
+            h->hold[j].on = 0;
+        if (h->hold[j].on && h->hold[j].addr == addr) at = j;
+    }
+    return at;
+}
+
+/* the milliseconds addr still has to wait before a login is looked at; 0: none */
+static uint32_t held(httpd_t *h, uint32_t addr, uint32_t now)
+{
+    int j = hold_find(h, addr, now);
+    return j < 0 ? 0 : hold_left(h, j, now);
+}
+
+/* A wrong login from addr. The hold starts at a second and doubles with
+ * each further one, to LOGIN_HOLD_MAX_MS. A mistyped Basic password is no
+ * attack, so before an address's first hold Basic credentials get three
+ * tries in a row. */
+static void hold_wrong(httpd_t *h, uint32_t addr, int basic, uint32_t now)
+{
+    int j = hold_find(h, addr, now);
+    if (j < 0) {
+        /* a free place, or that of the oldest wrong login */
+        int k;
+        for (j = k = 0; k < HTTPD_HOLD_HOSTS; k++) {
+            if (!h->hold[k].on) { j = k; break; }
+            if ((uint32_t)(now - h->hold[k].last) > (uint32_t)(now - h->hold[j].last)) j = k;
+        }
+        h->hold[j].addr = addr;
+        h->hold[j].on = 1;
+        h->hold[j].bad = 0;
+        h->hold[j].hold_ms = LOGIN_HOLD_MS;
+        h->hold[j].until = now;
+    }
+    h->hold[j].last = now;
+    if (basic && h->hold[j].hold_ms == LOGIN_HOLD_MS && ++h->hold[j].bad < 3) {
+        h->hold[j].until = now;             /* no hold yet; quiet from now */
+        return;
+    }
+    h->hold[j].bad = 0;
+    h->hold[j].until = now + h->hold[j].hold_ms;
+    h->hold[j].hold_ms = h->hold[j].hold_ms >= LOGIN_HOLD_MAX_MS / 2 ? LOGIN_HOLD_MAX_MS : 2u * h->hold[j].hold_ms;
+}
+
+/* a right login from addr: its slate is clean */
+static void hold_clear(httpd_t *h, uint32_t addr, uint32_t now)
+{
+    int j = hold_find(h, addr, now);
+    if (j >= 0) h->hold[j].on = 0;
+}
+
 /* Without an admin password everybody may. With one: the session cookie
  * of the login page, or Basic credentials (scripts). 1 = may, 0 = may not
  * and offered nothing, -1 = offered Basic credentials that are wrong. */
-static int authorised(httpd_t *h, const char *p, size_t n, uint32_t now)
+static int authorised(httpd_t *h, const httpd_conn_t *c, size_t n, uint32_t now)
 {
+    const char *p = c->rx;
     hdr_t hd;
 
     if (!h->cfg->admin_password[0]) return 1;
@@ -701,11 +771,9 @@ static int authorised(httpd_t *h, const char *p, size_t n, uint32_t now)
     if (hd.count) {
         /* the same hold as for a wrong login: while it lasts no password is
          * even looked at, so guessing goes no faster this way than by /login */
-        if (h->hold_on && (int32_t)(h->hold_until - now) > 0) return -1;
-        h->hold_on = 0;
-        if (hd.count == 1 && auth_ok(hd.v, hd.len, h->cfg->admin_password)) { h->bad_auth = 0; return 1; }
-        /* a mistyped password is no attack: the hold comes with the third in a row */
-        if (++h->bad_auth >= 3) { h->bad_auth = 0; h->hold_on = 1; h->hold_until = now + LOGIN_HOLD_MS; }
+        if (held(h, c->peer, now)) return -1;
+        if (hd.count == 1 && auth_ok(hd.v, hd.len, h->cfg->admin_password)) { hold_clear(h, c->peer, now); return 1; }
+        hold_wrong(h, c->peer, 1, now);
         return -1;
     }
     return session_ok(h, p, n, now);
@@ -766,11 +834,11 @@ static void login_done(httpd_t *h, httpd_conn_t *c, uint32_t now)
 
     if (r < 0) { respond_text(h, c, 400, NULL, NULL, 0, now); return; }
     if (r == 0) {
-        h->hold_on = 1;
-        h->hold_until = now + LOGIN_HOLD_MS;
+        hold_wrong(h, c->peer, 0, now);
         finish(h, c, 401, CT_HTML, NULL, login_render_html(1, body, HTTPD_BODY_MAX), 0, now);
         return;
     }
+    hold_clear(h, c->peer, now);
     if (session_new(h, now)) { respond_text(h, c, 500, NULL, NULL, 0, now); return; }
     sb_init(&s, extra, sizeof extra);
     sb_puts(&s, "Location: /\r\nSet-Cookie: sid="); sb_puts(&s, h->sid);
@@ -936,7 +1004,7 @@ static void settings_request(httpd_t *h, httpd_conn_t *c, size_t n, int method, 
     if (method == M_OTHER) { respond_text(h, c, 405, ALLOW_FORM, NULL, 0, now); return; }
 
     {
-        int a = authorised(h, p, n, now);
+        int a = authorised(h, c, n, now);
         if (a != 1) { refuse(h, c, a, method != M_POST, head_only, now); return; }
     }
     if (!h->cfg->admin_password[0] && !host_is_address(p, n)) {
@@ -1017,7 +1085,7 @@ static void firmware_request(httpd_t *h, httpd_conn_t *c, size_t n, int method, 
         respond_text(h, c, 405, (sub == 1 || sub == 3) ? "Allow: POST\r\n" : sub == 2 ? ALLOW_FORM : ALLOW_READ, NULL, head_only, now);
         return;
     }
-    a = authorised(h, p, n, now);
+    a = authorised(h, c, n, now);
     if (a != 1) { refuse(h, c, a, method != M_POST, head_only, now); return; }
     if (!h->cfg->admin_password[0] && !host_is_address(p, n)) {
         respond_text(h, c, 403, NULL, BY_ADDRESS, head_only, now);
@@ -1137,7 +1205,7 @@ static void handle(httpd_t *h, httpd_conn_t *c, size_t n, uint32_t now)
     if (plen == 14 && memcmp(uri, "/dreamcast/vpn", 14) == 0) {
         int a;
         if (method != M_POST) { respond_text(h, c, 405, "Allow: POST\r\n", NULL, method == M_HEAD, now); return; }
-        a = authorised(h, c->rx, n, now);
+        a = authorised(h, c, n, now);
         if (a != 1) { refuse(h, c, a, 0, 0, now); return; }
         if (!h->cfg->admin_password[0] && !host_is_address(c->rx, n)) { respond_text(h, c, 403, NULL, BY_ADDRESS, 0, now); return; }
         if (!h->vpn) { respond_text(h, c, 403, NULL, "A profile cannot be kept here.", 0, now); return; }
@@ -1159,7 +1227,7 @@ static void handle(httpd_t *h, httpd_conn_t *c, size_t n, uint32_t now)
         if (method != M_GET && method != M_POST) {
             respond_text(h, c, 405, "Allow: GET, POST\r\n", NULL, method == M_HEAD, now); return;
         }
-        a = authorised(h, c->rx, n, now);
+        a = authorised(h, c, n, now);
         if (a != 1) { refuse(h, c, a, 0, 0, now); return; }
         if (!h->cfg->admin_password[0] && !host_is_address(c->rx, n)) {
             respond_text(h, c, 403, NULL, BY_ADDRESS, 0, now); return;
@@ -1204,7 +1272,7 @@ static void handle(httpd_t *h, httpd_conn_t *c, size_t n, uint32_t now)
         int a;
 
         if (method != M_POST) { respond_text(h, c, 405, "Allow: POST\r\n", NULL, method == M_HEAD, now); return; }
-        a = authorised(h, c->rx, n, now);
+        a = authorised(h, c, n, now);
         if (a != 1) { refuse(h, c, a, 0, 0, now); return; }
         if (!h->cfg->admin_password[0] && !host_is_address(c->rx, n)) {
             respond_text(h, c, 403, NULL, BY_ADDRESS, 0, now);
@@ -1228,10 +1296,16 @@ static void handle(httpd_t *h, httpd_conn_t *c, size_t n, uint32_t now)
         if (!h->cfg->admin_password[0]) {       /* nothing to log in to */
             respond_text(h, c, 303, "Location: /settings\r\n", NULL, method == M_HEAD, now);
         } else if (method == M_POST) {
-            if (h->hold_on && (int32_t)(h->hold_until - now) > 0)
-                respond_text(h, c, 429, NULL, "Wait a second and try again.", 0, now);
-            else { h->hold_on = 0; take_body(h, c, n, LOGIN_BODY_MAX, 1, now); }
-        } else if (authorised(h, c->rx, n, now) == 1) {
+            uint32_t wait = held(h, c->peer, now);
+            if (wait) {
+                /* whole seconds, rounded up */
+                char ra[40]; sbuf_t s;
+                sb_init(&s, ra, sizeof ra);
+                sb_puts(&s, "Retry-After: "); sb_u64(&s, (wait + 999u) / 1000u); sb_puts(&s, "\r\n");
+                sb_end(&s);
+                respond_text(h, c, 429, ra, "Too many wrong logins from this address. Wait and try again.", 0, now);
+            } else take_body(h, c, n, LOGIN_BODY_MAX, 1, now);
+        } else if (authorised(h, c, n, now) == 1) {
             respond_text(h, c, 303, "Location: /\r\n", NULL, method == M_HEAD, now);
         } else {
             finish(h, c, 200, CT_HTML, NULL, login_render_html(0, body, HTTPD_BODY_MAX),
@@ -1301,7 +1375,7 @@ static void handle(httpd_t *h, httpd_conn_t *c, size_t n, uint32_t now)
         return;
     }
     {
-        int a = authorised(h, c->rx, n, now);
+        int a = authorised(h, c, n, now);
         if (a != 1) { refuse(h, c, a, view != V_JSON && view != V_JSON2 && view != V_CALL_JSON && view != V_CALL_SPEC, head_only, now); return; }
     }
     respond(h, c, 200, view, head_only, now);
@@ -1414,6 +1488,17 @@ static int set_nonblock_cloexec(int fd)
 
 int httpd_adopt(httpd_t *h, int fd, uint32_t now_ms)
 {
+    struct sockaddr_in sa;
+    socklen_t sl = sizeof sa;
+    uint32_t peer = 0;
+    memset(&sa, 0, sizeof sa);
+    if (fd >= 0 && getpeername(fd, (struct sockaddr *)&sa, &sl) == 0 && sa.sin_family == AF_INET)
+        peer = ntohl(sa.sin_addr.s_addr);
+    return httpd_adopt_from(h, fd, peer, now_ms);
+}
+
+int httpd_adopt_from(httpd_t *h, int fd, uint32_t peer, uint32_t now_ms)
+{
     httpd_conn_t *c;
     int i;
 
@@ -1440,6 +1525,7 @@ int httpd_adopt(httpd_t *h, int fd, uint32_t now_ms)
     }
     c = &h->conn[i];
     c->fd = fd;
+    c->peer = peer;
     c->state = HC_RECV;
     c->deadline = now_ms + h->rx_timeout_ms;
     c->rx_len = c->tx_off = c->tx_end = 0;

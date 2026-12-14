@@ -35,9 +35,14 @@
  * session cookie that POST /login hands out (a few sessions, each 15 minutes
  * after its last use, HttpOnly, SameSite=Lax), or HTTP Basic credentials
  * with the user name admin (for scripts). A browser without either is sent
- * to /login (303); a wrong login, or the third wrong Basic password in a
- * row, holds further tries for a second (429, or 401 for Basic). Without an admin password there is no login and the
- * pages are open to the LAN.
+ * to /login (303). A wrong login, or the third wrong Basic password in a
+ * row, holds further tries from that client address (429 with Retry-After,
+ * or 401 for Basic): for a second, then twice as long after each further
+ * wrong one, up to a minute. A right login, or a minute without a wrong one
+ * after the hold, starts it over. HTTPD_HOLD_HOSTS addresses are kept; one
+ * more takes the place of the one whose last wrong login is the oldest. An
+ * address with no wrong login is never held. Without an admin password
+ * there is no login and the pages are open to the LAN.
  *
  * /cgi-bin/login, where the
  * stock firmware of the box sent browsers for good, is a 302 to /.
@@ -114,6 +119,8 @@
 
 #define HTTPD_MAX_CONN     4
 #define HTTPD_SESSIONS     4      /* logins at a time; one more replaces the one unused the longest */
+#define HTTPD_HOLD_HOSTS   8      /* client addresses with recent wrong logins, each held on its own;
+                                     one more replaces the one whose last wrong login is the oldest */
 #define HTTPD_REQ_MAX      2048   /* largest request head accepted */
 #define HTTPD_POST_MAX     SETTINGS_BODY_MAX  /* largest body of a posted
                                      settings form (8192) */
@@ -135,6 +142,7 @@
 
 typedef struct {
     int      fd;                 /* -1 when the slot is free */
+    uint32_t peer;               /* the client's IPv4 address, host order; 0 if not known */
     int      state;
     uint32_t deadline;           /* now_ms value at which the state expires */
     size_t   rx_len;
@@ -225,9 +233,14 @@ typedef struct httpd {
                                     restarts the box when the answer is out
                                     (httpd_active() == 0) */
     httpd_fw_t      fw;
-    int             hold_on;     /* a wrong login: none accepted until hold_until */
-    int             bad_auth;    /* wrong Authorization headers in a row (three: the hold) */
-    uint32_t        hold_until;
+    struct {                     /* client addresses with recent wrong logins */
+        uint32_t    addr;        /* IPv4, host order (0: a client of no known address) */
+        int         on;
+        int         bad;         /* wrong Basic credentials in a row before its first hold */
+        uint32_t    hold_ms;     /* the next hold: a second, doubling with each to a minute */
+        uint32_t    until;       /* now_ms at which its hold ends */
+        uint32_t    last;        /* now_ms of its last wrong login */
+    } hold[HTTPD_HOLD_HOSTS];
     httpd_conn_t    conn[HTTPD_MAX_CONN];
 } httpd_t;
 
@@ -308,6 +321,9 @@ int httpd_listen(httpd_t *h, uint32_t bind_addr, uint16_t port, const char *ifna
  * Returns the slot index, or -1 if the table is full or the fd is unusable
  * (the fd is closed). */
 int httpd_adopt(httpd_t *h, int fd, uint32_t now_ms);
+/* The same, with the client's IPv4 address (host order) given rather than
+ * asked of the socket; wrong logins are held per address. */
+int httpd_adopt_from(httpd_t *h, int fd, uint32_t peer, uint32_t now_ms);
 
 /* One step: accept what is waiting, move every connection along as far as
  * it goes without blocking, enforce the deadlines. */

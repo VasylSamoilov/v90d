@@ -1073,7 +1073,7 @@ included.
 | `GET` or `HEAD` on `/settings` | 200, or 401 (below) |
 | `POST` on `/settings` | 303, or one of the refusals below |
 | any view, an admin password is set, no session cookie and no `Authorization` header | 303 to `/login` for the pages, 401 for `/status.json`, `/calls/log.json`, `/calls/spec` and for posts |
-| `POST /login` with the user name `admin` and the admin password | 303 to `/` with the session cookie; wrong: 401 with the page again, then 429 for a second |
+| `POST /login` with the user name `admin` and the admin password | 303 to `/` with the session cookie; wrong: 401 with the page again, then 429 (with `Retry-After`) for that client address, a second at first and twice as long after each further wrong login, up to a minute |
 | `GET /logout` | 303 to `/`, the session of that cookie is over |
 | `POST /restart` (authorised, same origin) | 200, and `restart_asked` is set for the owner of the server |
 | `GET` or `HEAD` on `/cgi-bin/login` | 302 to `/` (the stock firmware of the HT802 sent browsers there for good, and browsers remember) |
@@ -1133,9 +1133,16 @@ Refusals of a `POST /settings`, in the order they are checked:
   form.
 - With a password set, `/settings` needs HTTP Basic authentication (RFC
   7617), user name `admin`. Credentials are compared in constant time. The
-  status page, the JSON and `/config` stay open. There is no limit on
-  attempts. Basic credentials, like the form itself, cross the LAN
-  unencrypted.
+  status page, the JSON and `/config` stay open. Wrong logins are held
+  per client address: after a wrong login (or the third wrong Basic
+  password in a row) that address is not heard for a second, then for
+  twice as long after each further wrong one, up to a minute, so guessing
+  slows to about one try a minute. A right login, or a minute without a
+  wrong one after the hold, starts it over. The server remembers 8
+  addresses; a ninth takes the place of the one whose last wrong login is
+  the oldest. An address with no wrong login is never held, so one host
+  cannot lock the admin out for everyone. Basic credentials, like the form
+  itself, cross the LAN unencrypted.
 - After the admin password was changed through the form, the browser asks
   for the new one on the next page.
 - Cross-site requests: a page on another site can make a browser post a

@@ -2507,16 +2507,17 @@ static void test_login(void)
     CHECK_EQ_I(post_to("/login", "", "user=admin&password=nope"), 401);
     CHECK(strstr(resp, "Wrong user name or password") != NULL && strstr(resp, "<form") != NULL);
     CHECK(strstr(resp, "Set-Cookie") == NULL && strstr(resp, "WWW-Authenticate") == NULL);
-    /* and for a second after a failure nobody is listened to, right or wrong */
+    /* and for a second after a failure that address is not listened to,
+     * right or wrong; twice as long after each further one */
     CHECK_EQ_I(post_to("/login", "", "user=admin&password=s3cret%2B%26%3D"), 429);
     CHECK(strstr(resp, "Set-Cookie") == NULL);
     now += 1001;
     CHECK_EQ_I(post_to("/login", "", "user=root&password=s3cret%2B%26%3D"), 401);
-    now += 1001;
+    now += 2001;
     CHECK_EQ_I(post_to("/login", "", "user=admin"), 401);
-    now += 1001;
+    now += 4001;
     CHECK_EQ_I(post_to("/login", "", "password=s3cret%2B%26%3D"), 401);
-    now += 1001;
+    now += 8001;
     /* malformed, from another site, too long */
     CHECK_EQ_I(post_to("/login", "", "user=admin&password=%zz"), 400);
     CHECK_EQ_I(post_to("/login", "", "user=admin&user=admin&password=x"), 400);
@@ -2670,6 +2671,136 @@ static void test_login(void)
     CHECK_EQ_I(post_to("/login", "", "user=admin&password="), 303);
     CHECK(strstr(resp, "Set-Cookie") == NULL);
     C = before;
+}
+
+/* one whole exchange on a fresh connection from the IPv4 address peer */
+static int exchange_from(uint32_t peer, const char *req, char *out, int cap)
+{
+    int sv[2], len;
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) { perror("socketpair"); exit(2); }
+    fcntl(sv[0], F_SETFL, fcntl(sv[0], F_GETFL) | O_NONBLOCK);
+    if (httpd_adopt_from(&H, sv[1], peer, now) < 0) { close(sv[0]); out[0] = 0; return -1; }
+    csend(sv[0], req, strlen(req));
+    len = cread(sv[0], out, cap, 200);
+    close(sv[0]);
+    step(3);
+    return len;
+}
+static int code_from(uint32_t peer, const char *req)
+{
+    resp_t r;
+    int len = exchange_from(peer, req, resp, sizeof resp);
+    return len > 0 && parse_resp(resp, len, &r) ? r.code : -1;
+}
+/* POST /login from peer with this password */
+static int login_from(uint32_t peer, const char *pw)
+{
+    char req[400];
+    snprintf(req, sizeof req, "POST /login HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n"
+             "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: %d\r\n\r\nuser=admin&password=%s",
+             (int)(20 + strlen(pw)), pw);
+    return code_from(peer, req);
+}
+/* GET /status.json from peer with Basic credentials admin:pw */
+static int basic_from(uint32_t peer, const char *pw)
+{
+    char req[400];
+    snprintf(req, sizeof req, "GET /status.json HTTP/1.0\r\n%s\r\n", basic("admin", pw));
+    return code_from(peer, req);
+}
+
+/* Wrong logins are held per client address, each source with a hold that
+ * doubles from a second up to a minute, so that guessing slows to about one
+ * try a minute and one host on the LAN cannot lock the admin out for every
+ * other. */
+static void test_login_hold(void)
+{
+    const uint32_t A = 0x0a000005u, B = 0x0a000006u, D = 0x0a000007u, E = 0x0a000008u;
+    static const uint32_t holds[] = { 1000, 2000, 4000, 8000, 16000, 32000, 60000, 60000 };
+    cfg_t before = C;
+    uint32_t t;                         /* when the last wrong login was answered */
+    size_t k;
+    int i;
+
+    fixture();
+    strcpy(C.admin_password, "pw");
+
+    /* A's wrong login holds A, and only A */
+    t = now;
+    CHECK_EQ_I(login_from(A, "no"), 401);
+    CHECK_EQ_I(login_from(A, "pw"), 429);
+    CHECK(strstr(resp, "Retry-After: 1\r\n") != NULL);
+    CHECK_EQ_I(login_from(B, "pw"), 303);
+    CHECK_EQ_I(basic_from(B, "pw"), 200);
+    CHECK_EQ_I(basic_from(A, "pw"), 401);              /* Basic is held for A as well */
+
+    /* each further wrong one from A doubles the hold, up to a minute */
+    for (k = 0; k < sizeof holds / sizeof holds[0]; k++) {
+        now = t + holds[k] - 50;
+        CHECK_EQ_I(login_from(A, "pw"), 429);
+        if (k == 3) CHECK_EQ_I(login_from(B, "pw"), 303);     /* B never waits for A */
+        now = t + holds[k];
+        t = now;
+        CHECK_EQ_I(login_from(A, "no"), 401);
+    }
+    CHECK(strstr(resp, "Retry-After") == NULL);
+    CHECK_EQ_I(login_from(A, "pw"), 429);
+    CHECK(strstr(resp, "Retry-After: 60\r\n") != NULL);
+    /* a right one ends it: the next wrong one holds a second again */
+    now = t + 60000;
+    CHECK_EQ_I(login_from(A, "pw"), 303);
+    t = now;
+    CHECK_EQ_I(login_from(A, "no"), 401);
+    now = t + 1000;
+    t = now;
+    CHECK_EQ_I(login_from(A, "no"), 401);              /* two seconds now */
+    now = t + 1950;
+    CHECK_EQ_I(login_from(A, "pw"), 429);
+    /* and so does a quiet minute after the hold */
+    now = t + 2000 + 60000;
+    t = now;
+    CHECK_EQ_I(login_from(A, "no"), 401);
+    now = t + 950;
+    CHECK_EQ_I(login_from(A, "pw"), 429);
+    now = t + 1000;
+    CHECK_EQ_I(login_from(A, "pw"), 303);
+
+    /* Basic: a mistyped password or two go free, the third brings the hold,
+     * for that address alone */
+    CHECK_EQ_I(basic_from(D, "no"), 401);
+    CHECK_EQ_I(basic_from(D, "no"), 401);
+    CHECK_EQ_I(basic_from(D, "pw"), 200);              /* and a right one starts the count again */
+    CHECK_EQ_I(basic_from(D, "no"), 401);
+    CHECK_EQ_I(basic_from(D, "no"), 401);
+    t = now;
+    CHECK_EQ_I(basic_from(D, "no"), 401);
+    CHECK_EQ_I(basic_from(D, "pw"), 401);              /* held */
+    CHECK_EQ_I(login_from(D, "pw"), 429);
+    CHECK_EQ_I(basic_from(E, "pw"), 200);
+    CHECK_EQ_I(login_from(E, "pw"), 303);
+    /* after the first hold every wrong one counts */
+    now = t + 1000;
+    t = now;
+    CHECK_EQ_I(basic_from(D, "no"), 401);
+    now = t + 1950;
+    CHECK_EQ_I(basic_from(D, "pw"), 401);
+    now = t + 2000;
+    CHECK_EQ_I(basic_from(D, "pw"), 200);
+
+    /* the table is HTTPD_HOLD_HOSTS places: one source more takes the place
+     * of the one whose last wrong login is the oldest, and every other
+     * stays held */
+    now += 120000;
+    for (i = 0; i <= HTTPD_HOLD_HOSTS; i++)
+        CHECK_EQ_I(login_from(0x0a000100u + (uint32_t)i, "no"), 401);
+    CHECK_EQ_I(login_from(0x0a000100u, "pw"), 303);    /* forgotten */
+    for (i = 2; i <= HTTPD_HOLD_HOSTS; i++)
+        CHECK_EQ_I(login_from(0x0a000100u + (uint32_t)i, "pw"), 429);
+    CHECK_EQ_I(login_from(B, "pw"), 303);
+
+    C = before;
+    fixture();
+    httpd_on_save(&H, on_save, &sv);
 }
 
 static void test_settings_fuzz(void)
@@ -2952,6 +3083,7 @@ int main(void)
     test_post_without_origin();
     test_settings_auth();
     test_login();
+    test_login_hold();
     test_restart();
     test_firmware();
     test_pages();
