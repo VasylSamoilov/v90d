@@ -5,6 +5,8 @@
  * pipelined and random input, table exhaustion, readers that stall, and
  * for the settings form bad bodies, missing or wrong credentials and
  * requests from other sites. */
+#define _XOPEN_SOURCE 700
+#include <stdlib.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <string.h>
