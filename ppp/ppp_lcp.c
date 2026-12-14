@@ -1,11 +1,22 @@
 /* LCP (RFC 1661): our request, the judgement of the peer's, the
  * Echo keepalive, Protocol-Reject handling. */
+#include <string.h>
 #include "ppp_int.h"
 
-static uint8_t chap_alg(unsigned a)
-{
-    return a == PPP_AUTH_MSCHAPV1 ? CHAP_ALG_MSCHAP1 : a == PPP_AUTH_MSCHAPV2 ? CHAP_ALG_MSCHAP2 : CHAP_ALG_MD5;
-}
+/* The Authentication-Protocol option's value for each method we do
+ * (RFC 1334 2.1.1, RFC 1994 3, RFC 2433 and 2759): what our request
+ * carries, and what a Nak of it is read as. */
+static const struct {
+    uint8_t auth;               /* PPP_AUTH_* */
+    uint8_t len;                /* of the value */
+    uint8_t val[3];
+} auth_opt[] = {
+    { PPP_AUTH_PAP,      2, { PPP_PROTO_PAP >> 8,  PPP_PROTO_PAP & 0xff,  0 } },
+    { PPP_AUTH_CHAP,     3, { PPP_PROTO_CHAP >> 8, PPP_PROTO_CHAP & 0xff, CHAP_ALG_MD5 } },
+    { PPP_AUTH_MSCHAPV1, 3, { PPP_PROTO_CHAP >> 8, PPP_PROTO_CHAP & 0xff, CHAP_ALG_MSCHAP1 } },
+    { PPP_AUTH_MSCHAPV2, 3, { PPP_PROTO_CHAP >> 8, PPP_PROTO_CHAP & 0xff, CHAP_ALG_MSCHAP2 } },
+};
+#define N_AUTH_OPT (sizeof auth_opt / sizeof auth_opt[0])
 
 /* ---------------------------------------------------------------- */
 /* LCP */
@@ -72,7 +83,7 @@ static void lcp_reset(ppp_fsm_t *f)
 static size_t lcp_build_cr(ppp_fsm_t *f, uint8_t *o, size_t max)
 {
     ppp_t *p = (ppp_t *)f->ctx;
-    size_t n = 0;
+    size_t n = 0, i;
 
     (void)max;   /* at most 25 octets; the scratch area is far larger */
     if (p->w_mru) {
@@ -87,17 +98,13 @@ static size_t lcp_build_cr(ppp_fsm_t *f, uint8_t *o, size_t max)
         put32(o + n, p->accm);
         n += 4;
     }
-    if (is_chap(p->w_auth)) {
+    for (i = 0; i < N_AUTH_OPT; i++) {
+        if (auth_opt[i].auth != p->w_auth)
+            continue;
         o[n++] = LCP_OPT_AUTH;
-        o[n++] = 5;
-        o[n++] = (uint8_t)(PPP_PROTO_CHAP >> 8);
-        o[n++] = (uint8_t)PPP_PROTO_CHAP;
-        o[n++] = chap_alg(p->w_auth);
-    } else if (p->w_auth == PPP_AUTH_PAP) {
-        o[n++] = LCP_OPT_AUTH;
-        o[n++] = 4;
-        o[n++] = (uint8_t)(PPP_PROTO_PAP >> 8);
-        o[n++] = (uint8_t)PPP_PROTO_PAP;
+        o[n++] = (uint8_t)(2 + auth_opt[i].len);
+        memcpy(o + n, auth_opt[i].val, auth_opt[i].len);
+        n += auth_opt[i].len;
     }
     if (p->w_magic) {
         o[n++] = LCP_OPT_MAGIC;
@@ -273,17 +280,10 @@ static void lcp_recv_nak(ppp_fsm_t *f, const uint8_t *opts, size_t len)
         case LCP_OPT_AUTH:
             if (p->w_auth) {
                 unsigned sug = 0;
-                if (vlen == 2 && val[0] == 0xc0 && val[1] == 0x23)
-                    sug = PPP_AUTH_PAP;
-                else if (vlen == 3 && val[0] == 0xc2 && val[1] == 0x23 &&
-                         val[2] == CHAP_ALG_MD5)
-                    sug = PPP_AUTH_CHAP;
-                else if (vlen == 3 && val[0] == 0xc2 && val[1] == 0x23 &&
-                         val[2] == CHAP_ALG_MSCHAP2)
-                    sug = PPP_AUTH_MSCHAPV2;
-                else if (vlen == 3 && val[0] == 0xc2 && val[1] == 0x23 &&
-                         val[2] == CHAP_ALG_MSCHAP1)
-                    sug = PPP_AUTH_MSCHAPV1;
+                size_t i;
+                for (i = 0; i < N_AUTH_OPT; i++)
+                    if (vlen == auth_opt[i].len && memcmp(val, auth_opt[i].val, vlen) == 0)
+                        sug = auth_opt[i].auth;
                 /* anything else (EAP, say) is no suggestion we can take */
                 lcp_auth_refused(p, sug);
             }
