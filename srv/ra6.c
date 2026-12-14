@@ -12,9 +12,9 @@
 #include <netinet/icmp6.h>
 #include <sys/socket.h>
 #include "ra6.h"
+#include "octets.h"
 
 /* ------------------------------------------------------------- parsing */
-static uint32_t be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
 
 void ra6_expire(ra6_info *in, uint32_t now)
 {
@@ -39,7 +39,7 @@ int ra6_parse(const uint8_t *m, size_t n, uint32_t now, ra6_info *in)
         const uint8_t *o = m + i;
         if (len == 0 || i + len > n) return -1;     /* RFC 4861 4.6: a zero length is invalid */
         if (o[0] == 25 && len >= 24) {              /* RDNSS: lifetime, then addresses */
-            uint32_t life = be32(o + 4);
+            uint32_t life = rd32(o + 4);
             size_t k, na = (len - 8) / 16;
             if (!dns_seen) { t.n_dns = 0; dns_seen = 1; }
             for (k = 0; k < na && life; k++) {
