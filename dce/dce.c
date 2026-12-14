@@ -223,8 +223,10 @@ void dce_init_zeroed(dce_t *d, const dce_cfg_t *cfg)
     mc.on_event = modem_event;
     d->modem = v90m_init(d->modem_mem.b, sizeof d->modem_mem.b, &mc, NULL);
     d->v42 = v90m_ec_init(d->v42_mem.b, sizeof d->v42_mem.b, &d->cfg.v42, NULL);
+    int legacy = cfg->force_v22 ? V90M_CONN_V22 : cfg->exact_conn;
     if (!d->modem || !d->v42 ||
-        (cfg->force_v22 && v90m_set_legacy(d->modem, V90M_CONN_V22) != V90M_OK)) {
+        ((legacy == V90M_CONN_V22 || legacy == V90M_CONN_V32 || legacy == V90M_CONN_BELL212A) &&
+         v90m_set_legacy(d->modem, (v90m_conn)legacy) != V90M_OK)) {
         d->state = DCE_ENDED;           /* a configuration the modem refuses */
         d->end_reason = DCE_END_NO_CARRIER;
         return;
@@ -622,6 +624,19 @@ static void ms_step(dce_t *d, int retraining)
         break;
     case DCE_NEGOTIATING:
         vs = v90m_ec_state(d->v42);
+        if (vs == V90M_EC_CONNECTED || vs == V90M_EC_ASYNC) {
+            /* Courier HST starts on a provisional V.22bis carrier. Only
+             * accept the switch to MNP-HST, never ordinary V.22bis. */
+            if (d->cfg.exact_conn == V90M_CONN_HST) {
+                v90m_ec_status ec;
+                v90m_ec_get_status(d->v42, &ec);
+                if (!ec.hst || ec.protocol != V90M_EC_PROTO_MNP) {
+                    end_now(d, DCE_END_NO_CARRIER);
+                    break;
+                }
+            }
+            d->ec_established = 1;
+        }
         if (d->hangup_req) {
             v90m_ec_release(d->v42);
             begin_close(d, DCE_END_LOCAL, 1);
@@ -825,6 +840,8 @@ static int after_sample(dce_t *d)
          * caller chose the other upstream (V.92 PCM or V.90's V.34, 9.3);
          * HST: a channel reversal or a back channel's new rate */
         int moved = ms.tx_bps != d->bitrate || ms.rx_bps != d->rx_bitrate;
+        if (moved && d->bitrate > 0 && d->rx_bitrate > 0 && ms.tx_bps > 0 && ms.rx_bps > 0)
+            d->rate_changes++;
         if (moving_mod(d, &ms)) d->modulation = (int)ms.modulation;
         d->conn = conn_of(d);       /* V.32terbo renegotiated to 14400 is V.32bis */
         d->bitrate = ms.tx_bps;
@@ -841,6 +858,13 @@ static int after_sample(dce_t *d)
     }
     if (d->state == DCE_TRAINING && ms.connected) {
         d->modulation = (int)ms.modulation;
+        /* Some modes require a companion offer. Reject its fallback
+         * before starting error control or passing any user data. */
+        if (d->cfg.exact_conn && d->cfg.exact_conn != conn_of(d) &&
+            !(d->cfg.exact_conn == V90M_CONN_HST && d->modulation == V90M_CONN_V22BIS)) {
+            end_now(d, DCE_END_NO_CARRIER);
+            return 0;
+        }
         d->conn = d->conn_start = conn_of(d);
         d->bitrate = ms.tx_bps;
         d->rx_bitrate = ms.rx_bps;
@@ -949,6 +973,7 @@ void dce_get_status(const dce_t *d, dce_status_t *st)
     st->end_reason = d->end_reason;
     st->call_ms = d->call_ms;
     st->online_ms = d->online_ms;
+    st->rate_changes = d->rate_changes;
     st->raw = d->raw;
 
     if (d->modem) {
@@ -973,6 +998,17 @@ void dce_get_status(const dce_t *d, dce_status_t *st)
 
     if (d->v42_on) {
         v90m_ec_get_status(d->v42, &vs);
+        if (d->ec_established || vs.state == V90M_EC_CONNECTED || vs.state == V90M_EC_ASYNC) {
+            st->ec_protocol = vs.protocol;
+            st->agreed_alg = vs.comp_alg;
+            if (vs.comp_alg == V90M_EC_COMP_V42BIS) {
+                st->dict_tx = st->dict_rx = vs.comp_n2;
+                st->max_string = vs.comp_n7;
+            } else if (vs.comp_alg == V90M_EC_COMP_V44) {
+                st->dict_tx = vs.v44_n2_tx;
+                st->dict_rx = vs.v44_n2_rx;
+            }
+        }
         st->v42_state = vs.state;
         st->v42_reason = vs.reason;
         st->error_control = vs.state == V90M_EC_CONNECTED || vs.state == V90M_EC_RELEASING;

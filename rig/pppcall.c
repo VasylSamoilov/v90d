@@ -72,14 +72,14 @@ static void report(pppcall_t *c)
     if (s->state != o->state || s->ppp_phase != o->ppp_phase || s->error_control != o->error_control ||
         s->ip_up != o->ip_up || s->v42_state != o->v42_state) {
         snprintf(line, sizeof line, "%s: V.42 %s%s, PPP %s%s%s%s", state_name[s->state],
-                 s->error_control ? "LAPM" : s->v42_state == V90M_EC_ASYNC ? "none (start-stop)" : "detecting",
+                 s->error_control ? (s->ec_protocol == V90M_EC_PROTO_MNP ? "MNP" : "LAPM") : s->v42_state == V90M_EC_ASYNC ? "none (start-stop)" : "detecting",
                  !(s->comp_tx || s->comp_rx) ? "" : s->comp_alg == V90M_EC_COMP_V44 ? " + V.44" : " + V.42bis",
                  (unsigned)s->ppp_phase < 5 ? phase_name[s->ppp_phase] : "?",
                  s->ip_up ? ", IP up" : "", s->peer_name[0] ? ", user " : "", s->peer_name);
         c->cfg.log(line);
     }
     if (s->state == DCE_ENDED && o->state != DCE_ENDED) {
-        snprintf(line, sizeof line, "call over after %.1f s: %s; %lu pings answered, %lu other IP packets, LAPM %lu frames resent, %lu bad",
+        snprintf(line, sizeof line, "call over after %.1f s: %s; %lu pings answered, %lu other IP packets, %lu frames resent, %lu bad",
                  s->call_ms / 1000.0, dce_end_name(s->end_reason), c->pings, c->other_ip, s->lapm_retx, s->lapm_rx_bad);
         c->cfg.log(line);
     }

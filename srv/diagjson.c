@@ -172,6 +172,7 @@ static void setup(jw_t *w, const srv_t *s)
     const dce_cfg_t *c = &s->dce.cfg;
     open_(w, "modem_setup", '{');
     j_str(w, "role", c->originate ? "calling" : "answering");
+    if (c->exact_conn) j_str(w, "exact_mode", v90m_conn_name((v90m_conn)c->exact_conn));
     j_hex(w, "modulations", c->modulations, 8);
     j_hex(w, "options", c->options, 8);
     j_int(w, "tx_level_rms", c->tx_level);
@@ -400,6 +401,22 @@ static void modem(jw_t *w, const srv_t *s)
 
     open_(w, "modem", '{');
     if (!m) { close_(w, '}'); return; }
+#ifdef V90M_HAS_V32_START
+    if (s->v32_count) {
+        j_u32(w, "v32_dropped", s->v32_dropped);
+        open_(w, "v32_start", '[');
+        for (unsigned i = 0; i < s->v32_count; i++) {
+            const v90m_v32_start *v = &s->v32_log[i].state;
+            open_(w, NULL, '{');
+            j_u32(w, "sample", s->v32_log[i].sample);
+            j_int(w, "waiting", v->waiting); j_int(w, "receiver", v->receiver);
+            j_int(w, "turnaround", v->turnaround); j_int(w, "rate_word", v->rate_word);
+            j_int(w, "repeats", v->repeats); j_int(w, "e_word", v->e_word);
+            close_(w, '}');
+        }
+        close_(w, ']');
+    }
+#endif
     modem_plain(w, m);
     modem_versioned(w, m);
     modem_phase2(w, m);

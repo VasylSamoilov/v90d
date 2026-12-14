@@ -119,6 +119,9 @@ static void fill(status_t *s)
     s->snr_x10 = 382;
     s->v42 = ST_V42_LAPM;
     s->compression = 1;
+    s->link.protocol = ST_V42_LAPM;
+    s->link.algorithm = ST_MODEM_V42BIS;
+    s->link.dict_tx = s->link.dict_rx = 2048; s->link.max_string = 32;
     s->ppp = ST_PPP_RUNNING;
     strcpy(s->peer_name, "alice");
     s->peer_ip = IP(10, 64, 64, 2);
@@ -324,7 +327,8 @@ static void test_values(void)
     /* the line's box: its state in the title bar, then the call on it */
     CHECK(has(html, "<th>State</th><td><i class=led></i>Connected"));
     CHECK(has(html, "Downstream</th><td>52000 bit/s"));
-    CHECK(has(html, "<th>V.42</th><td>LAPM"));
+    CHECK(has(html, "<th>Error control</th><td>LAPM"));
+    CHECK(has(html, "V.42bis (2048 codewords, max string 32 bytes)"));
     CHECK(has(html, "Peer name</th><td>alice"));
     CHECK(has(html, "Peer address</th><td>10.64.64.2"));
     CHECK(has(html, "<tr><th>Up time</th><td>2 days, 03:04:05</td></tr>"));
@@ -361,7 +365,7 @@ static void test_enums(void)
                                         "x2", "k56flex", "v23", "hst", "vfc", "v32terbo", "v32" };
     static const char *const modh[] = { "none", "V.90", "V.34", "V.32bis", "V.22bis", "V.22", "V.21", "V.92", "Bell 103", "Bell 212A",
                                         "x2", "K56flex", "V.23", "HST", "V.FC", "V.32terbo", "V.32" };
-    static const char *const v42s[] = { "off", "detect", "lapm", "async" };
+    static const char *const v42s[] = { "off", "detect", "lapm", "async", "mnp" };
     static const char *const ppps[] = { "dead", "establish", "authenticate", "network", "running", "terminate" };
     status_t s;
     char want[96];
@@ -445,7 +449,7 @@ static void test_enums(void)
     s.step = ST_MOD_V22BIS; s.step_ms = 0;
     CHECK(status_render_json(&s, json, sizeof json) > 0);
     CHECK(has(json, ",\"step\":\"v22bis\",\"step_ms\":0,"));
-    for (i = 0; i < 4; i++) {
+    for (i = 0; i < 5; i++) {
         status_init(&s); s.v42 = (st_v42_t)i;
         CHECK(status_render_json(&s, json, sizeof json) > 0);
         snprintf(want, sizeof want, "\"v42\":\"%s\"", v42s[i]);
@@ -1324,6 +1328,8 @@ static void test_call_log(void)
         v.neg.n_events = 1; v.neg.events[0].at_ms = 9100; v.neg.events[0].stage = "data";
         v.neg.events[0].modulation = "V.FC"; v.neg.events[0].trying = "V.FC"; v.neg.events[0].basis = ST_BASIS_HEARD;
         v.neg.retrains = 3;
+        v.neg.link.protocol = ST_V42_MNP;
+        v.neg.link.retransmits = 12; v.neg.link.rate_changes = 1;
         v.neg.n_stops = 3; v.neg.kept_stops = 3;
         v.neg.stops[0].at_ms = 31250; v.neg.stops[0].dur_ms = 120; v.neg.stops[0].since_ip_ms = 8460;
         v.neg.stops[0].cause = "far"; v.neg.stops[0].whose = " begun by the caller"; v.neg.stops[0].retrain = 1;
@@ -1340,7 +1346,7 @@ static void test_call_log(void)
         status_add_call(&pr, &v);
         CHECK(status_render_call_log(only, 1, 1, 0, html, sizeof html) > 0);
         CHECK(has(html, "\nEnded: retrain failed after 0:01:35\n"));
-        CHECK(has(html, "\nModem error: VFCA_ERR_RETRAIN\nRetrains: 3\n\n"
+        CHECK(has(html, "\nError control: MNP\nModem compression: off\nRetransmits: 12\nRate changes: 1\nModem error: VFCA_ERR_RETRAIN\nRetrains: 3\n\n"
                         "Timeline (seconds after the answer, up to data mode, then the data's stops)\n"
                         "  9.1  stage data, modulation V.FC, V.8 no, on V.FC (heard)\n"
                         "  31.2  data stopped 0.12 s, 8.4 s after PPP came up: a retrain begun by the caller,"
@@ -1353,6 +1359,8 @@ static void test_call_log(void)
         CHECK(status_render_call_log(only, 1, 1, 1, json, sizeof json) > 0 && json_ok(json));
         CHECK(has(json, "\"end\":\"retrain_failed\","));
         CHECK(has(json, "\"error\":\"VFCA_ERR_RETRAIN\","));
+        CHECK(has(json, "\"error_control\":\"mnp\",\"modem_compression\":\"none\""));
+        CHECK(has(json, "\"retransmits\":12,\"rate_changes\":1"));
         CHECK(has(json, "\"vfc_start\":null,\"retrains\":3,\"stops_total\":3,\"stops\":["
                         "{\"at_ms\":31250,\"dur_ms\":120,\"since_ip_ms\":8460,\"kind\":\"retrain\",\"cause\":\"far\","
                         "\"mod_before\":null,\"tx_before\":28800,\"rx_before\":28800,\"open\":false,"
@@ -1445,7 +1453,7 @@ static void test_call_log(void)
             memset(&v, 0, sizeof v);
             v.tel_result = ST_TEL_ANSWERED; v.end = ST_END_CALLER_HANGUP; v.duration_s = 60;
             v.modulation = t[k].m; v.down_bps = v.up_bps = t[k].bps;
-            v.neg.valid = 1; v.neg.data_reached = 1; v.neg.offered = (1u << ST_MOD_V32TERBO) | (1u << ST_MOD_V32BIS);
+            v.neg.valid = 1; v.neg.data_reached = 1; v.neg.offered = 1u << t[k].m;
             v.neg.stage = "data"; v.neg.modulation = t[k].lib; v.neg.error = "none";
             v.neg.trying = t[k].lib; v.neg.basis = ST_BASIS_HEARD;
             v.neg.n_events = 1; v.neg.events[0].at_ms = 3100; v.neg.events[0].stage = "data";
@@ -1453,6 +1461,8 @@ static void test_call_log(void)
             v.neg.step.name = "V.32bis"; v.neg.step.ms = 1020; v.neg.step.ans_ms = 300;
             status_add_call(&pt, &v);
             CHECK(status_render_call_log(only, 1, k + 1, 0, html, sizeof html) > 0);
+            snprintf(want, sizeof want, "\nOffered: %s\n", t[k].html);
+            CHECK(has(html, want));
             snprintf(want, sizeof want, "\nModulation chosen: %s\nLast on: %s (", t[k].lib, t[k].lib);
             CHECK(has(html, want));
             snprintf(want, sizeof want, "  3.1  stage data, modulation %s, V.8 no, on %s (heard)\n", t[k].lib, t[k].lib);

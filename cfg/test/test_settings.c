@@ -781,6 +781,14 @@ static void test_modem_switches(void)
     /* each posted once at most */
     CHECK_EQ_I(apply(&c, "echo_search=off&echo_search=on", &out), SETTINGS_BAD);
     /* port 2's are its own */
+    CHECK_EQ_I(apply(&c, "port=2&exact_mode=bell212a", &out), SETTINGS_OK);
+    CHECK_EQ_I(out.exact_mode, CFG_EXACT_AUTO);
+    CHECK_EQ_I(out.port2.exact_mode, CFG_EXACT_BELL212A);
+    CHECK(settings_render_page(&out, SETTINGS_MODEM2, 0, NULL, html, sizeof html) > 0);
+    CHECK(has(html, "Answer mode") && has(html, "Incoming calls are set to <b>Bell 212A</b>"));
+    submit(html, body, sizeof body);
+    CHECK_EQ_I(apply(&c, body, &out), SETTINGS_OK);
+    CHECK_EQ_I(out.port2.exact_mode, CFG_EXACT_BELL212A);
     CHECK_EQ_I(apply(&c, "port=2&hst_adapt=on&mod_vfc=1", &out), SETTINGS_OK);
     CHECK_EQ_I(out.opts, c.opts);
     CHECK_EQ_I(out.port2.opts, c.port2.opts | CFG_OPT(CFG_OPT_HST_ADAPT) | CFG_OPT(CFG_OPT_VFC));

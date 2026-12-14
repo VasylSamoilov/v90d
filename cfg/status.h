@@ -53,8 +53,16 @@ typedef enum {
     ST_V42_OFF = 0,     /* no error control */
     ST_V42_DETECT,      /* detection phase running */
     ST_V42_LAPM,        /* LAPM established */
-    ST_V42_ASYNC        /* start-stop fallback */
+    ST_V42_ASYNC,       /* start-stop fallback */
+    ST_V42_MNP
 } st_v42_t;
+
+typedef struct {
+    st_v42_t protocol;
+    enum { ST_MODEM_NONE, ST_MODEM_V42BIS, ST_MODEM_V44 } algorithm;
+    unsigned dict_tx, dict_rx, max_string;
+    uint32_t retransmits, rate_changes;
+} st_link_t;
 
 /* PPP compression/encryption (CCP) in one direction; the values of PPP_COMP_* */
 typedef enum { ST_COMP_NONE = 0, ST_COMP_DEFLATE, ST_COMP_MPPC, ST_COMP_MPPE = 4 } st_comp_t;
@@ -233,6 +241,7 @@ typedef struct {
      * retrains begun in the call (v90m_stats.retrains), either role, every
      * modulation that has them */
     unsigned    retrains;
+    st_link_t   link;
     /* the call's stops of the data after it first moved, oldest first: the
      * newest STATUS_STOPS of n_stops (the system log's "data stopped"
      * lines, kept with the call) */
@@ -291,8 +300,9 @@ typedef struct {
     int       retraining;
     uint32_t  retrains;
     /* error control */
+    st_link_t link;
     st_v42_t  v42;
-    int       compression;      /* V.42bis in use */
+    int       compression;      /* modem compression active */
     int       service;          /* the port's service, 0 internet, 1 archive, 2 dreamcast, 3 saturn, 4 webtv (the setting) */
     int       v92;              /* V.92 is allowed on this port (the setting, not a measurement) */
     int       startup_rec;      /* the port's calls' start-ups are recorded for diagnosis

@@ -19,8 +19,8 @@ static const char *const line_names[]  = { "idle", "ringing", "negotiating", "co
 static const char *const mod_json[]    = { "none", "v90", "v34", "v32bis", "v22bis", "v22", "v21", "v92", "bell103", "bell212a", "x2", "k56flex", "v23", "hst", "vfc", "v32terbo", "v32" };
 static const char *const mod_html[]    = { "none", "V.90", "V.34", "V.32bis", "V.22bis", "V.22", "V.21", "V.92", "Bell 103", "Bell 212A", "x2", "K56flex", "V.23", "HST", "V.FC", "V.32terbo", "V.32" };
 typedef char mod_names_whole[COUNT(mod_json) == ST_MOD_COUNT && COUNT(mod_html) == ST_MOD_COUNT ? 1 : -1];
-static const char *const v42_json[]    = { "off", "detect", "lapm", "async" };
-static const char *const v42_html[]    = { "off", "detecting", "LAPM", "async fallback" };
+static const char *const v42_json[]    = { "off", "detect", "lapm", "async", "mnp" };
+static const char *const v42_html[]    = { "off", "detecting", "LAPM", "async fallback", "MNP" };
 static const char *const ppp_names[]   = { "dead", "establish", "authenticate", "network",
                                            "running", "terminate" };
 static const char *const end_json[]    = { "none", "caller_hangup", "carrier_lost", "train_failed",
@@ -150,6 +150,29 @@ static void j_str(sbuf_t *b, const char *k, const char *v, const char *tail)
     j_key(b, k); sb_putc(b, '"'); sb_puts(b, v); sb_putc(b, '"'); sb_puts(b, tail);
 }
 
+static void link_json(sbuf_t *b, const st_link_t *l)
+{
+    static const char *const alg[] = { "none", "v42bis", "v44" };
+    j_str(b, "error_control", name_of(v42_json, COUNT(v42_json), l->protocol), ",");
+    j_str(b, "modem_compression", name_of(alg, COUNT(alg), l->algorithm), ",");
+    j_num(b, "dictionary_tx", l->dict_tx, ",");
+    j_num(b, "dictionary_rx", l->dict_rx, ",");
+    j_num(b, "max_string", l->max_string, ",");
+    j_num(b, "retransmits", l->retransmits, ",");
+    j_num(b, "rate_changes", l->rate_changes, ",");
+}
+
+static void modem_comp(sbuf_t *b, const st_link_t *l)
+{
+    if (l->algorithm == ST_MODEM_V42BIS) {
+        sb_puts(b, "V.42bis ("); sb_u64(b, l->dict_tx); sb_puts(b, " codewords, max string ");
+        sb_u64(b, l->max_string); sb_puts(b, " bytes)");
+    } else if (l->algorithm == ST_MODEM_V44) {
+        sb_puts(b, "V.44 (TX/RX codewords "); sb_u64(b, l->dict_tx);
+        sb_putc(b, '/'); sb_u64(b, l->dict_rx); sb_putc(b, ')');
+    } else sb_puts(b, "off");
+}
+
 static void j_ip(sbuf_t *b, const char *k, uint32_t a, const char *tail)
 {
     j_key(b, k);
@@ -176,6 +199,7 @@ int status_render_json(const status_t *s, char *buf, size_t cap)
     j_key(&b, "ppp_compression"); sb_puts(&b, s->ppp_compression ? "true," : "false,");
     j_key(&b, "ppp_encryption"); sb_puts(&b, s->ppp_encryption ? "true," : "false,");
     j_key(&b, "startup_recording"); sb_puts(&b, s->startup_rec ? "true," : "false,");
+    link_json(&b, &s->link);
     j_str(&b, "line", name_of(line_names, COUNT(line_names), (long)s->line), ",");
     j_str(&b, "modulation", name_of(mod_json, COUNT(mod_json), (long)s->modulation), ",");
     j_num(&b, "down_bps", s->down_bps, ",");
@@ -514,7 +538,7 @@ static const char *known(const char *name) { return name ? name : "unknown"; }
 static void offered_list(sbuf_t *b, uint32_t offered, int json)
 {
     static const st_mod_t order[] = { ST_MOD_V92, ST_MOD_V90, ST_MOD_X2, ST_MOD_K56FLEX, ST_MOD_V34, ST_MOD_VFC,
-                                      ST_MOD_V32TERBO, ST_MOD_V32BIS, ST_MOD_HST, ST_MOD_V22BIS, ST_MOD_V22, ST_MOD_BELL212A, ST_MOD_V23, ST_MOD_V21, ST_MOD_BELL103 };
+                                      ST_MOD_V32TERBO, ST_MOD_V32BIS, ST_MOD_HST, ST_MOD_V32, ST_MOD_V22BIS, ST_MOD_V22, ST_MOD_BELL212A, ST_MOD_V23, ST_MOD_V21, ST_MOD_BELL103 };
     int i, n = 0;
     for (i = 0; i < COUNT(order); i++) {
         if (!(offered & (1u << order[i]))) continue;
@@ -854,6 +878,12 @@ static void call_log_text(sbuf_t *b, const st_call_t *c, int port)
     } else sb_puts(b, "nothing");
     if (!c->outgoing) step_log_text(b, g);
     sb_puts(b, "\nData mode reached: "); sb_puts(b, g->data_reached ? "yes" : "no");
+    if (g->link.protocol || g->link.rate_changes || g->link.retransmits) {
+        sb_puts(b, "\nError control: "); sb_puts(b, name_of(v42_html, COUNT(v42_html), g->link.protocol));
+        sb_puts(b, "\nModem compression: "); modem_comp(b, &g->link);
+        sb_puts(b, "\nRetransmits: "); sb_u64(b, g->link.retransmits);
+        sb_puts(b, "\nRate changes: "); sb_u64(b, g->link.rate_changes);
+    }
     sb_puts(b, "\nModem error: "); sb_puts(b, known(g->error));
     /* (libv90modem 0.8.15) retrains begun, either end's */
     sb_puts(b, "\nRetrains: "); sb_u64(b, g->retrains);
@@ -897,6 +927,7 @@ static void call_log_json(sbuf_t *b, const st_call_t *c, int port, int private_)
     j_num(b, "number", c->number, ",");
     j_key(b, "outgoing"); sb_puts(b, c->outgoing ? "true," : "false,");
     j_num(b, "start_unix", c->start_time, ",");
+    link_json(b, &g->link);
     j_num(b, "duration_s", c->duration_s, ",");
     if (!private_) { j_key(b, "dialed"); json_text(b, c->dialed, sizeof c->dialed); sb_putc(b, ','); }
     j_str(b, "tel_result", name_of(tel_json, COUNT(tel_json), (long)c->tel_result), ",");
@@ -1181,8 +1212,10 @@ static int render(const status_t *s, const status_t *const *ports, int sel, char
     h_num(&b, "Round-trip delay", s->rtd_ms, " ms");
     h_fix(&b, "Receive level", s->rx_level_x10, " dBm0");
     h_fix(&b, "Receive SNR", s->snr_x10, " dB");
-    h_str(&b, "V.42", name_of(v42_html, COUNT(v42_html), (long)s->v42));
-    h_str(&b, "Compression", s->compression ? "on" : "off");
+    h_str(&b, "Error control", name_of(v42_html, COUNT(v42_html), (long)s->v42));
+    h_open(&b, "Modem compression"); modem_comp(&b, &s->link); h_close(&b);
+    h_num(&b, "Retransmits", s->link.retransmits, "");
+    h_num(&b, "Rate changes", s->link.rate_changes, "");
     {
         const st_call_t *last = status_call(s, 0);
         h_open(&b, "Last connection");

@@ -56,6 +56,25 @@ static void call(unsigned modulations, int realistic, const char *what)
     dce_cfg_default(&oc); dce_cfg_default(&ac);
     oc.originate = 1; oc.modulations = modulations; oc.raw_rx = rx_orig; oc.raw_ec = 1;
     ac.modulations = modulations; ac.raw_rx = rx_ans; ac.raw_ec = 1;
+    if (modulations & V90M_MOD_HST) {
+        oc.v42.mnp.enable = ac.v42.mnp.enable = 1;
+        ac.options |= V90M_OPT_HST_XID | V90M_OPT_NO_V8;
+        ac.exact_conn = V90M_CONN_HST;
+    }
+    if (modulations == V90M_MOD_V22 || modulations == V90M_MOD_V32BIS) {
+        ac.exact_conn = modulations == V90M_MOD_V22 ? V90M_CONN_V22 : V90M_CONN_V32;
+        if (modulations == V90M_MOD_V22) ac.options |= V90M_OPT_NO_V8;
+    }
+    if (modulations == V90M_MOD_BELL103) {
+        ac.modulations |= V90M_MOD_V22 | V90M_MOD_BELL212A;
+        ac.options |= V90M_OPT_NO_V8;
+        ac.exact_conn = V90M_CONN_BELL103;
+    }
+    if (modulations == V90M_MOD_BELL212A) {
+        ac.modulations |= V90M_MOD_V22;
+        ac.options |= V90M_OPT_NO_V8;
+        ac.exact_conn = V90M_CONN_BELL212A;
+    }
     /* dce_init clears the object itself: A begins in memory full of junk */
     memset(&O, 0, sizeof O); memset(&A, 0xA5, sizeof A);
     dce_init(&O, &oc); dce_init(&A, &ac); a_alive = 1;
@@ -81,8 +100,13 @@ static void call(unsigned modulations, int realistic, const char *what)
            s_orig.n, s_ans.n);
     CHECK_EQ_I(so.state, DCE_ONLINE);
     CHECK_EQ_I(sa.state, DCE_ONLINE);
-    CHECK_EQ_I(so.error_control, 1);
-    CHECK_EQ_I(sa.error_control, 1);
+    CHECK_EQ_I(so.error_control, modulations != V90M_MOD_BELL103);
+    CHECK_EQ_I(sa.error_control, modulations != V90M_MOD_BELL103);
+    if (ac.exact_conn) CHECK_EQ_I(sa.conn, ac.exact_conn);
+    if (modulations & V90M_MOD_HST) {
+        CHECK_EQ_I(sa.ec_protocol, V90M_EC_PROTO_MNP);
+        CHECK_EQ_I(so.ec_protocol, V90M_EC_PROTO_MNP);
+    }
     CHECK(s_orig.n == sizeof down - 1 && !memcmp(s_orig.got, down, sizeof down - 1));
     CHECK(s_ans.n == sizeof up - 1 && !memcmp(s_ans.got, up, sizeof up - 1));
     if (twin) {
@@ -132,6 +156,11 @@ static int armed(dce_t *d)
 int main(void)
 {
     decision_ring();
+    call(V90M_MOD_V22, 0, "V.22, exact answer");
+    call(V90M_MOD_V32BIS, 0, "V.32, exact answer");
+    call(V90M_MOD_BELL103, 0, "Bell 103, exact answer");
+    call(V90M_MOD_BELL212A, 0, "Bell 212A, exact answer");
+    call(V90M_MOD_V22 | V90M_MOD_HST, 0, "HST over MNP");
     call(V90M_MOD_V22 | V90M_MOD_V21, 0, "V.22bis, clean line");
     call(V90M_MOD_V22 | V90M_MOD_V21, 1, "V.22bis, loss, echoes, noise");
     call(V90M_MOD_V34 | V90M_MOD_V22 | V90M_MOD_V21, 0, "V.34, clean line");

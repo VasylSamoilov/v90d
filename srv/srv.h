@@ -98,6 +98,10 @@ typedef struct srv {
     int        ppp_up_once;     /* this call's PPP has had its network up (the login deadline is over) */
     uint32_t   ppp_from_s;      /* call_s when its PPP began (after the terminal menu: later than 0) */
     dce_status_t ds;            /* scratch */
+#ifdef V90M_HAS_V32_START
+    struct { uint32_t sample; v90m_v32_start state; } v32_log[16];
+    unsigned v32_count, v32_dropped;
+#endif
     uint32_t   neg_offered;     /* what the call's modem offered (st_neg_t); 0 = no modem ran */
     callspec_t spec;            /* the call's start-up picture (callspec.h, 128 kB) */
     int        spec_last;       /* the newest call in the history has it (srv_spec) */

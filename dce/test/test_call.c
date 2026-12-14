@@ -31,6 +31,23 @@ static void test_v22bis_lapm(void)
 
     printf("(a) V.8 + V.22bis 2400 + LAPM + V.42bis + CHAP + IPCP\n");
     server_cfg(&sc); client_cfg(&cc);
+    /* Offer V.22bis but require a different result. A fallback must never
+     * reach PPP. Repeat with the matching requirement on the same line. */
+    sc.exact_conn = V90M_CONN_V34;
+    call_begin(&sc, &cc, &line_clean);
+    CHECK(run_until(p_ended, 30000) > 0);
+    CHECK_EQ_I(status()->end_reason, DCE_END_NO_CARRIER);
+    CHECK(!D.v42_on && !D.ppp_up);
+    sc.exact_conn = V90M_CONN_HST;
+    sc.modulations = V90M_MOD_V22 | V90M_MOD_HST;
+    sc.options |= V90M_OPT_HST_XID;
+    sc.v42.mnp.enable = 1;
+    call_begin(&sc, &cc, &line_clean);
+    CHECK(run_until(p_ended, 30000) > 0);
+    CHECK_EQ_I(status()->end_reason, DCE_END_NO_CARRIER);
+    CHECK(D.v42_on && !D.ppp_up);
+    server_cfg(&sc); client_cfg(&cc);
+    sc.exact_conn = V90M_CONN_V22BIS;
     cc.v42.lapm.v44_tx = cc.v42.lapm.v44_rx = 0;       /* a caller from before V.44 */
     call_begin(&sc, &cc, &line_clean);
     t = run_until(p_ip_up, 30000);
@@ -48,6 +65,9 @@ static void test_v22bis_lapm(void)
     CHECK_EQ_I(s->comp_tx, 1);
     CHECK_EQ_I(s->comp_rx, 1);
     CHECK_EQ_I(s->comp_alg, V42EC_COMP_V42BIS);
+    CHECK_EQ_I(s->ec_protocol, V90M_EC_PROTO_LAPM);
+    CHECK_EQ_I(s->agreed_alg, V90M_EC_COMP_V42BIS);
+    CHECK(s->dict_tx > 0 && s->dict_tx == s->dict_rx && s->max_string > 0);
     CHECK_EQ_I(s->ppp_phase, PPP_PHASE_NETWORK);
     CHECK_EQ_I(s->authenticated, 1);
     CHECK(strcmp(s->peer_name, "alice") == 0);
@@ -781,6 +801,8 @@ static void test_v90_lapm(void)
     CHECK_EQ_I(s->error_control, 1);
     CHECK_EQ_I(s->comp_tx, 1);
     CHECK_EQ_I(s->comp_rx, 1);
+    CHECK(s->dict_tx > 0 && s->dict_rx > 0);
+    CHECK_EQ_I(s->agreed_alg, V90M_EC_COMP_V44);
     CHECK_EQ_I(s->comp_alg, V42EC_COMP_V44);           /* both ends have it: preferred */
     CHECK_EQ_I(s->ppp_phase, PPP_PHASE_NETWORK);
     CHECK(strcmp(s->peer_name, "alice") == 0);
@@ -1218,6 +1240,7 @@ static void test_v90_rate_change_ppp(void)
     CHECK_EQ_I(s->v42_state, V42EC_ASYNC);
     check_ppp_rates(s, 1);
 
+    CHECK_EQ_I(s->rate_changes, 0);
     /* a renegotiation to the rate already in use changes nothing */
     {
         uint32_t rs = D.ppp.cfg.restart_ms, cr = D.ppp.cfg.comp_reset_ms;
@@ -1246,6 +1269,7 @@ static void test_v90_rate_change_ppp(void)
     CHECK_EQ_I(C.p34.renegs, 2);
     CHECK_EQ_I(s->state, DCE_ONLINE);
     CHECK_EQ_I(s->bitrate, before - 6 * 8000 / 6);
+    CHECK_EQ_I(s->rate_changes, 1);
     check_ppp_rates(s, 1);
     CHECK_EQ_I(D.ppp.phase, PPP_PHASE_NETWORK);
     CHECK_EQ_I(D.ppp.lcp.state, PPP_FSM_OPENED);
@@ -1539,6 +1563,7 @@ static void test_v92_lapm(void)
     CHECK_EQ_I(s->state, DCE_ONLINE);
     CHECK_EQ_I(s->bitrate, C.rx_rate);
     CHECK(s->rx_bitrate < up0 && s->rx_bitrate >= 24000 && s->rx_bitrate <= 30000);
+    CHECK(s->rate_changes > 0);
     CHECK_EQ_I(s->rx_bitrate, C.tx_rate);
     CHECK(traffic(TEXT, 20, 20, 60000, r) > 0);
     CHECK_EQ_I(F[DN].n_bad + F[UP].n_bad, 0);

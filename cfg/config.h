@@ -444,9 +444,32 @@ typedef struct {
     char host[CFG_SVC_HOST_MAX + 1];
 } cfg_dc_t;
 
+enum {
+    CFG_EXACT_AUTO,
+    CFG_EXACT_V90,
+    CFG_EXACT_V92,
+    CFG_EXACT_X2,
+    CFG_EXACT_K56,
+    CFG_EXACT_V34,
+    CFG_EXACT_VFC,
+    CFG_EXACT_TERBO,
+    CFG_EXACT_V32BIS,
+    CFG_EXACT_V32,
+    CFG_EXACT_V22BIS,
+    CFG_EXACT_V22,
+    CFG_EXACT_BELL212A,
+    CFG_EXACT_V23,
+    CFG_EXACT_V21,
+    CFG_EXACT_BELL103,
+    CFG_EXACT_HST,
+    CFG_EXACT_COUNT
+};
+extern const char *const cfg_exact_names[CFG_EXACT_COUNT];
+
 /* what port 2 has of its own: [modem2], [line2] and ppp_peer2 */
 typedef struct {
     uint32_t   ppp_peer;
+    int        exact_mode;      /* CFG_EXACT_* on incoming calls */
     unsigned   modulations;
     int        max_down, max_up, tx_level, v42, v42bis, v92, x2, k56, rings, law;
     int        bell103, bell212a, v23, mnp, hst, v8;
@@ -487,6 +510,7 @@ typedef struct {
     int        n_users;
     cfg_user_t users[CFG_MAX_USERS];
     /* [modem] */
+    int        exact_mode;      /* CFG_EXACT_* on incoming calls */
     unsigned   modulations;     /* CFG_MOD_* bits */
     int        max_down;        /* bit/s */
     int        max_up;          /* bit/s */

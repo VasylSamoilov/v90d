@@ -89,6 +89,7 @@ typedef enum {
 typedef struct {
     /* modem */
     int      tx_level;         /* transmit RMS, 16-bit sample units */
+    int exact_conn;           /* required initial V90M_CONN_* (zero negotiates) */
     int force_v22;             /* exact V.22, skip V.22bis negotiation */
     unsigned modulations;      /* what we offer: V90M_MOD_* */
     uint32_t options;          /* every V90M_OPT_* (v90m_cfg.options); 0 = none. modulations
@@ -175,6 +176,9 @@ typedef struct {
                                   has ended); kept after the end */
 
     /* V.42 */
+    unsigned rate_changes;
+    int ec_protocol, agreed_alg;
+    int dict_tx, dict_rx, max_string;
     int v42_state;             /* V90M_EC_* */
     int v42_reason;            /* V90M_EC_R_* once disconnected */
     int error_control;         /* 1 = LAPM connection up, 0 = none / start-stop */
@@ -264,6 +268,8 @@ typedef struct dce {
     v90m_t     *modem;         /* in modem_mem */
     v90m_ec_t  *v42;           /* in v42_mem */
     ppp_t       ppp;
+    unsigned    rate_changes;
+    int         ec_established;
     int         v42_on;        /* v42ec_init done */
     int         moving;        /* the modem carried data at the last sample */
     int         ppp_up;        /* ppp_lower_up done, ppp_lower_down not yet */

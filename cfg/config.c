@@ -26,19 +26,23 @@ const char *const cfg_n_tones[2] = { "us", "eu" };
 const char *const cfg_dc_servers[CFG_DC_COUNT] = { "live", "dcnet", "other" };
 const char *const cfg_n_service[CFG_SERVICE_COUNT] = { "internet", "archive", "dreamcast", "saturn", "webtv" };
 static const char *const n_listen[] = { "off", "lan" };
+const char *const cfg_exact_names[CFG_EXACT_COUNT] = {
+    "auto", "v90", "v92", "x2", "k56", "v34", "vfc", "terbo", "v32bis", "v32", "v22bis", "v22", "bell212a", "v23", "v21", "bell103", "hst"
+};
 static const char *const n_level[]  = { "error", "warn", "info", "debug" };
 static const char *const n_mods[]   = { "v90", "v34", "v32bis", "v22bis", "v22", "v21" };  /* bit i */
 /* the same lists in the order the messages and the docs give them */
 static const char l_onoff[]  = "on, off";
 static const char l_mods[]   = "v90, v34, v32bis, v22bis, v22, v21";
 /* the value names of the T_ENUM keys (cfg_key.h) */
-enum { E_ONOFF, E_LAN, E_AUTH, E_LAW, E_TONES, E_SERVICE, E_DC, E_LISTEN, E_LEVEL };
+enum { E_ONOFF, E_LAN, E_AUTH, E_LAW, E_TONES, E_SERVICE, E_DC, E_LISTEN, E_LEVEL, E_EXACT };
 const cfg_names_t cfg_enums[] = {
     { cfg_n_onoff, 2, l_onoff }, { cfg_n_lan, 2, "dhcp, static" }, { cfg_n_auth, 3, "none, pap, chap" },
     { n_law, 2, "ulaw, alaw" }, { cfg_n_tones, 2, "us, eu" },
     { cfg_n_service, CFG_SERVICE_COUNT, "internet, archive, dreamcast, saturn, webtv" },
     { cfg_dc_servers, CFG_DC_COUNT, "live, dcnet, other" }, { n_listen, 2, "lan, off" },
     { n_level, 4, "error, warn, info, debug" },
+    { cfg_exact_names, CFG_EXACT_COUNT, "auto or a supported answer mode" },
 };
 
 /* the rows of cfg_keys[]: KEY(section, name, type, field, lo, hi), or
@@ -82,6 +86,7 @@ const cfg_key_t cfg_keys[] = {
     ONOFF(S_MODEM, "x2", x2), ONOFF(S_MODEM, "k56", k56), ONOFF(S_MODEM, "bell103", bell103),
     ONOFF(S_MODEM, "bell212a", bell212a), ONOFF(S_MODEM, "v23", v23), ONOFF(S_MODEM, "mnp", mnp),
     ONOFF(S_MODEM, "hst", hst), ONOFF(S_MODEM, "v8", v8),
+    ENUM(S_MODEM, "exact_mode", exact_mode, E_EXACT),
     OPT_KEYS(S_MODEM),
     INT(S_MODEM, "rings", rings, 1, 10),
     ENUM(S_MODEM, "law", law, E_LAW),
@@ -155,6 +160,7 @@ const char *cfg_key_sec(int k)
 static void port_take(cfg_port_t *p, const cfg_t *c)
 {
     p->ppp_peer = c->ppp_peer;
+    p->exact_mode = c->exact_mode;
     p->modulations = c->modulations; p->max_down = c->max_down; p->max_up = c->max_up;
     p->tx_level = c->tx_level; p->v42 = c->v42; p->v42bis = c->v42bis; p->v92 = c->v92; p->x2 = c->x2; p->k56 = c->k56;
     p->bell103 = c->bell103; p->bell212a = c->bell212a; p->v23 = c->v23; p->mnp = c->mnp; p->hst = c->hst; p->v8 = c->v8; p->opts = c->opts;
@@ -169,6 +175,7 @@ static void port_take(cfg_port_t *p, const cfg_t *c)
 static void port_give(const cfg_port_t *p, cfg_t *c)
 {
     c->ppp_peer = p->ppp_peer;
+    c->exact_mode = p->exact_mode;
     c->modulations = p->modulations; c->max_down = p->max_down; c->max_up = p->max_up;
     c->tx_level = p->tx_level; c->v42 = p->v42; c->v42bis = p->v42bis; c->v92 = p->v92; c->x2 = p->x2; c->k56 = p->k56;
     c->bell103 = p->bell103; c->bell212a = p->bell212a; c->v23 = p->v23; c->mnp = p->mnp; c->hst = p->hst; c->v8 = p->v8; c->opts = p->opts;
@@ -462,6 +469,18 @@ int cfg_svc_number_taken(const char *z)
 static int modem_rules(const cfg_t *c, int o, char *msg, int *k1, int *k2)
 {
     const char *sec = cfg_key_sec(K_V42BIS + o);
+    if ((c->exact_mode == CFG_EXACT_V92 || c->exact_mode == CFG_EXACT_HST) && !c->v42) {
+        *k1 = K_EXACT + o; *k2 = K_V42 + o;
+        snprintf(msg, MSG_MAX, "[%s] V.92 and HST require v42 = on", sec);
+        return -1;
+    }
+    if (c->law == CFG_LAW_ALAW &&
+        ((c->exact_mode == CFG_EXACT_X2 && !CFG_ON(c, CFG_OPT_X2_ALAW)) ||
+         (c->exact_mode == CFG_EXACT_K56 && !CFG_ON(c, CFG_OPT_K56_ALAW)))) {
+        *k1 = K_EXACT + o; *k2 = K_LAW + o;
+        snprintf(msg, MSG_MAX, "[%s] enable the selected mode's A-law option first", sec);
+        return -1;
+    }
     if (c->v42bis && !c->v42) {
         *k1 = K_V42BIS + o; *k2 = K_V42 + o;
         snprintf(msg, MSG_MAX, "[%s] v42bis = on needs v42 = on (set v42bis = off)", sec);
@@ -508,6 +527,11 @@ static int modem_rules(const cfg_t *c, int o, char *msg, int *k1, int *k2)
     }
     /* x2's and K56flex's V.34 upstream starts at 2400: the modem refuses a
      * lower ceiling with either on offer */
+    if ((c->exact_mode == CFG_EXACT_X2 || c->exact_mode == CFG_EXACT_K56) && c->max_up < 2400) {
+        *k1 = K_MAXUP + o; *k2 = K_EXACT + o;
+        snprintf(msg, MSG_MAX, "[%s] x2 and K56flex need max_upstream of at least 2400", sec);
+        return -1;
+    }
     if ((c->x2 || c->k56) && c->max_up < 2400) {
         *k1 = K_MAXUP + o; *k2 = c->x2 ? K_X2 + o : K_K56 + o;
         snprintf(msg, MSG_MAX, "[%s] max_upstream under 2400 with %s = on (its upstream starts at 2400)", sec, c->x2 ? "x2" : "k56");
@@ -1520,6 +1544,7 @@ static void w_port(sbuf_t *s, const cfg_t *c, int o)
     }
     sb_putc(s, '\n');
     w_values(s, c, K_MAXDOWN, K_V8, o);
+    if (c->exact_mode) w_values(s, c, K_EXACT, K_EXACT, o);
     w_values(s, c, K_RINGS, K_LAW, o);
     w_values(s, c, K_OPT, K_OPT_LAST, o);
 

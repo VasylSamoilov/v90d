@@ -93,7 +93,7 @@ static void result(dialout_t *d, int code)
         const char *name = conn_name(s->modulation);
         snprintf(b, sizeof b, "\r\nCONNECT %d%s%s%s%s%s\r\n", d->rate,
                  s->error_control ? "/ARQ" : "", name ? "/" : "", name ? name : "",
-                 s->error_control ? "/LAPM" : "",
+                 s->error_control ? (s->ec_protocol == V90M_EC_PROTO_MNP ? "/MNP" : "/LAPM") : "",
                  !s->error_control || !(s->comp_tx || s->comp_rx) ? "" : s->comp_alg == V90M_EC_COMP_V44 ? "/V44" : "/V42BIS");
     }
     else if (code == R_CONNECT && d->verbose && d->rate > 0) snprintf(b, sizeof b, "\r\nCONNECT %d\r\n", d->rate);
@@ -210,7 +210,7 @@ static void ati6(dialout_t *d)
     snprintf(b, sizeof b, "Retrains      %10u      Blers            %10lu\r\n", stops, s->lapm_rx_bad); outs(d, b);
     snprintf(b, sizeof b, "Link timeouts %10lu\r\n\r\n", s->lapm_t401_expiries); outs(d, b);
     snprintf(b, sizeof b, "Modulation      %s\r\n", s->conn ? v90m_conn_name(s->conn) : "None"); outs(d, b);
-    snprintf(b, sizeof b, "Protocol        %s\r\n", d->ec_seen ? "LAPM" : "None"); outs(d, b);
+    snprintf(b, sizeof b, "Protocol        %s\r\n", d->ec_seen == V90M_EC_PROTO_MNP ? "MNP" : d->ec_seen ? "LAPM" : "None"); outs(d, b);
     snprintf(b, sizeof b, "Data compression %s\r\n", comp); outs(d, b);
     snprintf(b, sizeof b, "Speed           %d/%d\r\n", s->rx_bitrate, s->bitrate); outs(d, b);
     if (d->snr_db10 >= 0) { snprintf(b, sizeof b, "SNR             %d.%d dB\r\n", d->snr_db10 / 10, d->snr_db10 % 10); outs(d, b); }
@@ -514,7 +514,7 @@ static void call_block(dialout_t *d)
     /* what the status forgets at the end, kept for ATI6 */
     if (d->ds.snr_db10 >= 0) d->snr_db10 = d->ds.snr_db10;
     if (d->ds.error_control) {
-        d->ec_seen = 1;
+        d->ec_seen = d->ds.ec_protocol;
         if (d->ds.comp_tx || d->ds.comp_rx) d->comp_seen = d->ds.comp_alg == V90M_EC_COMP_V44 ? 2 : 1;
     }
     if (d->state == DIALOUT_CONNECTING && d->ds.state >= DCE_ONLINE && d->ds.state < DCE_CLOSING) {
@@ -524,7 +524,8 @@ static void call_block(dialout_t *d)
         result(d, R_CONNECT);
         logm(d, "dial-out: connected, modulation %s, %d / %d bit/s (from / to the far end), SNR %d.%d dB%s",
              v90m_conn_name(d->ds.conn), d->ds.rx_bitrate, d->ds.bitrate, d->ds.snr_db10 / 10, d->ds.snr_db10 % 10,
-             d->ds.error_control ? (d->ds.comp_tx || d->ds.comp_rx ? ", V.42 with compression" : ", V.42") : ", no error control");
+             d->ds.ec_protocol == V90M_EC_PROTO_MNP ? ", MNP" :
+             d->ds.error_control ? (d->ds.comp_tx || d->ds.comp_rx ? ", LAPM with compression" : ", LAPM") : ", no error control");
     }
     if (d->state == DIALOUT_CONNECTING && d->st_n >= d->deadline) {
         logm(d, "dial-out: no carrier after %d s", d->s[S_CARRIER]);
@@ -583,7 +584,7 @@ static void call_ended(dialout_t *d)
              ng.events[i].selected ? ng.events[i].selected : "-");
     dce_get_status(&d->dce, &d->ds);
     logm(d, "dial-out: call ended (%s) after %u ms: state %d, modulation %d, %d / %d bit/s, SNR %d.%d dB, "
-         "V.42 state %d reason %d, LAPM I frames %lu / %lu, bad frames %lu",
+         "V.42 state %d reason %d, link data frames %lu / %lu, bad frames %lu",
          dce_end_name(d->ds.end_reason), (unsigned)d->ds.call_ms, d->ds.state, d->ds.modulation,
          d->ds.rx_bitrate, d->ds.bitrate, d->ds.snr_db10 / 10, d->ds.snr_db10 % 10,
          d->ds.v42_state, d->ds.v42_reason, d->ds.lapm_rx_i, d->ds.lapm_tx_i, d->ds.lapm_rx_bad);
