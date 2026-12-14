@@ -12,12 +12,12 @@ static const uint8_t GS_MAGIC_OCTETS[4] = { 0xF9, 0x7A, 0xC9, 0x23 };
 static const uint8_t UI_MAGIC_OCTETS[4] = { 0x27, 0x05, 0x19, 0x56 };
 static const uint8_t ZERO4[4] = { 0, 0, 0, 0 };
 
-static uint32_t core_of(int set) { return set ? LD_CORE_B : LD_CORE_A; }
-static uint32_t base_of(int set) { return set ? LD_BASE_B : LD_BASE_A; }
+/* Where the sets are, what counts as our loader and as our system image and
+ * how many starts the state word holds are the loader's own answers
+ * (ld_core_of, ld_loader_hdr, ld_image_hdr, ld_tries: fw/loader/boot.c,
+ * built into v90nv), so that `where` says what the loader will do. */
 static uint32_t prog_of(int set) { return set ? NV_PROG_B : NV_PROG_A; }
 static unsigned le16(const uint8_t *p) { return p[0] | ((unsigned)p[1] << 8); }
-/* starts the loader has counted: one bit of the state word cleared for each (fw/loader/boot.c) */
-static int tries_of(uint32_t w) { int n = 0; for (w = ~w; w; w &= w - 1) n++; return n; }
 
 /* the stock boot loader's whole test of a partition: the signature, and the
  * payload adding up with the header's checksum. A length that runs out of
@@ -45,7 +45,7 @@ static int has_loader(nvflash *f, uint32_t core, uint32_t *counter)
     uint8_t g[0x34], h[NV_UI_HDR];
     if (nf_read(f, core, g, sizeof g) != NV_OK || nf_read(f, core + LD_GS_HDR, h, sizeof h) != NV_OK) return 0;
     *counter = nv_le32(g + 0x30);
-    return nv_le32(g) == NV_GS_MAGIC && nv_uimage_hdr_ok(h) && !strcmp((const char *)h + 32, LD_LOADER_NAME);
+    return ld_loader_hdr(g, h);
 }
 
 /* a system image of ours at `at`, as the loader (and U-Boot's bootm) would
@@ -53,19 +53,15 @@ static int has_loader(nvflash *f, uint32_t core, uint32_t *counter)
 static int image_at(nvflash *f, uint32_t at, char name[33], uint32_t *len)
 {
     static uint8_t buf[65536];
-    uint8_t h[NV_UI_HDR]; uint32_t n, done, crc = 0xFFFFFFFFul; int k;
-    if (nf_read(f, at, h, sizeof h) != NV_OK || !nv_uimage_hdr_ok(h)) return 0;
-    if (h[28] != 5 || h[29] != 2 || h[30] != 2 || h[31] != 0 || nv_be32(h + 16) != LD_LOAD || nv_be32(h + 20) != LD_LOAD) return 0;
-    if (strncmp((const char *)h + 32, LD_SYSTEM_NAME, sizeof LD_SYSTEM_NAME - 1) || !strncmp((const char *)h + 32, LD_LOADER_NAME, sizeof LD_LOADER_NAME - 1)) return 0;
-    n = nv_be32(h + 12);
-    if (n == 0 || n > NV_IMAGE_MAX) return 0;
+    uint8_t h[NV_UI_HDR]; uint32_t n, done, crc = 0; int k;
+    if (nf_read(f, at, h, sizeof h) != NV_OK || !(n = ld_image_hdr(h))) return 0;
     for (done = 0; done < n; ) {
-        uint32_t c = n - done > sizeof buf ? (uint32_t)sizeof buf : n - done, i;
+        uint32_t c = n - done > sizeof buf ? (uint32_t)sizeof buf : n - done;
         if (nf_read(f, at + NV_UI_HDR + done, buf, c) != NV_OK) return 0;
-        for (i = 0; i < c; i++) { crc ^= buf[i]; for (k = 0; k < 8; k++) crc = (crc >> 1) ^ (0xEDB88320ul & (0ul - (crc & 1))); }
+        crc = nv_crc32_more(crc, buf, c);
         done += c;
     }
-    if (~crc != nv_be32(h + 24)) return 0;
+    if (crc != nv_be32(h + 24)) return 0;
     memcpy(name, h + 32, 32); name[32] = 0;
     for (k = 0; name[k]; k++) if (name[k] < 0x20 || name[k] > 0x7E) name[k] = '?';
     *len = n;
@@ -106,19 +102,19 @@ int nv_locate(nvflash *f, nv_where *w, int deep)
 
     if (w->set >= 0) {
         w->scheme = NV_LOADER;
-        w->core = core_of(w->set);
+        w->core = ld_core_of(w->set);
         w->state = w->core + LD_STATE_OFF;
         w->conf = w->core + NV_CONF_OFF;
-        w->target = base_of(w->set);
+        w->target = ld_base_of(w->set);
         if (nf_read(f, w->state, b, 4) != NV_OK) return NV_E_IO;
-        w->loader_tries = tries_of(nv_le32(b));
+        w->loader_tries = ld_tries(nv_le32(b));
         w->set_whole = gs_part_ok(f, w->core, NV_CORE_SIZE, hc) && gs_part_ok(f, prog_of(w->set), NV_PROG_SIZE, h) &&
                        nv_le32(h + 0x28) == nv_le32(hc + 4);
         w->stock_set = !w->set;
         /* where the loader looks, in its order */
         if (!deep) ;
-        else if (image_at(f, base_of(w->set) + LD_GS_HDR, w->image_name, &w->image_len)) w->image = base_of(w->set) + LD_GS_HDR;
-        else if (image_at(f, base_of(!w->set) + LD_GS_HDR, w->image_name, &w->image_len)) w->image = base_of(!w->set) + LD_GS_HDR;
+        else if (image_at(f, ld_base_of(w->set) + LD_GS_HDR, w->image_name, &w->image_len)) w->image = ld_base_of(w->set) + LD_GS_HDR;
+        else if (image_at(f, ld_base_of(!w->set) + LD_GS_HDR, w->image_name, &w->image_len)) w->image = ld_base_of(!w->set) + LD_GS_HDR;
         else if (image_at(f, LD_BASE_A, w->image_name, &w->image_len)) w->image = LD_BASE_A;
         (void)nf_allow(f, w->core, w->core + NV_SECTOR);
         (void)nf_allow(f, w->state, w->state + NV_SECTOR);
@@ -137,8 +133,8 @@ int nv_locate(nvflash *f, nv_where *w, int deep)
     }
     if (deep && w->stock_set >= 0) {
         uint32_t c;
-        w->stock_ok = gs_part_ok(f, core_of(w->stock_set), NV_CORE_SIZE, h) && gs_part_ok(f, base_of(w->stock_set), LD_BASE_SIZE, h) &&
-                      gs_part_ok(f, prog_of(w->stock_set), NV_PROG_SIZE, h) && !has_loader(f, core_of(w->stock_set), &c);
+        w->stock_ok = gs_part_ok(f, ld_core_of(w->stock_set), NV_CORE_SIZE, h) && gs_part_ok(f, ld_base_of(w->stock_set), LD_BASE_SIZE, h) &&
+                      gs_part_ok(f, prog_of(w->stock_set), NV_PROG_SIZE, h) && !has_loader(f, ld_core_of(w->stock_set), &c);
     }
     return NV_OK;
 }

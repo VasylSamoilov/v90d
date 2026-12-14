@@ -58,13 +58,19 @@ KBUILD_BUILD_USER    ?= v90d
 KBUILD_BUILD_HOST    ?= v90d
 KBUILD_BUILD_VERSION ?= 1
 export KBUILD_BUILD_USER KBUILD_BUILD_HOST KBUILD_BUILD_VERSION
-NV_SRC   := tools/v90nv.c tools/nvflash.c tools/nvimage.c tools/nvboot.c tools/nvhttp.c ../cfg/sbuf.c ../cfg/pagetop.c
-NV_FLAGS := -std=gnu99 -Wall -Wextra -Werror -Iloader -Idrv -I../cfg -DV90D_VERSION='"$(VERSION)"'
+# loader/boot.c: v90nv judges the flash by the loader's own tests (it needs
+# drv/qspi.c only to link; nothing of it is called)
+NV_SRC   := tools/v90nv.c tools/nvflash.c tools/nvimage.c tools/nvboot.c tools/nvhttp.c loader/boot.c drv/qspi.c ../cfg/sbuf.c ../cfg/pagetop.c
+NV_FLAGS := -std=gnu99 -Wall -Wextra -Werror -Iloader -Idrv -I../cfg -DV90D_VERSION='"$(VERSION)"' \
+            -ffunction-sections -fdata-sections -Wl,--gc-sections
 
 .PHONY: all kernel uimage tools clean-kernel
 all: build/v90d.zimage
 
 NV_DEP := $(NV_SRC) tools/nv.h tools/fwserve.h loader/boot.h drv/qspi.h ../cfg/page.h ../cfg/sbuf.h VERSION
+# v90nv's CRC-32 against the loader's
+tools/test_nvcrc.host: tools/test_nvcrc.c tools/nvimage.c loader/boot.c drv/qspi.c tools/nv.h loader/boot.h drv/qspi.h
+	cc -std=c99 -O2 -Wall -Wextra -Werror -I../test -Itools -Iloader -Idrv -o $@ tools/test_nvcrc.c tools/nvimage.c loader/boot.c drv/qspi.c
 tools/v90nv.host: $(NV_DEP)
 	cc $(NV_FLAGS) -O2 -o $@ $(NV_SRC)
 tools/v90nv.arm: $(NV_DEP)
@@ -207,7 +213,8 @@ release: loader tools/v90nv.host $(if $(ALLOW_DEBUG),,release-image)
 # box (where, confirm, to-stock, upgrade, settings, the web page's two
 # actions, power cuts), for the host and for the box's processor under qemu
 QEMU ?= qemu-arm-static
-test-v90nv-host: tools/v90nv.host
+test-v90nv-host: tools/v90nv.host tools/test_nvcrc.host
+	tools/test_nvcrc.host
 	tools/test_v90nv.sh tools/v90nv.host
 	@$(MAKE) -s -C loader build/flash_decide
 	python3 tools/test_v90nv_boot.py

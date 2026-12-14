@@ -97,9 +97,22 @@ typedef struct {
 
 void ld_run(const ld_env *e, ld_result *r);
 
-/* the pieces, for the tests */
+/* the pieces, for the tests and for the running system's flash tool
+ * (fw/tools/nvboot.c), which must judge the flash as the loader does */
 uint32_t ld_crc32(uint32_t crc, const uint8_t *p, uint32_t n);     /* as zlib's: start with 0, feed on */
 int      ld_set_from_fdt(const uint8_t *fdt, uint32_t max);        /* "bootpartition=N" in it: 0, 1, or -1 */
-int      ld_tries(uint32_t state_word);
+int      ld_tries(uint32_t state_word);                            /* attempts counted in a state word */
+/* g: the first 0x34 octets of a core partition, h: the 64 at LD_GS_HDR in
+ * it. Does that core hold our loader? */
+int      ld_loader_hdr(const uint8_t *g, const uint8_t *h);
+/* h: 64 octets that should be the U-Boot header of a system image of ours.
+ * The length of the data behind it if the loader would take the image (the
+ * data's CRC-32 still to be checked against h + 24), else 0. */
+uint32_t ld_image_hdr(const uint8_t *h);
+
+static inline uint32_t ld_core_of(int set) { return set ? LD_CORE_B : LD_CORE_A; }
+static inline uint32_t ld_base_of(int set) { return set ? LD_BASE_B : LD_BASE_A; }
+static inline uint32_t ld_be32(const uint8_t *p) { return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3]; }
+static inline uint32_t ld_le32(const uint8_t *p) { return ((uint32_t)p[3] << 24) | ((uint32_t)p[2] << 16) | ((uint32_t)p[1] << 8) | p[0]; }
 
 #endif

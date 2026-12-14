@@ -63,14 +63,6 @@
 #define ENV_DATA  (ENV_SIZE - 4)
 #define BLOB_MAX  (60u * 1024)
 
-static uint32_t crc32_(const uint8_t *p, size_t n)
-{
-    uint32_t c = 0xFFFFFFFFul; int k;
-    while (n--) { c ^= *p++; for (k = 0; k < 8; k++) c = (c >> 1) ^ (0xEDB88320ul & (0ul - (c & 1))); }
-    return ~c;
-}
-static uint32_t le32(const uint8_t *p) { return p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24); }
-static void put32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }
 static void die(const char *what) { fprintf(stderr, "v90nv: %s: %s\n", what, strerror(errno)); exit(2); }
 
 static int dev_read(const char *dev, uint8_t *buf, size_t n)
@@ -220,15 +212,15 @@ int main(int argc, char **argv)
         n = fread(b + 12, 1, BLOB_MAX, f);
         if (!feof(f)) { fprintf(stderr, "v90nv: %s is larger than %u octets\n", argv[3], BLOB_MAX); return 2; }
         fclose(f);
-        memcpy(b, "V90D", 4); put32(b + 4, (uint32_t)n); put32(b + 8, crc32_(b + 12, n));
+        memcpy(b, "V90D", 4); nv_put_le32(b + 4, (uint32_t)n); nv_put_le32(b + 8, nv_crc32(b + 12, n));
         dev_replace(dev, b, 12 + n);
         return 0;
     }
     if (!strcmp(cmd, "blob-load") && argc == 4) {
         static uint8_t b[12 + BLOB_MAX]; uint32_t n; FILE *f;
         if (dev_read(dev, b, sizeof b)) return 1;
-        n = le32(b + 4);
-        if (memcmp(b, "V90D", 4) || n > BLOB_MAX || le32(b + 8) != crc32_(b + 12, n)) return 1;
+        n = nv_le32(b + 4);
+        if (memcmp(b, "V90D", 4) || n > BLOB_MAX || nv_le32(b + 8) != nv_crc32(b + 12, n)) return 1;
         if (!(f = fopen(argv[3], "wb"))) die(argv[3]);
         if (fwrite(b + 12, 1, n, f) != n || fclose(f)) die(argv[3]);
         return 0;

@@ -64,6 +64,7 @@ int  nf_program(nvflash *f, uint32_t off, const uint8_t *buf, uint32_t n);  /* o
 
 /* ---- nvimage.c ---- */
 uint32_t nv_crc32(const uint8_t *p, size_t n);
+uint32_t nv_crc32_more(uint32_t crc, const uint8_t *p, size_t n);   /* as zlib's: start with 0, feed on */
 uint32_t nv_le32(const uint8_t *p);
 uint32_t nv_be32(const uint8_t *p);
 void     nv_put_le32(uint8_t *p, uint32_t v);
