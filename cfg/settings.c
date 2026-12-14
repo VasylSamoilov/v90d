@@ -21,7 +21,7 @@ enum {
     F_SVCNET, F_ADD, F_SVCMENU, F_DNSRELAY, F_IPV6, F_WTV, F_WTVADDR,
     F_DO_RAW, F_DO_RFC2217,         /* the dial-out modem (Modem (FXO)) */
     F_RADON, F_RADSERVER, F_RADPORT, F_RADSECRET, F_RADTIMEOUT, F_RADTRIES, F_RADREQMA,   /* the RADIUS page */
-    F_V42, F_V42BIS, F_BELL103, F_BELL212A, F_V23, F_MNP, F_HST, F_V8,    /* the Modem page: error control, the older modulations, V.8 */
+    F_V42, F_V42BIS, F_BELL103, F_BELL212A, F_V23, F_MNP, F_HST, F_V8, F_EXACT,    /* the Modem page: error control, the older modulations, V.8 */
     F_TXLEVEL,                      /* the Modem page: the transmit level */
     F_DIAGURL, F_DIAGHDR, F_DIAGTOKEN, F_DIAGTOKCLR,   /* manual uploads */
     F_AUTO, F_FULL, F_DIAGFORM, F_REC2, F_DAILY, F_DAILYFORM, F_LNS, F_TUNNEL, F_TUNCLEAR, F_REALM,
@@ -63,7 +63,7 @@ static const field_t fields[F_COUNT] = {
     FS("radius_secret", "radius"), FK("radius_timeout", K_RAD_TIMEOUT), FK("radius_tries", K_RAD_TRIES),
     FK("radius_require_message_authenticator", K_RAD_REQMA),
     FK("v42", K_V42), FK("v42bis", K_V42BIS), FS("mod_bell103", "modem"), FS("mod_bell212a", "modem"),
-    FS("mod_v23", "modem"), FK("mnp", K_MNP), FS("mod_hst", "modem"), FK("v8", K_V8),
+    FS("mod_v23", "modem"), FK("mnp", K_MNP), FS("mod_hst", "modem"), FK("v8", K_V8), FK("exact_mode", K_EXACT),
     FK("tx_level", K_TXLEVEL),
     FS("diag_upload_url", "diag"), FS("diag_token_header", "diag"), FS("diag_upload_token", "diag"),
     FS("diag_token_clear", "diag"), FS("diag_auto", "diag"), FS("diag_full", "diag"), FS("diag_form", "diag"),
@@ -546,7 +546,7 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
         case SETTINGS_MODEM:
             help = "<p data-pane=basic><b>Modem</b><br>Choose only the protocols you want to offer. V.92 requires V.90. V.32terbo requires V.32bis.</p>"
                    "<p data-pane=repair><b>Line repair</b><br>Enable only the repairs needed for this line. Check decisions in the System Log.</p>"
-                   "<p data-pane=advanced><b>Advanced</b><br>WebTV adaptations change the V.FC answer timing only when V.FC is selected under Basic.</p>";
+                   "<p data-pane=advanced><b>Advanced</b><br>WebTV adaptations change the V.FC answer timing when V.FC is offered.</p>";
             break;
         case SETTINGS_LINE: help = "<p><b>Telephone line</b><br>Set the number a caller dials, the service to answer with and how long to ring.</p>"; break;
         case SETTINGS_RADIUS: help = "<p><b>RADIUS server</b><br>The server checks remote accounts before the local list.</p>"
@@ -673,7 +673,15 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
                 " sent but your game choice and public address are. A change takes effect at the next call.</p></section>\n");
     }
     if (ON(SETTINGS_MODEM)) {
+    static const char *const modes[CFG_EXACT_COUNT] = {
+        "Automatic", "V.90", "V.92", "x2", "K56flex", "V.34", "V.FC", "V.32terbo",
+        "V.32bis", "V.32", "V.22bis", "V.22", "Bell 212A", "V.23", "V.21", "Bell 103", "HST"
+    };
     if (page) sb_puts(&b, "<div data-pane=basic>");
+    if (c->exact_mode > 0 && c->exact_mode < CFG_EXACT_COUNT) {
+        sb_puts(&b, "<p>Incoming calls are set to <b>"); sb_puts(&b, modes[c->exact_mode]);
+        sb_puts(&b, "</b>. Select Automatic under Advanced to use the modulation choices below.</p>");
+    }
     sb_puts(&b, has_fxo ? "<section><h2>Modem (FXS)</h2>\n<table>\n" : "<section><h2>Modem</h2>\n<table>\n");
     row_open(&b, "Modulations");
     sb_puts(&b, "<div class=checkgrid>");
@@ -708,7 +716,10 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
     if (page == SETTINGS_MODEM) {
         sb_puts(&b, "</div><div data-pane=repair>");
         opt_section(&b, c, "Line repair", opt_repair, sizeof opt_repair / sizeof opt_repair[0], "</section>");
-        sb_puts(&b, "</div><div data-pane=advanced>");
+        sb_puts(&b, "</div><div data-pane=advanced><section><h2>Answer mode</h2><table>");
+        in_select(&b, "Modulation", F_EXACT, c->exact_mode, cfg_exact_names, modes, CFG_EXACT_COUNT);
+        sb_puts(&b, "</table><p>Automatic uses the Basic choices. Selecting one mode overrides those choices for incoming calls "
+                    "and rejects a different initial connection. Rates still negotiate. Number profiles and fixed services take priority.</p></section>");
         opt_section(&b, c, "Advanced", opt_56k, sizeof opt_56k / sizeof opt_56k[0], "</section>");
         opt_section(&b, c, "HST and V.23", opt_hst, sizeof opt_hst / sizeof opt_hst[0], "</section>");
         opt_section(&b, c, "WebTV adaptations", opt_vfc, 1, "</section>");

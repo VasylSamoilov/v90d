@@ -217,7 +217,7 @@ static void start(int k, uint32_t now, int op)
     memset(&c, 0, sizeof c);
     snprintf(t->dialed, sizeof t->dialed, "%s", srv_dialed(&S[k]));
     snprintf(t->connect, sizeof t->connect, "CONNECT %d/%s%s%s", d->bitrate, mod_name(d->conn, 0),
-             d->error_control ? "/LAPM" : "", d->comp_alg == V90M_EC_COMP_V44 ? "/V44" : d->comp_alg ? "/V42BIS" : "");
+             d->error_control ? (d->ec_protocol == V90M_EC_PROTO_MNP ? "/MNP" : "/LAPM") : "", d->comp_alg == V90M_EC_COMP_V44 ? "/V44" : d->comp_alg ? "/V42BIS" : "");
     snprintf(t->node, sizeof t->node, "Line %d", k + 1);
     if (d->rx_bitrate && d->rx_bitrate != d->bitrate)
         snprintf(t->speed, sizeof t->speed, "%s %d/%d", mod_name(d->conn, 1), d->bitrate, d->rx_bitrate);

@@ -20,6 +20,25 @@ static int parse(cfg_t *c, const char *text)
     return cfg_parse(c, "t.conf", text, strlen(text), err, sizeof err);
 }
 
+static void test_exact_modes(void)
+{
+    static char text[CFG_TEXT_MAX];
+    cfg_t c, d;
+    cfg_default(&c);
+    CHECK(!c.exact_mode && !c.port2.exact_mode);
+    for (int i = 0; i < CFG_EXACT_COUNT; i++) {
+        c.exact_mode = i; c.port2.exact_mode = CFG_EXACT_COUNT - 1 - i;
+        CHECK(cfg_write(&c, 1, text, sizeof text) > 0);
+        CHECK_EQ_I(parse(&d, text), CFG_OK);
+        CHECK_EQ_I(d.exact_mode, i);
+        CHECK_EQ_I(d.port2.exact_mode, c.port2.exact_mode);
+    }
+    CHECK_EQ_I(parse(&c, "[modem]\nexact_mode=unknown\n"), CFG_ERR);
+    CHECK_EQ_I(parse(&c, "[modem2]\nexact_mode=hst\nv42=off\nv42bis=off\n"), CFG_ERR);
+    CHECK_EQ_I(parse(&c, "[modem]\nexact_mode=x2\nlaw=alaw\n"), CFG_ERR);
+    CHECK_EQ_I(parse(&c, "[modem2]\nexact_mode=k56\nmax_upstream=1200\n"), CFG_ERR);
+}
+
 static void test_dc_servers(void)
 {
     static char text[CFG_TEXT_MAX];
@@ -1598,6 +1617,7 @@ int main(void)
     test_diag();
     test_radius();
     test_dialout();
+    test_exact_modes();
     test_dc_servers();
     test_gateway();
     test_more_mods();

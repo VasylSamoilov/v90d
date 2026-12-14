@@ -63,6 +63,7 @@ daemon's decision.
 | ppp | `encryption` | `on`, `off`: require 128-bit MPPE (RFC 3078) on port 1. `on` forces MS-CHAPv2 (so a `user` is needed), drops plain compression, and refuses a caller that will not encrypt | `off` |
 | ppp | `encryption2` | the same for port 2. Encryption is set per port (unlike the rest of `[ppp]`); the `user` list is shared | `off` |
 | ppp | `user` | `NAME SECRET`, up to 16 lines | none |
+| modem | `exact_mode` | `auto`, `v90`, `v92`, `x2`, `k56`, `v34`, `vfc`, `terbo`, `v32bis`, `v32`, `v22bis`, `v22`, `bell212a`, `v23`, `v21`, `bell103` or `hst`. See Answer mode below. | `auto` |
 | modem | `modulations` | comma list out of `v90`, `v34`, `v32bis`, `v22bis`, `v22`, `v21` | all six |
 | modem | `max_downstream` | bit/s, 300..56000 | `56000` |
 | modem | `max_upstream` | bit/s, 300..48000; above 33600 is reached only with V.92 (`v92 = on`) | `33600` |
@@ -620,6 +621,21 @@ The new file is mode 0600 whatever the old one was. The directory itself is
 not synced: after a power cut right after the call the file is the old one
 or the new one, never a torn one.
 
+### Answer mode
+
+Under **Modem Settings → Advanced**, choose an initial modulation for each
+line. Automatic uses the saved Basic choices. A specific selection overrides
+the modulation choices for incoming calls, keeping rate limits and transmit
+level. Select Automatic again to restore the saved choices. A number profile
+with its own modulation list takes precedence. Fixed console and link calls,
+ACTS, WebTV toll-free calls and outgoing calls retain their own rules.
+
+Some answer sequences need companion modes. For example, x2 needs V.34,
+and Courier HST can start on V.22bis. A different initial result ends the
+call before any user data passes. Later rate changes and retrains remain
+possible. V.92 and HST need error control. Only one line can use x2 or
+K56flex at once. An exact request for either fails if the slot is busy.
+
 ## API
 
 ```c
@@ -952,7 +968,13 @@ event.
   retrains, data stopped: from libv90modem 0.8.15 a V.FC caller's retrain
   answered too, which lasts some 0.12 s, so a page read once a second
   catches few of them) and `retrains` (begun in this call, 0 with no
-  call), `v42`,
+  call), `v42` (`off`, `detect`, `async`, `lapm` or `mnp`),
+  `error_control` (agreed protocol), `modem_compression` (`none`, `v42bis`
+  or `v44`), `dictionary_tx` and `dictionary_rx` (codewords), `max_string`
+  (V.42bis bytes), `retransmits` (resent LAPM I or MNP LT frames), `rate_changes`
+  (changes of connected rates). Detailed call logs keep these link fields
+  after hangup. A zero dictionary or string size means unavailable.
+  The existing fields include
   `compression` (the modem's: V.42bis or V.44 in use), `ppp` (`phase`,
   `peer_name`, `peer_ip`, `local_ip`, and for PPP compression in this call
   `comp_tx` and `comp_rx`: `none`, `deflate`, `mppc` or `mppe` (encryption)

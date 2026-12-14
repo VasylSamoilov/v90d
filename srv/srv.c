@@ -467,7 +467,7 @@ static void adopt(srv_t *s, const cfg_t *cfg)
     s->cfg = *cfg; s->have_next = 0;
     s->sil = v90m_g711_encode(cfg->law == CFG_LAW_ALAW, 0);   /* not per sample: 32% of an idle block */
     s->status.service = cfg->service;
-    s->status.v92 = cfg->v92 && full_options(cfg, 0);
+    s->status.v92 = (cfg->exact_mode ? cfg->exact_mode == CFG_EXACT_V92 : cfg->v92) && full_options(cfg, 0);
     s->status.startup_rec = CFG_ON(cfg, CFG_OPT_STARTUP_REC);
     s->status.ppp_compression = cfg->compression && full_options(cfg, 0);
     /* MPPE for a caller that asks: a login offers MS-CHAP first
@@ -746,6 +746,20 @@ void srv_neg_record(const dce_t *d, uint32_t offered, st_neg_t *h)
 /* a rate for st_stop_t: bit/s, at most 65535 (every modulation's are under it) */
 static uint16_t rate16(int bps) { return bps <= 0 ? 0 : bps > 65535 ? 65535 : (uint16_t)bps; }
 
+static st_link_t link_info(const dce_status_t *d)
+{
+    st_link_t l = {0};
+    l.protocol = d->ec_protocol == V90M_EC_PROTO_MNP ? ST_V42_MNP :
+                 d->ec_protocol == V90M_EC_PROTO_LAPM ? ST_V42_LAPM :
+                 d->ec_protocol == V90M_EC_PROTO_ASYNC ? ST_V42_ASYNC : ST_V42_OFF;
+    l.algorithm = d->agreed_alg == V90M_EC_COMP_V44 ? ST_MODEM_V44 :
+                  d->agreed_alg == V90M_EC_COMP_V42BIS ? ST_MODEM_V42BIS : ST_MODEM_NONE;
+    l.dict_tx = d->dict_tx; l.dict_rx = d->dict_rx; l.max_string = d->max_string;
+    l.retransmits = d->lapm_retx;
+    l.rate_changes = d->rate_changes;
+    return l;
+}
+
 void srv_stops_record(const dce_t *d, st_neg_t *h)
 {
     dce_stop_t k[STATUS_STOPS];
@@ -753,6 +767,7 @@ void srv_stops_record(const dce_t *d, st_neg_t *h)
     unsigned i, n, total;
     dce_get_status(d, &ds);
     h->retrains = ds.retrains;
+    h->link = link_info(&ds);
     n = dce_stop_log(d, k, STATUS_STOPS, &total);
     h->n_stops = total;
     h->kept_stops = n;
@@ -886,6 +901,7 @@ static void apply_route(srv_t *s, const cfg_service_t *e)
         if (p->rings) s->tel.cfg.rings = p->rings;
         if (p->mods) {
             s->profile_v22 = p->mods == CFG_MOD_V22;
+            c->exact_mode = CFG_EXACT_AUTO;
             c->modulations = p->mods;
             c->v92 = c->x2 = c->k56 = c->hst = c->v23 = c->bell103 = c->bell212a = 0;
             c->opts &= ~(CFG_OPT(CFG_OPT_VFC) | CFG_OPT(CFG_OPT_TERBO));
@@ -895,8 +911,8 @@ static void apply_route(srv_t *s, const cfg_service_t *e)
     }
 }
 
-/* An any-number line may still receive an incomplete console command. */
-static void reject_console_call(srv_t *s)
+/* Reject an incomplete console command or an unavailable exact mode. */
+static void reject_call(srv_t *s)
 {
     memset(&s->ds, 0, sizeof s->ds);
     s->ds.state = DCE_ENDED; s->ds.end_reason = DCE_END_LOCAL;
@@ -904,12 +920,36 @@ static void reject_console_call(srv_t *s)
     tel_call_ended(&s->tel);
 }
 
+/* The library requires companion offers for some modes. The DCE checks
+ * the actual initial connection before it starts error control. */
+static const struct { unsigned mask; int conn; } answers[CFG_EXACT_COUNT] = {
+    [CFG_EXACT_V90] = { V90M_MOD_V90, V90M_CONN_V90 },
+    [CFG_EXACT_V92] = { V90M_MOD_V90 | V90M_MOD_V92, V90M_CONN_V92 },
+    [CFG_EXACT_X2] = { V90M_MOD_V34 | V90M_MOD_X2, V90M_CONN_X2 },
+    [CFG_EXACT_K56] = { V90M_MOD_V34 | V90M_MOD_K56, V90M_CONN_K56FLEX },
+    [CFG_EXACT_V34] = { V90M_MOD_V34, V90M_CONN_V34 },
+    [CFG_EXACT_VFC] = { V90M_MOD_VFC, V90M_CONN_VFC },
+    [CFG_EXACT_TERBO] = { V90M_MOD_V32BIS | V90M_MOD_V32TERBO, V90M_CONN_V32TERBO },
+    [CFG_EXACT_V32BIS] = { V90M_MOD_V32BIS, V90M_CONN_V32BIS },
+    [CFG_EXACT_V32] = { V90M_MOD_V32BIS, V90M_CONN_V32 },
+    [CFG_EXACT_V22BIS] = { V90M_MOD_V22, V90M_CONN_V22BIS },
+    [CFG_EXACT_V22] = { V90M_MOD_V22, V90M_CONN_V22 },
+    [CFG_EXACT_BELL212A] = { V90M_MOD_V22 | V90M_MOD_BELL212A, V90M_CONN_BELL212A },
+    [CFG_EXACT_V23] = { V90M_MOD_V23, V90M_CONN_V23 },
+    [CFG_EXACT_V21] = { V90M_MOD_V21, V90M_CONN_V21 },
+    /* The Bell 103 detector listens during V.22 and the 2225 Hz Bell
+     * answer tone. Bell 103 alone has no answer sequence in 0.9.1. */
+    [CFG_EXACT_BELL103] = { V90M_MOD_V22 | V90M_MOD_BELL212A | V90M_MOD_BELL103, V90M_CONN_BELL103 },
+    [CFG_EXACT_HST] = { V90M_MOD_HST | V90M_MOD_V22, V90M_CONN_HST }
+};
+
 /* call_start's choice of the modem's options for the call it classified:
  * bbs a call that carries octets, acts the time service, webtv_tf a WebTV
  * 800 number */
 static void call_modem_options(srv_t *s, dce_cfg_t *d, int bbs, int acts, int webtv_tf)
 {
     const cfg_t *c = &s->cfg;
+    int exact = !s->originate && !acts && !webtv_tf && full_options(c, bbs) ? c->exact_mode : CFG_EXACT_AUTO;
     int hst;
     dce_cfg_default(d);
     d->tx_level = srv_level_rms(c->tx_level);
@@ -948,7 +988,11 @@ static void call_modem_options(srv_t *s, dce_cfg_t *d, int bbs, int acts, int we
      * as before). Calling (libv90modem 0.9.0) only as a Courier calls a
      * Courier, through the XID of a V.22bis call: with V.22 offered (else
      * the modem refuses it) */
-    hst = c->hst && c->v42 && (!s->originate || (d->modulations & V90M_MOD_V22));
+    if (exact) {
+        d->modulations = answers[exact].mask;
+        d->exact_conn = answers[exact].conn;
+    }
+    hst = exact ? exact == CFG_EXACT_HST : c->hst && c->v42 && (!s->originate || (d->modulations & V90M_MOD_V22));
     if (hst) d->modulations |= V90M_MOD_HST;
     if (hst && !s->originate) d->options |= V90M_OPT_HST_XID;
     if (c->v42 && (c->mnp || hst)) d->v42.mnp.enable = 1;
@@ -956,7 +1000,8 @@ static void call_modem_options(srv_t *s, dce_cfg_t *d, int bbs, int acts, int we
     d->options |= srv_lib_options(c);
     /* V.8 off (answering): a plain answer tone, the caller starts as
      * without V.8 (V90M_OPT_NO_V8) */
-    if (!c->v8 && !s->originate) d->options |= V90M_OPT_NO_V8;
+    if (!s->originate && (!c->v8 || (exact && (d->modulations &
+            (V90M_MOD_V21 | V90M_MOD_V22 | V90M_MOD_V23))))) d->options |= V90M_OPT_NO_V8;
     /* x2 (U.S. Robotics' 56k of 1997) and K56flex (the 1996 56k, experimental):
      * each offered alongside V.34 when the owner turned it on for this line.
      * The library needs V.34 with either (without it V90M_ENOTSUP), offers
@@ -969,11 +1014,12 @@ static void call_modem_options(srv_t *s, dce_cfg_t *d, int bbs, int acts, int we
      * that offers both still needs just one slot. Reserved here (before the
      * originate strip below) only when we really will offer one, so the slot
      * never leaks. */
-    if ((c->x2 || c->k56) && (c->modulations & CFG_MOD_V34) && !s->originate
+    if ((exact ? (exact == CFG_EXACT_X2 || exact == CFG_EXACT_K56)
+               : (c->x2 || c->k56) && (c->modulations & CFG_MOD_V34)) && !s->originate
         && full_options(c, bbs) && !acts && !webtv_tf
         && (!s->heavy_slot || *s->heavy_slot == 0)) {
-        if (c->x2)  d->modulations |= V90M_MOD_X2;
-        if (c->k56) d->modulations |= V90M_MOD_K56;
+        if (!exact && c->x2)  d->modulations |= V90M_MOD_X2;
+        if (!exact && c->k56) d->modulations |= V90M_MOD_K56;
         s->heavy_held = 1;
         if (s->heavy_slot) (*s->heavy_slot)++;
     }
@@ -1087,7 +1133,8 @@ static void call_init(srv_t *s, const dce_cfg_t *d)
     }
     dce_init_zeroed(&s->dce, d);
     s->dce_clean = 0; s->prep = 0;
-    s->neg_offered = d->force_v22 ? 1u << ST_MOD_V22 : srv_offered_of(d->modulations);
+    s->neg_offered = d->exact_conn ? 1u << srv_mod_of(d->exact_conn) :
+                     d->force_v22 ? 1u << ST_MOD_V22 : srv_offered_of(d->modulations);
     s->work += callspec_begin(&s->spec, s->dce.modem);
     /* the start-up recorder, from the modem's first sample (our answer: no
      * dialing in it), when the owner turned it on for this port and no
@@ -1111,6 +1158,9 @@ static void call_start(srv_t *s)
     int bbs, svc, acts, webtv_tf, other; char board[BBS_NUMBER_LEN + 1];
     s->dc_remote = 0;
     s->link = SATURN_NONE;
+#ifdef V90M_HAS_V32_START
+    s->v32_count = s->v32_dropped = 0;
+#endif
     s->neg_offered = 0;                 /* until a modem runs for this call */
     s->spec.kept = 0; s->spec_last = 0;    /* nor a picture */
     s->rec_now = 0; s->rec_call = 0;        /* nor a recording */
@@ -1139,16 +1189,19 @@ static void call_start(srv_t *s)
     else if (svc) s->link = SRV_LINK_SVC;
     else if (acts) s->link = SRV_LINK_ACTS;
     else if (!s->originate && for_console(c)) {
-        if (override == DC_BAD_NUMBER) { reject_console_call(s); return; }
+        if (override == DC_BAD_NUMBER) { reject_call(s); return; }
         s->dc_remote = override == DC_DEFAULT ? c->dc.server : override;
         if (s->dc_remote) s->link = SRV_LINK_SVC;
     } else if (for_link(c)) {
         s->link = saturn_number(s->tel.dialed, &s->link_addr, s->link_game);
         if ((s->link == SATURN_MATCH_WAIT || s->link == SATURN_MATCH_CALL) && !c->sat_match) s->link = SATURN_NONE;
-        if (s->link == SATURN_NONE) { reject_console_call(s); return; }
+        if (s->link == SATURN_NONE) { reject_call(s); return; }
     }
     bbs |= svc;             /* from here on: a call that carries octets */
     call_modem_options(s, &d, bbs, acts, webtv_tf);
+    if ((d.exact_conn == V90M_CONN_X2 || d.exact_conn == V90M_CONN_K56FLEX) && !s->heavy_held) {
+        reject_call(s); return;
+    }
     call_ppp_options(s, &d, bbs);
     if (for_link(c) || bbs || acts || s->dc_remote || s->link == SRV_LINK_L2TP) d.raw_rx = raw_from_caller;
     d.raw_ec = bbs || s->dc_remote || s->link == SRV_LINK_L2TP;
@@ -1197,6 +1250,27 @@ st_mod_t srv_mod_of(int m)
     }
 }
 
+#ifdef V90M_HAS_V32_START
+/* Keep the first transitions and always the final one. Only training
+ * metadata, sampled every millisecond and at the end of training. */
+static void v32_note(srv_t *s, uint32_t sample)
+{
+    v90m_v32_start v = {0};
+    unsigned i = s->v32_count;
+    if (v90m_get_v32_start(s->dce.modem, &v, sizeof v) < 0 ||
+        v.size < offsetof(v90m_v32_start, e_word) + sizeof v.e_word || !v.present) return;
+    if (i) {
+        const v90m_v32_start *p = &s->v32_log[i-1].state;
+        if (p->waiting == v.waiting && p->receiver == v.receiver && p->turnaround == v.turnaround &&
+            p->rate_word == v.rate_word && p->repeats == v.repeats && p->e_word == v.e_word) return;
+    }
+    if (i == sizeof s->v32_log / sizeof s->v32_log[0]) { i--; s->v32_dropped++; }
+    else s->v32_count++;
+    s->v32_log[i].sample = sample;
+    s->v32_log[i].state = v;
+}
+#endif
+
 /* the live part of the status page */
 static void refresh(srv_t *s)
 {
@@ -1210,6 +1284,7 @@ static void refresh(srv_t *s)
     }
     if (!s->in_call) {
         st->modulation = ST_MOD_NONE; st->down_bps = st->up_bps = 0;
+        memset(&st->link, 0, sizeof st->link);
         st->v42 = ST_V42_OFF; st->compression = 0; st->ppp = ST_PPP_DEAD;
         st->peer_name[0] = 0; st->peer_ip = 0; st->local_ip = 0;
         st->ppp_comp_tx = st->ppp_comp_rx = ST_COMP_NONE;
@@ -1242,8 +1317,9 @@ static void refresh(srv_t *s)
      * signal included, against the 0 dBm0 sine */
     st->rx_level_x10 = d->modem_connected && s->rx_pow_last > 0 ?
         db10(s->rx_pow_last, (int64_t)RMS_0DBM0 * RMS_0DBM0) : 0;
+    st->link = link_info(d);
     st->v42 = !d->modem_connected ? ST_V42_OFF :
-              d->error_control ? ST_V42_LAPM :
+              d->error_control ? st->link.protocol :
               d->v42_state == V90M_EC_ASYNC ? ST_V42_ASYNC : ST_V42_DETECT;
     st->compression = d->comp_tx || d->comp_rx;
     switch (d->ppp_phase) {
@@ -1366,7 +1442,13 @@ uint8_t srv_tick_lin(srv_t *s, int offhook, int16_t lin)
     if (s->in_call) {
         if (s->tel.want_hangup && !s->hangup_sent) { dce_hangup(&s->dce); s->hangup_sent = 1; }
         uint32_t sample = s->dce.call_ms * 8u + (unsigned)s->dce.sub;
+#ifdef V90M_HAS_V32_START
+        int training = s->rec_now && s->dce.state == DCE_TRAINING;
+#endif
         int alive = dce_tick_lin(&s->dce, lin, &out);
+#ifdef V90M_HAS_V32_START
+        if (training && (!(sample % 8) || s->dce.state != DCE_TRAINING)) v32_note(s, sample);
+#endif
         if (alive && s->forward_login && s->dce.state == DCE_ONLINE) {
             s->forward_login = 0;
             if (dce_forward_ppp(&s->dce, raw_from_caller)) srv_hangup(s);

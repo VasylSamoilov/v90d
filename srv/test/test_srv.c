@@ -2739,6 +2739,10 @@ static void test_v32bis_call(void)
     base_cfg(&c); c.modulations = CFG_MOD_ALL; c.rings = 0;
     line_init();
     srv_init(&S, &c, 51, lan_rx, NULL);
+#ifdef V90M_HAS_V32_START
+    diagcap_init(&vr_rec, vr_buf);
+    srv_set_recorder(&S, &vr_rec);
+#endif
     place_call("5551234", 6000);
     CHECK_EQ_I(S.tel.state, TEL_ANSWERED);
     start_modem(3, "alice", "wonderland");
@@ -2752,6 +2756,16 @@ static void test_v32bis_call(void)
     hang_up();
     h = status_call(&S.status, 0);
     CHECK(h && h->modulation == ST_MOD_V32BIS && h->end == ST_END_CALLER_HANGUP && h->down_bps == 14400);
+
+    CHECK(h && h->neg.link.protocol == ST_V42_LAPM);
+#ifdef V90M_HAS_V32_START
+    {
+        static char details[DIAGJSON_MAX];
+        CHECK(S.v32_count > 1 && S.v32_count <= 16);
+        CHECK(diagjson_build(&S, 1, &vr_rec, details, sizeof details) > 0);
+        CHECK(strstr(details, "\"v32_start\":[{\"sample\":") != NULL);
+    }
+#endif
 
     /* V.32bis switched off: the same caller is not served with it */
     c.modulations = CFG_MOD_ALL & ~CFG_MOD_V32BIS;
@@ -3451,6 +3465,36 @@ static void webtv_call(const cfg_t *c, int *slot, const char *num)
     run_ms(300);
     place_call(num, 9000);
 }
+static void test_exact_answers(void)
+{
+    cfg_t c;
+    int slot = 0;
+    base_cfg(&c);
+    c.x2 = c.k56 = c.hst = 1;
+    for (int i = 1; i < CFG_EXACT_COUNT; i++) {
+        c.exact_mode = i;
+        webtv_call(&c, &slot, "5551234");
+        CHECK_EQ_I(S.tel.state, TEL_ANSWERED);
+        CHECK(S.dce.modem && S.dce.state != DCE_ENDED);
+        CHECK(S.dce.cfg.exact_conn != V90M_CONN_NONE);
+        CHECK_EQ_I(S.neg_offered, 1u << srv_mod_of(S.dce.cfg.exact_conn));
+        CHECK_EQ_I(slot, i == CFG_EXACT_X2 || i == CFG_EXACT_K56);
+        CHECK_EQ_I(S.dce.cfg.v42.mnp.enable, i == CFG_EXACT_HST);
+        if (i == CFG_EXACT_HST) CHECK(S.dce.cfg.options & V90M_OPT_HST_XID);
+        if (i == CFG_EXACT_BELL103)
+            CHECK_EQ_I(S.dce.cfg.modulations, V90M_MOD_V22 | V90M_MOD_BELL212A | V90M_MOD_BELL103);
+        if (i == CFG_EXACT_BELL212A)
+            CHECK_EQ_I(S.dce.cfg.modulations, V90M_MOD_V22 | V90M_MOD_BELL212A);
+        hang_up();
+        CHECK_EQ_I(slot, 0);
+    }
+    slot = 1;
+    c.exact_mode = CFG_EXACT_X2;
+    webtv_call(&c, &slot, "5551234");
+    CHECK(!S.in_call && !S.heavy_held && slot == 1);
+    hang_up();
+}
+
 static void test_routes(void)
 {
     cfg_t c;
@@ -3470,6 +3514,7 @@ static void test_routes(void)
     hang_up();
     CHECK_EQ_I(S.cfg.modulations, c.modulations);
     CHECK_EQ_I(S.tel.cfg.rings, c.rings);
+    c.exact_mode = CFG_EXACT_V32;
     c.profiles[0].mods = CFG_MOD_V22;
     webtv_call(&c, NULL, "5559999");
     CHECK(S.dce.cfg.force_v22 && S.dce.state != DCE_ENDED);
@@ -3477,10 +3522,13 @@ static void test_routes(void)
     hang_up();
     webtv_call(&c, NULL, "5551234");
     CHECK(!S.dce.cfg.force_v22);
+    CHECK_EQ_I(S.dce.cfg.exact_conn, V90M_CONN_V32);
     hang_up();
+    c.exact_mode = CFG_EXACT_AUTO;
     c.profiles[0].mods = CFG_MOD_V22 | CFG_MOD_V21;
     webtv_call(&c, NULL, "5559999");
     CHECK(!S.dce.cfg.force_v22);
+    CHECK_EQ_I(S.dce.cfg.exact_conn, V90M_CONN_NONE);
     hang_up();
     c.profiles[0].mods = CFG_MOD_V34;
     c.services[0].mode = CFG_SVC_WEBTV;
@@ -4209,6 +4257,7 @@ int main(void)
     test_startup_rec_cap();
     test_idle_silence();
     test_lin_scale();
+    test_exact_answers();
     test_routes();
     test_webtv();
     test_legacy_mods();

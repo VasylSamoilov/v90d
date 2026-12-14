@@ -97,7 +97,7 @@ typedef struct {
     int         rate;           /* the CONNECT rate */
     unsigned long chars_tx, chars_rx;   /* the host's octets to / from the line, this call (ATI6) */
     int         snr_db10;       /* the call's last SNR, 0.1 dB; -1 none (ATI6) */
-    int         ec_seen, comp_seen; /* the call had LAPM; its compression: 0 none, 1 V.42bis, 2 V.44
+    int         ec_seen, comp_seen; /* V90M_EC_PROTO_* if connected with error control; its compression: 0 none, 1 V.42bis, 2 V.44
                                    (ATI6: the status forgets both when the link closes) */
     /* ringing */
     int         ring_was, rings;
