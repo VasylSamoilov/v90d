@@ -92,10 +92,16 @@ build/v90d.bbs.gz: ../lists/bbs.txt
 	@mkdir -p build
 	gzip -9 -n -c $< > $@.part && mv $@.part $@
 
+# apply.sh, the defconfig and the list of the initramfs write a file only
+# when it changes: the kernel's make goes by the times of its files, and a
+# file written again with the same contents would have it compile, link
+# and compress the kernel again on every make
 kernel: parts
 	./kernel/apply.sh $(LINUX)
-	cp kernel/ht802_defconfig $(LINUX)/arch/arm/configs/ht802_defconfig
-	./mkinitramfs.sh $(if $(DEBUG),debug) > $(LIST)
+	cmp -s kernel/ht802_defconfig $(LINUX)/arch/arm/configs/ht802_defconfig || \
+	  cp kernel/ht802_defconfig $(LINUX)/arch/arm/configs/ht802_defconfig
+	./mkinitramfs.sh $(if $(DEBUG),debug) > $(LIST).part
+	@if cmp -s $(LIST).part $(LIST); then rm -f $(LIST).part; else mv $(LIST).part $(LIST); fi
 	$(KMAKE) ht802_defconfig
 	$(LINUX)/scripts/config --file $(KOUT)/.config --set-str INITRAMFS_SOURCE "$(LIST)"
 	$(if $(KARGS),$(LINUX)/scripts/config --file $(KOUT)/.config --set-str CMDLINE "$(KARGS)" -d CMDLINE_FROM_BOOTLOADER -e CMDLINE_EXTEND)

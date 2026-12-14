@@ -2,23 +2,37 @@
 # Put the v90d board support into a pristine Linux 6.6 tree.
 #   fw/kernel/apply.sh <linux-tree>
 # Copies our files in and adds the few lines of Kconfig and Makefile glue.
-# Safe to run again.
+# Safe to run again. A file of the tree is written only when its contents
+# change, so that a second run leaves every time as it was and the kernel's
+# make has nothing to build again.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 tree=$1
 [ -f "$tree/Makefile" ] || { echo "usage: $0 <linux-tree>" >&2; exit 2; }
 
+# copy SRC to DST unless DST already holds the same octets
+put() {
+    cmp -s "$1" "$2" || cp "$1" "$2"
+}
+
+# run the sed script on FILE, and write FILE only when that changes it
+edit() {
+    sed "$2" "$1" > "$1.new"
+    if cmp -s "$1.new" "$1"; then rm -f "$1.new"; else cp "$1.new" "$1"; rm -f "$1.new"; fi
+}
+
 (cd "$here" && find arch drivers include -type f) | while read -r f; do
     mkdir -p "$tree/$(dirname "$f")"
-    cp "$here/$f" "$tree/$f"
+    put "$here/$f" "$tree/$f"
 done
 
 # the line driver's portable part lives in fw/drv, where its tests are
 for f in pump proslic slic daa; do
-    cp "$here/../drv/$f.c" "$here/../drv/$f.h" "$tree/drivers/misc/v90line/"
+    put "$here/../drv/$f.c" "$tree/drivers/misc/v90line/$f.c"
+    put "$here/../drv/$f.h" "$tree/drivers/misc/v90line/$f.h"
 done
-cp "$here/../drv/qspi.c" "$tree/drivers/mtd/devices/dvf99-qspi-core.c"
-cp "$here/../drv/qspi.h" "$tree/drivers/mtd/devices/qspi.h"
+put "$here/../drv/qspi.c" "$tree/drivers/mtd/devices/dvf99-qspi-core.c"
+put "$here/../drv/qspi.h" "$tree/drivers/mtd/devices/qspi.h"
 
 # add LINE to FILE unless it is there; with a third argument, before the
 # first line matching that pattern, else at the end
@@ -102,8 +116,8 @@ add "$tree/drivers/mtd/devices/Makefile" 'obj-$(CONFIG_MTD_DVF99_QSPI)	+= dvf99-
 # implementer and part number (value and mask both without the
 # architecture and variant fields). No other processor has an
 # ARM926 part number.
-sed -i '/@ ARM926EJ-S (v5TEJ)/{s/0x41069260/0x41009260/;n;s/0xff0ffff0/0xff00fff0/}' "$tree/arch/arm/mm/proc-arm926.S"
-sed -i '/@ ARM926EJ-S (v5TEJ)/{s/0x41069260/0x41009260/;n;s/0xff0ffff0/0xff00fff0/}' "$tree/arch/arm/boot/compressed/head.S"
+edit "$tree/arch/arm/mm/proc-arm926.S" '/@ ARM926EJ-S (v5TEJ)/{s/0x41069260/0x41009260/;n;s/0xff0ffff0/0xff00fff0/}'
+edit "$tree/arch/arm/boot/compressed/head.S" '/@ ARM926EJ-S (v5TEJ)/{s/0x41069260/0x41009260/;n;s/0xff0ffff0/0xff00fff0/}'
 add "$tree/arch/arm/Kconfig" 'source "arch/arm/mach-ffxav/Kconfig"' '^source "arch/arm/mach-ep93xx/Kconfig"'
 add "$tree/arch/arm/Makefile" 'machine-$(CONFIG_ARCH_FFXAV)		+= ffxav' '^machine-.*ARCH_EP93XX'
 add "$tree/arch/arm/boot/dts/Makefile" 'subdir-y += obihai' '^subdir-y .= gemini'
