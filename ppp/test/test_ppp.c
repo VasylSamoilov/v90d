@@ -930,6 +930,9 @@ static void test_mschap1(void)
             }
             CHECK_EQ_I(status()->comp_tx, PPP_COMP_MPPE);
             CHECK_EQ_I(status()->counters.mppe_keybits, k ? 128 : 40);
+            /* v1's keys are the same both ways (RFC 3079): said so, as weak */
+            CHECK_EQ_I(S.mppe_v1, 1);
+            CHECK_EQ_I(status()->counters.mppe_v1, 1);
             ppp_mppe_begin(&peer, st, st, kl, k ? PPP_MPPE_FORCE_NONE : PPP_MPPE_FORCE_40);
             ppp_mppe_stateful(&peer, 1, 1);
             CHECK_EQ_I(ppp_send_ip(&S, ip, sizeof ip), 0);
@@ -938,6 +941,11 @@ static void test_mschap1(void)
             CHECK(f && ppp_mppe_decrypt(&peer, f->d, f->n, pt, sizeof pt) == (int)sizeof ip + 2 &&
                   memcmp(pt + 2, ip, sizeof ip) == 0);
         }
+        /* the mark goes with the keys at the end of the link, but stays in
+         * the counters for the call's log */
+        ppp_lower_down(&S);
+        CHECK_EQ_I(S.mppe_v1, 0);
+        CHECK_EQ_I(status()->counters.mppe_v1, 1);
     }
 }
 
@@ -967,8 +975,9 @@ static void test_mschap2(void)
     CHECK_EQ_I(status()->phase, PPP_PHASE_NETWORK);
     CHECK_EQ_I(status()->authenticated, 1);
     CHECK(strcmp(status()->peer_name, "alice") == 0);
-    /* MPPE master keys were derived from the exchange */
+    /* MPPE master keys were derived from the exchange, not from v1's */
     CHECK_EQ_I(S.mppe_have, 1);
+    CHECK_EQ_I(S.mppe_v1, 0);
 
     /* a repeated Response gets the same Success */
     mschap2_answer(ch, "alice", "wonderland");
@@ -1418,6 +1427,7 @@ static void test_pending_chap(void)
         ppp_mschap1_mppe_start((const uint8_t *)"elsewhere", 9, asked.challenge, 16, want);
         ppp_mschap1_mppe_start((const uint8_t *)"elsewhere", 9, asked.challenge, 8, want8);
         CHECK_EQ_I(S.mppe_have, 1);
+        CHECK_EQ_I(S.mppe_v1, 1);
         CHECK(memcmp(S.mppe_send, want, 16) == 0 && memcmp(S.mppe_recv, want, 16) == 0);
         CHECK(memcmp(S.mppe_short_send, want8, 8) == 0);
     }

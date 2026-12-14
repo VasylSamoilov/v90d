@@ -333,6 +333,8 @@ typedef struct {
     uint8_t  mppe_seen;
     uint8_t  mppe_stateful;    /* MPPE agreed stateful: 1 towards, 2 from the peer */
     uint8_t  mppe_keybits;     /* MPPE key length agreed: 40, 56 or 128 (0: none) */
+    uint8_t  mppe_v1;          /* that MPPE was keyed from MS-CHAP v1: the same key
+                                  both ways (RFC 3079), so weak */
     uint8_t  win98;            /* the caller's first LCP request was Windows 98's
                                   (MS-CHAP v1 offered first) */
     uint8_t  auth_why;         /* why the login failed: PPP_AUTH_WHY_* */
@@ -411,6 +413,10 @@ typedef struct ppp {
     uint8_t  mppe_send[16], mppe_recv[16];
     uint8_t  mppe_short_send[8], mppe_short_recv[8];   /* the 40/56-bit start keys */
     uint8_t  mppe_have;
+    uint8_t  mppe_v1;          /* those keys came from MS-CHAP v1: the receive key
+                                  is the send key (RFC 3079), so both directions
+                                  run the same RC4 keystream, which is weak
+                                  (Windows 98 has nothing better) */
     /* a login with check_cb (ppp_login_t): its answer is awaited */
     uint8_t  login_wait;
     uint8_t  login_id;         /* the identifier our answer will carry */

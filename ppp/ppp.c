@@ -813,6 +813,7 @@ static void lcp_down(ppp_fsm_t *f)
     p->login_wait = 0;
     ppp_wipe(p->login_val, sizeof p->login_val);
     p->mppe_have = 0;
+    p->mppe_v1 = 0;
     p->mppe_started = 0;
     p->enc_wait_ms = 0;
     /* the keys of this login do not outlive it */
@@ -1178,6 +1179,7 @@ static int chap_local(ppp_t *p, const uint8_t *d, size_t vs, const uint8_t **pus
                 memcpy(p->mppe_short_send, p->mppe_send, 8);
                 memcpy(p->mppe_short_recv, p->mppe_recv, 8);
                 p->mppe_have = 1;
+                p->mppe_v1 = 0;
             }
         }
     } else if (p->auth_proto == PPP_AUTH_MSCHAPV1) {
@@ -1223,6 +1225,7 @@ static int chap_local(ppp_t *p, const uint8_t *d, size_t vs, const uint8_t **pus
                 memcpy(p->mppe_short_recv, h, 8);
                 ppp_wipe(h, sizeof h);
                 p->mppe_have = 1;
+                p->mppe_v1 = 1;
             }
         }
     } else if (vs == 16) {
@@ -1330,6 +1333,7 @@ void ppp_auth_done(ppp_t *p, uint32_t serial, int verdict, const ppp_login_keys_
                 memcpy(p->mppe_short_send, k->send, 8);
                 memcpy(p->mppe_short_recv, k->recv, 8);
                 p->mppe_have = 1;
+                p->mppe_v1 = 0;
             }
         } else if (p->auth_proto == PPP_AUTH_MSCHAPV1 && k && k->has_keys) {
             /* RFC 3079 section 2, from the hashes the server sent */
@@ -1338,6 +1342,7 @@ void ppp_auth_done(ppp_t *p, uint32_t serial, int verdict, const ppp_login_keys_
             memcpy(p->mppe_short_send, k->lm_key, 8);
             memcpy(p->mppe_short_recv, k->lm_key, 8);
             p->mppe_have = 1;
+            p->mppe_v1 = 1;
         }
     } else {
         verdict = verdict == PPP_LOGIN_NO_ANSWER ? PPP_LOGIN_NO_ANSWER : PPP_LOGIN_REJECT;
@@ -2009,6 +2014,7 @@ static void ccp_up(ppp_fsm_t *f)
                        p->mppe_key == MPPE_BIT_M ? PPP_MPPE_FORCE_56
                        : p->mppe_key == MPPE_BIT_L ? PPP_MPPE_FORCE_40 : PPP_MPPE_FORCE_NONE);
         p->cnt.mppe_keybits = (uint8_t)(p->mppe_key == MPPE_BIT_S ? 128 : p->mppe_key == MPPE_BIT_M ? 56 : 40);
+        p->cnt.mppe_v1 = p->mppe_v1;
         /* the mode of each direction is the one its Ack agreed: the peer's
          * request is our transmit direction, ours our receive */
         ppp_mppe_stateful(&p->mppe, !p->cpend_mppe_h, !p->cw_mppe_h);

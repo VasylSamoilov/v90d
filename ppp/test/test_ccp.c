@@ -1793,6 +1793,7 @@ static void test_mppe_on_request(void)
     CHECK_EQ_I(status()->comp_tx, PPP_COMP_MPPE);
     CHECK_EQ_I(status()->comp_rx, PPP_COMP_MPPE);
     CHECK_EQ_I(status()->counters.mppe_keybits, 128);
+    CHECK_EQ_I(status()->counters.mppe_v1, 0);                    /* not keyed from MS-CHAP v1 */
     CHECK_EQ_I(ppp_send_ip(&S, ip, sizeof ip), 0);
     pull();
     CHECK(find(P_COMP, 0) != NULL && find(PPP_PROTO_IP, 0) == NULL);
