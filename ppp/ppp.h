@@ -542,6 +542,12 @@ size_t ppp_output_pending(const ppp_t *p);
  * ppp_init). The owner sets it when it knows what the link is. */
 void ppp_set_comp_queue(ppp_t *p, size_t octets);
 
+/* New values for ppp_config_t.restart_ms (0 = 3000) and .comp_reset_ms in
+ * the middle of a session, as when the line's rate changes. Nothing else
+ * changes: a timer already running counts down what it began with, and
+ * takes the new value when it next starts. */
+void ppp_set_timers(ppp_t *p, uint32_t restart_ms, uint32_t comp_reset_ms);
+
 /* Queue an IP packet for the peer. Returns 0 on success, PPP_ERR_DOWN if
  * IPCP is not Opened, PPP_ERR_SIZE if it exceeds the peer's MRU,
  * PPP_ERR_FULL if the transmit buffer has no room right now, or (with

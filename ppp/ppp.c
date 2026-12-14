@@ -631,6 +631,13 @@ void ppp_init_zeroed(ppp_t *p, const ppp_config_t *cfg)
     p->login_serial = get32(seed);
 }
 
+void ppp_set_timers(ppp_t *p, uint32_t restart_ms, uint32_t comp_reset_ms)
+{
+    p->cfg.restart_ms = restart_ms ? restart_ms : 3000;
+    p->cfg.comp_reset_ms = comp_reset_ms;
+    p->lcp.restart_ms = p->ipcp.restart_ms = p->ccp.restart_ms = p->cfg.restart_ms;
+}
+
 void ppp_lower_up(ppp_t *p)
 {
     if (p->lcp.state != PPP_FSM_INITIAL || p->phase != PPP_PHASE_DEAD)

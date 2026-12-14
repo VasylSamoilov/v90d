@@ -2154,6 +2154,48 @@ static void test_keepalive(void)
     }
 }
 
+/* ppp_set_timers in the middle of a session: the Restart timer running
+ * keeps its time, the next one takes the new value, nothing else moves */
+static void test_set_timers(void)
+{
+    ppp_config_t c;
+    int reqs = 0;
+
+    base_cfg(&c);
+    start(&c);
+    pull();
+    CHECK(find(PPP_PROTO_LCP, PPP_CONF_REQ) != NULL);
+    ppp_tick(&S, 1000);
+    ppp_set_timers(&S, 5000, 7000);
+    CHECK_EQ_I(status()->phase, PPP_PHASE_ESTABLISH);
+    CHECK_EQ_I(S.lcp.state, PPP_FSM_REQ_SENT);
+    CHECK_EQ_I((int)S.cfg.restart_ms, 5000);
+    CHECK_EQ_I((int)S.cfg.comp_reset_ms, 7000);
+    CHECK_EQ_I((int)S.lcp.restart_ms, 5000);
+    CHECK_EQ_I((int)S.ipcp.restart_ms, 5000);
+    CHECK_EQ_I((int)S.ccp.restart_ms, 5000);
+    /* the first request's 3000 ms run out as they would have */
+    ppp_tick(&S, 1999);
+    pull();
+    CHECK(find(PPP_PROTO_LCP, PPP_CONF_REQ) == NULL);
+    ppp_tick(&S, 1);
+    pull();
+    if (find(PPP_PROTO_LCP, PPP_CONF_REQ)) reqs++;
+    /* and the next waits 5000 */
+    ppp_tick(&S, 4999);
+    pull();
+    CHECK(find(PPP_PROTO_LCP, PPP_CONF_REQ) == NULL);
+    ppp_tick(&S, 1);
+    pull();
+    if (find(PPP_PROTO_LCP, PPP_CONF_REQ)) reqs++;
+    CHECK_EQ_I(reqs, 2);
+    /* 0 is 3000, as in the configuration */
+    ppp_set_timers(&S, 0, 0);
+    CHECK_EQ_I((int)S.cfg.restart_ms, 3000);
+    CHECK_EQ_I((int)S.lcp.restart_ms, 3000);
+    CHECK_EQ_I((int)S.cfg.comp_reset_ms, 0);
+}
+
 static void test_no_peer_and_loopback(void)
 {
     ppp_config_t c;
@@ -2638,6 +2680,7 @@ int main(void)
     test_mss_cap();
     test_tx_buffer();
     test_keepalive();
+    test_set_timers();
     test_no_peer_and_loopback();
     test_reply_fits_mru();
     test_trace();
