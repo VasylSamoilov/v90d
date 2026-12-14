@@ -620,6 +620,64 @@ static void test_client(void)
     close(f.fd);
 }
 
+/* A tunnel password that was already unhidden is wiped when the tunnel
+ * set is refused afterwards: by a later attribute, or for want of a
+ * Message-Authenticator. */
+static void test_tunnel_wipe(void)
+{
+    radsrv_t f;
+    uint8_t ra[16], req[RADIUS_REQ_MAX], rep[RADIUS_MAX];
+    static const char zero[RADIUS_SECRET_MAX + 1];
+    ppp_login_t l;
+    radius_result_t r;
+    size_t n, m;
+    int i;
+
+    memset(&f, 0, sizeof f);
+    f.secret = (const char *)SECRET; f.users = users; f.n_users = 2;
+    for (i = 0; i < 16; i++) ra[i] = (uint8_t)(0x17 * i + 3);
+    memset(&l, 0, sizeof l);
+    l.user = (const uint8_t *)"zed"; l.ulen = 3;
+    l.method = PPP_AUTH_PAP; l.value = (const uint8_t *)"elsewhere"; l.vlen = 9;
+
+    /* the whole set, with a Message-Authenticator: taken */
+    f.tunnel = 1;
+    n = mk_req(req, &l, 7, ra, NULL);
+    m = radsrv_answer(&f, req, n, rep);
+    CHECK_EQ_I(radius_reply(rep, m, req, SECRET, SL, l.method, l.id, 1, &r), 0);
+    CHECK_EQ_I(r.bad_tunnel, 0);
+    CHECK(r.lns == 0xc000022cu && !strcmp(r.password, "sample"));
+
+    /* the same set without one (an old server, allowed): refused, and the
+     * password gone */
+    f.no_ma = 1;
+    m = radsrv_answer(&f, req, n, rep);
+    CHECK_EQ_I(radius_reply(rep, m, req, SECRET, SL, l.method, l.id, 0, &r), 0);
+    CHECK_EQ_I(r.bad_tunnel, 1); CHECK_EQ_I((int)r.lns, 0);
+    CHECK(memcmp(r.password, zero, sizeof zero) == 0);
+    f.no_ma = 0;
+
+    /* the password first, then an endpoint in another group */
+    {
+        uint8_t salt[48] = {1}, type[4] = {1,0,0,3}, medium[4] = {1,0,0,1};
+        uint8_t endpoint[] = {2,'1','9','2','.','0','.','2','.','4','4'};
+        static const uint8_t z[16];
+        size_t on = 20, mapos, k;
+        rep[0] = 2; rep[1] = req[1];
+        mapos = on + 2; radsrv_put(rep, &on, 80, z, 16);
+        radsrv_put(rep, &on, 64, type, 4);
+        radsrv_put(rep, &on, 65, medium, 4);
+        k = radius_salt_hide((const uint8_t *)"sample", 6, SECRET, SL, req + 4, 123, salt + 1);
+        radsrv_put(rep, &on, 69, salt, k + 1);
+        radsrv_put(rep, &on, 67, endpoint, sizeof endpoint);
+        radsrv_seal(rep, on, mapos, req, (const char *)SECRET);
+        CHECK_EQ_I(radius_reply(rep, on, req, SECRET, SL, l.method, l.id, 1, &r), 0);
+        CHECK_EQ_I(r.verdict, RADIUS_ACCEPT);
+        CHECK_EQ_I(r.bad_tunnel, 1); CHECK_EQ_I((int)r.lns, 0);
+        CHECK(memcmp(r.password, zero, sizeof zero) == 0);
+    }
+}
+
 int main(void)
 {
     test_hmac();
@@ -627,6 +685,7 @@ int main(void)
     test_salt();
     test_build();
     test_methods();
+    test_tunnel_wipe();
     test_hostile();
     test_client();
     T_REPORT("radius");
