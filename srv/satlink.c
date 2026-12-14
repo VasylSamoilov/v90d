@@ -18,6 +18,7 @@
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include "daemon.h"
+#include "job.h"
 #include "satlink.h"
 #include "saturn.h"
 #include "stun.h"
@@ -59,7 +60,7 @@ static struct sat_link {
     uint32_t pub; uint16_t pub_port;               /* our public address and port by STUN */
     uint8_t  txid[STUN_TXID_LEN];
     uint32_t stun_at; int stun_tries;
-    uint32_t q_at; pid_t q_pid; int q_fd; int q_asked;
+    uint32_t q_at; job_t q_job; int q_fd; int q_asked;
     char     q_text[600]; size_t q_len;
 } sl[2] = { { .lis = -1, .tcp = -1, .udp = -1, .q_fd = -1 }, { .lis = -1, .tcp = -1, .udp = -1, .q_fd = -1 } };
 
@@ -74,9 +75,9 @@ static void sl_close(struct sat_link *l)
     if (l->lis >= 0) close(l->lis);
     if (l->tcp >= 0) close(l->tcp);
     if (l->udp >= 0) close(l->udp);
-    if (l->q_pid > 0) { (void)kill(l->q_pid, SIGKILL); (void)waitpid(l->q_pid, NULL, 0); }
+    (void)job_kill(&l->q_job);
     if (l->q_fd >= 0) close(l->q_fd);
-    l->lis = l->tcp = l->udp = l->q_fd = -1; l->q_pid = 0;
+    l->lis = l->tcp = l->udp = l->q_fd = -1;
 }
 static void sl_over(int k, const char *why)
 {
@@ -230,24 +231,26 @@ static void sl_stun_poll(uint32_t now_ms)
 /* start a match-server query for `action`; the answer is read over a pipe */
 static void sl_query(int k, const char *action)
 {
-    struct sat_link *l = &sl[k]; int pp[2]; char ip12[13], url[300], portstr[8];
+    struct sat_link *l = &sl[k]; int pp[2], fds[2], r; char ip12[13], url[300], portstr[8];
     saturn_ip12(l->pub, ip12);
     snprintf(portstr, sizeof portstr, "%u", (unsigned)l->pub_port);
     if (pipe2(pp, O_CLOEXEC | O_NONBLOCK) < 0) return;
     l->q_len = 0; l->q_at = 0;
-    l->q_pid = fork();
-    if (l->q_pid == 0) {
-        (void)fcntl(pp[1], F_SETFL, 0);
-        child_plain(-1, pp[1], 0);
-        if (mm_cmd[0])
-            execl("/bin/sh", "sh", "-c", mm_cmd, "mm", action, l->game, ip12, portstr, (char *)NULL);
+    (void)fcntl(pp[1], F_SETFL, 0);
+    fds[0] = -1; fds[1] = pp[1];
+    if (mm_cmd[0]) {
+        const char *const argv[] = { "sh", "-c", mm_cmd, "mm", action, l->game, ip12, portstr, NULL };
+        r = job_spawn(&l->q_job, "/bin/sh", argv, NULL, fds, 2, 0);
+    } else {
         snprintf(url, sizeof url, "https://%s%s?action=%s&gameID=%s&client_ip=%s&port=%s&key=%s",
                  SATURN_MATCH_HOST, SATURN_MATCH_PATH, action, l->game, ip12, portstr, SATURN_MATCH_KEY);
-        execlp("wget", "wget", "-q", "-T", "8", "-O", "-", "-U", SATURN_MATCH_AGENT, url, (char *)NULL);
-        _exit(127);
+        {
+            const char *const argv[] = { "wget", "-q", "-T", "8", "-O", "-", "-U", SATURN_MATCH_AGENT, url, NULL };
+            r = job_spawn(&l->q_job, "wget", argv, NULL, fds, 2, JOB_PATH);
+        }
     }
     close(pp[1]);
-    if (l->q_pid < 0) { l->q_pid = 0; close(pp[0]); return; }
+    if (r < 0) { close(pp[0]); return; }
     l->q_fd = pp[0];
 }
 static void sl_qdrain(struct sat_link *l)
@@ -295,7 +298,7 @@ void satlink_poll(uint32_t now_ms)
                 { const char *g = srv_link_game(&S[k]); l->game[0] = g[0]; l->game[1] = g[1]; l->game[2] = 0; }
                 if (!stun_ip) { sl_over(k, "matchmaking needs the STUN server address and has none"); break; }
                 if (sl_udp_bind(l, l->mm_wait ? SATURN_UDP_WAIT : SATURN_UDP_CALL) < 0) { sl_over(k, "no UDP port for matchmaking"); break; }
-                l->pub = 0; l->stun_tries = 0; l->stun_at = now_ms; l->q_asked = 0; l->q_pid = 0; l->q_fd = -1;
+                l->pub = 0; l->stun_tries = 0; l->stun_at = now_ms; l->q_asked = 0; l->q_job.pid = 0; l->q_fd = -1;
                 sl_stun_send(l); l->stun_tries = 1;
                 l->st = SL_MM_STUN;
                 logf_(CFG_LOG_INFO, "port %d: matchmaking for game %s (%s)", k + 1, l->game, l->mm_wait ? "waiting" : "calling");
@@ -384,15 +387,15 @@ void satlink_poll(uint32_t now_ms)
             break; }
         case SL_MM_QUERY: {
             int st2;
-            if (l->q_pid > 0) {                      /* a query is running */
+            if (l->q_job.pid > 0) {                  /* a query is running */
                 sl_qdrain(l);
-                if (waitpid(l->q_pid, &st2, WNOHANG) != l->q_pid) break;
+                if ((st2 = job_poll(&l->q_job)) == JOB_RUNNING) break;
                 sl_qdrain(l);
-                l->q_pid = 0; close(l->q_fd); l->q_fd = -1;
+                close(l->q_fd); l->q_fd = -1;
                 {
                     uint32_t opp = 0; uint16_t op = 0;
                     const char *want = l->mm_wait ? "matched" : "found opponent";
-                    if (WIFEXITED(st2) && WEXITSTATUS(st2) == 0 &&
+                    if (st2 == 0 &&
                         saturn_match_parse(l->q_text, l->q_len, want, &opp, &op)) {
                         if (op < 1024 || !sl_peer_ok(opp, l->pub)) { sl_over(k, "the match server gave an address that cannot be a player"); break; }
                         l->peer = opp; l->peer_port = op;
