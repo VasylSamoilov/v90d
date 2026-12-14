@@ -172,6 +172,15 @@ void comp_input(ppp_t *p, const uint8_t *info, size_t n)
     net_input(p, proto, d + off, (size_t)r - off, 1);   /* came decrypted/decompressed */
 }
 
+/* With a compressor on: the packet must wait, whatever it is, because the
+ * allowance is used up or more than the bound waits (ppp.h,
+ * ppp_set_comp_queue). */
+static int comp_held(const ppp_t *p)
+{
+    return p->comp_credit <= 0 ||
+           (p->comp_queue && p->tx_tail - p->tx_head > p->comp_queue);
+}
+
 /* An IP packet through the compressor agreed for our direction. Whatever
  * comes of it must go out, in this order: the peer's history follows
  * ours packet by packet. So room for the worst case is made sure of
@@ -185,11 +194,8 @@ static int send_compressed(ppp_t *p, uint16_t proto, const uint8_t *pkt, size_t 
     size_t cn, sent;
     int r;
 
+    /* (the allowance and the queue bound: comp_held, by the caller) */
     if (PPP_TX_BUF - (p->tx_tail - p->tx_head) < need)
-        return PPP_ERR_FULL;
-    if (p->comp_credit <= 0)
-        return PPP_ERR_FULL;
-    if (p->comp_queue && p->tx_tail - p->tx_head > p->comp_queue)
         return PPP_ERR_FULL;
     p->comp_credit -= (int32_t)len;
 
@@ -376,26 +382,24 @@ int ppp_send_ip(ppp_t *p, const uint8_t *pkt, size_t len)
         const uint8_t *d = pkt;
         size_t n = len;
         int r;
+        /* what keeps a packet back with a compressor on, whatever VJ makes
+         * of it: no VJ work for a packet that cannot go now */
+        if (p->tx_alg != PPP_COMP_NONE && len > 0 && comp_held(p))
+            return PPP_ERR_FULL;
         if (p->vj.tx_slots && len > 0) {
-            /* the slots change only once the packet is surely sent: keep
-             * them to put back if it is not */
-            static ppp_vj_slot_t keep[PPP_VJ_SLOTS];
-            uint8_t keep_lru[PPP_VJ_SLOTS];
-            int keep_last = p->vj.tx_last;
-            memcpy(keep, p->vj.tx, sizeof keep);
-            memcpy(keep_lru, p->vj.tx_lru, sizeof keep_lru);
-            proto = ppp_vj_compress(&p->vj, pkt, len, p->vjbuf, sizeof p->vjbuf, &n);
+            /* the slots change only once the packet is surely sent: room
+             * in the buffer depends on what VJ made of it, so it is known
+             * only afterwards; a refused packet leaves them as they were */
+            ppp_vj_pend_t pend;
+            proto = ppp_vj_compress_begin(&p->vj, pkt, len, p->vjbuf, sizeof p->vjbuf, &n, &pend);
             if (!proto) { proto = PPP_PROTO_IP; n = len; }
             else d = p->vjbuf;
             /* LCP, IPCP and CCP packets never come this way: only IP is compressed */
             r = p->tx_alg != PPP_COMP_NONE ? send_compressed(p, proto, d, n)
                 : tx_frame(p, proto, NULL, 0, d, n, NULL, 0, PPP_TX_RESERVE) != 0 ? PPP_ERR_FULL : 0;
-            if (r != 0) {
-                memcpy(p->vj.tx, keep, sizeof keep);
-                memcpy(p->vj.tx_lru, keep_lru, sizeof keep_lru);
-                p->vj.tx_last = keep_last;
+            if (r != 0)
                 return r;
-            }
+            ppp_vj_compress_commit(&p->vj, &pend, pkt);
             if (proto == PPP_PROTO_VJC) p->cnt.vj_tx_comp++;
             else if (proto == PPP_PROTO_VJUC) p->cnt.vj_tx_uncomp++;
             if (p->tx_alg == PPP_COMP_NONE) p->cnt.tx_ip++;
