@@ -10,7 +10,14 @@
  *
  * srv_tick() once per 8 kHz sample is the only clock. Portable C99, integer
  * only, no allocation, no globals. A srv_t is large (the call object is
- * about 160 kB and its start-up picture 128 kB): make it static. */
+ * about 370 kB and its start-up picture 128 kB): make it static.
+ *
+ * A call that has ended is left as it was (s->dce, the picture) until the
+ * line next goes off hook, for its log: the daemon reads it in the block
+ * the call ended in, and the line is on hook at least 50 ms (tel.c,
+ * OFFHOOK_MS) before the next call begins. From then on, until the answer,
+ * both are cleared for the next call a little at a time (prep_step in
+ * srv.c), so that the answer does not do it all in one sample. */
 #ifndef V90D_SRV_H
 #define V90D_SRV_H
 #include <stddef.h>
@@ -113,6 +120,12 @@ typedef struct srv {
     /* octets cleared or initialised in the last srv_tick: the call object,
      * the start-up picture (the tests' measure of a sample's work) */
     size_t     work;
+    /* the next call made ready while the line waits (prep_step): the
+     * octets of s->dce from its start known to be 0, whether the work is
+     * under way, and the octets of work saved up at its pace */
+    size_t     dce_clean;
+    int        prep;
+    uint32_t   prep_credit;
 } srv_t;
 
 /* ip_out receives the IP packets that arrive from the caller. */
@@ -306,7 +319,7 @@ int     srv_login_how(const srv_t *s);
 
 /* The start-up picture (callspec.h) of the newest call in s->status's
  * history: 1 and it in *p, or 0 when that call has none (it was not
- * answered, or no modem ran). Valid until the next call is answered. */
+ * answered, or no modem ran). Valid until the line next goes off hook. */
 int     srv_spec(const srv_t *s, const callspec_t **p);
 
 /* transmit level: dBm0 to the RMS the modem wants (16-bit sample units) */

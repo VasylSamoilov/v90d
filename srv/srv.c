@@ -480,10 +480,46 @@ static void adopt(srv_t *s, const cfg_t *cfg)
     tel_reconfigure(&s->tel, &t);
 }
 
+/* The next call made ready while the line waits for it, from the moment it
+ * goes off hook until the answer (srv.h): the call object cleared from its
+ * start, PREP_CHUNK octets a step, then the picture's two halves emptied
+ * (64 kB each). At a pace of PREP_PACE octets a sample, saved up so that a
+ * step runs once its octets have been saved: one block of the daemon's loop
+ * (80 samples) then clears at most one half of the picture and 40 kB, and
+ * all of it is done some 125 ms after the line goes off hook, well before
+ * any answer (dialling and the post-dial delay alone take longer; the
+ * bench's calling mode waits TEL_ORIG_MS). Whatever is not done by the
+ * answer, call_start does there. */
+#define PREP_PACE  512u
+#define PREP_CHUNK 4096u
+static void prep_step(srv_t *s)
+{
+    size_t n;
+    s->prep_credit += PREP_PACE;
+    if (s->prep_credit > sizeof s->spec.rx) s->prep_credit = sizeof s->spec.rx;
+    if (s->dce_clean < sizeof s->dce) {
+        n = sizeof s->dce - s->dce_clean;
+        if (n > PREP_CHUNK) n = PREP_CHUNK;
+        if (s->prep_credit < n) return;
+        memset((uint8_t *)&s->dce + s->dce_clean, 0, n);
+        s->dce_clean += n;
+    } else if ((s->spec.ready & 3) != 3) {
+        if (s->prep_credit < sizeof s->spec.rx) return;
+        n = callspec_ready(&s->spec, s->spec.ready & 1);
+    } else {
+        s->prep = 0;
+        return;
+    }
+    s->prep_credit -= (uint32_t)n;
+    s->work += n;
+}
+
 void srv_init(srv_t *s, const cfg_t *cfg, uint32_t seed, srv_ip_fn ip_out, void *ctx)
 {
     tel_cfg t;
     memset(s, 0, sizeof *s);
+    s->dce_clean = sizeof s->dce;       /* ready for the first call */
+    (void)callspec_ready(&s->spec, 0); (void)callspec_ready(&s->spec, 1);
     s->seed = seed ? seed : 1; s->ip_out = ip_out; s->ctx = ctx;
     s->echo_delay = -1;                 /* measured by the modem */
     s->cfg = *cfg;
@@ -1092,11 +1128,16 @@ static void call_start(srv_t *s)
         d.options &= ~V90M_OPT_NO_V8;
     /* Only the exact profile. Line settings and ceilings negotiate as usual. */
     d.force_v22 = s->profile_v22 && d.modulations == V90M_MOD_V22;
-    dce_init(&s->dce, &d);
-    s->work += sizeof s->dce;           /* dce_init clears the whole object */
+    /* the call object: cleared while the line waited (prep_step), as far
+     * as dce_clean says; the rest now (a call that came too soon) */
+    if (s->dce_clean < sizeof s->dce) {
+        memset((uint8_t *)&s->dce + s->dce_clean, 0, sizeof s->dce - s->dce_clean);
+        s->work += sizeof s->dce - s->dce_clean;
+    }
+    dce_init_zeroed(&s->dce, &d);
+    s->dce_clean = 0; s->prep = 0;
     s->neg_offered = d.force_v22 ? 1u << ST_MOD_V22 : srv_offered_of(d.modulations);
-    callspec_begin(&s->spec, s->dce.modem);
-    if (s->dce.modem) s->work += sizeof s->spec.rx + sizeof s->spec.tx;    /* both v90m_spec_init'ed */
+    s->work += callspec_begin(&s->spec, s->dce.modem);
     /* the start-up recorder, from the modem's first sample (our answer: no
      * dialing in it), when the owner turned it on for this port and no
      * other port's call is being recorded */
@@ -1281,6 +1322,12 @@ uint8_t srv_tick_lin(srv_t *s, int offhook, int16_t lin)
             callspec_end(&s->spec);
             s->in_call = 0;
         }
+        if (ts != TEL_ONHOOK && !s->episode) {
+            /* off hook again: the last call's log has been read, the next
+             * one is made ready from now on (prep_step) */
+            s->prep = 1; s->prep_credit = 0;
+            s->spec_last = 0;
+        }
         if (ts != TEL_ONHOOK) s->episode = 1;
         if (ts == TEL_ONHOOK && s->episode) {
             episode_end(s);
@@ -1336,6 +1383,7 @@ uint8_t srv_tick_lin(srv_t *s, int offhook, int16_t lin)
         callspec_watch(&s->spec, s->dce.state);
     } else {
         out = tone ? v90m_g711_encode(alaw, tone) : silence(s);
+        if (s->prep) prep_step(s);
     }
 
     s->rx_pow += (int32_t)lin * lin;
