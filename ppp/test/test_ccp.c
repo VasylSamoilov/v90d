@@ -1610,6 +1610,157 @@ static void test_credit(void)
     CHECK_EQ_I(status()->counters.tx_dropped, 0);
 }
 
+/* ---- a refused packet leaves Van Jacobson's slots as they were ----
+ * The same stream of TCP packets on two connections, ACKs of 40 octets
+ * among data, goes out twice: once plainly, once with ppp_send_ip
+ * refusing a VJ-compressible packet halfway (the compressor's allowance
+ * used up, its queue bound passed, the transmit buffer full with and
+ * without CCP). The refusal must change nothing: the slots are as before,
+ * and every octet on the line after it is as in the plain run. */
+static uint8_t vjr_log[2][65536];
+static size_t vjr_n[2];
+
+static void vjr_drain(int run)
+{
+    vjr_n[run] += ppp_output_bytes(&S, vjr_log[run] + vjr_n[run], sizeof vjr_log[run] - vjr_n[run]);
+}
+
+/* packet i of the stream: TCP on connection i % 2, an ACK alone (40
+ * octets) three times in four, else 40 + 60 octets of data */
+static size_t vjr_packet(unsigned i, uint8_t *ip)
+{
+    unsigned c = i % 2, k, len = i % 4 == 3 ? 100 : 40;
+    uint32_t seq = 5000 + 60 * (i / 4), ack = 9000 + 100 * i, sum = 0;
+
+    memset(ip, 0, len);
+    ip[0] = 0x45; ip[2] = 0; ip[3] = (uint8_t)len;
+    ip[4] = (uint8_t)(i >> 8); ip[5] = (uint8_t)i;
+    ip[6] = 0x40; ip[8] = 64; ip[9] = 6;
+    ip[12] = 10; ip[15] = 1; ip[16] = 192; ip[17] = 168; ip[19] = (uint8_t)(2 + c);
+    ip[20] = 0x1f; ip[21] = 0x90; ip[22] = 0x40; ip[23] = (uint8_t)(1 + c);
+    ip[24] = (uint8_t)(seq >> 24); ip[25] = (uint8_t)(seq >> 16); ip[26] = (uint8_t)(seq >> 8); ip[27] = (uint8_t)seq;
+    ip[28] = (uint8_t)(ack >> 24); ip[29] = (uint8_t)(ack >> 16); ip[30] = (uint8_t)(ack >> 8); ip[31] = (uint8_t)ack;
+    ip[32] = 0x50; ip[33] = 0x10; ip[34] = 0x20; ip[35] = 0x00;
+    ip[36] = (uint8_t)(0x55 + i); ip[37] = (uint8_t)(0xaa ^ i);       /* a TCP checksum, carried as it is */
+    for (k = 40; k < len; k++) ip[k] = (uint8_t)(k * 7 + i);
+    for (k = 0; k < 20; k += 2) sum += (uint32_t)ip[k] << 8 | ip[k + 1];
+    while (sum >> 16) sum = (sum & 0xffff) + (sum >> 16);
+    ip[10] = (uint8_t)(~sum >> 8); ip[11] = (uint8_t)~sum;
+    return len;
+}
+
+/* a UDP datagram of n octets that does not compress: plain IP, no VJ
+ * slot touched */
+static void vjr_udp(uint8_t *ip, size_t n)
+{
+    uint32_t x = 12345;
+    size_t k;
+
+    for (k = 0; k < n; k++) {
+        x = x * 1103515245u + 12345u;
+        ip[k] = (uint8_t)(x >> 16);
+    }
+    if (n < 20) return;
+    memset(ip, 0, 20);
+    ip[0] = 0x45; ip[2] = (uint8_t)(n >> 8); ip[3] = (uint8_t)n; ip[8] = 64; ip[9] = 17;
+    ip[12] = 10; ip[15] = 1; ip[16] = 10; ip[19] = 2;
+}
+
+enum { VJR_CREDIT, VJR_QUEUE, VJR_ROOM_CCP, VJR_ROOM, VJR_N };
+
+static void vjr_run(int how, int refuse)
+{
+    static uint8_t ip[1500];
+    static ppp_vj_t before;
+    ppp_config_t cfg;
+    unsigned i;
+    size_t len;
+    int r;
+
+    peer_vj = 1;
+    if (how == VJR_ROOM) {
+        base_cfg(&cfg);
+        cfg.comp = 0;
+        up(&cfg);
+    } else {
+        ccp_open(PPP_COMP_DEFLATE, 15, 0);
+    }
+    peer_vj = 0;
+    CHECK_EQ_I(S.vj.tx_slots, 16);
+    vjr_n[refuse] = 0;
+    if (how == VJR_QUEUE) ppp_set_comp_queue(&S, 200);
+    for (i = 0; i < 40; i++) {
+        tick(40);
+        len = vjr_packet(i, ip);
+        CHECK_EQ_I(ppp_send_ip(&S, ip, len), 0);
+        vjr_drain(refuse);
+    }
+    /* the moment: packet 40, an ACK, compressible against its slot */
+    switch (how) {
+    case VJR_CREDIT:
+        /* plain IP that uses up the allowance (no tick in between) */
+        vjr_udp(ip, 1500);
+        tick(40);
+        CHECK_EQ_I(ppp_send_ip(&S, ip, 1500), 0);
+        break;
+    case VJR_QUEUE:
+        /* more waiting than the bound */
+        vjr_udp(ip, 1000);
+        tick(40);
+        CHECK_EQ_I(ppp_send_ip(&S, ip, 1000), 0);
+        break;
+    default:
+        /* plain IP until the transmit buffer takes no more */
+        vjr_udp(ip, 300);
+        do {
+            tick(40);
+            r = ppp_send_ip(&S, ip, 300);
+        } while (r == 0);
+        CHECK_EQ_I(r, PPP_ERR_FULL);
+        /* and then one octet at a time, to the last octet it takes */
+        vjr_udp(ip, 1);
+        while (ppp_send_ip(&S, ip, 1) == 0)
+            ;
+        if (how == VJR_ROOM_CCP) CHECK(S.comp_credit > 0 && S.comp_queue == 0);
+        break;
+    }
+    len = vjr_packet(40, ip);
+    if (refuse) {
+        memcpy(&before, &S.vj, sizeof before);
+        CHECK_EQ_I(ppp_send_ip(&S, ip, len), PPP_ERR_FULL);
+        CHECK(memcmp(&before, &S.vj, sizeof before) == 0);
+    }
+    /* what lets it through: time, or the line taking what waits */
+    if (how == VJR_CREDIT) tick(40);
+    else vjr_drain(refuse);
+    CHECK_EQ_I(ppp_send_ip(&S, ip, len), 0);
+    for (i = 41; i < 80; i++) {
+        vjr_drain(refuse);
+        tick(40);
+        len = vjr_packet(i, ip);
+        CHECK_EQ_I(ppp_send_ip(&S, ip, len), 0);
+    }
+    vjr_drain(refuse);
+}
+
+static void test_vj_refused(void)
+{
+    int how;
+
+    for (how = 0; how < VJR_N; how++) {
+        unsigned vjc;
+        vjr_run(how, 0);
+        vjc = status()->counters.vj_tx_comp;
+        vjr_run(how, 1);
+        CHECK(vjc > 40);                    /* most of the ACKs went compressed */
+        CHECK_EQ_I(status()->counters.vj_tx_comp, vjc);
+        CHECK(vjr_n[0] > 1000 && vjr_n[0] == vjr_n[1]);
+        CHECK(memcmp(vjr_log[0], vjr_log[1], vjr_n[0]) == 0);
+        if (vjr_n[0] != vjr_n[1] || memcmp(vjr_log[0], vjr_log[1], vjr_n[0]) != 0)
+            printf("  refusal %d changed what went out\n", how);
+    }
+}
+
 /* ---- anything at all on the CCP and compressed-data protocols ---- */
 static void test_fuzz(void)
 {
@@ -2736,6 +2887,7 @@ int main(void)
     test_comp_queue();
     test_mru();
     test_credit();
+    test_vj_refused();
     test_fuzz();
     T_REPORT("test_ccp");
 }
