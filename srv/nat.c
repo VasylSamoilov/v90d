@@ -24,14 +24,32 @@
 #define CHAIN "postrouting"
 #define CHAIN_PRE "prerouting"
 
-typedef struct { uint8_t b[65536]; size_t n; int bad; uint32_t seq; } nlbuf;
+/* The widest plan (both ports with everything on, NAT_REWRITE_MAX rewrites
+ * for each, NAT_OPEN_MAX ranges opened: 134 messages) is 62796 octets
+ * (test/test_nat.c), and the kernel takes a batch in one datagram only, so
+ * the buffer stays at 64 kB; there is one of it (nl_buf). */
+#define NL_MAX 65536
+typedef struct { uint8_t b[NL_MAX]; size_t n; int bad; uint32_t seq; } nlbuf;
 
 static size_t al(size_t n) { return (n + 3u) & ~(size_t)3u; }
 
+/* one buffer for every batch (nft_apply, nft_remove, nat_clat6): not on
+ * the stack, and not one each */
+static nlbuf *nl_buf(void)
+{
+    static nlbuf m;
+    return &m;
+}
+/* an empty batch whose messages are numbered from seq + 1 */
+static void nl_start(nlbuf *m, uint32_t seq) { m->n = 0; m->bad = 0; m->seq = seq; }
+
+/* n more octets (aligned, zeroed); NULL when they do not fit, with nothing
+ * written, and nothing taken after that: the batch is refused whole */
 static void *grow(nlbuf *m, size_t n)
 {
-    void *p = m->b + m->n;
-    if (m->n + al(n) > sizeof m->b) { m->bad = 1; return m->b; }    /* scribble at the start, report later */
+    void *p;
+    if (m->bad || al(n) > sizeof m->b - m->n) { m->bad = 1; return NULL; }
+    p = m->b + m->n;
     memset(p, 0, al(n));
     m->n += al(n);
     return p;
@@ -43,8 +61,10 @@ static size_t msg_begin(nlbuf *m, uint16_t type, uint16_t flags, uint8_t family,
     size_t at = m->n;
     struct nlmsghdr *h = grow(m, sizeof *h);
     struct nfgenmsg *g;
+    if (!h) return at;
     h->nlmsg_type = type; h->nlmsg_flags = (uint16_t)(NLM_F_REQUEST | flags); h->nlmsg_seq = ++m->seq;
     g = grow(m, sizeof *g);
+    if (!g) return at;
     g->nfgen_family = family; g->version = NFNETLINK_V0; g->res_id = htons(res_id);
     return at;
 }
@@ -56,8 +76,10 @@ static void msg_end(nlbuf *m, size_t at)
 static void attr(nlbuf *m, uint16_t type, const void *data, size_t len)
 {
     struct nlattr *a = grow(m, sizeof *a);
+    void *v;
+    if (!a) return;
     a->nla_type = type; a->nla_len = (uint16_t)(sizeof *a + len);
-    if (len) memcpy(grow(m, len), data, len);
+    if (len && (v = grow(m, len)) != NULL) memcpy(v, data, len);
 }
 static void attr_str(nlbuf *m, uint16_t type, const char *s) { attr(m, type, s, strlen(s) + 1); }
 static void attr_u32(nlbuf *m, uint16_t type, uint32_t v) { uint32_t be = htonl(v); attr(m, type, &be, 4); }
@@ -65,7 +87,7 @@ static size_t nest_begin(nlbuf *m, uint16_t type)
 {
     size_t at = m->n;
     struct nlattr *a = grow(m, sizeof *a);
-    a->nla_type = (uint16_t)(type | NLA_F_NESTED);
+    if (a) a->nla_type = (uint16_t)(type | NLA_F_NESTED);
     return at;
 }
 static void nest_end(nlbuf *m, size_t at)
@@ -100,7 +122,7 @@ static int transact(nlbuf *m, uint32_t first_seq)
     uint8_t rb[4096];
     int fd, err = 0, pending;
     uint32_t last = m->seq;
-    if (m->bad) { errno = ENOBUFS; return -1; }
+    if (m->bad) { errno = ENOBUFS; return -1; }    /* refused while built: nothing is sent */
     fd = socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC, NETLINK_NETFILTER);
     if (fd < 0) return -1;
     memset(&sa, 0, sizeof sa); sa.nl_family = AF_NETLINK;
@@ -480,76 +502,83 @@ int nat_apply(const nat_plan *p)
     return nft_apply(p);
 }
 
-static int nft_apply(const nat_plan *p)
+/* the whole batch for the plan into m; returns the first sequence number
+ * that wants an acknowledgement */
+static uint32_t nft_plan_msgs(nlbuf *m, const nat_plan *p)
 {
-    static nlbuf m;                 /* not on the stack: 64 kB */
     size_t at, hook;
     uint32_t first;
     int i;
-    memset(&m, 0, sizeof m);
-    m.seq = (uint32_t)getpid() << 8;
+    nl_start(m, (uint32_t)getpid() << 8);
 
-    msg_end(&m, msg_begin(&m, NFNL_MSG_BATCH_BEGIN, 0, AF_UNSPEC, NFNL_SUBSYS_NFTABLES));
-    first = m.seq + 1;
+    msg_end(m, msg_begin(m, NFNL_MSG_BATCH_BEGIN, 0, AF_UNSPEC, NFNL_SUBSYS_NFTABLES));
+    first = m->seq + 1;
     /* create if absent, delete, create: leaves a fresh table either way */
-    table_msg(&m, NFT_MSG_NEWTABLE, NLM_F_CREATE | NLM_F_ACK);
-    table_msg(&m, NFT_MSG_DELTABLE, NLM_F_ACK);
-    table_msg(&m, NFT_MSG_NEWTABLE, NLM_F_CREATE | NLM_F_ACK);
+    table_msg(m, NFT_MSG_NEWTABLE, NLM_F_CREATE | NLM_F_ACK);
+    table_msg(m, NFT_MSG_DELTABLE, NLM_F_ACK);
+    table_msg(m, NFT_MSG_NEWTABLE, NLM_F_CREATE | NLM_F_ACK);
 
-    at = msg_begin(&m, nft(NFT_MSG_NEWCHAIN), NLM_F_CREATE | NLM_F_ACK, NFPROTO_IPV4, 0);
-    attr_str(&m, NFTA_CHAIN_TABLE, TABLE);
-    attr_str(&m, NFTA_CHAIN_NAME, CHAIN);
-    hook = nest_begin(&m, NFTA_CHAIN_HOOK);
-    attr_u32(&m, NFTA_HOOK_HOOKNUM, NF_INET_POST_ROUTING);
-    attr_u32(&m, NFTA_HOOK_PRIORITY, 100);              /* the usual source NAT priority */
-    nest_end(&m, hook);
-    attr_str(&m, NFTA_CHAIN_TYPE, "nat");
-    msg_end(&m, at);
+    at = msg_begin(m, nft(NFT_MSG_NEWCHAIN), NLM_F_CREATE | NLM_F_ACK, NFPROTO_IPV4, 0);
+    attr_str(m, NFTA_CHAIN_TABLE, TABLE);
+    attr_str(m, NFTA_CHAIN_NAME, CHAIN);
+    hook = nest_begin(m, NFTA_CHAIN_HOOK);
+    attr_u32(m, NFTA_HOOK_HOOKNUM, NF_INET_POST_ROUTING);
+    attr_u32(m, NFTA_HOOK_PRIORITY, 100);              /* the usual source NAT priority */
+    nest_end(m, hook);
+    attr_str(m, NFTA_CHAIN_TYPE, "nat");
+    msg_end(m, at);
 
-    for (i = 0; i < 2; i++) if (p->masquerade && p->peer[i] && !p->lan[i]) rule_msg(&m, p->peer[i]);
-    if (p->vpn[0]) masq_if_msg(&m, p->vpn);
+    for (i = 0; i < 2; i++) if (p->masquerade && p->peer[i] && !p->lan[i]) rule_msg(m, p->peer[i]);
+    if (p->vpn[0]) masq_if_msg(m, p->vpn);
 
     if (need_pre(p)) {
-        at = msg_begin(&m, nft(NFT_MSG_NEWCHAIN), NLM_F_CREATE | NLM_F_ACK, NFPROTO_IPV4, 0);
-        attr_str(&m, NFTA_CHAIN_TABLE, TABLE);
-        attr_str(&m, NFTA_CHAIN_NAME, CHAIN_PRE);
-        hook = nest_begin(&m, NFTA_CHAIN_HOOK);
-        attr_u32(&m, NFTA_HOOK_HOOKNUM, NF_INET_PRE_ROUTING);
-        attr_u32(&m, NFTA_HOOK_PRIORITY, (uint32_t)-100);   /* the usual destination NAT priority */
-        nest_end(&m, hook);
-        attr_str(&m, NFTA_CHAIN_TYPE, "nat");
-        msg_end(&m, at);
+        at = msg_begin(m, nft(NFT_MSG_NEWCHAIN), NLM_F_CREATE | NLM_F_ACK, NFPROTO_IPV4, 0);
+        attr_str(m, NFTA_CHAIN_TABLE, TABLE);
+        attr_str(m, NFTA_CHAIN_NAME, CHAIN_PRE);
+        hook = nest_begin(m, NFTA_CHAIN_HOOK);
+        attr_u32(m, NFTA_HOOK_HOOKNUM, NF_INET_PRE_ROUTING);
+        attr_u32(m, NFTA_HOOK_PRIORITY, (uint32_t)-100);   /* the usual destination NAT priority */
+        nest_end(m, hook);
+        attr_str(m, NFTA_CHAIN_TYPE, "nat");
+        msg_end(m, at);
         for (i = 0; i < 2; i++) if (p->peer[i] && p->webtv[i]) {
             int k, box = p->webtv[i] == NAT_WEBTV_BOX;
             if (box && p->webtv_dns) {
-                dnat_msg(&m, p->peer[i], NULL, NAT_WEBTV_DNS, 17, 53, 53, p->webtv_dns);
-                dnat_msg(&m, p->peer[i], NULL, NAT_WEBTV_DNS, 6, 53, 53, p->webtv_dns);
+                dnat_msg(m, p->peer[i], NULL, NAT_WEBTV_DNS, 17, 53, 53, p->webtv_dns);
+                dnat_msg(m, p->peer[i], NULL, NAT_WEBTV_DNS, 6, 53, 53, p->webtv_dns);
             }
-            for (k = box ? 0 : NAT_WEBTV_N - 1; p->webtv_to && k < NAT_WEBTV_N; k++) dnat_msg(&m, p->peer[i], NULL, webtv_addrs[k], 0, 0, 0, p->webtv_to);
+            for (k = box ? 0 : NAT_WEBTV_N - 1; p->webtv_to && k < NAT_WEBTV_N; k++) dnat_msg(m, p->peer[i], NULL, webtv_addrs[k], 0, 0, 0, p->webtv_to);
         }
         for (i = 0; i < 2; i++) if (p->peer[i] && p->archive[i]) {
-            redirect_msg(&m, p->peer[i], 17, 53, 53, p->dns_port);
-            redirect_msg(&m, p->peer[i], 6, 80, 80, p->http_port);
-            redirect_msg(&m, p->peer[i], 6, 21, 21, p->ftp_port);
-            if (p->pasv_lo && p->pasv_hi >= p->pasv_lo) redirect_msg(&m, p->peer[i], 6, p->pasv_lo, p->pasv_hi, 0);
+            redirect_msg(m, p->peer[i], 17, 53, 53, p->dns_port);
+            redirect_msg(m, p->peer[i], 6, 80, 80, p->http_port);
+            redirect_msg(m, p->peer[i], 6, 21, 21, p->ftp_port);
+            if (p->pasv_lo && p->pasv_hi >= p->pasv_lo) redirect_msg(m, p->peer[i], 6, p->pasv_lo, p->pasv_hi, 0);
         }
         {
             int opened = 0, j;
             for (i = 0; i < 2; i++) if (p->peer[i] && p->console[i]) {
                 for (j = 0; j < p->n_rewrite && j < NAT_REWRITE_MAX; j++)
-                    dnat_msg(&m, p->peer[i], NULL, p->rewrite[j].from, p->rewrite[j].proto,
+                    dnat_msg(m, p->peer[i], NULL, p->rewrite[j].from, p->rewrite[j].proto,
                              p->rewrite[j].port, p->rewrite[j].port, p->rewrite[j].to);
                 if (!opened && p->wan[0] && !p->lan[i]) {
                     opened = 1;
                     for (j = 0; j < p->n_open && j < NAT_OPEN_MAX; j++)
-                        dnat_msg(&m, 0, p->wan, 0, p->open[j].proto, p->open[j].lo, p->open[j].hi, p->peer[i]);
+                        dnat_msg(m, 0, p->wan, 0, p->open[j].proto, p->open[j].lo, p->open[j].hi, p->peer[i]);
                 }
             }
         }
     }
 
-    msg_end(&m, msg_begin(&m, NFNL_MSG_BATCH_END, 0, AF_UNSPEC, NFNL_SUBSYS_NFTABLES));
-    return transact(&m, first);
+    msg_end(m, msg_begin(m, NFNL_MSG_BATCH_END, 0, AF_UNSPEC, NFNL_SUBSYS_NFTABLES));
+    return first;
+}
+
+static int nft_apply(const nat_plan *p)
+{
+    nlbuf *m = nl_buf();
+    uint32_t first = nft_plan_msgs(m, p);
+    return transact(m, first);
 }
 
 static int nft_remove(void);
@@ -564,16 +593,23 @@ int nat_remove(void)
     return nft_remove();
 }
 
+/* the batch that deletes our table; returns as nft_plan_msgs */
+static uint32_t nft_remove_msgs(nlbuf *m)
+{
+    uint32_t first;
+    nl_start(m, (uint32_t)getpid() << 8);
+    msg_end(m, msg_begin(m, NFNL_MSG_BATCH_BEGIN, 0, AF_UNSPEC, NFNL_SUBSYS_NFTABLES));
+    first = m->seq + 1;
+    table_msg(m, NFT_MSG_DELTABLE, NLM_F_ACK);
+    msg_end(m, msg_begin(m, NFNL_MSG_BATCH_END, 0, AF_UNSPEC, NFNL_SUBSYS_NFTABLES));
+    return first;
+}
+
 static int nft_remove(void)
 {
-    nlbuf m; uint32_t first;
-    memset(&m, 0, sizeof m);
-    m.seq = (uint32_t)getpid() << 8;
-    msg_end(&m, msg_begin(&m, NFNL_MSG_BATCH_BEGIN, 0, AF_UNSPEC, NFNL_SUBSYS_NFTABLES));
-    first = m.seq + 1;
-    table_msg(&m, NFT_MSG_DELTABLE, NLM_F_ACK);
-    msg_end(&m, msg_begin(&m, NFNL_MSG_BATCH_END, 0, AF_UNSPEC, NFNL_SUBSYS_NFTABLES));
-    return transact(&m, first);
+    nlbuf *m = nl_buf();
+    uint32_t first = nft_remove_msgs(m);
+    return transact(m, first);
 }
 
 int nat_ip_forward(int on)
@@ -594,52 +630,59 @@ static void table6_msg(nlbuf *m, int msg, uint16_t flags)
     msg_end(m, at);
 }
 
-int nat_clat6(int on, const uint8_t prefix96[16])
+/* the batch for nat_clat6 into m; returns as nft_plan_msgs */
+static uint32_t nft_clat6_msgs(nlbuf *m, int on, const uint8_t prefix96[16])
 {
-    static nlbuf m;                 /* not on the stack: 64 kB */
     size_t at, hook, exprs, el, data, val;
     uint32_t first;
-    if (ipt_kernel()) { errno = EOPNOTSUPP; return -1; }   /* the maker's kernel: no IPv6 */
-    memset(&m, 0, sizeof m);
-    m.seq = (uint32_t)getpid() << 8 | 0x80;
-    msg_end(&m, msg_begin(&m, NFNL_MSG_BATCH_BEGIN, 0, AF_UNSPEC, NFNL_SUBSYS_NFTABLES));
-    first = m.seq + 1;
-    table6_msg(&m, NFT_MSG_NEWTABLE, NLM_F_CREATE | NLM_F_ACK);    /* a fresh table, or none */
-    table6_msg(&m, NFT_MSG_DELTABLE, NLM_F_ACK);
+    nl_start(m, (uint32_t)getpid() << 8 | 0x80);
+    msg_end(m, msg_begin(m, NFNL_MSG_BATCH_BEGIN, 0, AF_UNSPEC, NFNL_SUBSYS_NFTABLES));
+    first = m->seq + 1;
+    table6_msg(m, NFT_MSG_NEWTABLE, NLM_F_CREATE | NLM_F_ACK);    /* a fresh table, or none */
+    table6_msg(m, NFT_MSG_DELTABLE, NLM_F_ACK);
     if (on) {
-        table6_msg(&m, NFT_MSG_NEWTABLE, NLM_F_CREATE | NLM_F_ACK);
-        at = msg_begin(&m, nft(NFT_MSG_NEWCHAIN), NLM_F_CREATE | NLM_F_ACK, NFPROTO_IPV6, 0);
-        attr_str(&m, NFTA_CHAIN_TABLE, TABLE6);
-        attr_str(&m, NFTA_CHAIN_NAME, CHAIN);
-        hook = nest_begin(&m, NFTA_CHAIN_HOOK);
-        attr_u32(&m, NFTA_HOOK_HOOKNUM, NF_INET_POST_ROUTING);
-        attr_u32(&m, NFTA_HOOK_PRIORITY, 100);
-        nest_end(&m, hook);
-        attr_str(&m, NFTA_CHAIN_TYPE, "nat");
-        msg_end(&m, at);
+        table6_msg(m, NFT_MSG_NEWTABLE, NLM_F_CREATE | NLM_F_ACK);
+        at = msg_begin(m, nft(NFT_MSG_NEWCHAIN), NLM_F_CREATE | NLM_F_ACK, NFPROTO_IPV6, 0);
+        attr_str(m, NFTA_CHAIN_TABLE, TABLE6);
+        attr_str(m, NFTA_CHAIN_NAME, CHAIN);
+        hook = nest_begin(m, NFTA_CHAIN_HOOK);
+        attr_u32(m, NFTA_HOOK_HOOKNUM, NF_INET_POST_ROUTING);
+        attr_u32(m, NFTA_HOOK_PRIORITY, 100);
+        nest_end(m, hook);
+        attr_str(m, NFTA_CHAIN_TYPE, "nat");
+        msg_end(m, at);
         /* ip6 saddr <prefix>::/96 masquerade */
-        at = msg_begin(&m, nft(NFT_MSG_NEWRULE), NLM_F_CREATE | NLM_F_APPEND | NLM_F_ACK, NFPROTO_IPV6, 0);
-        attr_str(&m, NFTA_RULE_TABLE, TABLE6);
-        attr_str(&m, NFTA_RULE_CHAIN, CHAIN);
-        exprs = nest_begin(&m, NFTA_RULE_EXPRESSIONS);
-        el = expr_begin(&m, "payload", &data);          /* the first 96 bits of the source address */
-        attr_u32(&m, NFTA_PAYLOAD_DREG, NFT_REG_1);
-        attr_u32(&m, NFTA_PAYLOAD_BASE, NFT_PAYLOAD_NETWORK_HEADER);
-        attr_u32(&m, NFTA_PAYLOAD_OFFSET, 8);
-        attr_u32(&m, NFTA_PAYLOAD_LEN, 12);
-        expr_end(&m, el, data);
-        el = expr_begin(&m, "cmp", &data);
-        attr_u32(&m, NFTA_CMP_SREG, NFT_REG_1);
-        attr_u32(&m, NFTA_CMP_OP, NFT_CMP_EQ);
-        val = nest_begin(&m, NFTA_CMP_DATA);
-        attr(&m, NFTA_DATA_VALUE, prefix96, 12);
-        nest_end(&m, val);
-        expr_end(&m, el, data);
-        el = expr_begin(&m, "masq", &data);
-        expr_end(&m, el, data);
-        nest_end(&m, exprs);
-        msg_end(&m, at);
+        at = msg_begin(m, nft(NFT_MSG_NEWRULE), NLM_F_CREATE | NLM_F_APPEND | NLM_F_ACK, NFPROTO_IPV6, 0);
+        attr_str(m, NFTA_RULE_TABLE, TABLE6);
+        attr_str(m, NFTA_RULE_CHAIN, CHAIN);
+        exprs = nest_begin(m, NFTA_RULE_EXPRESSIONS);
+        el = expr_begin(m, "payload", &data);          /* the first 96 bits of the source address */
+        attr_u32(m, NFTA_PAYLOAD_DREG, NFT_REG_1);
+        attr_u32(m, NFTA_PAYLOAD_BASE, NFT_PAYLOAD_NETWORK_HEADER);
+        attr_u32(m, NFTA_PAYLOAD_OFFSET, 8);
+        attr_u32(m, NFTA_PAYLOAD_LEN, 12);
+        expr_end(m, el, data);
+        el = expr_begin(m, "cmp", &data);
+        attr_u32(m, NFTA_CMP_SREG, NFT_REG_1);
+        attr_u32(m, NFTA_CMP_OP, NFT_CMP_EQ);
+        val = nest_begin(m, NFTA_CMP_DATA);
+        attr(m, NFTA_DATA_VALUE, prefix96, 12);
+        nest_end(m, val);
+        expr_end(m, el, data);
+        el = expr_begin(m, "masq", &data);
+        expr_end(m, el, data);
+        nest_end(m, exprs);
+        msg_end(m, at);
     }
-    msg_end(&m, msg_begin(&m, NFNL_MSG_BATCH_END, 0, AF_UNSPEC, NFNL_SUBSYS_NFTABLES));
-    return transact(&m, first);
+    msg_end(m, msg_begin(m, NFNL_MSG_BATCH_END, 0, AF_UNSPEC, NFNL_SUBSYS_NFTABLES));
+    return first;
+}
+
+int nat_clat6(int on, const uint8_t prefix96[16])
+{
+    nlbuf *m = nl_buf();
+    uint32_t first;
+    if (ipt_kernel()) { errno = EOPNOTSUPP; return -1; }   /* the maker's kernel: no IPv6 */
+    first = nft_clat6_msgs(m, on, prefix96);
+    return transact(m, first);
 }
