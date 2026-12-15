@@ -203,7 +203,8 @@ environment's `console=yes` clears it (0x41002734 to 0x41002764), and that
 is read before. Then `puts("Net:   ")` (0x410027E8), `eth_initialize`
 (called at 0x410027F4) and from it `board_eth_init` (0x41028938, the
 board's own, not the weak one at 0x41025EB8), then `main_loop` and the
-boot. The DVF9918's 1.0.65.1 U-Boot mutes the same way before "Net:"
+boot. The DVF9918's U-Boot of the same file (evb9918-ht, 1.0.33.4)
+mutes the same way before "Net:"
 (0xC84026EC). So all of the following happens before our loader runs,
 on every start:
 
@@ -365,13 +366,20 @@ this board has, and whether it is at address 0, is in its factory data
 - `base` and `prog` say `any`; the system image is the one the DVF9918
   boxes get from the same file (with DVF9919=1 it carries the probe, which
   does nothing on them).
-- Room [V: `make release` with and without DVF9919=1, v0.18.21 sources,
-  2026-12-14]: `base` holds a system image of 3145216 octets at most
-  (0x300000 less the stock header). The HT802's is 3134860 octets without
-  DVF9919=1 (10356 left) and 3142764 with it (2452 left: the probe costs
-  7904 octets compressed); the HT801's and HT813's grow the same, the
-  HT801's to 3142791 (2425 left, the least room of the three). The HT802
-  file grows from 3144776 to 3164168 octets with the second core.
+- Room [V: `make release` with and without DVF9919=1 from a clean
+  build, 2026-12-15, 0.18.21.1 sources with the serial dump and shell]:
+  `base` holds a system image of 3145216 octets at most (0x300000 less
+  the stock header). Octets left:
+
+  | model | without DVF9919=1 | with it |
+  |---|---|---|
+  | HT802 | 3135148 (10068 left) | 3144020 (1196 left) |
+  | HT801 | 3135175 (10041 left) | 3144047 (1169 left) |
+  | HT813 | 3135171 (10045 left) | 3144043 (1173 left) |
+
+  The probe costs 8872 octets compressed (7904 before the serial dump and
+  the shell). The DVF9918 loader is the same 7488 octets as v0.18.21's
+  (`cmp` against the payload of its released `ht802core.bin`).
 
 ## What would settle the unknowns
 
