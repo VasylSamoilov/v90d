@@ -953,8 +953,10 @@ event.
   tone and ringing through training, the terminal menu, PPP, a board, a
   raw or telnet service, a game or an L2TP call, until the call is
   already ending
-  (`can_hang_up` in `status.json`). There is no question first: the
-  button posts (`POST /hangup`) and ends that call on that port only,
+  (`can_hang_up` in `status.json`). The page's script asks first in a
+  small dialog ("Are you sure you want to hang up?", Yes or No; No, Escape
+  or a click outside it does nothing); without the script the button posts
+  at once. The post (`POST /hangup`) ends that call on that port only,
   as hanging up from our side does: the modem releases V.42 and PPP in
   order (the caller's PPP is told), a call still training stops at once,
   and one not yet answered is never answered. The caller then hears
@@ -1127,7 +1129,7 @@ included.
 | `POST /logout` | as the GET from a page of the box; refused (403) like any other post that comes from another site or does not say |
 | `POST /restart` (authorised, same origin) | 200, and `restart_asked` is set for the owner of the server |
 | `POST /hangup`, a form `port=N&call=M` (authorised, same origin): a line's Hang up button | 303 to the line's status page, and `hangup_call[N-1]` is set to `M` for the owner of the server, who ends the call if it is still call `M` of port `N`; 409 when the line has no call that can be ended or `M` is not its call now, 400 for a port the box lacks |
-| any method but `POST` on `/hangup` | 405 with `Allow: POST`; there is no page to ask first |
+| any method but `POST` on `/hangup` | 405 with `Allow: POST`; the question is a dialog of the page's script, never a page |
 | `GET` or `HEAD` on `/cgi-bin/login` | 302 to `/` (the stock firmware of the HT802 sent browsers there for good, and browsers remember) |
 | `GET` or `HEAD` on any other path | 404 |
 | any other method, and `POST` anywhere else | 405 with `Allow: GET, HEAD` (`GET, HEAD, POST` on `/settings`) |

@@ -636,6 +636,16 @@ void page_rail(sbuf_t *b, const char *help);
     " i=i<n?(i+(e.shiftKey?n-1:1))%n:(e.shiftKey?n-1:0);\n" \
     " e.preventDefault();f[i].focus();\n" \
     "}\n" \
+    "function sure(e,b){\n" \
+    " e.preventDefault();close();from=b;\n" \
+    " pop=make('div','ov','',d.body);\n" \
+    " var w=make('div','pop','',pop),p,y,n;w.style.cssText='width:auto;overflow:visible';w.setAttribute('role','alertdialog');w.setAttribute('aria-modal','true');\n" \
+    " w.setAttribute('aria-label',make('h2','','Are you sure you want to hang up?',w).textContent);\n" \
+    " p=make('p','bottom','',w);p.style.justifyContent='flex-end';y=button('Yes',p);n=button('No',p);n.className='no secondary';\n" \
+    " y.onclick=function(){y.disabled=true;b.form.submit();};n.onclick=close;\n" \
+    " pop.onclick=function(e){if((e||window.event).target===pop)close();};\n" \
+    " pop.stops=[y,n];n.focus();\n" \
+    "}\n" \
     "function open(e,a){\n" \
     " if(a.getAttribute('data-pop')===null||!window.XMLHttpRequest)return;\n" \
     " if(e.button||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;\n" \
@@ -651,7 +661,7 @@ void page_rail(sbuf_t *b, const char *help);
     "if(d.addEventListener){\n" \
     " d.addEventListener('click',function(e){\n" \
     "  var b=e.target;if(!b||!b.getAttribute)return;\n" \
-    "  if(b.tagName==='A')open(e,b);else add(e,b);\n" \
+    "  if(b.tagName==='A')open(e,b);else if(b.type==='submit'&&b.form&&b.form.getAttribute('action')==='/hangup')sure(e,b);else add(e,b);\n" \
     " },false);\n" \
     " d.addEventListener('keydown',function(e){\n" \
     "  if(e.keyCode===27)close();else if(e.keyCode===9&&pop)tab(e);\n" \

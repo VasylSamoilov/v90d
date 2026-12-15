@@ -81,10 +81,11 @@ the stock firmware stays in the box, one click away.
   header), and fits a phone as well as a wide screen. See below.
 - A **Hang up** button for each line on Status > Lines while it has a call,
   in any phase (ringing, training, the terminal menu, PPP, a board, a raw
-  or telnet service, a game, L2TP). One press ends that line's call, with
-  no question first, from our side, the modem's orderly way, and leaves
-  the other line alone; the caller hears busy tone until they hang up, and
-  the call log says "hung up from the web page".
+  or telnet service, a game, L2TP). After a Yes in the small "Are you sure
+  you want to hang up?" dialog it ends that line's call from our side, the
+  modem's orderly way, and leaves the other line alone; the caller hears
+  busy tone until they hang up, and the call log says "hung up from the web
+  page".
 - A **System Log** page under Status, and the same as a plain-text file at
   **`/log`** (behind the same login, Download log on the page): the
   box's recent log and the kernel's, to read or save and attach to a bug
