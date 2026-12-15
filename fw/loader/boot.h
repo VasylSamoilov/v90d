@@ -47,6 +47,47 @@
 #define LD_STATE_OFF  0x10000ul         /* in our core: the state word's sector */
 #define LD_MAX_TRIES  3                 /* starts without a confirmation before we give up */
 #define LD_LOAD       0xC8008000ul      /* where the system image runs (its U-Boot header must say so) */
+/* One system image serves both processors the stock firmware knows: base
+ * carries no processor in its name, so a DVF9918 and a DVF9919 box install
+ * the same file. Only core differs (ht802core.bin and
+ * ht802core.dvf9919.bin), so a loader is built for each
+ * (`make -C fw/loader SOC=dvf9919`; refs/dvf9919-facts.md):
+ *   LD_RUN       where this loader puts the system image and enters it. On
+ *                the DVF9918 that is LD_LOAD. The DVF9919's RAM starts at
+ *                0x40000000, so its loader puts the same image (header
+ *                still naming LD_LOAD: the zImage does not care where it
+ *                runs) at 0x40008000, where the stock kernel of those boards
+ *                runs too.
+ *   LD_DTB_SWAP  the image ends in the DVF9918 board's device tree, which
+ *                the kernel takes before anything handed to it. The
+ *                DVF9919's loader carries its board's tree and puts it in
+ *                that one's place in RAM (ld_env.dtb).
+ *   LD_COUNT_FIRST  when the start is counted. `gsboot` starts our core
+ *                again after every reset, so whatever hangs or resets the
+ *                box before the count is written does so on every start,
+ *                for ever: only a clip on the flash gets such a box back.
+ *                The DVF9918's loader reads and checks the whole image
+ *                (3 MiB through the flash window into RAM) before it
+ *                counts; that order has run on units of every DVF9918
+ *                board and is kept, so its octets stay those of the
+ *                releases. No DVF9919 unit has run anything of ours, so
+ *                its loader counts first, right after the reads that tell
+ *                it which set and which board it is on: from then on a hang
+ *                or a reset anywhere (the image's copy and check, the tree
+ *                swap, the kernel) is a counted start, and the fourth start
+ *                hands the box back to stock. What runs before the count is
+ *                start.S, the flash controller's setup and a few reads of
+ *                the flash, and the count's own page program
+ *                (refs/dvf9919-facts.md, "The loader's early path"). */
+#ifdef LD_SOC_DVF9919
+#define LD_RUN        0x40008000ul
+#define LD_DTB_SWAP   1
+#define LD_COUNT_FIRST 1
+#else
+#define LD_RUN        LD_LOAD
+#define LD_DTB_SWAP   0
+#define LD_COUNT_FIRST 0
+#endif
 #define LD_BOARD_OFF  0x4020ul          /* the board's part number, text, in "factory" */
 #define LD_LOADER_NAME "v90d-loader"    /* image name of the loader in core */
 #define LD_SYSTEM_NAME "v90d"           /* image name of the system in base */
@@ -74,8 +115,12 @@ typedef struct {
     qspi_io        io;          /* the flash controller and its memory window */
     const uint8_t *fdt;         /* the device tree the boot loader handed over, or 0 */
     uint32_t       fdt_max;     /* how many octets of it may be read */
-    uint8_t       *ram;         /* where address LD_LOAD is */
+    uint8_t       *ram;         /* where address LD_RUN is */
     uint32_t       ram_max;     /* how much may be written there */
+#if LD_DTB_SWAP
+    const uint8_t *dtb;         /* the board's device tree, put in place of the image's own; 0: leave the image as it is (host tests) */
+    uint32_t       dtb_len;
+#endif
 } ld_env;
 
 enum { LD_RESET = 0, LD_BOOT = 1 };
@@ -88,7 +133,7 @@ enum {
     LD_W_RECORD                 /* the attempt could not be written down */
 };
 typedef struct {
-    int      action;            /* LD_BOOT: the image is at LD_LOAD, start it. LD_RESET: reset the box */
+    int      action;            /* LD_BOOT: the image is at LD_RUN, start it. LD_RESET: reset the box */
     int      why;
     int      set;               /* the set we were started from: 0 = A, 1 = B, -1 = not known */
     int      image_set;         /* the set whose base the image came from */
@@ -110,6 +155,12 @@ int      ld_loader_hdr(const uint8_t *g, const uint8_t *h);
  * The length of the data behind it if the loader would take the image (the
  * data's CRC-32 still to be checked against h + 24), else 0. */
 uint32_t ld_image_hdr(const uint8_t *h);
+#if LD_DTB_SWAP
+/* the image of n octets at e->ram with e->dtb in place of its own tree:
+ * the new length, or 0 if the image is not a zImage with one tree appended
+ * or the result does not fit (e->dtb 0: n, nothing done) */
+uint32_t ld_dtb_swap(const ld_env *e, uint32_t n);
+#endif
 
 static inline uint32_t ld_core_of(int set) { return set ? LD_CORE_B : LD_CORE_A; }
 static inline uint32_t ld_base_of(int set) { return set ? LD_BASE_B : LD_BASE_A; }

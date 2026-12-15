@@ -9,8 +9,18 @@
 #define CMU_SWSYSRST 0x40
 #define CMU_RESET0  0x50
 #define RESET_QSPI  (1ul << 11)
+#ifdef LD_SOC_DVF9919
+/* DDR at 0x40000000, 128 MiB on the HT802 V3.0A (its stock status page
+ * reports 120938496 octets of memory under Linux). Only the boot loader's
+ * device tree pointer is judged by this (refs/dvf9919-facts.md). */
+#define RAM_LO      0x40000000ul
+#define RAM_HI      0x48000000ul
+/* the board's device tree, built into the loader (dtb.S) */
+extern const uint8_t ld_dtb[], ld_dtb_end[];
+#else
 #define RAM_LO      0xC8000000ul
 #define RAM_HI      0xCA000000ul
+#endif
 extern char _start[];
 void ld_jump(uint32_t entry) __attribute__((noreturn));
 void ld_main(uint32_t r2, uint32_t moved);
@@ -21,7 +31,10 @@ void ld_main(uint32_t r2, uint32_t moved);
 /* A pause of at least `us` microseconds. There is no clock we want to
  * depend on this early: the loop (start.S) takes three cycles a turn at
  * 400 MHz with the instruction cache on, 133 turns a microsecond, and
- * anything slower only makes the wait longer. */
+ * anything slower only makes the wait longer. The DVF9919's clock is not
+ * known to us; at twice the speed every wait halves, and the longest one
+ * the chip needs (a 4 KiB erase, 400 ms at most on the W25Q128JV) still
+ * has five times its length (refs/dvf9919-facts.md). */
 void ld_spin(uint32_t turns);
 static void pause_us(unsigned us) { if (us) ld_spin((uint32_t)us * 150u); }
 
@@ -87,8 +100,11 @@ void ld_main(uint32_t r2, uint32_t moved)
     if (!moved && !(r2 & 3) && r2 >= RAM_LO && r2 < RAM_HI - 0x10000ul) {
         e.fdt = (const uint8_t *)r2; e.fdt_max = 0x10000ul;
     }
-    e.ram = (uint8_t *)LD_LOAD;
-    e.ram_max = (uint32_t)(uintptr_t)_start - LD_LOAD;       /* the image must end below us */
+    e.ram = (uint8_t *)LD_RUN;
+    e.ram_max = (uint32_t)(uintptr_t)_start - LD_RUN;        /* the image must end below us */
+#if LD_DTB_SWAP
+    e.dtb = ld_dtb; e.dtb_len = (uint32_t)(ld_dtb_end - ld_dtb);
+#endif
 
     ld_run(&e, &r);
 #ifdef LD_TRACE
@@ -106,5 +122,5 @@ void ld_main(uint32_t r2, uint32_t moved)
     }
 #endif
     if (r.action != LD_BOOT) box_reset();
-    ld_jump(LD_LOAD);
+    ld_jump(LD_RUN);
 }

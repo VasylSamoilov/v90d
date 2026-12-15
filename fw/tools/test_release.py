@@ -212,6 +212,72 @@ class Model(unittest.TestCase):
                 stock_upgrade(flash, our_container(), 1, dev)
 
 
+# The DVF9919 HT802 of issue #115 as it stands: stock 1.0.33.4, which has no
+# partition generation yet (0), and hardware bits 0x03FF in its own file.
+HT802_9919 = G.Device('ht802', 'dvf9919', 0, (0, 0, 0, 0x03FF))
+L18, L19 = b'L' * 6000, b'N' * 7000
+
+
+def shared_container(version='90.0.1.0'):
+    """Our file for both processors: a core (loader) for each, one base and prog."""
+    return G.parse(G.build([('core', L18), ('core.dvf9919', L19), ('base', b'S' * 200000), ('prog', b'P' * 64)],
+                           model='ht802', version=version, cpu='dvf9918', when=WHEN))[0]
+
+
+def core_payload(flash, s):
+    h = G.FileHeader(flash[PARTS['core'][s]:PARTS['core'][s] + G.HDR_LEN])
+    return flash[PARTS['core'][s] + G.HDR_LEN:PARTS['core'][s] + G.HDR_LEN + h.size]
+
+
+class BothProcessors(unittest.TestCase):
+    """The same file on a DVF9918 and on a DVF9919 unit: each writes its own
+    core and the same base and prog, and both come back the same way."""
+
+    def test_dvf9919_installs_its_own_core(self):
+        flash = stock_like('1.0.33.4', 3)
+        after = stock_upgrade(flash, shared_container(), 1, HT802_9919)
+        self.assertEqual(gsboot_set(after), 0)
+        self.assertEqual(core_payload(after, 0)[:len(L19)], L19)
+        for kind in PARTS:                                      # the running stock set is untouched
+            off = PARTS[kind][1]
+            self.assertEqual(after[off:off + SIZE[kind]], flash[off:off + SIZE[kind]])
+        self.assertEqual(after[:0x060000], flash[:0x060000])    # no boot loader written
+        self.assertEqual(gsboot_set(give_up(after, 0)), 1)
+
+    def test_dvf9918_installs_as_before(self):
+        # the same flash as from the DVF9918-only file, except the text "any"
+        # in place of "dvf9918" in the base and prog headers
+        flash = stock_like('1.0.65.1', 3)
+        a = stock_upgrade(flash, our_container(), 1, HT802)
+        b = stock_upgrade(flash, shared_container(), 1, HT802)
+        self.assertEqual(core_payload(b, 0)[:len(L18)], L18)
+        cpu_text = lambda f, k: f[PARTS[k][0] + 0x34:PARTS[k][0] + 0x44].rstrip(b'\0')
+        for k in ('base', 'prog'):
+            self.assertEqual((cpu_text(a, k), cpu_text(b, k)), (b'dvf9918', b'any'))
+        def without_cpu_text(f):
+            f = bytearray(f)
+            for k in ('base', 'prog'):
+                f[PARTS[k][0] + 0x34:PARTS[k][0] + 0x44] = bytes(16)
+            return bytes(f)
+        self.assertEqual(without_cpu_text(a), without_cpu_text(b))
+        self.assertEqual(gsboot_set(b), 0)
+        self.assertEqual(gsboot_set(give_up(b, 0)), 1)
+
+    def test_power_lost_during_install_on_dvf9919(self):
+        flash = stock_like('1.0.33.4', 3)
+        c = shared_container()
+        for n in (0, 1, 2):
+            self.assertEqual(gsboot_set(stock_upgrade(flash, c, 1, HT802_9919, stop_after=n)), 1, n)
+            for octets in (0, 0x100, 0x200) + ((0x800,) if n < 2 else ()):
+                self.assertEqual(gsboot_set(stock_upgrade(flash, c, 1, HT802_9919, cut=(n, octets))), 1, (n, octets))
+
+    def test_dvf9918_only_file_refused_by_dvf9919(self):
+        # issue #115 as reported: nothing is written
+        with self.assertRaises(ValueError) as e:
+            stock_upgrade(stock_like('1.0.33.4', 3), our_container(), 1, HT802_9919)
+        self.assertIn('dvf9919', str(e.exception))
+
+
 @unittest.skipUnless(os.path.exists(BACKUP), 'no flash backup here: ' + BACKUP)
 class RealUnit(unittest.TestCase):
     @classmethod
@@ -282,6 +348,22 @@ class ReleaseFileOnRealUnit(unittest.TestCase):
             self.assertEqual(gsboot_set(give_up(ours, 0)), 1)
             for n in (0, 1, 2):
                 self.assertEqual(gsboot_set(stock_upgrade(flash, c, 1, HT802, stop_after=n)), 1)
+            # a file for both processors (make release DVF9919=1): what a
+            # DVF9919 unit on 1.0.33.4 writes, on a made-up flash (no backup
+            # of such a unit exists)
+            if 'ht802core.dvf9919.bin' not in [f.name for f in c.files]:
+                continue
+            u19 = stock_like('1.0.33.4', 3)
+            c19 = G.pick(G.parse(data), HT802_9919)
+            on19 = stock_upgrade(u19, c19, 1, HT802_9919)
+            self.assertEqual(gsboot_set(on19), 0)
+            core = on19[0x060000 + 0x200:]
+            self.assertEqual(core[32:64].rstrip(b'\0'), b'v90d-loader')
+            # clear of the DVF9919 boot loader's own places (refs/dvf9919-facts.md)
+            self.assertEqual(struct.unpack('>2I', core[16:24]), (0x41800000, 0x41800000))
+            self.assertEqual(struct.unpack('>I', core[12:16])[0] % 32, 0)
+            self.assertEqual(on19[0x2E0000:0x5E0000][0x200:], ours[0x2E0000:0x5E0000][0x200:])   # the same system
+            self.assertEqual(gsboot_set(give_up(on19, 0)), 1)
 
 
 if __name__ == '__main__':

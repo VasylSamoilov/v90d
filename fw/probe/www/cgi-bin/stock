@@ -1,0 +1,11 @@
+#!/bin/sh
+# "Back to the stock firmware": the posted form goes to the flash tool, as
+# the daemon's Firmware page hands it over (fw/tools/nvhttp.c, serve-stock:
+# it checks the form and the flash, answers with a whole HTTP response and
+# leaves the restart note that fw/rcS acts on). Ours; written for this image.
+. "${PROBE_LIB:-/etc/probe/probelib.sh}"
+probe_require_address
+[ "$REQUEST_METHOD" = POST ] || { probe_fail "405 Method Not Allowed" "Use the form on the page."; exit 0; }
+probe_same_site || { probe_fail "403 Forbidden" "This form was not sent from this box's own page: nothing was changed."; exit 0; }
+case "$CONTENT_LENGTH" in ''|*[!0-9]*) probe_fail "400 Bad Request" "This is not the confirmation form."; exit 0 ;; esac
+exec "${V90NV:-v90nv}" serve-stock "$CONTENT_LENGTH"

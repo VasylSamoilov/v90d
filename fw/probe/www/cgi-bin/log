@@ -1,0 +1,9 @@
+#!/bin/sh
+# The kernel's log as a download. Ours; written for this image.
+. "${PROBE_LIB:-/etc/probe/probelib.sh}"
+probe_require_address
+RUN=${PROBE_RUN:-/tmp/probe}
+${PROBE_DMESG:-dmesg} > "$RUN/log.$$" 2>&1
+if [ -s "$RUN/log.$$" ]; then probe_send "$RUN/log.$$" "ht802-$PROBE_BOARD-kernel-log.txt" "text/plain; charset=utf-8"
+else probe_fail "500 No log" "The kernel log cannot be read."; fi
+rm -f "$RUN/log.$$"

@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * Grandstream HT802 on the DSPG DVF9919 (V3.0A, board 9610003730A, issue
+ * #115): the HT802 tree with what is known to differ on this processor
+ * (refs/dvf9919-facts.md). This tree is not appended to the system image:
+ * the DVF9919's loader carries it and puts it in place of the HT802's
+ * (fw/loader, LD_DTB_SWAP).
+ *
+ * Known: RAM is DDR at 0x40000000 (128 MiB on this board); the blocks the
+ * HT802 tree names (interrupt controller, timer, UART, GPIO, CMU, flash
+ * controller and window, watchdog, Ethernet MAC) sit at the same addresses
+ * in the DVF99 tree shared by both processors.
+ *
+ * Read off the owner's DVF9919 U-Boot and stock kernel (refs/dvf9919-facts.md,
+ * "Ethernet and clocks, as the stock firmware does them"):
+ * - the bus (AHB) clock is 200 MHz, not the DVF9918's 133.33 MHz: under
+ *   133.33 the UART ran at 1.5 times 115200 once Linux had set it, and
+ *   U-Boot derives its own UART and timer from this one clock. The timer,
+ *   both UARTs and the MAC (its MDIO clock range) take it from here.
+ * - Ethernet: U-Boot sets the MAC's interface, clocks and pins, pulses the
+ *   PHY's reset and writes the PHY on every start, also when it boots us.
+ *   The stock kernel then looks for the PHY on the MDIO bus (the first
+ *   address that answers) and drives it with the generic PHY driver, and
+ *   only if none answers runs a fixed link. So does this tree: no
+ *   phy-handle and no MDIO child, and Linux scans the bus and attaches the
+ *   PHY it finds there, whatever its address, with the generic driver
+ *   (no PHY-specific driver is built). rc1 ran a fixed link, never spoke
+ *   to the PHY, and the cable showed no carrier.
+ *
+ * Read off the board's own tree in its factory partition (the owner's
+ * copy, issue #115; refs/dvf9919-facts.md, "The board's factory tree"):
+ * - the SLIC, one dual-channel Si32260 for both ports: on SPI1 (0x05D00000,
+ *   the "DMW" block, not the DVF9918's SPI2), chip select BGPIO10 as a
+ *   GPIO, reset DGPIO25, 1 MHz at most; PCM on the TDM block at 0x05F00000
+ *   (the factory tree's "TDM0", the line driver's TDM1: the same block as
+ *   on the DVF9918). Its interrupt line, DGPIO24, is not used: the line
+ *   driver watches the hook by polling, as on every board. The HT813's
+ *   relay and FXO reset lines are not this board's, so they are dropped.
+ * - the lights: WAN EGPIO24, RJ45 EGPIO23, PHONE1 EGPIO25, PHONE2
+ *   EGPIO26 (the HT802 tree: 24, 25, 26, 27). Active low as on the HT802
+ *   (the factory trees of both give the same flags).
+ *
+ * Not known, so left out rather than guessed: ramoops' place in RAM.
+ *
+ * Written for the v90d project.
+ */
+#include "dvf99-ht802.dts"
+
+/ {
+	model = "Grandstream HT802 DVF9919 (v90d)";
+	compatible = "grandstream,ht802", "dspg,dvf9919", "dspg,dvf99";
+
+	/delete-node/ memory@c8000000;
+	/delete-node/ reserved-memory;
+
+	memory@40000000 {
+		device_type = "memory";
+		reg = <0x40000000 0x08000000>;
+	};
+
+	leds {
+		led-rj45 {
+			gpios = <&gpio 151 1>;		/* EGPIO23 */
+		};
+		led-phone1 {
+			gpios = <&gpio 153 1>;		/* EGPIO25 */
+		};
+		led-phone2 {
+			gpios = <&gpio 154 1>;		/* EGPIO26 */
+		};
+	};
+};
+
+&line {
+	compatible = "v90d,dvf9919-line";
+	reg = <0x05f00000 0x2000>,	/* TDM1 (the factory tree's TDM0) */
+	      <0x05d00000 0x200>;	/* SPI1 */
+	clocks = <&hclk>;
+	cs-gpios = <&gpio 42 0>;	/* BGPIO10 */
+	reset-gpios = <&gpio 121 0>;	/* DGPIO25 */
+	/delete-property/ relay-gpios;
+	/delete-property/ fxo-reset-gpios;
+};
+
+&hclk {
+	clock-frequency = <200000000>;
+};
+
+&gmac {
+	/delete-property/ phy-handle;
+	/delete-node/ mdio;
+};

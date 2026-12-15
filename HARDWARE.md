@@ -14,6 +14,14 @@ driver code is reproduced here.
 ## SoC and CPU
 - **DSPG DVF9918** (ARM926EJ-S, ARMv5TEJ), 400 MHz. `hw_features/cpu = dvf9918`.
   Confirmed on the unit; this is *not* the DVF9919 variant that newer boards use.
+  What differs on the DVF9919 (RAM at 0x40000000, U-Boot's addresses, the
+  SLIC's SPI block) and what is the same (gsboot, flash controller, reset)
+  is in refs/dvf9919-facts.md, with its sources. The HT802 V3.0A
+  (9610003730A, a DVF9919, issue #115) per its own factory tree: the
+  Si32260 on SPI1 (0x05D00000, the "DMW" block, IRQ 45) with chip select
+  BGPIO10, reset DGPIO25, interrupt DGPIO24, PCM on the same TDM block
+  (0x05F00000); SPI2 disabled; lights WAN EGPIO24, RJ45 EGPIO23, PHONE1
+  EGPIO25, PHONE2 EGPIO26; reset button CGPIO23; bus clock 200 MHz.
 - No FPU, no hardware divide, no NEON (`neon_support=0`). Has ARMv5TE DSP
   multiplies. VIVT caches. One core.
 - Second on-chip DSP core "CSS" at 0x08200000 runs the closed voice firmware
@@ -77,7 +85,8 @@ driver code is reproduced here.
   | 7 | base | 3072 KiB | | | |
 
 - `bootastic` (first-stage loader), `uboot` (U-Boot), `factory` (board params +
-  **device tree**, DTB at factory offset 0x4000), `core`/`core2` (kernel uImage),
+  **device tree**, DTB at factory offset 0x4000; U-Boot copies from there to
+  the partition's end, 32 KiB, for the kernel), `core`/`core2` (kernel uImage),
   `base`/`base2` (squashfs rootfs), `prog`/`prog2` (squashfs mounted at /app),
   `lang`/`oem` (localization/OEM), `nvram`/`uboot_env` (settings).
 - Flash is AES-container + 32-bit checksum only; **not public-key signed**
@@ -110,6 +119,8 @@ driver code is reproduced here.
 - **SLIC interrupt**: GPIO lines → Linux IRQ 46 and 47 (`Silabs_int`, edge).
   (The V1.x boot log showed different pins; this V2.5A board's values above are
   from its own device tree and `/proc/interrupts`.)
+- The HT802 V3.0A (DVF9919) has other lines, from its factory tree: under
+  "SoC and CPU" above, and refs/dvf9919-facts.md, "The board's factory tree".
 
 ## Register-level facts for our own drivers (2026-11-14)
 Sources: reading the vendor GPL kernel and U-Boot (facts only, full notes in
@@ -666,7 +677,9 @@ left alone.
 - Container: 648-byte header (magic, per-file names/sizes/versions/masks) + each
   sub-file as 512-byte header (first 32 B AES-encrypted) + AES-CBC body. Multi-
   image: carries both DVF9918 and DVF9919 `boot`/`core`; `base` and `prog` are
-  single images shared across both SoC variants. The flasher `/bin/new_provision`
+  single images shared across both SoC variants (a DVF9919 unit takes
+  `ht802core.dvf9919.bin` and refuses a base or prog whose cpu text is
+  `dvf9918`: refs/dvf9919-facts.md). The flasher `/bin/new_provision`
   verifies magic + checksum + version/generation/hardware-mask only: **no
   public-key signature** (it links OpenSSL but imports only X509 cert-parse +
   MD5; "RSA+SHA256" in the status is the device TLS/provisioning cert, not image

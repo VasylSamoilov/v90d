@@ -3,10 +3,14 @@
  * exactly the system image that went in?
  *
  *   test_release CORE.img BASE.img ZIMAGE
+ *   test_release CORE.img BASE.img ZIMAGE DTB     (built for the DVF9919)
  *
  * CORE.img and BASE.img are the partition contents (`mkgsfw.py extract` of
  * the firmware file), ZIMAGE what the box must end up running. Both sets are
- * tried; the other set holds the model's stand-in for the stock system. */
+ * tried; the other set holds the model's stand-in for the stock system.
+ * The DVF9919's loader ends up with the zImage of ZIMAGE and DTB behind it,
+ * in place of the tree ZIMAGE carries, and that DTB must be the one built
+ * into the loader in CORE.img. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -31,15 +35,37 @@ int main(int argc, char **argv)
     static uint8_t fdt[128];
     long ncore, nbase, nz; uint8_t *core, *base, *z, *ram, *before;
     int set;
+#if LD_DTB_SWAP
+    long ndtb, k; uint8_t *dtb, *want; uint32_t zend;
+    if (argc != 5) { fprintf(stderr, "usage: test_release CORE.img BASE.img ZIMAGE DTB\n"); return 2; }
+#else
     if (argc != 4) { fprintf(stderr, "usage: test_release CORE.img BASE.img ZIMAGE\n"); return 2; }
+#endif
     core = slurp(argv[1], &ncore); base = slurp(argv[2], &nbase); z = slurp(argv[3], &nz);
+#if LD_DTB_SWAP
+    /* what the box must run: the zImage up to its end word, then DTB */
+    dtb = slurp(argv[4], &ndtb);
+    if (nz <= 0x30 || ld_le32(z + 0x2C) + 8 > (uint32_t)nz) { fprintf(stderr, "%s: not a zImage with a tree behind it\n", argv[3]); return 2; }
+    zend = ld_le32(z + 0x2C);
+    CHECK(ld_be32(z + zend) == 0xD00DFEEDul && ld_be32(z + zend + 4) == (uint32_t)nz - zend);
+    want = malloc((size_t)zend + (size_t)ndtb);
+    memcpy(want, z, zend); memcpy(want + zend, dtb, (size_t)ndtb);
+    /* the tree is in the loader, octet for octet */
+    for (k = 0; k + ndtb <= ncore && memcmp(core + k, dtb, (size_t)ndtb); k++) ;
+    CHECK(k + ndtb <= ncore);
+    free(z); z = want; nz = (long)zend + ndtb;
+#endif
     CHECK(ncore <= 0x10000);                    /* the loader ends before the state word's sector */
     CHECK(nbase <= (long)LD_BASE_SIZE);
     ram = malloc(0x400000); before = malloc(QSPI_SIZE);
     for (set = 0; set < 2; set++) {
         uint32_t c = set ? LD_CORE_B : LD_CORE_A, b = set ? LD_BASE_B : LD_BASE_A;
         qspisim_init(&S); qspisim_after_uboot(&S);
+#if LD_DTB_SWAP
+        memcpy(S.mem + LD_BOARD_OFF, "9610003730A", 12);     /* the HT802 V3.0A (issue #115) */
+#else
         memcpy(S.mem + LD_BOARD_OFF, "9610003725A", 12);
+#endif
         memset(S.mem + c, 0xFF, 0x140000); memcpy(S.mem + c, core, (size_t)ncore);
         memset(S.mem + b, 0xFF, LD_BASE_SIZE); memcpy(S.mem + b, base, (size_t)nbase);
         memcpy(before, S.mem, QSPI_SIZE);
@@ -47,6 +73,9 @@ int main(int argc, char **argv)
         sprintf((char *)fdt + 40, "gxp_console=0 root=/dev/mtdblock%d bootpartition=%d partgeneration=1", 6 + set, set);
         memset(&E, 0, sizeof E); qspisim_io(&S, &E.io);
         E.fdt = fdt; E.fdt_max = sizeof fdt; E.ram = ram; E.ram_max = 0x400000; memset(ram, 0xEE, 0x400000);
+#if LD_DTB_SWAP
+        E.dtb = dtb; E.dtb_len = (uint32_t)ndtb;
+#endif
         ld_run(&E, &R);
         CHECK_EQ_I(R.action, LD_BOOT); CHECK_EQ_I(R.why, LD_W_OK); CHECK_EQ_I(R.set, set); CHECK_EQ_I(R.image_set, set);
         CHECK_EQ_I(R.tries, 1);
@@ -57,5 +86,9 @@ int main(int argc, char **argv)
         CHECK_EQ_I((int)S.bad, 0);
         qspisim_free(&S);
     }
+#if LD_DTB_SWAP
+    T_REPORT("release through the DVF9919 loader");
+#else
     T_REPORT("release through the loader");
+#endif
 }

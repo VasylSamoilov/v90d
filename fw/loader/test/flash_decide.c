@@ -7,12 +7,21 @@
  * SET is the set the stock boot loader started us from (0, 1; -1 = it did
  * not say). Prints one line: BOOT or RESET, the reason number, set, the set
  * the image came from, attempts counted, size and CRC-32 of what would be
- * started. With -w what the loader wrote to the flash goes back to the file. */
+ * started. With -w what the loader wrote to the flash goes back to the file.
+ * Built with -DLD_SOC_DVF9919 it is the DVF9919's loader, which puts the
+ * tree below in place of the one the image carries (boot.h, LD_DTB_SWAP);
+ * the CRC is then of the image as it would be started. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "../boot.h"
 #include "qspisim.h"
+
+#if LD_DTB_SWAP
+/* a stand-in for the board's tree: its header (magic, length) and then
+ * octets that say "DVF9919" (fw/tools/test_v90nv_boot.py has the same) */
+static uint8_t board_tree[64] = { 0xD0, 0x0D, 0xFE, 0xED, 0, 0, 0, 64, 'D', 'V', 'F', '9', '9', '1', '9' };
+#endif
 
 int main(int argc, char **argv)
 {
@@ -34,6 +43,9 @@ int main(int argc, char **argv)
         E.fdt = fdt; E.fdt_max = sizeof fdt;
     }
     E.ram = ram; E.ram_max = 0x400000;
+#if LD_DTB_SWAP
+    E.dtb = board_tree; E.dtb_len = sizeof board_tree;
+#endif
     ld_run(&E, &R);
     printf("%s %d %d %d %d %lu %08lx\n", R.action == LD_BOOT ? "BOOT" : "RESET", R.why, R.set, R.image_set, R.tries,
            (unsigned long)R.size, (unsigned long)(R.action == LD_BOOT ? ld_crc32(0, ram, R.size) : 0));

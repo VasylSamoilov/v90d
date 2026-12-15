@@ -13,6 +13,7 @@
 #define DVF99_GATE_TDM1		9
 #define DVF99_GATE_TIMER1	32
 #define DVF99_GATE_TIMER2	33
+#define DVF99_GATE_SPI1		38
 #define DVF99_GATE_SPI2		39
 
 /* register offsets for dvf99_cmu_read() and dvf99_cmu_update() */

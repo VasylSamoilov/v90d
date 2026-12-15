@@ -1,0 +1,10 @@
+#!/bin/sh
+# What the running system can say about this board (probelib.sh,
+# probe_facts), as one text download. Read only.
+# Ours; written for this image.
+. "${PROBE_LIB:-/etc/probe/probelib.sh}"
+probe_require_address
+RUN=${PROBE_RUN:-/tmp/probe}
+probe_facts > "$RUN/facts.$$" 2>&1
+probe_send "$RUN/facts.$$" "ht802-$PROBE_BOARD-facts.txt" "text/plain; charset=utf-8"
+rm -f "$RUN/facts.$$"

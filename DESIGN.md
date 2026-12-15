@@ -761,9 +761,12 @@ The loader (portable part `boot.c`, tested against the flash simulator of
    board part number in `factory` is one it knows; the only flash areas it
    can write at all are the first sector of its own `core` and one state
    sector inside `core` (+0x10000);
-3. counts the start in the state sector (one bit cleared per start, no
-   erase), finds the system image (own `base`, then the other set's), copies
-   it to RAM, checks the CRC there and jumps;
+3. finds the system image (own `base`, then the other set's), copies it to
+   RAM, checks the CRC there, counts the start in the state sector (one bit
+   cleared per start, no erase) and jumps. The DVF9919's loader counts the
+   start before it reads any of the image, so that a hang or a reset in
+   that copy is a counted start too (boot.h, `LD_COUNT_FIRST`); the
+   DVF9918's keeps the order its units have run;
 4. gives up after 3 starts that the system did not confirm, or when no good
    image is found: it programs zeros over the magic of its own `core` and
    resets. `gsboot` then finds our set bad and starts the stock set, which
@@ -784,6 +787,33 @@ Other hardware: the upgrader refuses a container whose names lack the
 model or whose bits lack the unit's required bits; the file headers carry
 cpu "dvf9918", so a dvf9919 unit refuses it. The loader's part number check
 is the last gate: on an unknown board it leaves the stock set to start.
+
+HT802s on the DVF9919 (issue #115; refs/dvf9919-facts.md): `make release
+DVF9919=1` puts a second loader in the HT802 file as
+`ht802core.dvf9919.bin`, the way the stock files carry one core per
+processor, and marks base and prog "any". A DVF9918 unit takes what it
+took before (core and prog payloads the same octets; the cpu text of base
+and prog reads "any", as stock's does), with one addition in the system
+image: the probe (`fw/probe/`), which init starts after `rcS` and which
+ends at once unless the device tree in force is the DVF9919 loader's, the
+board is 9610003730A and there is no telephone line. On that board it
+serves a page in the daemon's place (where the daemon would listen, always
+behind a login, only to a Host that is an address), with the factory device tree, the
+kernel log and "Back to the stock firmware", and it confirms a start only
+once that page has gone to an address on the network; three starts in a
+row without that, and the loader hands the box back to stock as before
+(refs/dvf9919-facts.md). Without DVF9919=1 the image has none of it. The DVF9919
+loader is the same source built for RAM at 0x40000000 (`SOC=dvf9919`). It
+starts the one system image at 0x40008000 and, first, puts its own board's
+device tree in place of the HT802's that the image carries; whatever is
+not a zImage with one tree behind it it does not start, and the box goes
+back to stock. Its three-strikes rule and its way back are the DVF9918
+loader's, line for line. What it cannot cover: if it does not run at all
+on that silicon (a fault before it has counted a start), gsboot has no
+fallback and the box needs a serial console or a clip to come back. Its
+hardware access is the flash controller, the reset register and the RAM
+U-Boot itself uses on that board, but no unit has run it yet, so the
+option stays off in the published release.
 
 ### The stock header key in our files (decided by the owner, 2026-11-15)
 

@@ -35,9 +35,15 @@
  * (one chip select each) and nothing else: a port whose SLIC does not start
  * leaves the other alone.
  *
+ * The SPI block: SPI2 (0x05E00000, the "DCX" one) on the DVF9918 boards,
+ * SPI1 (0x05D00000, the "DMW" one) on the HT802 built on the DVF9919
+ * (compatible "v90d,dvf9919-line"; refs/dvf9919-facts.md). Either is
+ * driven polled, one octet per chip-select frame; nothing else differs.
+ *
  * Facts about the hardware: HARDWARE.md, "Register-level facts for our own
  * drivers", and refs/. Written for this project; no vendor code.
  */
+#include <linux/clk.h>
 #include <linux/completion.h>
 #include <linux/delay.h>
 #include <linux/fs.h>
@@ -95,6 +101,29 @@
 #define S_ST_BUSY	0x40
 #define S_CON_MODE3_8	0x0f81
 #define S_CON_SHIFT_OFF	0x2000
+
+/* SPI1, the "DMW" block (32-bit registers; refs/dvf9919-facts.md, "The
+ * SLIC's SPI block"). The receive FIFO's watermark is INT_EN[7:4] + 1
+ * octets, so with INT_EN at 0 D_ST_RX says an octet has come in. */
+#define D_CFG		0x00
+#define D_RATE		0x04
+#define D_INT_EN	0x08
+#define D_INT_STAT	0x0c
+#define D_INT_CLR	0x10
+#define D_TX		0x18
+#define D_RX		0x1c
+#define D_DELAY		0x20
+#define D_ST_RX		BIT(0)
+#define D_ST_DONE	BIT(10)
+#define D_INT_ALL	0x307
+#define D_CFG_EN	BIT(31)
+#define D_CFG_FLUSH	(BIT(17) | BIT(18))
+/* select 0 (select 1 off), the select driven directly, MSB first, bit 0
+ * clear: the clock idles high, SPI mode 3, what the stock kernel asks for
+ * the SLIC. The select line itself is a GPIO. */
+#define D_CFG_MODE3	(BIT(7) | BIT(5) | BIT(3))
+#define D_DELAY_STOCK	0x100
+#define D_HZ		1000000		/* the factory tree's spi-max-frequency */
 
 /*
  * The 8 kHz clock. PLL3 multiplies the 25 MHz crystal; the TDM divider
@@ -179,6 +208,7 @@ struct v90line {
 	char spi_text[64];		/* bring-up: what the last raw transaction received */
 	spinlock_t lock;		/* the pumps and what goes with them */
 	int ports;			/* FXS ports the board has (v90d,ports; PORTS when the tree does not say) */
+	int dmw;			/* 1: the parts are on SPI1, the DMW block (DVF9919) */
 	int dual;			/* 1: one dual-channel part serves both ports on chip select 0 */
 	struct mutex spi_lock[PORTS];	/* per chip select: one register access at a time */
 	int redo;			/* dual: the second channel asks the owner to bring
@@ -214,6 +244,49 @@ static int spi_wait_clear(struct v90line *l, unsigned int reg, u16 mask)
 	return -1;
 }
 
+static int dmw_wait_set(struct v90line *l, u32 mask)
+{
+	int i;
+
+	for (i = 0; i < 2000; i++) {
+		if (readl(l->spi + D_INT_STAT) & mask)
+			return 0;
+		udelay(1);
+	}
+	return -1;
+}
+
+/* SPI1: the FIFOs emptied, the block off, its interrupts off and cleared;
+ * once it says it is idle, on, and one octet sent. It clocks one in at the
+ * same time, which is the answer when rd. */
+static u8 dmw_octet(struct v90line *l, int cs, u8 out, int rd)
+{
+	unsigned long flags;
+	u8 in;
+	int bad = 0;
+
+	local_irq_save(flags);
+	writel(D_CFG_MODE3 | D_CFG_FLUSH, l->spi + D_CFG);
+	writel(D_CFG_MODE3, l->spi + D_CFG);
+	writel(0, l->spi + D_INT_EN);
+	writel(D_INT_ALL, l->spi + D_INT_CLR);
+	gpiod_set_raw_value(l->cs[cs], 0);
+	udelay(1);
+	bad |= dmw_wait_set(l, D_ST_DONE);
+	writel(D_CFG_MODE3 | D_CFG_EN, l->spi + D_CFG);
+	writel(out, l->spi + D_TX);
+	udelay(10);				/* an octet at 781 kHz is 10.2 us */
+	bad |= dmw_wait_set(l, D_ST_RX);
+	in = (u8)readl(l->spi + D_RX);
+	udelay(1);
+	gpiod_set_raw_value(l->cs[cs], 1);
+	udelay(2);
+	local_irq_restore(flags);
+	if (bad)
+		l->spi_errors++;
+	return rd ? in : 0xff;
+}
+
 /*
  * Both ports' threads come through here. An access to a SLIC register is
  * three octets, each in a chip-select frame of its own with interrupts off.
@@ -231,6 +304,8 @@ static u8 spi_octet(struct v90line *l, int cs, u8 out, int rd)
 	u8 in = 0xff;
 	int bad = 0;
 
+	if (l->dmw)
+		return dmw_octet(l, cs, out, rd);
 	/* An interrupt between the steps of an octet spoils it: 40 us with
 	 * interrupts off, against a TDM margin of 2 ms. */
 	local_irq_save(flags);
@@ -1072,7 +1147,7 @@ static ssize_t spi_store(struct device *dev, struct device_attribute *attr, cons
 	unsigned int cs, v;
 	int used, k = 0;
 
-	if (sscanf(q, " %u%n", &cs, &used) != 1 || cs >= PORTS)
+	if (sscanf(q, " %u%n", &cs, &used) != 1 || cs >= PORTS || !l->cs[cs])
 		return -EINVAL;
 	q += used;
 	mutex_lock(&l->spi_lock[cs]);
@@ -1213,6 +1288,34 @@ static struct attribute *line_attrs[] = {
 };
 ATTRIBUTE_GROUPS(line);
 
+/* SPI1 as the stock kernel sets it for the SLIC: its clock is the bus
+ * clock (the node's "clocks"), divided by 2 << code with the smallest code
+ * that gives D_HZ or less (200 MHz: code 7, 781 kHz). U-Boot has released
+ * its reset, run its clock and set its pins already; done again here. */
+static int dmw_setup(struct v90line *l)
+{
+	struct clk *c = devm_clk_get(l->dev, NULL);
+	unsigned long div;
+	u32 code = 0;
+
+	if (IS_ERR(c))
+		return dev_err_probe(l->dev, PTR_ERR(c), "SPI1 clock\n");
+	div = clk_get_rate(c) / D_HZ;
+	while (div > 2 && code < 10) {
+		code++;
+		div = (div + 1) / 2;
+	}
+	dvf99_cmu_gate(DVF99_GATE_SPI1, true);
+	dvf99_cmu_reset(DVF99_GATE_SPI1, false);
+	writel(code, l->spi + D_RATE);
+	writel(D_DELAY_STOCK, l->spi + D_DELAY);
+	writel(D_CFG_MODE3 | D_CFG_FLUSH, l->spi + D_CFG);
+	writel(D_CFG_MODE3, l->spi + D_CFG);
+	writel(0, l->spi + D_INT_EN);
+	writel(D_INT_ALL, l->spi + D_INT_CLR);
+	return 0;
+}
+
 static int line_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -1236,8 +1339,17 @@ static int line_probe(struct platform_device *pdev)
 	l->spi = devm_platform_ioremap_resource_byname(pdev, "spi");
 	if (IS_ERR(l->spi))
 		return PTR_ERR(l->spi);
+	l->dmw = device_get_match_data(dev) != NULL;
 	for (i = 0; i < PORTS; i++) {
-		/* chip selects idle high; both parts held in reset (low) */
+		/* chip selects idle high; both parts held in reset (low). The
+		 * DVF9919 board has one part, so one select and one reset. */
+		if (l->dmw && i) {
+			l->cs[i] = devm_gpiod_get_index_optional(dev, "cs", i, GPIOD_OUT_HIGH);
+			l->rst[i] = devm_gpiod_get_index_optional(dev, "reset", i, GPIOD_OUT_LOW);
+			if (IS_ERR(l->cs[i]) || IS_ERR(l->rst[i]))
+				return dev_err_probe(dev, -EINVAL, "second chip select or reset line\n");
+			continue;
+		}
 		l->cs[i] = devm_gpiod_get_index(dev, "cs", i, GPIOD_OUT_HIGH);
 		if (IS_ERR(l->cs[i]))
 			return dev_err_probe(dev, PTR_ERR(l->cs[i]), "chip select %d\n", i);
@@ -1271,8 +1383,14 @@ static int line_probe(struct platform_device *pdev)
 		pump_start(&p->pump, idle_of(0), LATENCY);
 	}
 
-	dvf99_cmu_gate(DVF99_GATE_SPI2, true);
-	dvf99_cmu_reset(DVF99_GATE_SPI2, false);
+	if (l->dmw) {
+		r = dmw_setup(l);
+		if (r)
+			return r;
+	} else {
+		dvf99_cmu_gate(DVF99_GATE_SPI2, true);
+		dvf99_cmu_reset(DVF99_GATE_SPI2, false);
+	}
 	writel(0, l->tdm + T_ENABLE);
 	writel(0, l->tdm + T_INT_EN);
 	dvf99_cmu_gate(DVF99_GATE_TDM1, false);
@@ -1316,6 +1434,10 @@ static int line_probe(struct platform_device *pdev)
 
 		if (i >= l->ports) {
 			dev_info(dev, "port %d: none on this board\n", i + 1);
+			continue;
+		}
+		if (i && !l->dual && !l->cs[i]) {
+			dev_info(dev, "port %d: no dual-channel SLIC and no second chip select\n", i + 1);
 			continue;
 		}
 		if (i && !l->dual && !port_there(p)) {
@@ -1377,6 +1499,7 @@ static void line_shutdown(struct platform_device *pdev)
 
 static const struct of_device_id line_of_match[] = {
 	{ .compatible = "v90d,ht802-line" },
+	{ .compatible = "v90d,dvf9919-line", .data = (void *)1 },	/* SPI1 */
 	{ }
 };
 
