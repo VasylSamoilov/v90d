@@ -119,6 +119,12 @@ void    tel_init(tel_t *t, const tel_cfg *cfg);
 int16_t tel_tick(tel_t *t, int offhook, int16_t rx);
 /* The owner's call is over (carrier lost, PPP closed, modem never trained). */
 void    tel_call_ended(tel_t *t);
+/* The owner ends a call before it is answered (dial tone, dialling,
+ * ringing tone: the operator's hang-up on the web page): it goes the way an
+ * ended call goes, silence and then busy tone until on hook, `end`
+ * TEL_END_FAR. 1 if it was in one of those states, 0 (nothing done)
+ * otherwise. */
+int     tel_end_unanswered(tel_t *t);
 /* Traffic was carried: restarts the idle timeout. */
 void    tel_activity(tel_t *t);
 /* Settings for the next call (takes effect when the line is next on hook;

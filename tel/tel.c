@@ -157,6 +157,15 @@ void tel_call_ended(tel_t *t)
     go(t, TEL_ENDED);
 }
 
+int tel_end_unanswered(tel_t *t)
+{
+    if (t->state != TEL_DIALTONE && t->state != TEL_DIALING && t->state != TEL_CONNECTING) return 0;
+    if (t->end == TEL_END_NONE) t->end = TEL_END_FAR;
+    t->hold_answer = 0;
+    go(t, TEL_ENDED);
+    return 1;
+}
+
 static void accept_number(tel_t *t)
 {
     int span = DELAY_MAX_MS - DELAY_MIN_MS;

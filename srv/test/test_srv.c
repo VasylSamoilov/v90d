@@ -1976,6 +1976,137 @@ static void sat_modem(void)
     modem_on = 1;
     sat_up_n = sat_dn_n = sat_cli_at = sat_cli_n = 0;
 }
+
+/* the loudest the caller heard (dial or busy tone) over ms, as c_rx_pw */
+static double heard_ms(int ms)
+{
+    double most = 0; long i;
+    for (i = 0; i < (long)ms * 8; i++) { step(0); if (c_rx_pw > most) most = c_rx_pw; }
+    return most;
+}
+
+/* after srv_operator_hangup: the call ends at once (orderly where its
+ * modem runs), silence and busy tone follow until on hook, and the history
+ * line says ST_END_OPERATOR, numbered as the page's button said */
+static const st_call_t *operator_ended(uint32_t number, int answered)
+{
+    long i;
+    const st_call_t *h;
+    for (i = 0; i < 10L * FS && S.tel.state == TEL_ANSWERED; i++) step(0);
+    CHECK_EQ_I(S.tel.state, TEL_ENDED);
+    CHECK_EQ_I(S.in_call, 0);
+    CHECK_EQ_I(S.status.line, ST_LINE_HANGUP);
+    CHECK_EQ_I(S.status.can_hang_up, 0);
+    CHECK_EQ_I(srv_operator_hangup(&S), 0);             /* once */
+    modem_on = 0; c_tx = 0;
+    CHECK(heard_ms(3000) > 200.0 * 200.0);              /* busy tone */
+    CHECK_EQ_I(S.tel.state, TEL_ENDED);                 /* until on hook */
+    CHECK_EQ_I(S.status.calls_total + 1u, number);      /* not in the history yet */
+    hang_up();
+    CHECK_EQ_I(S.tel.state, TEL_ONHOOK);
+    CHECK_EQ_I(S.status.calls_total, number);
+    h = status_call(&S.status, 0);
+    CHECK(h && h->end == ST_END_OPERATOR && h->number == number);
+    CHECK(h && h->tel_result == (answered ? ST_TEL_ANSWERED : ST_TEL_OPERATOR));
+    return h;
+}
+
+/* The Hang up button of Status > Lines (srv_operator_hangup): a call with
+ * PPP up, one still training, one in the terminal menu, one ringing and one
+ * at dial tone. Nothing to end on hook, and another port's srv_t is not
+ * touched. */
+static void test_operator_hangup(void)
+{
+    static srv_t other, other_was;
+    cfg_t c, later; const st_call_t *h; long i; uint32_t a = 0; int on = 0;
+    base_cfg(&c); c.rings = 0;
+    line_init();
+    srv_init(&S, &c, 31, lan_rx, NULL);
+    srv_init(&other, &c, 32, lan_rx, NULL);
+    for (i = 0; i < 8000; i++) (void)srv_tick(&other, 0, 0xFF);
+    memcpy(&other_was, &other, sizeof other);
+    run_ms(300);
+    CHECK_EQ_I(srv_can_hangup(&S), 0);
+    CHECK_EQ_I(srv_operator_hangup(&S), 0);             /* on hook: nothing */
+    CHECK_EQ_I(S.status.line, ST_LINE_IDLE);
+    CHECK_EQ_I(S.status.can_hang_up, 0);
+
+    /* PPP up; settings saved meanwhile wait for on hook, as after any call */
+    place_call("5551234", 6000);
+    start_modem(0, "alice", "wonderland");
+    CHECK(wait_ip(20000) > 0);
+    run_ms(1100);
+    CHECK_EQ_I(S.status.line, ST_LINE_CONNECTED);
+    CHECK_EQ_I(S.status.can_hang_up, 1);
+    later = c; later.rings = 4;
+    srv_reconfigure(&S, &later);
+    CHECK_EQ_I(srv_operator_hangup(&S), 1);
+    CHECK(memcmp(&other, &other_was, sizeof other) == 0);
+    for (i = 0; i < 10L * FS && S.tel.state == TEL_ANSWERED; i++) step(0);
+    CHECK(!C.ppp.ip_up);                                /* the client was told (LCP) */
+    CHECK_EQ_I(srv_ip_up(&S), 0);
+    CHECK_EQ_I(S.cfg.rings, 0);                         /* still the call's settings */
+    h = operator_ended(1, 1);
+    CHECK(h && h->modulation == ST_MOD_V22BIS && h->down_bps == 2400);
+    CHECK_EQ_I(S.cfg.rings, 4);                         /* on hook: the saved ones */
+    srv_reconfigure(&S, &c);
+
+    /* still training (V.34): the modem stops where it is */
+    c.modulations |= CFG_MOD_V34;
+    srv_reconfigure(&S, &c);
+    place_call("5551234", 6000);
+    CHECK_EQ_I(S.tel.state, TEL_ANSWERED);
+    start_modem(2, "alice", "wonderland");
+    run_ms(1500);
+    CHECK_EQ_I(S.dce.state, DCE_TRAINING);
+    CHECK_EQ_I(S.status.line, ST_LINE_TRAINING);
+    CHECK_EQ_I(S.status.can_hang_up, 1);
+    CHECK_EQ_I(srv_operator_hangup(&S), 1);
+    run_ms(100);
+    CHECK_EQ_I(S.tel.state, TEL_ENDED);
+    operator_ended(2, 1);
+
+    /* the terminal menu: octets, no PPP yet */
+    c.svc_menu = 1;
+    srv_reconfigure(&S, &c);
+    srv_set_raw(&S, sat_srv_rx);
+    place_call("5551234", 6000);
+    sat_modem();
+    for (i = 0; i < 40L * FS && !(S.link == SRV_LINK_MENU && srv_link(&S, &a, &on) == SRV_LINK_MENU && on); i++) step(0);
+    CHECK_EQ_I(S.link, SRV_LINK_MENU);
+    CHECK_EQ_I(S.dce.state, DCE_ONLINE);
+    run_ms(500);
+    CHECK_EQ_I(S.status.can_hang_up, 1);
+    CHECK_EQ_I(srv_operator_hangup(&S), 1);
+    operator_ended(3, 1);
+    c.svc_menu = 0;
+    srv_reconfigure(&S, &c);
+
+    /* ringing: never answered */
+    c.rings = 3;
+    srv_reconfigure(&S, &c);
+    hook = 1; run_ms(400);
+    dial("5551234");
+    for (i = 0; i < 4L * FS && S.tel.state != TEL_CONNECTING; i++) step(0);
+    CHECK_EQ_I(S.tel.state, TEL_CONNECTING);
+    CHECK_EQ_I(S.status.line, ST_LINE_RINGING);
+    CHECK_EQ_I(S.status.can_hang_up, 1);
+    CHECK_EQ_I(srv_operator_hangup(&S), 1);
+    CHECK_EQ_I(S.tel.state, TEL_ENDED);
+    run_ms(20000);                                      /* the rings would be over by now */
+    CHECK(S.tel.state == TEL_ENDED && !S.in_call && !S.tel.answered_this);
+    h = operator_ended(4, 0);
+    CHECK(h && !strcmp(h->dialed, "5551234"));
+
+    /* dial tone, nothing dialled */
+    hook = 1; run_ms(400);
+    CHECK_EQ_I(S.tel.state, TEL_DIALTONE);
+    CHECK_EQ_I(S.status.can_hang_up, 1);
+    CHECK_EQ_I(srv_operator_hangup(&S), 1);
+    operator_ended(5, 0);
+    CHECK(memcmp(&other, &other_was, sizeof other) == 0);
+}
+
 static void test_saturn_call(void)
 {
     cfg_t c; uint32_t a = 0; int on = 9; long i; size_t k, sent = 0; int bad = 0; static uint8_t dn[600];
@@ -4276,6 +4407,7 @@ int main(void)
     test_v23_early();
     test_wrong_password_then_reconfigure();
     test_drop_and_limit();
+    test_operator_hangup();
     test_v90_call();
     test_v90_late_echo();
     test_v92_call();

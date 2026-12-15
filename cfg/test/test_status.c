@@ -608,7 +608,7 @@ static void test_calls(void)
             { 4294967295u, "2106-02-07T06:28:15Z" },
         };
         static const char *const ends[] = { "none", "caller_hangup", "carrier_lost", "train_failed",
-            "auth_failed", "ppp_closed", "echo_timeout", "local", "error", "retrain_failed", "unknown" };
+            "auth_failed", "ppp_closed", "echo_timeout", "local", "error", "retrain_failed", "operator_hangup", "unknown" };
         char want[64];
         for (i = 0; i < sizeof d / sizeof d[0]; i++) {
             status_init(&s);
@@ -620,11 +620,11 @@ static void test_calls(void)
             CHECK(has(json, want));
             if (!has(json, want)) printf("  want %s\n", want);
         }
-        for (i = 0; i < 11; i++) {
+        for (i = 0; i < 12; i++) {
             status_init(&s);
             memset(&c, 0, sizeof c);
             c.end = (st_end_t)i;
-            c.modulation = (st_mod_t)(i == 10 ? 99 : 0);
+            c.modulation = (st_mod_t)(i == 11 ? 99 : 0);
             status_add_call(&s, &c);
             CHECK(status_render_json(&s, json, sizeof json) > 0);
             CHECK(json_ok(json));
@@ -646,7 +646,8 @@ static void test_calls(void)
             { ST_TEL_SESSION_LIMIT, "session_limit", "session limit" },
             { ST_TEL_IDLE, "idle", "idle timeout" },
             { ST_TEL_DIALED, "dialed", "dialed" },
-            { 8, "unknown", "unknown" },
+            { ST_TEL_OPERATOR, "operator", "hung up from the web page" },
+            { 9, "unknown", "unknown" },
             { -1, "unknown", "unknown" },
         };
         char want[96];
@@ -1607,8 +1608,62 @@ static void test_startup_rec(void)
     CHECK_EQ_I(status_call_json_private(status_call(&s, 0), 2, one, 8), -1);
 }
 
+/* Status > Lines: the Hang up button of a line whose call can be ended
+ * (status_t.can_hang_up, srv_can_hangup), naming the line and the number
+ * the call will have; and how such a call reads once it is over */
+static void test_hang_up(void)
+{
+    status_t a, b;
+    const status_t *two[2] = { &a, &b };
+    st_call_t c;
+    status_init(&a); status_init(&b);
+    a.line = ST_LINE_CONNECTED; a.calls_total = 6; a.can_hang_up = 1;
+    b.line = ST_LINE_RINGING; b.calls_total = 2;        /* busy tone, say: nothing to end */
+    CHECK(status_render_ports(two, 0, html, sizeof html) > 0);
+    CHECK(has(html, "<tr><td><a href=/#statusDetails>Line 1</a></td><td>"
+                    "<form class=hup method=post action=/hangup><input type=hidden name=port value=1><input type=hidden name=call value=7>"
+                    "<input type=submit value=\"Hang up\" title=\"Hang up Line 1\" aria-label=\"Hang up Line 1\"></form>"
+                    "<i class=led></i>Connected</td>"));
+    CHECK(has(PAGE_STYLE, "form.hup{float:right;") && has(PAGE_STYLE, "color:var(--warning)"));
+    CHECK(has(html, "<tr><td><a href=/port2#statusDetails>Line 2</a></td><td>Ringing</td>"));
+    CHECK(!has(html, "name=port value=2>"));
+    a.can_hang_up = 0; b.can_hang_up = 1;
+    CHECK(status_render_ports(two, 1, html, sizeof html) > 0);
+    CHECK(has(html, "<td><form class=hup method=post action=/hangup><input type=hidden name=port value=2><input type=hidden name=call value=3>"
+                    "<input type=submit value=\"Hang up\" title=\"Hang up Line 2\" aria-label=\"Hang up Line 2\"></form>Ringing</td>"));
+    CHECK(!has(html, "name=port value=1>"));
+    /* with the script the button asks first, in a dialog (/ui.js); without
+     * it the form posts as it is */
+    CHECK(has(PAGE_JS, "b.form.getAttribute('action')==='/hangup')sure(e,b)")
+          && has(PAGE_JS, "'Are you sure you want to hang up?'") && has(PAGE_JS, "y=button('Yes',p);y.className='hup'")
+          && has(PAGE_JS, "button('No',p)") && has(PAGE_JS, "b.form.submit()"));
+    CHECK(status_render_json(&b, json, sizeof json) > 0 && json_ok(json));
+    CHECK(has(json, "\"line\":\"ringing\",\"can_hang_up\":true,"));
+    CHECK(status_render_json(&a, json, sizeof json) > 0 && json_ok(json));
+    CHECK(has(json, "\"line\":\"connected\",\"can_hang_up\":false,"));
+    CHECK(status_render_html(&a, html, sizeof html) > 0 && !has(html, "/hangup"));    /* one port, nothing to end */
+
+    /* over: an answered call, then one ended before the answer */
+    memset(&c, 0, sizeof c);
+    c.end = ST_END_OPERATOR; c.modulation = ST_MOD_V34; c.down_bps = 28800; c.up_bps = 26400;
+    status_add_call(&a, &c);
+    a.line = ST_LINE_IDLE;
+    CHECK(status_render_json(&a, json, sizeof json) > 0 && json_ok(json));
+    CHECK(has(json, "\"tel_result\":\"answered\",") && has(json, "\"end\":\"operator_hangup\""));
+    CHECK(status_render_ports(two, 0, html, sizeof html) > 0);
+    CHECK(has(html, "<td>7</td><td>hung up from the web page</td></tr>"));     /* Lines: last result */
+    memset(&c, 0, sizeof c);
+    c.tel_result = ST_TEL_OPERATOR; c.end = ST_END_OPERATOR;
+    status_add_call(&b, &c);
+    CHECK(status_render_json(&b, json, sizeof json) > 0 && json_ok(json));
+    CHECK(has(json, "\"tel_result\":\"operator\",") && has(json, "\"end\":\"operator_hangup\""));
+    CHECK(status_render_ports(two, 1, html, sizeof html) > 0);
+    CHECK(has(html, "<td>3</td><td>hung up from the web page</td></tr>"));
+}
+
 int main(void)
 {
+    test_hang_up();
     test_startup_rec();
     test_terbo_name();
     test_call_log();

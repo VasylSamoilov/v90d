@@ -25,14 +25,19 @@ static const char *const ppp_names[]   = { "dead", "establish", "authenticate", 
                                            "running", "terminate" };
 static const char *const end_json[]    = { "none", "caller_hangup", "carrier_lost", "train_failed",
                                            "auth_failed", "ppp_closed", "echo_timeout", "local",
-                                           "error", "retrain_failed" };
+                                           "error", "retrain_failed", "operator_hangup" };
+#define HUNG_UP_HERE "hung up from the web page"
 static const char *const end_html[]    = { "-", "caller hung up", "carrier lost", "negotiation failed",
                                            "authentication failed", "closed by peer",
-                                           "echo timeout", "cleared locally", "error", "retrain failed" };
+                                           "echo timeout", "cleared locally", "error", "retrain failed",
+                                           HUNG_UP_HERE };
 static const char *const tel_json[]    = { "answered", "busy", "wrong_number", "abandoned",
-                                           "dropped", "session_limit", "idle", "dialed" };
+                                           "dropped", "session_limit", "idle", "dialed", "operator" };
 static const char *const tel_html[]    = { "answered", "busy", "wrong number", "abandoned",
-                                           "line dropped", "session limit", "idle timeout", "dialed" };
+                                           "line dropped", "session limit", "idle timeout", "dialed",
+                                           HUNG_UP_HERE };
+typedef char end_names_whole[COUNT(end_json) == ST_END_OPERATOR + 1 && COUNT(end_html) == ST_END_OPERATOR + 1 ? 1 : -1];
+typedef char tel_names_whole[COUNT(tel_json) == ST_TEL_OPERATOR + 1 && COUNT(tel_html) == ST_TEL_OPERATOR + 1 ? 1 : -1];
 
 static const char *const login_text[ST_LOGIN_COUNT] = {
     "none", "local list accepted", "local list rejected", "RADIUS accepted",
@@ -201,6 +206,7 @@ int status_render_json(const status_t *s, char *buf, size_t cap)
     j_key(&b, "startup_recording"); sb_puts(&b, s->startup_rec ? "true," : "false,");
     link_json(&b, &s->link);
     j_str(&b, "line", name_of(line_names, COUNT(line_names), (long)s->line), ",");
+    j_key(&b, "can_hang_up"); sb_puts(&b, s->can_hang_up ? "true," : "false,");
     j_str(&b, "modulation", name_of(mod_json, COUNT(mod_json), (long)s->modulation), ",");
     j_num(&b, "down_bps", s->down_bps, ",");
     j_num(&b, "up_bps", s->up_bps, ",");
@@ -1054,7 +1060,18 @@ static void line_state(sbuf_t *b, const status_t *s)
 static void line_row(sbuf_t *b, const status_t *s, int second)
 {
     sb_puts(b, second ? "<tr><td><a href=/port2#statusDetails>Line 2</a>" : "<tr><td><a href=/#statusDetails>Line 1</a>");
-    sb_puts(b, "</td><td>"); line_state(b, s);
+    sb_puts(b, "</td><td>");
+    if (s->can_hang_up) {
+        /* floats right of the state, so it comes first; posts (httpd.c,
+         * POST /hangup) once /ui.js has asked, or at once without it; the
+         * call's number, so that a later call on the line is not the one ended */
+        const char n = second ? '2' : '1';
+        sb_puts(b, "<form class=hup method=post action=/hangup><input type=hidden name=port value="); sb_putc(b, n);
+        sb_puts(b, "><input type=hidden name=call value="); sb_u64(b, (uint64_t)s->calls_total + 1u);
+        sb_puts(b, "><input type=submit value=\"Hang up\" title=\"Hang up Line "); sb_putc(b, n);
+        sb_puts(b, "\" aria-label=\"Hang up Line "); sb_putc(b, n); sb_puts(b, "\"></form>");
+    }
+    line_state(b, s);
     sb_puts(b, "</td><td>"); sb_puts(b, service_name(s));
     sb_puts(b, "</td><td>"); sb_u64(b, s->calls_total);
     sb_puts(b, "</td><td>"); outcome(b, status_call(s, 0));
