@@ -2344,9 +2344,9 @@ static void test_hangup(void)
     /* the question: a page with a button that posts, and nothing done */
     snprintf(hdr, sizeof hdr, "GET %s HTTP/1.0\r\nHost: 192.168.1.2\r\n\r\n", path);
     CHECK_EQ_I(code_of(hdr), 200);
-    snprintf(hdr, sizeof hdr, "<form method=\"post\" action=\"/hangup?port=1&amp;call=%u\">", (unsigned)call);
-    CHECK(strstr(resp, hdr) != NULL);
-    CHECK(strstr(resp, "<title>V.9x-OS hang up</title>") != NULL && strstr(resp, "<input type=\"submit\" value=\"Hang up\">") != NULL);
+    /* the form has no action: the browser posts to the same address, query and all */
+    CHECK(strstr(resp, "<form method=post><section><h2>Hang Up</h2><p>End the call on line 1?") != NULL && strstr(resp, " action=") == NULL);
+    CHECK(strstr(resp, "<title>V.9x-OS hang up</title>") != NULL && strstr(resp, "<input type=submit value=\"Hang up\">") != NULL);
     CHECK(H.hangup_call[0] == 0 && H.hangup_call[1] == 0);
     CHECK_EQ_I(code_of("PUT /hangup?port=1&call=1 HTTP/1.0\r\n\r\n"), 405);
     /* from another site, or by a name without a password: no */
@@ -2387,7 +2387,7 @@ static void test_hangup(void)
     two.line = ST_LINE_RINGING; two.calls_total = 4; two.can_hang_up = 1;
     httpd_status2(&H, &two);
     CHECK_EQ_I(post_to("/hangup?call=5&port=2", here, ""), 303);
-    CHECK(strstr(resp, "\r\nLocation: /port2\r\n") != NULL);
+    CHECK(strstr(resp, "\r\nLocation: /\r\n") != NULL);
     CHECK(H.hangup_call[0] == 0 && H.hangup_call[1] == 5);
     fixture();                          /* as the tests after this one expect it */
     httpd_on_save(&H, on_save, &sv);

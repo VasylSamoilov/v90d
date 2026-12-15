@@ -1064,9 +1064,9 @@ static void line_row(sbuf_t *b, const status_t *s, int second)
     if (s->can_hang_up) {
         /* to the question first (httpd.c, GET /hangup), which posts; the
          * call's number, so that a later call on the line is not the one ended */
-        sb_puts(b, second ? "<form action=/hangup><input type=hidden name=port value=2>"
-                          : "<form action=/hangup><input type=hidden name=port value=1>");
-        sb_puts(b, "<input type=hidden name=call value="); sb_u64(b, (uint64_t)s->calls_total + 1u);
+        sb_puts(b, "<form action=/hangup><input type=hidden name=port value=");
+        sb_putc(b, second ? '2' : '1');
+        sb_puts(b, "><input type=hidden name=call value="); sb_u64(b, (uint64_t)s->calls_total + 1u);
         sb_puts(b, "><input type=submit class=secondary value=\"Hang up\"></form>");
     }
     sb_puts(b, "</td><td>"); sb_puts(b, service_name(s));

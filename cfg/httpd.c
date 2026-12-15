@@ -1014,6 +1014,22 @@ static int host_is_address(const char *p, size_t n)
 
 #define BY_ADDRESS "Open this page by the address of the box, for example http://192.168.1.2/settings."
 
+/* The door of the pages that show or change the settings: logged in (a page
+ * is sent to the login, a post gets 401), and without a password reached by
+ * the box's address, not a name (with a password set a rebound page gets
+ * nowhere: it has no credentials). 1 when the request may go on; otherwise
+ * it has been answered. */
+static int admin_door(httpd_t *h, httpd_conn_t *c, size_t n, int method, uint32_t now)
+{
+    int a = authorised(h, c, n, now);
+    if (a != 1) { refuse(h, c, a, method != M_POST, method == M_HEAD, now); return 0; }
+    if (!h->cfg->admin_password[0] && !host_is_address(c->rx, n)) {
+        respond_text(h, c, 403, NULL, BY_ADDRESS, method == M_HEAD, now);
+        return 0;
+    }
+    return 1;
+}
+
 static void take_body(httpd_t *h, httpd_conn_t *c, size_t n, size_t max, int login, uint32_t now);
 
 /* A request for /settings whose head is c->rx[0..n). query is what follows
@@ -1021,21 +1037,11 @@ static void take_body(httpd_t *h, httpd_conn_t *c, size_t n, size_t max, int log
 static void settings_request(httpd_t *h, httpd_conn_t *c, size_t n, int method, int page,
                              const char *query, size_t qlen, uint32_t now)
 {
-    const char *p = c->rx;
     char *body = c->tx + HTTPD_HDR_RESERVE;
     int head_only = method == M_HEAD;
 
     if (method == M_OTHER) { respond_text(h, c, 405, ALLOW_FORM, NULL, 0, now); return; }
-
-    {
-        int a = authorised(h, c, n, now);
-        if (a != 1) { refuse(h, c, a, method != M_POST, head_only, now); return; }
-    }
-    if (!h->cfg->admin_password[0] && !host_is_address(p, n)) {
-        /* with a password set, a rebound page gets nowhere: it has no credentials */
-        respond_text(h, c, 403, NULL, BY_ADDRESS, head_only, now);
-        return;
-    }
+    if (!admin_door(h, c, n, method, now)) return;
 
     if (method != M_POST) {
         /* ?saved=1 after a save, &add=1 after the Add button (or ?add=1 alone) */
@@ -1101,7 +1107,7 @@ static void firmware_request(httpd_t *h, httpd_conn_t *c, size_t n, int method, 
     const char *p = c->rx, *why;
     char *body = c->tx + HTTPD_HDR_RESERVE;
     char where[FIRMWARE_TEXT_MAX], state[FIRMWARE_TEXT_MAX], ctype[HTTPD_CTYPE_MAX + 1];
-    int head_only = method == M_HEAD, a;
+    int head_only = method == M_HEAD;
     hdr_t hd;
     size_t cl = 0, max, have;
 
@@ -1109,12 +1115,7 @@ static void firmware_request(httpd_t *h, httpd_conn_t *c, size_t n, int method, 
         respond_text(h, c, 405, (sub == 1 || sub == 3) ? "Allow: POST\r\n" : sub == 2 ? ALLOW_FORM : ALLOW_READ, NULL, head_only, now);
         return;
     }
-    a = authorised(h, c, n, now);
-    if (a != 1) { refuse(h, c, a, method != M_POST, head_only, now); return; }
-    if (!h->cfg->admin_password[0] && !host_is_address(p, n)) {
-        respond_text(h, c, 403, NULL, BY_ADDRESS, head_only, now);
-        return;
-    }
+    if (!admin_door(h, c, n, method, now)) return;
     if (method != M_POST) {
         where[0] = state[0] = '\0';
         if (h->fw.text) {
@@ -1293,16 +1294,9 @@ static void handle(httpd_t *h, httpd_conn_t *c, size_t n, uint32_t now)
     if (plen == 8 && memcmp(uri, "/restart", 8) == 0) {
         char *body = c->tx + HTTPD_HDR_RESERVE;
         sbuf_t s;
-        int a;
 
         if (method != M_POST) { respond_text(h, c, 405, "Allow: POST\r\n", NULL, method == M_HEAD, now); return; }
-        a = authorised(h, c, n, now);
-        if (a != 1) { refuse(h, c, a, 0, 0, now); return; }
-        if (!h->cfg->admin_password[0] && !host_is_address(c->rx, n)) {
-            respond_text(h, c, 403, NULL, BY_ADDRESS, 0, now);
-            return;
-        }
-        if (cross_site(h, c, c->rx, n, 1, now)) return;
+        if (!admin_door(h, c, n, method, now) || cross_site(h, c, c->rx, n, 1, now)) return;
         /* the owner of the server looks at restart_asked and does it, once
          * this answer is out; whatever body came with the post is not read */
         h->restart_asked = 1;
@@ -1319,38 +1313,29 @@ static void handle(httpd_t *h, httpd_conn_t *c, size_t n, uint32_t now)
          * a GET or HEAD only asks (a button that posts here); the post,
          * with the checks of /restart, hands the call to the owner
          * (hangup_call), if it is still the line's call and can be ended */
-        char *body = c->tx + HTTPD_HDR_RESERVE;
-        const status_t *st;
+        const status_t *st = NULL;
         sbuf_t s;
-        int a, port = 0;
+        int port = 0;
         uint32_t number = 0;
 
         if (method == M_OTHER) { respond_text(h, c, 405, ALLOW_FORM, NULL, 0, now); return; }
-        a = authorised(h, c, n, now);
-        if (a != 1) { refuse(h, c, a, method != M_POST, method == M_HEAD, now); return; }
-        if (!h->cfg->admin_password[0] && !host_is_address(c->rx, n)) {
-            respond_text(h, c, 403, NULL, BY_ADDRESS, 0, now); return;
-        }
-        if (method == M_POST && cross_site(h, c, c->rx, n, 1, now)) return;
-        st = !q || !call_query(q + 1, ulen - plen - 1, &port, &number) ? NULL
-           : port == 1 ? h->status : port == 2 ? h->status2 : NULL;
-        if (!st) { respond_text(h, c, 400, NULL, NULL, method == M_HEAD, now); return; }
-        if (!st->can_hang_up || number != st->calls_total + 1u) {
-            respond_text(h, c, 409, NULL, "There is no call to hang up on that line now.", method == M_HEAD, now); return;
+        if (!admin_door(h, c, n, method, now) || (method == M_POST && cross_site(h, c, c->rx, n, 1, now))) return;
+        if (q && call_query(q + 1, ulen - plen - 1, &port, &number)) st = port == 1 ? h->status : port == 2 ? h->status2 : NULL;
+        if (!st || !st->can_hang_up || number != st->calls_total + 1u) {
+            respond_text(h, c, st ? 409 : 400, NULL, NULL, method == M_HEAD, now); return;
         }
         if (method == M_POST) {
             h->hangup_call[port - 1] = number;
-            respond_text(h, c, 303, port == 2 ? "Location: /port2\r\n" : "Location: /\r\n", NULL, 0, now);
+            respond_text(h, c, 303, "Location: /\r\n", NULL, 0, now);
             return;
         }
-        sb_init(&s, body, HTTPD_BODY_MAX);
+        /* the form has no action: it posts to this same address, query and all */
+        sb_init(&s, c->tx + HTTPD_HDR_RESERVE, HTTPD_BODY_MAX);
         page_top(&s, "hang up", "", -1, "Hang Up");
-        sb_puts(&s, "<div class=\"lg\"><form method=\"post\" action=\"/hangup?port="); sb_u64(&s, (uint64_t)port);
-        sb_puts(&s, "&amp;call="); sb_u64(&s, number);
-        sb_puts(&s, "\">\n<section><h2>Hang Up</h2>\n<p>End the call on line "); sb_u64(&s, (uint64_t)port);
-        sb_puts(&s, " now? The caller hears busy tone until they hang up.</p>\n"
-                    "<p class=\"act\"><input type=\"submit\" value=\"Hang up\"> &nbsp; <a href=\"/\">No, go back</a></p></section>\n"
-                    "</form></div>\n" PAGE_ALONE_END);
+        sb_puts(&s, "<div class=lg><form method=post><section><h2>Hang Up</h2><p>End the call on line ");
+        sb_putc(&s, (char)('0' + port));
+        sb_puts(&s, "? The caller hears busy tone until they hang up.</p><p class=act><input type=submit value=\"Hang up\"> &nbsp; "
+                    "<a href=/>No, go back</a></p></section></form></div>" PAGE_ALONE_END);
         finish(h, c, 200, CT_HTML, NULL, sb_end(&s), method == M_HEAD, now);
         return;
     }

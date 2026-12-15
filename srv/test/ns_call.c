@@ -829,13 +829,13 @@ int main(int argc, char **argv)
         CHECK(http("POST /hangup?port=2&call=3 HTTP/1.0\r\nHost: 127.0.0.1:8080\r\nOrigin: http://evil.example\r\nContent-Length: 0\r\n\r\n", resp, sizeof resp) > 0);
         CHECK(strstr(resp, " 403 ") != NULL);
         CHECK(http("GET /hangup?port=2&call=3 HTTP/1.0\r\nHost: 127.0.0.1:8080\r\n\r\n", resp, sizeof resp) > 0);
-        CHECK(strstr(resp, " 200 ") != NULL && strstr(resp, "action=\"/hangup?port=2&amp;call=3\"") != NULL);
+        CHECK(strstr(resp, " 200 ") != NULL && strstr(resp, "<form method=post><section><h2>Hang Up</h2><p>End the call on line 2?") != NULL);
         CHECK(http("POST /hangup?port=1&call=1 HTTP/1.0\r\nHost: 127.0.0.1:8080\r\nOrigin: http://127.0.0.1:8080\r\nContent-Length: 0\r\n\r\n", resp, sizeof resp) > 0);
         CHECK(strstr(resp, " 409 ") != NULL);                /* port 1 is idle */
         run_ms(500);
         CHECK(C.ppp.ip_up);                                 /* neither the GET nor the refused posts did it */
         CHECK(http("POST /hangup?port=2&call=3 HTTP/1.0\r\nHost: 127.0.0.1:8080\r\nOrigin: http://127.0.0.1:8080\r\nContent-Length: 0\r\n\r\n", resp, sizeof resp) > 0);
-        CHECK(strstr(resp, " 303 ") != NULL && strstr(resp, "Location: /port2") != NULL);
+        CHECK(strstr(resp, " 303 ") != NULL && strstr(resp, "Location: /\r\n") != NULL);
         for (i = 0; i < 100 && C.ppp.ip_up; i++) run_ms(100);
         CHECK(!C.ppp.ip_up);                                /* the caller was told (LCP) */
         run_ms(2000);
