@@ -102,6 +102,61 @@ this layout; `loadaddr` itself needs more than 32 MiB.
   which U-Boot has already done when our loader runs. The same driver of
   ours runs the W25Q128JV of the HT801 V3.0A (BOARDS.md, issue #75).
 
+## The loader's early path
+
+`gsboot` starts our core again after every reset, so whatever stops the
+box before the loader has counted the start (fw/loader/boot.h) stops it on
+every start, and only a clip on the flash gets it back. The DVF9919's
+loader counts the start first (`LD_COUNT_FIRST`); the DVF9918's keeps the
+order its units have run (it counts after the image has checked), so its
+octets stay those of the releases. Before the count, the DVF9919's loader
+does this and nothing else:
+
+1. `start.S`: supervisor mode with interrupts masked; the data cache
+   cleaned with the ARM926 test, clean and invalidate loop, write buffer
+   drained, instruction cache emptied, MMU and data cache off, TLB
+   flushed; then the stack and BSS, inside the loader's own 19 KiB at
+   0x41800000. The DVF9919 is an ARM926EJ-S like the DVF9918 [V: "ARM926EJ-S",
+   "armv5tej" in the 1.0.65 `ht802core.dvf9919.bin` kernel], and the
+   owner's U-Boot cleans its cache with the same loop [V: 1.0.33.1 at
+   0x4100259C].
+2. The set, from `bootpartition=` in the tree U-Boot hands over in r2: RAM
+   reads, only when r2 lies inside 0x40000000 to 0x47FF0000.
+3. The flash controller (0x05500000): the setup fw/drv/qspi.c always
+   does, then the chip's id on one line, QPI on the way the chip needs it
+   (W25Q128JV: 0x35, 0x50, 0x31, 0x38, 0xC0) and the id on four lines.
+   U-Boot writes the same two values to the controller (CFG 0x00010009,
+   CS timing 0x300) [V: 1.0.33.1 at 0x41017284] and sets the flash clock
+   itself, to 33 MHz through its clock table [V: `clk "qspi"`, 33000000,
+   same place]; the loader touches no clock.
+4. Reads through the window at 0x80000000 [V: "CS 0: %s, base
+   0x80000000"]: both cores' headers, the board text at 0x4020, the state
+   word.
+5. The count: write enable, one word programmed through the window,
+   status polled, read back. When the chip did not take it, the
+   controller is reset and it is tried again (four times at most): reset
+   line 11 of the CMU's register 0x50 [V: the `qspi` entry of the clock
+   table, reset 11, lines below 32 in 0x50, in the owner's U-Boot and the
+   1.0.65 one alike, as in the DVF9918's].
+
+No UART, timer, watchdog, interrupt, pin or clock is touched, and every
+loop is bounded: a controller or chip that does not answer ends in a
+timeout and the way back to stock, not in a hang. The waits are counted in
+CPU turns for 400 MHz; a faster DVF9919 shortens them, and the shortest
+margin left (a page program of 3 ms at most against 4 s of polling at 400
+MHz) stays wide. The host tests (`make -C fw/loader test`) show the count
+is on the flash before the loader reads any octet of either `base`, and
+that a box that dies there on every start is back on stock at the fourth.
+
+What is left, and is not ours to test without a unit: a fault in those
+steps that no bound catches, i.e. an access that never completes or an
+abort (the loader installs no vectors). Every address in them is one the
+DVF9919's own U-Boot uses moments before, in the same way; the page
+program is the one step U-Boot's boot path does not take (its `qspi
+write` command does). Everything after the count (the image's copy and
+check, the tree swap, the kernel, our system) costs at most three starts:
+a reset loop ends in stock by itself, a hang after three power cycles.
+
 ## What differs, and where we stand
 
 - **The SLIC's SPI block** [V: the stock DVF9919 kernel; the HT812 GPL

@@ -68,6 +68,18 @@ static int same(uint32_t lo, uint32_t hi) { return memcmp(S.mem + lo, before + l
 /* the flash differs from what it was only inside [lo, hi) */
 static int untouched_outside(uint32_t lo, uint32_t hi) { return same(0, lo) && same(hi, QSPI_SIZE); }
 static uint32_t word(uint32_t at) { const uint8_t *p = S.mem + at; return p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t)p[3] << 24); }
+/* After a start that found nothing it could start: our header is no longer
+ * one, and nothing else is written but, where the loader counts the start
+ * before it looks for the image (boot.h, LD_COUNT_FIRST), that count. */
+static int gave_up(uint32_t core)
+{
+#if LD_COUNT_FIRST
+    return word(core) == 0 && word(core + LD_STATE_OFF) == 0xFFFFFFFEul && same(core + 4, core + LD_STATE_OFF) &&
+           untouched_outside(core, core + LD_STATE_OFF + 4);
+#else
+    return word(core) == 0 && untouched_outside(core, core + 4);
+#endif
+}
 
 static void test_pieces(void)
 {
@@ -161,8 +173,7 @@ static void test_bad_image(void)
     /* one bit wrong in the system image: back to stock */
     fresh(); install(0, 70000, 5); S.mem[LD_BASE_A + 0x200 + 64 + 12345] ^= 4; keep();
     ld_run(&E, &R);
-    CHECK_EQ_I(R.action, LD_RESET); CHECK_EQ_I(R.why, LD_W_NOIMAGE); CHECK_EQ_I(word(LD_CORE_A) == 0, 1);
-    CHECK(untouched_outside(LD_CORE_A, LD_CORE_A + 4)); CHECK_EQ_I((int)S.bad, 0);
+    CHECK_EQ_I(R.action, LD_RESET); CHECK_EQ_I(R.why, LD_W_NOIMAGE); CHECK(gave_up(LD_CORE_A)); CHECK_EQ_I((int)S.bad, 0);
     /* a header that lies about the size must not send the copy over the RAM we were given */
     fresh(); install(0, 70000, 5); put32be(S.mem + LD_BASE_A + 0x200 + 12, 0x7FFFFFF0ul);
     put32be(S.mem + LD_BASE_A + 0x200 + 4, 0); put32be(S.mem + LD_BASE_A + 0x200 + 4, ld_crc32(0, S.mem + LD_BASE_A + 0x200, 64)); keep();
@@ -280,6 +291,55 @@ static void test_flash_trouble(void)
     CHECK_EQ_I(R.action, LD_RESET); CHECK_EQ_I(R.why, LD_W_RECORD);
     CHECK_EQ_I((int)S.erases, 1); CHECK_EQ_I(S.last_erase == LD_CORE_A, 1);
     CHECK(untouched_outside(LD_CORE_A, LD_CORE_A + 0x1000));
+#if LD_COUNT_FIRST
+    CHECK_EQ_I(ram[0], 0xEE);                                   /* the image was not even read */
+#endif
+}
+
+/* When is the start on record? The state word as it stands the moment the
+ * loader first reads anything of a system image (either set's base). */
+static qspi_io real_io; static uint32_t spy_core, spy_state; static int spy_seen;
+static void spy_win_read(void *ctx, uint32_t off, uint8_t *buf, uint32_t n)
+{
+    if (!spy_seen && off >= LD_BASE_A && off < LD_BASE_B + LD_BASE_SIZE) { spy_seen = 1; spy_state = word(spy_core + LD_STATE_OFF); }
+    real_io.win_read(ctx, off, buf, n);
+}
+static void spy(uint32_t core)
+{
+    if (E.io.win_read != spy_win_read) { real_io = E.io; E.io.win_read = spy_win_read; }
+    spy_core = core; spy_seen = 0; spy_state = 0;
+}
+
+static void test_count_order(void)
+{
+    /* the DVF9919's loader: counted before the image is touched, so a hang
+     * or a reset while it is copied, checked or started is a counted start
+     * (boot.h, LD_COUNT_FIRST); the DVF9918's: counted once the image has
+     * checked, as in every release so far */
+    int i;
+    fresh(); install(1, 50000, 3); E.fdt = fdt_b; keep(); spy(LD_CORE_B);
+    ld_run(&E, &R);
+    CHECK_EQ_I(R.action, LD_BOOT); CHECK_EQ_I(R.tries, 1); CHECK_EQ_I(spy_seen, 1);
+    CHECK_EQ_I(spy_state == (LD_COUNT_FIRST ? 0xFFFFFFFEul : 0xFFFFFFFFul), 1);
+    CHECK_EQ_I(word(LD_CORE_B + LD_STATE_OFF) == 0xFFFFFFFEul, 1);
+    CHECK(untouched_outside(LD_CORE_B + LD_STATE_OFF, LD_CORE_B + LD_STATE_OFF + 4));
+#if LD_COUNT_FIRST
+    /* A box that dies in every start while the image is read (a hang and
+     * a power cycle, or a reset): only what was on record when the image's
+     * first octets were read survives each start. Three starts, then the
+     * fourth hands the box back to stock. */
+    fresh(); install(0, 50000, 3); keep();
+    for (i = 1; i <= LD_MAX_TRIES + 1; i++) {
+        qspisim_after_uboot(&S); spy(LD_CORE_A);
+        ld_run(&E, &R);
+        if (R.action != LD_BOOT) break;
+        CHECK_EQ_I(spy_seen, 1); CHECK_EQ_I(spy_state == word(LD_CORE_A + LD_STATE_OFF), 1);
+    }
+    CHECK_EQ_I(i, LD_MAX_TRIES + 1); CHECK_EQ_I(R.action, LD_RESET); CHECK_EQ_I(R.why, LD_W_TRIES);
+    CHECK_EQ_I(word(LD_CORE_A) == 0, 1); CHECK(untouched_outside(LD_CORE_A, LD_CORE_A + LD_STATE_OFF + 4));
+#else
+    (void)i;
+#endif
 }
 
 static void test_not_from_flash(void)
@@ -374,8 +434,7 @@ static void test_dtb_swap(void)
      * with no other image that is the way back to stock */
     fresh(); install(0, 5000, 3); E.dtb = tree_new; E.dtb_len = sizeof tree_new; keep();   /* random octets, no zImage */
     ld_run(&E, &R);
-    CHECK_EQ_I(R.action, LD_RESET); CHECK_EQ_I(R.why, LD_W_NOIMAGE); CHECK_EQ_I(word(LD_CORE_A) == 0, 1);
-    CHECK(untouched_outside(LD_CORE_A, LD_CORE_A + 4));
+    CHECK_EQ_I(R.action, LD_RESET); CHECK_EQ_I(R.why, LD_W_NOIMAGE); CHECK(gave_up(LD_CORE_A));
     /* the other set's image, when ours cannot be used */
     fresh(); install(0, 5000, 3); install(1, 5000, 3); put_system(1, z, 2100, 6); E.dtb = tree_new; E.dtb_len = sizeof tree_new; keep();
     ld_run(&E, &R);
@@ -418,7 +477,7 @@ static void test_dtb_swap(void)
 int main(void)
 {
     test_pieces(); test_shared_tests(); test_boots(0); test_boots(1); test_three_starts_then_stock(); test_bad_image();
-    test_other_hardware(); test_flash_trouble(); test_not_from_flash();
+    test_other_hardware(); test_flash_trouble(); test_not_from_flash(); test_count_order();
 #if LD_DTB_SWAP
     test_dtb_swap();
     T_REPORT("loader (DVF9919: RAM at 0x40000000, device tree swap)");

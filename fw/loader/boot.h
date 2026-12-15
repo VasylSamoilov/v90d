@@ -61,13 +61,32 @@
  *   LD_DTB_SWAP  the image ends in the DVF9918 board's device tree, which
  *                the kernel takes before anything handed to it. The
  *                DVF9919's loader carries its board's tree and puts it in
- *                that one's place in RAM (ld_env.dtb). */
+ *                that one's place in RAM (ld_env.dtb).
+ *   LD_COUNT_FIRST  when the start is counted. `gsboot` starts our core
+ *                again after every reset, so whatever hangs or resets the
+ *                box before the count is written does so on every start,
+ *                for ever: only a clip on the flash gets such a box back.
+ *                The DVF9918's loader reads and checks the whole image
+ *                (3 MiB through the flash window into RAM) before it
+ *                counts; that order has run on units of every DVF9918
+ *                board and is kept, so its octets stay those of the
+ *                releases. No DVF9919 unit has run anything of ours, so
+ *                its loader counts first, right after the reads that tell
+ *                it which set and which board it is on: from then on a hang
+ *                or a reset anywhere (the image's copy and check, the tree
+ *                swap, the kernel) is a counted start, and the fourth start
+ *                hands the box back to stock. What runs before the count is
+ *                start.S, the flash controller's setup and a few reads of
+ *                the flash, and the count's own page program
+ *                (refs/dvf9919-facts.md, "The loader's early path"). */
 #ifdef LD_SOC_DVF9919
 #define LD_RUN        0x40008000ul
 #define LD_DTB_SWAP   1
+#define LD_COUNT_FIRST 1
 #else
 #define LD_RUN        LD_LOAD
 #define LD_DTB_SWAP   0
+#define LD_COUNT_FIRST 0
 #endif
 #define LD_BOARD_OFF  0x4020ul          /* the board's part number, text, in "factory" */
 #define LD_LOADER_NAME "v90d-loader"    /* image name of the loader in core */

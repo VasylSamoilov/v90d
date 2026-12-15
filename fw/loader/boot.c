@@ -224,6 +224,21 @@ static void raw_erase_sector(const qspi_io *io, uint32_t off)
     (void)raw_status(io, 1, 0, 40000);
 }
 
+#if LD_COUNT_FIRST
+/* One more bit of the state word to zero: this start is on record. 1 if it
+ * is; else r says why and the box is on its way back to stock (an attempt
+ * that cannot be counted is not made). */
+static int count_start(qspi_t *q, uint32_t core, uint32_t state, ld_result *r)
+{
+    uint8_t b[4];
+    state &= state - 1;
+    b[0] = (uint8_t)state; b[1] = (uint8_t)(state >> 8); b[2] = (uint8_t)(state >> 16); b[3] = (uint8_t)(state >> 24);
+    if (qspi_write(q, core + LD_STATE_OFF, b, 4) != QSPI_OK) { r->why = LD_W_RECORD; give_up(q, 1, core); return 0; }
+    r->tries++;
+    return 1;
+}
+#endif
+
 void ld_run(const ld_env *e, ld_result *r)
 {
     qspi_t q;
@@ -269,6 +284,10 @@ void ld_run(const ld_env *e, ld_result *r)
         state = ld_le32(b);
         r->tries = ld_tries(state);
         if (r->tries >= LD_MAX_TRIES) { r->why = LD_W_TRIES; give_up(&q, own, core); return; }
+#if LD_COUNT_FIRST
+        /* count this attempt before anything else is done (boot.h) */
+        if (!count_start(&q, core, state, r)) return;
+#endif
     }
 
     /* our own set's base first, then the other set's; last the place the
@@ -280,6 +299,7 @@ void ld_run(const ld_env *e, ld_result *r)
     if (i == 3) { r->why = LD_W_NOIMAGE; give_up(&q, own, core); return; }
     r->image_set = from[i];
 
+#if !LD_COUNT_FIRST
     if (own) {
         /* count this attempt before it is made: one more bit to zero */
         state &= state - 1;
@@ -287,5 +307,6 @@ void ld_run(const ld_env *e, ld_result *r)
         if (qspi_write(&q, core + LD_STATE_OFF, b, 4) != QSPI_OK) { r->why = LD_W_RECORD; give_up(&q, own, core); return; }
         r->tries++;
     }
+#endif
     r->action = LD_BOOT; r->why = LD_W_OK;
 }

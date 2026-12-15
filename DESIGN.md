@@ -761,9 +761,12 @@ The loader (portable part `boot.c`, tested against the flash simulator of
    board part number in `factory` is one it knows; the only flash areas it
    can write at all are the first sector of its own `core` and one state
    sector inside `core` (+0x10000);
-3. counts the start in the state sector (one bit cleared per start, no
-   erase), finds the system image (own `base`, then the other set's), copies
-   it to RAM, checks the CRC there and jumps;
+3. finds the system image (own `base`, then the other set's), copies it to
+   RAM, checks the CRC there, counts the start in the state sector (one bit
+   cleared per start, no erase) and jumps. The DVF9919's loader counts the
+   start before it reads any of the image, so that a hang or a reset in
+   that copy is a counted start too (boot.h, `LD_COUNT_FIRST`); the
+   DVF9918's keeps the order its units have run;
 4. gives up after 3 starts that the system did not confirm, or when no good
    image is found: it programs zeros over the magic of its own `core` and
    resets. `gsboot` then finds our set bad and starts the stock set, which
