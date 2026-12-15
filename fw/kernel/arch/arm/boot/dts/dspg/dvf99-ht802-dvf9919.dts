@@ -27,18 +27,20 @@
  *   (no PHY-specific driver is built). rc1 ran a fixed link, never spoke
  *   to the PHY, and the cable showed no carrier.
  *
- * Not known, so left out rather than guessed:
- * - the SLIC. Grandstream's DVF9919 kernel for the HT802 drives it through
- *   the other SPI block (SPI1, 0x05D00000, the "DMW" one) where the line
- *   driver knows only SPI2 (0x05E00000); its chip select, reset and
- *   interrupt lines are in the board's own tree in its "factory"
- *   partition, which nobody outside has read. The line stays off, so the
- *   daemon does not start. The image's probe (fw/probe/probe.sh) serves
- *   a page in its place and sends the same files out on the serial port,
- *   to read that tree off the box; without the page no start is confirmed
- *   and the loader gives the box back to the stock firmware after three.
- * - the lights' lines (another DVF9919 board, the HT812, has them one
- *   line lower than the HT802), and ramoops' place in RAM.
+ * Read off the board's own tree in its factory partition (the owner's
+ * copy, issue #115; refs/dvf9919-facts.md, "The board's factory tree"):
+ * - the SLIC, one dual-channel Si32260 for both ports: on SPI1 (0x05D00000,
+ *   the "DMW" block, not the DVF9918's SPI2), chip select BGPIO10 as a
+ *   GPIO, reset DGPIO25, 1 MHz at most; PCM on the TDM block at 0x05F00000
+ *   (the factory tree's "TDM0", the line driver's TDM1: the same block as
+ *   on the DVF9918). Its interrupt line, DGPIO24, is not used: the line
+ *   driver watches the hook by polling, as on every board. The HT813's
+ *   relay and FXO reset lines are not this board's, so they are dropped.
+ * - the lights: WAN EGPIO24, RJ45 EGPIO23, PHONE1 EGPIO25, PHONE2
+ *   EGPIO26 (the HT802 tree: 24, 25, 26, 27). Active low as on the HT802
+ *   (the factory trees of both give the same flags).
+ *
+ * Not known, so left out rather than guessed: ramoops' place in RAM.
  *
  * Written for the v90d project.
  */
@@ -50,16 +52,34 @@
 
 	/delete-node/ memory@c8000000;
 	/delete-node/ reserved-memory;
-	/delete-node/ leds;
 
 	memory@40000000 {
 		device_type = "memory";
 		reg = <0x40000000 0x08000000>;
 	};
+
+	leds {
+		led-rj45 {
+			gpios = <&gpio 151 1>;		/* EGPIO23 */
+		};
+		led-phone1 {
+			gpios = <&gpio 153 1>;		/* EGPIO25 */
+		};
+		led-phone2 {
+			gpios = <&gpio 154 1>;		/* EGPIO26 */
+		};
+	};
 };
 
 &line {
-	status = "disabled";
+	compatible = "v90d,dvf9919-line";
+	reg = <0x05f00000 0x2000>,	/* TDM1 (the factory tree's TDM0) */
+	      <0x05d00000 0x200>;	/* SPI1 */
+	clocks = <&hclk>;
+	cs-gpios = <&gpio 42 0>;	/* BGPIO10 */
+	reset-gpios = <&gpio 121 0>;	/* DGPIO25 */
+	/delete-property/ relay-gpios;
+	/delete-property/ fxo-reset-gpios;
 };
 
 &hclk {
