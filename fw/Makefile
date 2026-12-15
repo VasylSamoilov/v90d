@@ -209,6 +209,7 @@ release: loader tools/v90nv.host $(if $(ALLOW_DEBUG),,release-image)
 	@test -f $(REL_ZIMAGE801) || { echo "$(REL_ZIMAGE801) is not there: make uimage DEBUG=1 (it builds the kernel)"; exit 1; }
 	@if [ -z "$(ALLOW_DEBUG)" ] && grep -q debug.note $(REL)/initramfs.list; then echo "the release image has the bring-up shell in it"; exit 1; fi
 	$(if $(DVF9919),$(MAKE) -C loader SOC=dvf9919 DTB=$(DTB9919))
+	$(if $(DVF9919),tools/test_dvf9919_tree.sh $(KOUT)/scripts/dtc/dtc $(DTB) $(DTB9919))
 	@mkdir -p $(REL)
 	@printf 'v90d: this partition is not used. It is here because the stock boot\nloader only starts a set whose third part names the other two.\n' > $(REL)/prog.txt
 	python3 tools/mkuimage.py $(REL_ZIMAGE) $(REL_UIMAGE802) $(VERSION) ht802
