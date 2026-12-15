@@ -808,6 +808,50 @@ int main(int argc, char **argv)
         CHECK(file_has(conf, "[line]\nnumber = 5551234\n"));
         CHECK(file_has(led[1], "0")); CHECK(file_has(led[0], "0"));
         CHECK_EQ_I(idle_noise, 0);                           /* port 1 never made a sound */
+        /* port 2's Hang up button during a PPP call, with a setting saved
+         * meanwhile: port 2's call ends, port 1 is left alone, and the
+         * setting is written once the line is back on hook */
+        hook = 1; run_ms(500); dial("778"); run_ms(3000 + 2000 + 300);
+        start_modem(2);
+        CHECK(wait_ip(40000) > 0);
+        run_ms(1200);
+        CHECK(http("GET /status2.json HTTP/1.0\r\n\r\n", resp, sizeof resp) > 0);
+        CHECK(strstr(resp, "\"line\":\"connected\",\"can_hang_up\":true,") != NULL && strstr(resp, "\"calls_total\":2") != NULL);
+        CHECK(http("GET /status.json HTTP/1.0\r\n\r\n", resp, sizeof resp) > 0);
+        CHECK(strstr(resp, "\"line\":\"idle\",\"can_hang_up\":false,") != NULL);
+        CHECK(http("GET / HTTP/1.0\r\n\r\n", resp, sizeof resp) > 0);
+        CHECK(strstr(resp, "<form action=/hangup><input type=hidden name=port value=2><input type=hidden name=call value=3>") != NULL);
+        CHECK(strstr(resp, "name=port value=1>") == NULL);
+        body = "port=2&number=779";
+        snprintf(post, sizeof post, "POST /line2 HTTP/1.0\r\nHost: 127.0.0.1:8080\r\nOrigin: http://127.0.0.1:8080\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: %d\r\n\r\n%s",
+                 (int)strlen(body), body);
+        CHECK(http(post, resp, sizeof resp) > 0 && strstr(resp, " 303 ") != NULL);
+        CHECK(http("POST /hangup?port=2&call=3 HTTP/1.0\r\nHost: 127.0.0.1:8080\r\nOrigin: http://evil.example\r\nContent-Length: 0\r\n\r\n", resp, sizeof resp) > 0);
+        CHECK(strstr(resp, " 403 ") != NULL);
+        CHECK(http("GET /hangup?port=2&call=3 HTTP/1.0\r\nHost: 127.0.0.1:8080\r\n\r\n", resp, sizeof resp) > 0);
+        CHECK(strstr(resp, " 200 ") != NULL && strstr(resp, "action=\"/hangup?port=2&amp;call=3\"") != NULL);
+        CHECK(http("POST /hangup?port=1&call=1 HTTP/1.0\r\nHost: 127.0.0.1:8080\r\nOrigin: http://127.0.0.1:8080\r\nContent-Length: 0\r\n\r\n", resp, sizeof resp) > 0);
+        CHECK(strstr(resp, " 409 ") != NULL);                /* port 1 is idle */
+        run_ms(500);
+        CHECK(C.ppp.ip_up);                                 /* neither the GET nor the refused posts did it */
+        CHECK(http("POST /hangup?port=2&call=3 HTTP/1.0\r\nHost: 127.0.0.1:8080\r\nOrigin: http://127.0.0.1:8080\r\nContent-Length: 0\r\n\r\n", resp, sizeof resp) > 0);
+        CHECK(strstr(resp, " 303 ") != NULL && strstr(resp, "Location: /port2") != NULL);
+        for (i = 0; i < 100 && C.ppp.ip_up; i++) run_ms(100);
+        CHECK(!C.ppp.ip_up);                                /* the caller was told (LCP) */
+        run_ms(2000);
+        CHECK(http("GET /status2.json HTTP/1.0\r\n\r\n", resp, sizeof resp) > 0);
+        CHECK(strstr(resp, "\"line\":\"hanging up\",\"can_hang_up\":false,") != NULL);
+        CHECK(!file_has(conf, "number = 779"));             /* port 2 is still off hook */
+        CHECK(file_has(dclog, "port 2: call hung up from the web page"));
+        hang_up();
+        run_ms(500);
+        CHECK(file_has(conf, "[line2]\nnumber = 779\n"));
+        CHECK(file_has(dclog, "call ended: hung up from the web page"));
+        CHECK(http("GET /status2.json HTTP/1.0\r\n\r\n", resp, sizeof resp) > 0);
+        CHECK(strstr(resp, "\"calls_total\":3") != NULL && strstr(resp, "\"end\":\"operator_hangup\"") != NULL);
+        CHECK(http("GET /status.json HTTP/1.0\r\n\r\n", resp, sizeof resp) > 0);
+        CHECK(strstr(resp, "\"calls_total\":0") != NULL);
+        CHECK_EQ_I(idle_noise, 0);
         quiet_exit = 1;
         kill(pid, SIGTERM);
         for (i = 0; i < 400 && !dead; i++) step(0);

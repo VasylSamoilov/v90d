@@ -468,6 +468,46 @@ static void test_call_end(void)
     CHECK_EQ_I(R.t.end, TEL_END_FAR);           /* the first cause is kept */
 }
 
+/* the owner ends a call before the answer (the web page's Hang up): at
+ * dial tone, while dialling and while the ringing tone plays; busy tone
+ * follows until on hook, as after a call. Not in any other state. */
+static void test_end_unanswered(void)
+{
+    tel_cfg c = base_cfg();
+    int k;
+    rig_init(&R, &c); R.noise = 0;
+    CHECK_EQ_I(tel_end_unanswered(&R.t), 0);            /* on hook: nothing */
+    CHECK_EQ_I(R.t.state, TEL_ONHOOK);
+    for (k = 0; k < 3; k++) {
+        R.hook = 1; run(&R, 300);
+        CHECK_EQ_I(R.t.state, TEL_DIALTONE);
+        if (k >= 1) { key(&R, '5'); CHECK_EQ_I(R.t.state, TEL_DIALING); }
+        if (k == 2) { dial(&R, "551234"); CHECK(wait_state(&R, TEL_CONNECTING, 2000) >= 0); }
+        CHECK_EQ_I(tel_end_unanswered(&R.t), 1);
+        CHECK_EQ_I(R.t.state, TEL_ENDED);
+        CHECK_EQ_I(R.t.end, TEL_END_FAR);
+        CHECK(!R.t.answered_this);
+        CHECK_EQ_I(tel_end_unanswered(&R.t), 0);        /* once */
+        run(&R, 1000); cap_reset(&R); run(&R, 4000);
+        CHECK_NEAR(tone_amp(R.cap, R.ncap, 480), 1000, 150);    /* busy tone */
+        CHECK_EQ_I(R.t.state, TEL_ENDED);                       /* no answer later */
+        CHECK_EQ_I(R.t.answered, 0);
+        R.hook = 0; run(&R, 600);
+        CHECK_EQ_I(R.t.state, TEL_ONHOOK);
+    }
+    /* answered, busy: not this function's */
+    c.rings = 0;
+    answer(&R, &c);
+    CHECK_EQ_I(tel_end_unanswered(&R.t), 0);
+    CHECK_EQ_I(R.t.state, TEL_ANSWERED);
+    c.busy_chance = 100;
+    rig_init(&R, &c); R.noise = 0;
+    R.hook = 1; run(&R, 300); dial(&R, "5551234");
+    CHECK(wait_state(&R, TEL_BUSY, 4000) >= 0);
+    CHECK_EQ_I(tel_end_unanswered(&R.t), 0);
+    CHECK_EQ_I(R.t.state, TEL_BUSY);
+}
+
 static void test_limits(void)
 {
     tel_cfg c = base_cfg();
@@ -616,6 +656,7 @@ int main(void)
     test_pulse();
     test_busy();
     test_call_end();
+    test_end_unanswered();
     test_originate();
     test_limits();
     test_reconfigure();

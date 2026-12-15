@@ -2327,6 +2327,72 @@ static void test_restart(void)
     httpd_on_save(&H, on_save, &sv);
 }
 
+/* a line's Hang up button: GET asks, POST hands the call to the daemon
+ * (hangup_call) with the checks of /restart, and only the line's call of now */
+static void test_hangup(void)
+{
+    cfg_t before = C;
+    static status_t two;
+    char hdr[400], path[64];
+    const char *here = "Host: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n";
+    uint32_t call;
+
+    fixture();
+    S.can_hang_up = 1;
+    call = S.calls_total + 1u;
+    snprintf(path, sizeof path, "/hangup?port=1&call=%u", (unsigned)call);
+    /* the question: a page with a button that posts, and nothing done */
+    snprintf(hdr, sizeof hdr, "GET %s HTTP/1.0\r\nHost: 192.168.1.2\r\n\r\n", path);
+    CHECK_EQ_I(code_of(hdr), 200);
+    snprintf(hdr, sizeof hdr, "<form method=\"post\" action=\"/hangup?port=1&amp;call=%u\">", (unsigned)call);
+    CHECK(strstr(resp, hdr) != NULL);
+    CHECK(strstr(resp, "<title>V.9x-OS hang up</title>") != NULL && strstr(resp, "<input type=\"submit\" value=\"Hang up\">") != NULL);
+    CHECK(H.hangup_call[0] == 0 && H.hangup_call[1] == 0);
+    CHECK_EQ_I(code_of("PUT /hangup?port=1&call=1 HTTP/1.0\r\n\r\n"), 405);
+    /* from another site, or by a name without a password: no */
+    CHECK_EQ_I(post_to(path, "Origin: http://evil.example\r\nHost: 192.168.1.2\r\n", ""), 403);
+    CHECK_EQ_I(post_to(path, "Referer: http://evil.example/x\r\nHost: 192.168.1.2\r\n", ""), 403);
+    CHECK_EQ_I(post_to(path, "Host: box.example\r\n", ""), 403);
+    CHECK(H.hangup_call[0] == 0);
+    /* with a password set and none given: no */
+    strcpy(C.admin_password, "pw");
+    CHECK_EQ_I(post_to(path, here, ""), 401);
+    snprintf(hdr, sizeof hdr, "GET %s HTTP/1.0\r\nHost: 192.168.1.2\r\n\r\n", path);
+    CHECK_EQ_I(code_of(hdr), 303);                  /* to the login, as any page */
+    CHECK(strstr(resp, "\r\nLocation: /login") != NULL);
+    CHECK(H.hangup_call[0] == 0);
+    snprintf(hdr, sizeof hdr, "%s%s", here, basic("admin", "pw"));
+    CHECK_EQ_I(post_to(path, hdr, ""), 303);
+    CHECK(strstr(resp, "\r\nLocation: /\r\n") != NULL);
+    CHECK(H.hangup_call[0] == call && H.hangup_call[1] == 0);
+    C = before;
+    /* a call that is no longer the line's, a line with nothing to end, a
+     * line the box lacks, a query that is not one: nothing handed on */
+    fixture();
+    S.can_hang_up = 1;
+    snprintf(path, sizeof path, "/hangup?port=1&call=%u", (unsigned)(call - 1u));
+    CHECK_EQ_I(post_to(path, here, ""), 409);
+    S.can_hang_up = 0;                  /* idle, or busy tone already */
+    snprintf(path, sizeof path, "/hangup?port=1&call=%u", (unsigned)call);
+    CHECK_EQ_I(post_to(path, here, ""), 409);
+    snprintf(hdr, sizeof hdr, "GET %s HTTP/1.0\r\nHost: 192.168.1.2\r\n\r\n", path);
+    CHECK_EQ_I(code_of(hdr), 409);
+    CHECK_EQ_I(post_to("/hangup?port=2&call=1", here, ""), 400);     /* one port */
+    CHECK_EQ_I(post_to("/hangup?port=3&call=1", here, ""), 400);     /* the dial-out modem has no button */
+    CHECK_EQ_I(post_to("/hangup?port=1", here, ""), 400);
+    CHECK_EQ_I(post_to("/hangup", here, ""), 400);
+    CHECK(H.hangup_call[0] == 0 && H.hangup_call[1] == 0);
+    /* two ports: port 2's call, port 1 untouched */
+    status_init(&two);
+    two.line = ST_LINE_RINGING; two.calls_total = 4; two.can_hang_up = 1;
+    httpd_status2(&H, &two);
+    CHECK_EQ_I(post_to("/hangup?call=5&port=2", here, ""), 303);
+    CHECK(strstr(resp, "\r\nLocation: /port2\r\n") != NULL);
+    CHECK(H.hangup_call[0] == 0 && H.hangup_call[1] == 5);
+    fixture();                          /* as the tests after this one expect it */
+    httpd_on_save(&H, on_save, &sv);
+}
+
 /* ---- the Firmware page: shown here, its two posts handed on ---------------- */
 
 static struct {
@@ -3253,6 +3319,7 @@ int main(void)
     test_login_hold();
     test_logout_guard();
     test_restart();
+    test_hangup();
     test_firmware();
     test_pages();
     test_recording();

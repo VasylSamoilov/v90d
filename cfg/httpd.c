@@ -1314,6 +1314,46 @@ static void handle(httpd_t *h, httpd_conn_t *c, size_t n, uint32_t now)
         finish(h, c, 200, CT_HTML, NULL, sb_end(&s), 0, now);
         return;
     }
+    if (plen == 7 && memcmp(uri, "/hangup", 7) == 0) {
+        /* /hangup?port=N&call=M, a line's Hang up button on Status > Lines:
+         * a GET or HEAD only asks (a button that posts here); the post,
+         * with the checks of /restart, hands the call to the owner
+         * (hangup_call), if it is still the line's call and can be ended */
+        char *body = c->tx + HTTPD_HDR_RESERVE;
+        const status_t *st;
+        sbuf_t s;
+        int a, port = 0;
+        uint32_t number = 0;
+
+        if (method == M_OTHER) { respond_text(h, c, 405, ALLOW_FORM, NULL, 0, now); return; }
+        a = authorised(h, c, n, now);
+        if (a != 1) { refuse(h, c, a, method != M_POST, method == M_HEAD, now); return; }
+        if (!h->cfg->admin_password[0] && !host_is_address(c->rx, n)) {
+            respond_text(h, c, 403, NULL, BY_ADDRESS, 0, now); return;
+        }
+        if (method == M_POST && cross_site(h, c, c->rx, n, 1, now)) return;
+        st = !q || !call_query(q + 1, ulen - plen - 1, &port, &number) ? NULL
+           : port == 1 ? h->status : port == 2 ? h->status2 : NULL;
+        if (!st) { respond_text(h, c, 400, NULL, NULL, method == M_HEAD, now); return; }
+        if (!st->can_hang_up || number != st->calls_total + 1u) {
+            respond_text(h, c, 409, NULL, "There is no call to hang up on that line now.", method == M_HEAD, now); return;
+        }
+        if (method == M_POST) {
+            h->hangup_call[port - 1] = number;
+            respond_text(h, c, 303, port == 2 ? "Location: /port2\r\n" : "Location: /\r\n", NULL, 0, now);
+            return;
+        }
+        sb_init(&s, body, HTTPD_BODY_MAX);
+        page_top(&s, "hang up", "", -1, "Hang Up");
+        sb_puts(&s, "<div class=\"lg\"><form method=\"post\" action=\"/hangup?port="); sb_u64(&s, (uint64_t)port);
+        sb_puts(&s, "&amp;call="); sb_u64(&s, number);
+        sb_puts(&s, "\">\n<section><h2>Hang Up</h2>\n<p>End the call on line "); sb_u64(&s, (uint64_t)port);
+        sb_puts(&s, " now? The caller hears busy tone until they hang up.</p>\n"
+                    "<p class=\"act\"><input type=\"submit\" value=\"Hang up\"> &nbsp; <a href=\"/\">No, go back</a></p></section>\n"
+                    "</form></div>\n" PAGE_ALONE_END);
+        finish(h, c, 200, CT_HTML, NULL, sb_end(&s), method == M_HEAD, now);
+        return;
+    }
     if (plen == 6 && memcmp(uri, "/login", 6) == 0) {
         char *body = c->tx + HTTPD_HDR_RESERVE;
         if (method == M_OTHER) { respond_text(h, c, 405, ALLOW_FORM, NULL, 0, now); return; }

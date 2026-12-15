@@ -89,6 +89,7 @@ typedef struct srv {
     int        in_call;         /* the call object is running */
     int        episode;         /* the line is off hook and not yet in the history */
     int        hangup_sent;
+    int        operator_end;    /* this call was ended from the web page (srv_operator_hangup) */
     tel_state  last_tel;
     int        sub;             /* samples into the current second */
     int64_t    rx_pow, rx_pow_last;    /* received power: sum of squares this second, mean of the last */
@@ -205,6 +206,17 @@ int     srv_in_ppp(const srv_t *s);
  * takes it to PPP (dce_ppp_watch). Off while the caller is on a board. */
 void    srv_ppp_watch(srv_t *s, int on);
 void    srv_hangup(srv_t *s);
+/* The owner's Hang up on the web page (status_t.can_hang_up shows the
+ * button). srv_can_hangup: 1 while there is a call to end, one not yet
+ * answered (dial tone, dialling, ringing tone) or answered with its modem
+ * running and not already ending. srv_operator_hangup ends it: an answered
+ * call through srv_hangup, whatever its service (training, the terminal
+ * menu, PPP, a board, a game, L2TP), an unanswered one at the telephone
+ * (tel_end_unanswered). Busy tone follows until on hook, as after any call,
+ * and the history line says ST_END_OPERATOR. 1 if it ended one, 0 if there
+ * was nothing to end. This port only. */
+int     srv_can_hangup(const srv_t *s);
+int     srv_operator_hangup(srv_t *s);
 /* The bulletin board number (bbs.h) answers on a port of any service. That
  * call carries octets like a saturn call (srv_set_raw, srv_send_raw,
  * srv_hangup), with error control as [modem] says, and srv_link() reports

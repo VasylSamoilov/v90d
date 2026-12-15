@@ -82,7 +82,8 @@ typedef enum {
     ST_END_ECHO_TIMEOUT,
     ST_END_LOCAL,           /* daemon shut down or cleared the call */
     ST_END_ERROR,
-    ST_END_RETRAIN_FAILED   /* a retrain or rate renegotiation could not complete */
+    ST_END_RETRAIN_FAILED,  /* a retrain or rate renegotiation could not complete */
+    ST_END_OPERATOR         /* appended: hung up from the web page (POST /hangup) */
 } st_end_t;
 
 /* How a call ended at the telephone level, before or apart from what the
@@ -95,7 +96,9 @@ typedef enum {
     ST_TEL_DROPPED,         /* simulated line drop (drop_mean) */
     ST_TEL_SESSION_LIMIT,   /* session_limit reached */
     ST_TEL_IDLE,            /* idle_timeout reached */
-    ST_TEL_DIALED           /* the dial-out modem dialed and its modem ran (outgoing) */
+    ST_TEL_DIALED,          /* the dial-out modem dialed and its modem ran (outgoing) */
+    ST_TEL_OPERATOR         /* appended: hung up from the web page before we answered
+                               (dial tone, dialling, ringing tone); its end is ST_END_OPERATOR */
 } st_tel_t;
 
 /* How the modem's start-up of an answered call went: the negotiation log.
@@ -282,6 +285,11 @@ typedef struct {
     uint32_t  uptime_s;
     /* line and modem */
     st_line_t line;
+    /* the call on the line can be ended from the web page now (srv.h,
+     * srv_can_hangup): not yet answered, or answered with its modem
+     * running and not already ending. It is the call status_add_call will
+     * number calls_total + 1 */
+    int       can_hang_up;
     st_mod_t  modulation;
     uint32_t  down_bps;
     uint32_t  up_bps;

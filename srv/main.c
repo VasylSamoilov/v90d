@@ -660,7 +660,8 @@ static int on_save(void *ctx, const cfg_t *n)
     return 0;
 }
 
-static const char *const tel_name[] = { "answered", "busy", "wrong number", "abandoned", "line dropped", "session limit", "idle timeout", "dialed" };
+static const char *const tel_name[] = { "answered", "busy", "wrong number", "abandoned", "line dropped", "session limit", "idle timeout", "dialed",
+                                         "hung up from the web page" };
 static const char *const mod_name[] = { "no carrier", "V.90", "V.34", "V.32bis", "V.22bis", "V.22", "V.21", "V.92", "Bell 103", "Bell 212A", "x2", "K56flex", "V.23", "HST", "V.FC", "V.32terbo", "V.32" };
 typedef char mod_names_whole[sizeof mod_name / sizeof mod_name[0] == ST_MOD_COUNT ? 1 : -1];
 
@@ -848,12 +849,12 @@ static void log_last_call(int port)
     if (!h) return;
     if (n_ports > 1) snprintf(who, sizeof who, "port %d: ", port + 1);
     logf_(CFG_LOG_INFO, "%scall to \"%s\": %s; %s %u/%u bit/s, %u s",
-          who, h->dialed, (unsigned)h->tel_result < 8 ? tel_name[h->tel_result] : "?",
+          who, h->dialed, (unsigned)h->tel_result < sizeof tel_name / sizeof tel_name[0] ? tel_name[h->tel_result] : "?",
           h->modulation == ST_MOD_V32BIS && h->down_bps > 14400 ? status_mod_name(h->modulation, h->down_bps)
           : (unsigned)h->modulation < sizeof mod_name / sizeof mod_name[0] ? mod_name[h->modulation] : "?",
           (unsigned)h->down_bps, (unsigned)h->up_bps, (unsigned)h->duration_s);
     modem_event(port, CFG_LOG_INFO, "call ended: %s, %u/%u bit/s, duration %u s",
-                dce_end_name(S[port].ds.end_reason), (unsigned)h->down_bps, (unsigned)h->up_bps, (unsigned)h->duration_s);
+                h->end == ST_END_OPERATOR ? "hung up from the web page" : dce_end_name(S[port].ds.end_reason), (unsigned)h->down_bps, (unsigned)h->up_bps, (unsigned)h->duration_s);
     if (h->neg.valid)
         modem_event(port, CFG_LOG_INFO, "%s  negotiation: V.8 %s, reached %s, chose %s, last on %s%s, error %s",
               who, h->neg.used_v8 ? "yes" : "no", h->neg.stage, h->neg.modulation, h->neg.trying,
@@ -1027,6 +1028,16 @@ static void block_services(uint32_t now_ms, int *blocks, uint32_t *listen_addr, 
         status_diag(rec_ports, diagsvc_result());
     }
     if (fw_job.pid > 0 && *blocks == 50) (void)fw_busy();
+    /* a line's Hang up button (POST /hangup): that port's call, if it is
+     * still the one the page showed. The settings saved meanwhile are
+     * written above once every line is on hook, as after any call. */
+    for (i = 0; i < n_ports; i++)
+        if (H.hangup_call[i]) {
+            uint32_t want = H.hangup_call[i];
+            H.hangup_call[i] = 0;
+            if (want == S[i].status.calls_total + 1u && srv_operator_hangup(&S[i]))
+                logf_(CFG_LOG_INFO, "port %d: call hung up from the web page", i + 1);
+        }
     /* the Restart button, once its answer has gone out */
     if (H.restart_asked && httpd_active(&H) == 0) {
         int fd;

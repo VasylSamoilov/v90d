@@ -949,6 +949,21 @@ event.
 - `GET /` shows telephone lines, recent calls, system status and the
   selected line's connection, PPP and counters. The page refreshes every
   five seconds unless a call popup is open.
+- A line in a call has a **Hang up** button in its State cell, from dial
+  tone and ringing through training, the terminal menu, PPP, a board, a
+  raw or telnet service, a game or an L2TP call, until the call is
+  already ending
+  (`can_hang_up` in `status.json`). It asks first (`GET /hangup`, a page
+  with a button that posts); the post ends that call on that port only,
+  as hanging up from our side does: the modem releases V.42 and PPP in
+  order (the caller's PPP is told), a call still training stops at once,
+  and one not yet answered is never answered. The caller then hears
+  silence and busy tone until they hang up, as after any call the box
+  ends; the box cannot put a telephone on hook. The call is in the
+  history with `end` `operator_hangup` ("hung up from the web page"), and
+  `tel_result` `operator` when it was never answered. Settings saved
+  during the call are written once every line is on hook, as always. The
+  dial-out modem's line (Services, FXO) has no button.
 - The left menu groups modem controls under Basic, Line repair and Advanced.
   V.FC remains a modulation. Services → WebTV (`/webtv`) selects the shared
   server, and each line chooses its own service. Administration → Firmware controls
@@ -956,7 +971,8 @@ event.
 - `GET /status.json` is one object: `uptime_s`, `service`, `v92`,
   `ppp_compression` and `ppp_encryption` (the settings `service` of the port,
   `v92`, `[ppp] compression` and `[ppp] encryption`,
-  `true` or `false`), `line`, `modulation` (`none`,
+  `true` or `false`), `line`, `can_hang_up` (`true` while the line's
+  call can be ended from the page: the Hang up button), `modulation` (`none`,
   `v90`, `v34`, `v32bis`, `v22bis`, `v22`, `v21`, `v92`, `bell103`,
   `bell212a`, `x2`, `k56flex`, `v23`, `hst`, `vfc`, `v32terbo` or `v32`:
   from libv90modem 0.8.14 a V.32 modem's call is `v32` and one at 16800 or
@@ -1006,6 +1022,15 @@ caller dialed (up to 20, empty if not known), and `tel_result`:
 | `ST_TEL_DROPPED` | `dropped` | line dropped | simulated line drop (`drop_mean`) |
 | `ST_TEL_SESSION_LIMIT` | `session_limit` | session limit | `session_limit` reached |
 | `ST_TEL_IDLE` | `idle` | idle timeout | `idle_timeout` reached |
+| `ST_TEL_DIALED` | `dialed` | dialed | the dial-out modem dialed (outgoing) |
+| `ST_TEL_OPERATOR` | `operator` | hung up from the web page | the Hang up button ended it before we answered |
+
+A call ended with the Hang up button has `end` `operator_hangup` ("hung up
+from the web page"), whatever happened on the line after it; the other
+values of `end` are `none`, `caller_hangup`, `carrier_lost`,
+`train_failed`, `auth_failed`, `ppp_closed`, `echo_timeout`, `local`,
+`error` and `retrain_failed` (`far_end_hangup` for a dial-out call the
+other end hung up), and new ones are only ever added.
 
 The daemon fills both in and also adds calls that were never answered; the
 counter on the page ("Calls") counts every `status_add_call`.
@@ -1101,6 +1126,8 @@ included.
 | `GET /logout` otherwise (another site's link, or no `Referer`) | 200, a page with a Log Out button that posts to `/logout`; the session goes on |
 | `POST /logout` | as the GET from a page of the box; refused (403) like any other post that comes from another site or does not say |
 | `POST /restart` (authorised, same origin) | 200, and `restart_asked` is set for the owner of the server |
+| `GET` or `HEAD` on `/hangup?port=N&call=M` (authorised) | 200, a page with a Hang up button that posts to the same; nothing is done |
+| `POST /hangup?port=N&call=M` (authorised, same origin) | 303 to the line's status page, and `hangup_call[N-1]` is set to `M` for the owner of the server, who ends the call if it is still call `M` of port `N`; 409 when the line has no call that can be ended or `M` is not its call now, 400 for a port the box lacks |
 | `GET` or `HEAD` on `/cgi-bin/login` | 302 to `/` (the stock firmware of the HT802 sent browsers there for good, and browsers remember) |
 | `GET` or `HEAD` on any other path | 404 |
 | any other method, and `POST` anywhere else | 405 with `Allow: GET, HEAD` (`GET, HEAD, POST` on `/settings`) |
@@ -1178,7 +1205,7 @@ Refusals of a `POST /settings`, in the order they are checked:
   browser, a proxy that strips it) a `Referer` whose host is the one in
   `Host` stands in for it; with neither header the post is refused (403),
   since it cannot be told from a forged one. This holds for every post that
-  changes something: the settings pages, `/login`, `/restart`,
+  changes something: the settings pages, `/login`, `/restart`, `/hangup`,
   `/dreamcast/vpn`, the firmware posts and sending a recording. A script
   sends `Origin: http://<box>` itself.
 

@@ -424,6 +424,27 @@ void srv_hangup(srv_t *s)
     if (s->in_call && !s->hangup_sent) { dce_hangup(&s->dce); s->hangup_sent = 1; }
 }
 
+int srv_can_hangup(const srv_t *s)
+{
+    switch (s->tel.state) {
+    case TEL_DIALTONE: case TEL_DIALING: case TEL_CONNECTING: return 1;
+    case TEL_ANSWERED: return s->in_call && !s->hangup_sent && s->dce.state < DCE_CLOSING;   /* not already ending by itself */
+    default: return 0;      /* on hook, or already busy tone, intercept, ended */
+    }
+}
+
+static void refresh(srv_t *s);
+
+int srv_operator_hangup(srv_t *s)
+{
+    if (!srv_can_hangup(s)) return 0;
+    s->operator_end = 1;
+    if (s->tel.state == TEL_ANSWERED) srv_hangup(s);
+    else tel_end_unanswered(&s->tel);
+    refresh(s);
+    return 1;
+}
+
 static void ip_from_caller(void *ctx, const uint8_t *pkt, size_t len)
 {
     srv_t *s = (srv_t *)ctx;
@@ -1282,6 +1303,7 @@ static void refresh(srv_t *s)
     case TEL_ENDED: st->line = ST_LINE_HANGUP; break;
     default: st->line = ST_LINE_RINGING; break;         /* dialling, ringing tone, busy and the like */
     }
+    st->can_hang_up = srv_can_hangup(s);
     if (!s->in_call) {
         st->modulation = ST_MOD_NONE; st->down_bps = st->up_bps = 0;
         memset(&st->link, 0, sizeof st->link);
@@ -1390,6 +1412,11 @@ static void episode_end(srv_t *s)
         h.tel_result = s->tel.was_busy ? ST_TEL_BUSY : s->tel.was_wrong ? ST_TEL_WRONG_NUMBER : ST_TEL_ABANDONED;
         h.end = ST_END_NONE;
     }
+    if (s->operator_end) {      /* hung up from the web page: whatever followed is the effect of that */
+        h.tel_result = s->tel.answered_this ? ST_TEL_ANSWERED : ST_TEL_OPERATOR;
+        h.end = ST_END_OPERATOR;
+        s->operator_end = 0;
+    }
     status_add_call(&s->status, &h);
 }
 
@@ -1426,6 +1453,7 @@ uint8_t srv_tick_lin(srv_t *s, int offhook, int16_t lin)
              * one is made ready from now on (prep_step) */
             s->prep = 1; s->prep_credit = 0;
             s->spec_last = 0;
+            s->operator_end = 0;
         }
         if (ts != TEL_ONHOOK) s->episode = 1;
         if (ts == TEL_ONHOOK && s->episode) {
