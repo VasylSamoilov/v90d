@@ -223,9 +223,19 @@ a reset loop ends in stock by itself, a hang after three power cycles.
   force is this one (compatible `dspg,dvf9919`, which no DVF9918 box is
   ever given), `v90nv where` says board 9610003730A and there is no
   `/dev/v90line`. Then `rcS` has brought the network up as on every box
-  (DHCP, the rescue address 169.254.90.1), and the probe starts busybox
-  httpd on the daemon's port with the daemon's login (`admin` and the
-  settings' `admin_password`). Its page, at `/` and `/firmware`, offers
+  (DHCP, the rescue address 169.254.90.1), and the probe serves busybox
+  httpd where the daemon would: nowhere with `[status] listen = off` or a
+  value the daemon would refuse, otherwise on the daemon's port on the
+  rescue address and on the LAN port's own IPv4 address (one server each,
+  the second following DHCP), never on every address. The login is
+  always asked: `admin` with the settings' `admin_password`, or `admin`
+  when none is set (the factory login, where the daemon would ask none).
+  Every page answers 403 unless the Host header is a literal IPv4 or
+  bracketed IPv6 address with an optional port (against DNS rebinding,
+  whatever the password), and "Back to the stock firmware" is refused
+  unless its Origin, or else its Referer, names that Host apart from case
+  (the daemon's rule: neither header, refused). Its page, at `/` and
+  `/firmware`, offers
   the factory device tree (flash 0x8000, as long as its header says, 16
   KiB at most), the kernel log, a few system facts (`/proc` and the
   Ethernet port's state, the MDIO bus) and "Back to the stock firmware",
@@ -243,9 +253,10 @@ a reset loop ends in stock by itself, a hang after three power cycles.
 - Room [V: `make release` with and without DVF9919=1, v0.18.21 sources,
   2026-12-14]: `base` holds a system image of 3145216 octets at most
   (0x300000 less the stock header). The HT802's is 3134860 octets without
-  DVF9919=1 (10356 left) and 3141220 with it (3996 left: the probe costs
-  6360 octets compressed); the HT801's and HT813's grow the same. The
-  HT802 file grows from 3144776 to 3162632 octets with the second core.
+  DVF9919=1 (10356 left) and 3142764 with it (2452 left: the probe costs
+  7904 octets compressed); the HT801's and HT813's grow the same, the
+  HT801's to 3142791 (2425 left, the least room of the three). The HT802
+  file grows from 3144776 to 3164168 octets with the second core.
 
 ## What would settle the unknowns
 

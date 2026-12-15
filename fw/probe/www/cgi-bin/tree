@@ -2,6 +2,7 @@
 # The factory device tree as a download (fw/probe/probelib.sh, probe_tree).
 # Ours; written for this image.
 . "${PROBE_LIB:-/etc/probe/probelib.sh}"
+probe_require_address
 RUN=${PROBE_RUN:-/tmp/probe}
 dev=${PROBE_MTD:-$(probe_mtd)}
 [ -n "$dev" ] || { probe_fail "500 No flash" "The flash of the box cannot be found."; exit 0; }

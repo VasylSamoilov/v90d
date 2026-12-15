@@ -4,6 +4,7 @@
 # goes to an address on the network, that address is noted: the start
 # script then confirms the start. Ours; written for this image.
 . "${PROBE_LIB:-/etc/probe/probelib.sh}"
+probe_require_address
 RUN=${PROBE_RUN:-/tmp/probe}
 WHERE=${PROBE_WHERE:-/tmp/v90d.where}
 

@@ -797,7 +797,8 @@ and prog reads "any", as stock's does), with one addition in the system
 image: the probe (`fw/probe/`), which init starts after `rcS` and which
 ends at once unless the device tree in force is the DVF9919 loader's, the
 board is 9610003730A and there is no telephone line. On that board it
-serves a page in the daemon's place, with the factory device tree, the
+serves a page in the daemon's place (where the daemon would listen, always
+behind a login, only to a Host that is an address), with the factory device tree, the
 kernel log and "Back to the stock firmware", and it confirms a start only
 once that page has gone to an address on the network; three starts in a
 row without that, and the loader hands the box back to stock as before

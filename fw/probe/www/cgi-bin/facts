@@ -3,6 +3,7 @@
 # for the work on its SLIC and its Ethernet (issue #115). Read only.
 # Ours; written for this image.
 . "${PROBE_LIB:-/etc/probe/probelib.sh}"
+probe_require_address
 RUN=${PROBE_RUN:-/tmp/probe}
 WHERE=${PROBE_WHERE:-/tmp/v90d.where}
 R=${PROBE_ROOT:-}

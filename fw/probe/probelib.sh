@@ -30,16 +30,100 @@ probe_remote() {
     return 0
 }
 
+# Text in lower case (ASCII), as the daemon compares hosts.   probe_lower TEXT
+probe_lower() {
+    printf '%s' "$1" | tr 'ABCDEFGHIJKLMNOPQRSTUVWXYZ' 'abcdefghijklmnopqrstuvwxyz'
+}
+
 # A POST that came from one of this box's own pages?   probe_same_site
-# With HTTP_ORIGIN, or else HTTP_REFERER, its host must be HTTP_HOST. With
-# neither (a browser that sends no referrer) it is let through: refusing
-# would leave such a box no way back to the stock firmware but the clip.
+# The daemon's rule (cfg/httpd.c, where_from and cross_site): an Origin
+# header, when there is one, decides: what follows its first "://" must be
+# the Host header, apart from case ("null", or empty, is another site).
+# Without an Origin a Referer stands in: a scheme of letters, "://", and up
+# to the first '/', '?' or '#' the Host, apart from case. With neither the
+# post cannot be told from a forged one: refused. No Host: refused.
 probe_same_site() {
-    _o=${HTTP_ORIGIN:-$HTTP_REFERER}
-    [ -n "$_o" ] || return 0
-    [ "$_o" = null ] && return 1
-    _o=${_o#*://}; _o=${_o%%/*}
-    [ -n "$HTTP_HOST" ] && [ "$_o" = "$HTTP_HOST" ]
+    _h=$(probe_lower "$HTTP_HOST")
+    [ -n "$_h" ] || return 1
+    if [ -n "${HTTP_ORIGIN+set}" ]; then
+        case "$HTTP_ORIGIN" in *://*) ;; *) return 1 ;; esac
+        [ "$(probe_lower "${HTTP_ORIGIN#*://}")" = "$_h" ]
+        return
+    fi
+    [ -n "${HTTP_REFERER+set}" ] || return 1
+    case "$HTTP_REFERER" in [A-Za-z]*://*) ;; *) return 1 ;; esac
+    _s=${HTTP_REFERER%%://*}
+    case "$_s" in *[!A-Za-z]*) return 1 ;; esac
+    _r=${HTTP_REFERER#*://}; _r=${_r%%[/?#]*}
+    [ "$(probe_lower "$_r")" = "$_h" ]
+}
+
+# Was this request sent to the box by its address?   probe_host_is_address
+# Against DNS rebinding (a site whose name has been pointed at the box's
+# address is the same origin to the browser, and its page could then read
+# these pages and post the form; Host carries that name): the Host header
+# must be a literal IPv4 address (as the daemon takes it: four groups of
+# one to three digits) or an IPv6 address in brackets, either with an
+# optional port. Every page asks it, whatever the password. Unlike the
+# daemon's settings page, which lets a request with no Host through, the
+# probe refuses one: every browser sends a Host.
+probe_host_is_address() {
+    case "$HTTP_HOST" in *"
+"*) return 1 ;; esac
+    printf '%s\n' "$HTTP_HOST" | grep -Eqx '([0-9]{1,3}\.){3}[0-9]{1,3}(:[0-9]+)?|\[[0-9A-Fa-f.]*:[0-9A-Fa-f:.]*\](:[0-9]+)?'
+}
+
+# The first lines of every page: refused with 403 unless the request was
+# sent to the box by its address (probe_host_is_address).
+probe_require_address() {
+    probe_host_is_address && return 0
+    probe_fail "403 Forbidden" "Open this page by the address of the box, for example http://192.168.1.2/."
+    exit 0
+}
+
+# The IPv4 address of an interface, or nothing.   probe_if_addr IFNAME
+# (busybox ifconfig says "inet addr:A.B.C.D", net-tools "inet A.B.C.D")
+probe_if_addr() {
+    ${PROBE_IFCONFIG:-ifconfig} "$1" 2>/dev/null |
+        sed -n 's/.*inet \(addr:\)\{0,1\}\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\2/p' | head -n 1
+}
+
+# Is the process still running (not ended, nor ended and not yet waited
+# for)?   probe_alive PID
+probe_alive() {
+    kill -0 "$1" 2>/dev/null || return 1
+    case "$(sed 's/.*) //' "/proc/$1/stat" 2>/dev/null)" in Z*|X*|x*|'') return 1 ;; esac
+}
+
+# Is a TCP socket listening on exactly this IPv4 address and port?
+#   probe_listening ADDR PORT
+# /proc/net/tcp gives the address as the 32-bit word in the machine's own
+# order: little-endian here (the DVF9919's ARM926 and the hosts it is
+# tested on), so 169.254.90.1 port 80 is 015AFEA9:0050.
+probe_listening() {
+    _w=$(echo "$1" | awk -F. -v p="$2" 'NF == 4 { printf "%02X%02X%02X%02X:%04X", $4, $3, $2, $1, p }')
+    [ -n "$_w" ] && awk -v w="$_w" '$2 == w && $4 == "0A" { f = 1 } END { exit !f }' "${PROBE_NETTCP:-/proc/net/tcp}"
+}
+
+# One value of the daemon's settings as it stands in the file, not
+# unquoted: what the daemon matches an enumerated value against
+# (cfg/config.c, do_line and set_enum: the text after = with the blanks
+# around it taken off).   probe_conf_raw FILE SECTION KEY
+# 0: printed; 3: the key is not there (nor the file).
+probe_conf_raw() {
+    [ -r "$1" ] || return 3
+    LC_ALL=C awk -v want_s="$2" -v want_k="$3" '
+    function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t\r]+$/, "", s); return s }
+    BEGIN { result = 3 }
+    {
+        l = trim($0)
+        if (l == "" || l ~ /^[#;]/) next
+        if (l ~ /^\[/) { s = l; sub(/^\[[ \t]*/, "", s); sub(/[ \t]*\]$/, "", s); sec = s; next }
+        e = index(l, "="); if (!e) next
+        if (sec != want_s || trim(substr(l, 1, e - 1)) != want_k) next
+        print trim(substr(l, e + 1)); result = 0; exit
+    }
+    END { exit result }' "$1"
 }
 
 # The MTD character device of the whole chip ("all", the device tree's
