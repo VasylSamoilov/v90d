@@ -95,7 +95,7 @@ jobs:
         env:
           V90D_UPLOAD_TOKEN: ${{ secrets.V90D_UPLOAD_TOKEN }}
         run: |
-          make -C fw release
+          make -C fw release DVF9919=1
           cp fw/build/release/v90d-ht802fw.bin fw/build/release/v90d-ht801fw.bin fw/build/release/v90d-ht813fw.bin .
 
       - name: OBi200 image (and its tests)
