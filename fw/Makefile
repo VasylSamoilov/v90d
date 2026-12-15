@@ -47,7 +47,9 @@ VERSION := $(shell cat $(CURDIR)/VERSION)
 # takes the time of the build, as before). mkuimage.py, mkgsfw.py (the
 # loader's uImage too) and the daemon's build_epoch.h take it; the kernel
 # takes it as KBUILD_BUILD_TIMESTAMP (uname -v, and the time of every file
-# in the initramfs), with a fixed user, host and build number
+# in the initramfs: kernel/apply.sh has gen_init_cpio give it to the files
+# too, not only to directories and links), with a fixed user, host and
+# build number
 ifeq ($(origin SOURCE_DATE_EPOCH),undefined)
 SOURCE_DATE_EPOCH := $(shell git -C $(CURDIR) log -1 --format=%ct 2>/dev/null)
 endif

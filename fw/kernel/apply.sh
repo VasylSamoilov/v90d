@@ -202,4 +202,19 @@ add "$tree/drivers/leds/Kconfig" 'config LEDS_FFXAV_PHY
 	  of its embedded switch.
 ' '^comment "Flash and Torch LED drivers"'
 add "$tree/drivers/leds/Makefile" 'obj-$(CONFIG_LEDS_FFXAV_PHY)		+= leds-ffxav-phy.o'
+# The same sources, the same image (fw/Makefile, SOURCE_DATE_EPOCH): the
+# kernel's make hands KBUILD_BUILD_TIMESTAMP to gen_init_cpio as -t, which
+# its help says is the time of every entry, but in 6.6 it gives that time to
+# directories, links and nodes only and the files of the initramfs keep the
+# times they have on the build machine: two builds of one commit differ.
+# With -t, the files take it too; without, they keep their own as before.
+# The make of the kernel still goes by the files' real times.
+cpio="$tree/usr/gen_init_cpio.c"
+if ! grep -q files_take_default_mtime "$cpio"; then
+    edit "$cpio" '
+s/^static time_t default_mtime;$/&\nstatic int files_take_default_mtime;	\/* v90d: -t is the time of the files too *\//
+s/^\(\t*\)default_mtime = strtol(optarg, &invalid, 10);$/&\n\1files_take_default_mtime = 1;/
+s/^\(\t*\)(long) buf\.st_mtime,\t\/\* mtime \*\/$/\1(long) (files_take_default_mtime ? default_mtime : buf.st_mtime),	\/* mtime *\//'
+fi
+[ "$(grep -c files_take_default_mtime "$cpio")" -eq 3 ] || { echo "apply.sh: $cpio is not the 6.6 one this edit was written for" >&2; exit 1; }
 echo "v90d board support applied to $tree"
