@@ -23,6 +23,9 @@ def rd(path):
         return f.read()
 
 STOCK801 = os.path.join(TOP, 'Release_HT801_1.0.65.3', 'Release_HT801_1.0.65.3', 'ht801fw.bin')
+# the HT802 file of the DVF9919 unit in issue #115 (Grandstream's public
+# Release_HT802_1.0.33.4.zip); V90D_STOCK_1033 names it if it is elsewhere
+STOCK33 = os.environ.get('V90D_STOCK_1033') or os.path.join(TOP, 'recon', 'fw', 'x1.0.33.4', 'Release_HT802_1.0.33.4', 'ht802fw.bin')
 HT802 = G.Device(model='ht802', cpu='dvf9918', generation=1, required_bits=(0, 0, 0, 0))
 HT801 = G.Device(model='ht801', cpu='dvf9918', generation=1, required_bits=(0, 0, 0, 0x8000), model_key=0xFD20)
 
@@ -175,6 +178,56 @@ class Ours(unittest.TestCase):
         self.assertIn('name', ' / '.join(G.verify(c, HT802)))
         self.assertIn('model key', ' / '.join(G.verify(G.parse(ours(model='ht813', cpu=None, model_key=0xFD21))[0], ht813)))
 
+    def test_for_both_processors(self):
+        # one HT802 file for DVF9918 and DVF9919 units: a core for each, base
+        # and prog shared and marked "any", as the stock HT802 files since 1.0.33
+        files = [('core', b'\x11' * 1000), ('core.dvf9919', b'\x44' * 1200), ('base', b'\x22' * 5000), ('prog', b'\x33' * 64)]
+        img = G.build(files, model='ht802', version='90.0.1.0', cpu='dvf9918', when=(2026, 11, 15, 12, 0))
+        c = G.parse(img)[0]
+        self.assertEqual([f.name for f in c.files], ['ht802core.bin', 'ht802core.dvf9919.bin', 'ht802base.bin', 'ht802prog.bin'])
+        self.assertEqual([f.open().cpu for f in c.files], ['dvf9918', 'dvf9919', 'any', 'any'])
+        self.assertEqual([f.open().image_id for f in c.files], [0x0C, 0x0C, 0x0D, 0x0E])
+        self.assertEqual(c.files[1].open().payload[:1200], b'\x44' * 1200)
+        ht802_9919 = HT802._replace(cpu='dvf9919')
+        self.assertEqual(G.verify(c, HT802), [])
+        self.assertEqual(G.verify(c, ht802_9919), [])
+        # which core each unit takes
+        self.assertEqual(G.wanted(HT802)['core'], 'ht802core.bin')
+        self.assertEqual(G.wanted(ht802_9919)['core'], 'ht802core.dvf9919.bin')
+        self.assertEqual(G.wanted(ht802_9919)['base'], 'ht802base.bin')
+        # the DVF9918's files are those of a file without the second core, but for "any"
+        one = G.parse(ours())[0]
+        for kind in ('core', 'base', 'prog'):
+            a = [f for f in one.files if f.name == 'ht802%s.bin' % kind][0].open()
+            b = [f for f in c.files if f.name == 'ht802%s.bin' % kind][0].open()
+            self.assertEqual(a.payload, b.payload)
+            self.assertEqual(a.raw[:0x34], b.raw[:0x34])
+            self.assertEqual(a.raw[0x44:], b.raw[0x44:])
+        # a second core damaged is seen by the DVF9919 unit only
+        bad = bytearray(img)
+        at = 0x288 + c.files[0].size + 0x200 + 100
+        bad[at] ^= 1
+        cb = G.parse(bytes(bad))[0]
+        self.assertEqual(G.verify(cb, HT802), [])
+        self.assertIn('checksum', ' / '.join(G.verify(cb, ht802_9919)))
+
+    def test_without_the_second_core_a_dvf9919_is_refused(self):
+        # the cause of issue #115: all files "dvf9918", the DVF9919 upgrader says no
+        why = ' / '.join(G.verify(G.parse(ours())[0], HT802._replace(cpu='dvf9919')))
+        self.assertIn('ht802base.bin: for cpu dvf9918, the unit is dvf9919', why)
+        self.assertNotIn('ht802core.bin', why)
+
+    def test_per_processor_only_where_it_belongs(self):
+        build = lambda files, **kw: G.build(files, **dict(dict(model='ht802', version='90.0.1.0'), **kw))
+        for files, kw in (([('base.dvf9919', b'x' * 64)], {}),                 # base is shared
+                          ([('core.dvf9920', b'x' * 64)], {}),                 # no such processor here
+                          ([('core.dvf9919', b'x' * 64)], dict(model='ht813')),  # the HT813 has its own
+                          ([('core.dvf9919', b'x' * 64)], dict(cpu='dvf9919')),
+                          ([('core.dvf9919', b'x' * 64), ('core.dvf9919', b'y' * 64)], {}),
+                          ([('kernel', b'x' * 64)], {})):
+            with self.assertRaises(ValueError, msg=repr((files[0][0], kw))):
+                build(files, **kw)
+
     def test_too_big_for_its_partition(self):
         with self.assertRaises(ValueError):
             G.build([('core', bytes(1280 * 1024))], model='ht802', version='90.0.1.0', cpu='dvf9918')
@@ -225,6 +278,47 @@ class Stock(unittest.TestCase):
     def test_old_release_is_refused_as_on_the_unit(self):
         c = G.parse(rd(OLD))[0]
         self.assertIn('generation', ' / '.join(G.verify(c, HT802, bodies=False)))
+
+
+@unittest.skipUnless(os.path.exists(STOCK33), 'stock HT802 1.0.33.4 file not here: ' + STOCK33)
+class Stock1033(unittest.TestCase):
+    """The firmware of the HT802 V3.0A of issue #115 (DVF9919, Program
+    1.0.33.4): the stock file carries both processors' boot and core."""
+    @classmethod
+    def setUpClass(cls):
+        cls.c = G.pick(G.parse(rd(STOCK33)), HT802)
+
+    def test_both_processors(self):
+        names = [f.name for f in self.c.files]
+        for want in ('ht802boot.bin', 'ht802boot.dvf9919.bin', 'ht802core.bin', 'ht802core.dvf9919.bin', 'ht802base.bin', 'ht802prog.bin'):
+            self.assertIn(want, names)
+        cpu = {f.name: f.open(body=False).cpu for f in self.c.files}
+        self.assertEqual((cpu['ht802core.bin'], cpu['ht802core.dvf9919.bin'], cpu['ht802base.bin'], cpu['ht802prog.bin']),
+                         ('dvf9918', 'dvf9919', 'any', 'any'))
+
+    def test_dvf9919_core_runs_from_its_own_ram(self):
+        core = [f for f in self.c.files if f.name == 'ht802core.dvf9919.bin'][0].open()
+        magic, _, _, _, load, entry = struct.unpack('>6I', core.payload[:24])
+        self.assertEqual((magic, load, entry), (0x27051956, 0x40008000, 0x40008000))
+        core18 = [f for f in self.c.files if f.name == 'ht802core.bin'][0].open()
+        self.assertEqual(struct.unpack('>I', core18.payload[16:20])[0], 0xC8008000)
+
+    def test_installs_on_both(self):
+        # its container and files say generation 0: what a unit on 1.0.33,
+        # which has no partition generation yet, is modelled with
+        self.assertEqual(self.c.generation, 0)
+        for cpu in ('dvf9918', 'dvf9919'):
+            self.assertEqual(G.verify(self.c, HT802._replace(cpu=cpu, generation=0, required_bits=(0, 0, 0, 0x03FF)), bodies=False), [])
+
+    def test_ours_installs_on_that_unit(self):
+        # the unit of issue #115 as it is (1.0.33.4: generation 0, bits 0x03FF
+        # in its own file) takes our shared file, and refuses the one without
+        # its core as it did
+        unit = HT802._replace(cpu='dvf9919', generation=0, required_bits=(0, 0, 0, 0x03FF))
+        files = [('core', b'\x11' * 1000), ('core.dvf9919', b'\x44' * 1200), ('base', b'\x22' * 5000), ('prog', b'\x33' * 64)]
+        c = G.pick(G.parse(G.build(files, model='ht802', version='90.0.1.0')), unit)
+        self.assertEqual(G.verify(c, unit), [])
+        self.assertIn('for cpu dvf9918', ' / '.join(G.verify(G.parse(ours())[0], unit)))
 
 
 @unittest.skipUnless(os.path.exists(STOCK801), 'no stock HT801 file here: ' + STOCK801)

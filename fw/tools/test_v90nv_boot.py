@@ -28,6 +28,7 @@ import test_release as R
 TOP = os.path.dirname(os.path.dirname(HERE))
 NV = os.environ.get('V90NV', os.path.join(HERE, 'v90nv.host')).split()
 DECIDE = os.path.join(TOP, 'fw', 'loader', 'build', 'flash_decide')
+DECIDE19 = os.path.join(TOP, 'fw', 'loader', 'build', 'flash_decide_dvf9919')     # the DVF9919's loader
 BACKUP = R.BACKUP
 SCRATCH = os.environ.get('V90NV_SCRATCH')       # where a copy of the backup may be worked on
 
@@ -135,7 +136,7 @@ def uimage_ok(flash, off):
     return off + 64 + n <= len(flash) and zlib.crc32(flash[off + 64:off + 64 + n]) & 0xFFFFFFFF == struct.unpack('>I', h[24:28])[0]
 
 
-def next_start(path):
+def next_start(path, decide=DECIDE):
     """Power on. Returns ('old', crc) for our image started by U-Boot's
     trial script, ('loader', set, image set, crc) for our image started by
     our loader, ('stock', set) for the stock system; the file is left as the
@@ -169,7 +170,7 @@ def next_start(path):
         payload = flash[CORE[s] + 0x200:CORE[s] + 0x240]
         if payload[32:44] != b'v90d-loader\0':
             return ('stock', s)
-        out = subprocess.run([DECIDE, '-w', path, str(s)], capture_output=True, text=True, check=True).stdout.split()
+        out = subprocess.run([decide, '-w', path, str(s)], capture_output=True, text=True, check=True).stdout.split()
         if out[0] == 'BOOT':
             return ('loader', s, int(out[3]), int(out[6], 16))
     raise AssertionError('the box never gets anywhere')
@@ -177,7 +178,8 @@ def next_start(path):
 
 class Box:
     """A flash image in a file and v90nv run on it."""
-    def __init__(self, test, flash):
+    def __init__(self, test, flash, decide=DECIDE):
+        self.decide = decide                    # the loader in its core: the DVF9918's or the DVF9919's
         self.dir = tempfile.mkdtemp(prefix='v90nv-')
         test.addCleanup(shutil.rmtree, self.dir, True)
         self.path = os.path.join(self.dir, 'flash.bin')
@@ -215,7 +217,7 @@ class Box:
         return d
 
     def start(self):
-        return next_start(self.path)
+        return next_start(self.path, self.decide)
 
 
 def rd(path):
@@ -842,6 +844,130 @@ class Settings(unittest.TestCase):
         self.assertEqual(b.nv('conf-load', os.path.join(b.dir, 'out'))[0], 1)
 
 
+# ---------------------------------------------------------------- an HT802 on the DVF9919
+# The HT802 V3.0A of issue #115 (board 9610003730A) after the stock 1.0.33.4
+# has taken our file for both processors: the DVF9919's loader in our core,
+# the one system image (a zImage with the HT802's tree behind it) in our
+# base. The running system is the same program on either processor; these
+# tests hold that it does the same things there, and that what it leaves
+# is started by the DVF9919's loader, with that board's tree in place.
+BOARD19 = b'9610003730A\0'
+BOARD_TREE = bytes.fromhex('d00dfeed00000040') + b'DVF9919' + bytes(64 - 15)   # as in loader/test/flash_decide.c
+LOADER19 = G.uimage(b'N' * 8800, 'v90d-loader', 0x41800000, when=1)
+
+
+def zsystem(seed, n, name='v90d ht802 0.1.0'):
+    """A system image shaped as the release's: a zImage (its header words
+    where the real one has them) with a tree of 3000 octets behind it."""
+    z = bytearray((seed + i * 31 + (i >> 8)) & 255 for i in range(n))
+    struct.pack_into('<3I', z, 0x24, 0x016F2818, 0, n)
+    tree = bytes.fromhex('d00dfeed') + struct.pack('>I', 3000) + bytes(2992)
+    return G.uimage(bytes(z) + tree, name, LOAD, when=1)
+
+
+def started19(sysimg):
+    """The CRC of what the DVF9919's loader starts from this image."""
+    n, = struct.unpack('>I', sysimg[12:16])
+    payload = sysimg[64:64 + n]
+    zend, = struct.unpack('<I', payload[0x2C:0x30])
+    return zlib.crc32(payload[:zend] + BOARD_TREE) & 0xFFFFFFFF
+
+
+OLD_Z = zsystem(1, 30000)
+NEW_Z = zsystem(2, 21000)
+
+
+@memo
+def release19(sysimg=OLD_Z, version='90.0.1.0'):
+    return G.build([('core', LOADER), ('core.dvf9919', LOADER19), ('base', sysimg), ('prog', b'v90d: not used\n\0')],
+                   model='ht802', version=version, cpu='dvf9918', when=WHEN)
+
+
+@memo
+def loader_flash19(our_set=0, sysimg=OLD_Z):
+    f = bytearray(R.stock_like('1.0.33.4', 3))
+    f[0x4020:0x4020 + len(BOARD19)] = BOARD19
+    if our_set == 1:
+        for kind in R.PARTS:
+            a, b = R.PARTS[kind]
+            n = R.SIZE[kind]
+            f[a:a + n], f[b:b + n] = f[b:b + n], f[a:a + n]
+    return R.stock_upgrade(bytes(f), G.parse(release19(sysimg))[0], 1 - our_set, R.HT802_9919)
+
+
+class Dvf9919(unittest.TestCase):
+    def box(self, s=0, sysimg=OLD_Z):
+        return Box(self, loader_flash19(s, sysimg), decide=DECIDE19)
+
+    def test_installed_and_started(self):
+        for s in (0, 1):
+            b = self.box(s)
+            f = b.get()
+            self.assertEqual(f[CORE[s] + 0x200:CORE[s] + 0x200 + len(LOADER19)], LOADER19)
+            w = b.where()
+            self.assertEqual((w['scheme'], w['set'], w['stock']), ('loader', 'AB'[s], 'AB'[1 - s] + ' good'))
+            self.assertEqual(w['board'], '9610003730A known')
+            self.assertEqual(w['model'], 'ht802')
+            self.assertEqual(b.start(), ('loader', s, s, started19(OLD_Z)))
+
+    def test_three_starts_nobody_confirms(self):
+        for s in (0, 1):
+            b = self.box(s)
+            for _ in range(3):
+                self.assertEqual(b.start()[0], 'loader')
+            self.assertEqual(b.start(), ('stock', 1 - s))
+            b.set(loader_flash19(s))
+            for _ in range(5):
+                self.assertEqual(b.start()[0], 'loader')
+                self.assertEqual(b.nv('confirm')[0], 0)
+
+    def test_to_stock(self):
+        for s in (0, 1):
+            b = self.box(s)
+            before = b.get()
+            self.assertEqual(b.nv('to-stock')[0], 0)
+            self.assertEqual(diff(before, b.get()), [(CORE[s], CORE[s] + 4)])
+            self.assertEqual(b.start(), ('stock', 1 - s))
+
+    def test_upgrade_writes_base_only(self):
+        # the Firmware page and the update check take the one file for both
+        # processors, and the file made before it; either way only base is
+        # written, and the DVF9919's loader stays in core
+        for data in (release19(NEW_Z, version='90.0.2.0'), release(NEW_Z, version='90.0.2.0'), NEW_Z):
+            for s in (0, 1):
+                b = self.box(s)
+                before = b.get()
+                rc, out = b.nv('upgrade', b.file('fw.bin', data))
+                self.assertEqual(rc, 0, out)
+                after = b.get()
+                self.assertTrue(within(diff(before, after), [(BASE[s], BASE[s] + R.SIZE['base'])]))
+                self.assertEqual(R.gsboot_set(after), s)
+                self.assertEqual(b.start(), ('loader', s, s, started19(NEW_Z)))
+
+    def test_an_image_it_cannot_start_means_stock(self):
+        # what this loader does not know how to start (no zImage with one
+        # tree behind it) is not started: the box goes back to stock at once
+        for s in (0, 1):
+            b = self.box(s)
+            self.assertEqual(b.nv('upgrade', b.file('x', NEW_SYS))[0], 0)
+            self.assertEqual(b.start(), ('stock', 1 - s))
+            self.assertEqual(b.where()['scheme'], 'none')
+
+    def test_power_cut_during_upgrade(self):
+        data = release19(NEW_Z, version='90.0.2.0')
+        b = self.box(0)
+        fw = b.file('fw.bin', data)
+        for cut in (0, 1, 5, 40):
+            for torn in (False, True):
+                b.set(loader_flash19(0))
+                rc, _ = b.nv('upgrade', fw, cut=cut, torn=torn)
+                self.assertIn(rc, (0, 99))
+                got = b.start()
+                self.assertIn(got[0], ('loader', 'stock'))
+                if got[0] == 'loader':
+                    self.assertIn(got[3], (started19(OLD_Z), started19(NEW_Z)))
+
+
 class Web(unittest.TestCase):
     """serve-upgrade and serve-stock: v90nv with the browser's connection
     as its standard input and output, as the daemon starts it."""
@@ -970,6 +1096,7 @@ if __name__ == '__main__':
         with open(sys.argv[3], 'wb') as f:
             f.write(NEW_SYS)
         sys.exit(0)
-    if not os.path.exists(DECIDE):
-        subprocess.run(['make', '-s', '-C', os.path.join(TOP, 'fw', 'loader'), 'build/flash_decide'], check=True)
+    for prog in (DECIDE, DECIDE19):
+        if not os.path.exists(prog):
+            subprocess.run(['make', '-s', '-C', os.path.join(TOP, 'fw', 'loader'), 'build/' + os.path.basename(prog)], check=True)
     unittest.main(verbosity=1)

@@ -9,6 +9,7 @@ upgrade works").
                           [--required-bits 0000:0000:0000:0000] [--model-key K] [--quick]
     mkgsfw.py build -o OUT --version A.B.C.D --core F --base F --prog F
                           [--model ht802|ht801|ht813] [--cpu dvf9918] [--bits B] [--model-key K]
+                          [--core-dvf9919 F]
     mkgsfw.py extract FILE DIR          every file as it would stand in flash
     mkgsfw.py part -o OUT --kind core|base|prog --version A.B.C.D [--counter N] IN
     mkgsfw.py uimage -o OUT --name NAME --load ADDR IN
@@ -432,11 +433,24 @@ def verify(c, dev, bodies=True, key_text=STOCK_KEY_TEXT):
     return bad
 
 
+# The second processor an HT80x container may serve, and the kinds that are
+# built for one processor (HARDWARE.md, "DVF9919"): the stock HT802 files
+# from 1.0.33 on carry boot and core twice, the second pair named
+# ht802boot.dvf9919.bin and ht802core.dvf9919.bin with cpu "dvf9919", and
+# base and prog once with cpu "any". A DVF9919 unit takes the named pair and
+# the shared files; a DVF9918 unit the plain names and the same shared files.
+ALT_CPU = 'dvf9919'
+PER_CPU_KINDS = ('boot', 'core')
+
+
 def build(files, model, version, cpu=None, bits=None, mask=None, generation=None, model_key=None,
           when=None, key_text=STOCK_KEY_TEXT):
     """A container of our files: [(kind, payload), ...] in the order given.
     All carry the same version, and name it as the version they go with.
-    cpu, mask and generation not given: the model's stock files'."""
+    cpu, mask and generation not given: the model's stock files'.
+    A kind of 'core.dvf9919' is a core for that processor (an HT80x only):
+    it is named and marked as the stock files name and mark theirs, and the
+    files for every processor (base, prog) are then marked "any"."""
     key0, bits0 = MODELS.get(model.lower(), (STOCK_MODEL_KEY, STOCK_BITS))
     mask0, gen0, cpu0 = layout_of(model)
     mask = mask0 if mask is None else mask
@@ -446,6 +460,18 @@ def build(files, model, version, cpu=None, bits=None, mask=None, generation=None
     model_key = key0 if model_key is None else model_key
     if not 1 <= len(files) <= SLOTS:
         raise ValueError('1 to %d files' % SLOTS)
+    parts = [kind.partition('.')[::2] for kind, _ in files]
+    for (kind, proc), (given, _) in zip(parts, files):
+        if kind not in KINDS:
+            raise ValueError('%s: no such kind' % given)
+        if proc and (proc != ALT_CPU or kind not in PER_CPU_KINDS):
+            raise ValueError('%s: only %s goes per processor, and only for the %s' % (given, ' and '.join(PER_CPU_KINDS), ALT_CPU))
+        if proc and (cpu0 != DEFAULT_LAYOUT[2] or cpu != cpu0):
+            raise ValueError('%s: a %s file goes in a container for the HT80x\'s own processor (%s), not %s' % (given, proc, DEFAULT_LAYOUT[2], cpu or 'none'))
+    names = ['%s%s%s.bin' % (model, kind, '.' + proc if proc else '') for kind, proc in parts]
+    if len(set(names)) != len(names):
+        raise ValueError('the same file twice')
+    shared = any(proc for _, proc in parts)
     v = version_int(version)
     when = _when(when)
     d = bytearray(DIR_LEN)
@@ -453,11 +479,12 @@ def build(files, model, version, cpu=None, bits=None, mask=None, generation=None
     struct.pack_into('<4H', d, 0x1FC, *bits)
     struct.pack_into('<2H', d, 0x204, mask, generation)
     body = b''
-    for i, (kind, payload) in enumerate(files):
+    for i, ((_, payload), (kind, proc)) in enumerate(zip(files, parts)):
         payload = _padded(payload)
-        h = make_header(kind, payload, v, cpu, (v, v), bits, mask, generation, model_key, 0, when)
+        fcpu = proc or ('any' if shared and kind not in PER_CPU_KINDS else cpu)
+        h = make_header(kind, payload, v, fcpu, (v, v), bits, mask, generation, model_key, 0, when)
         enc = cbc_units(header_key(key_text), h[:32], False) + h[32:] + cbc_units(body_key(h), payload, False)
-        name = ('%s%s.bin' % (model, kind)).encode('ascii')
+        name = names[i].encode('ascii')
         d[4 + 64 * i:4 + 64 * i + len(name)] = name
         struct.pack_into('<I', d, 0x1C4 + 4 * i, len(enc))
         struct.pack_into('<I', d, 0x1E0 + 4 * i, v)
@@ -507,6 +534,7 @@ def main(argv):
     p.add_argument('--model-key', type=lambda s: int(s, 0), help='(default: the model\'s)')
     for k in ('core', 'base', 'prog'):
         p.add_argument('--' + k)
+    p.add_argument('--core-dvf9919', help='a core for DVF9919 units as well (HT80x only); base and prog then say "any"')
     p = sub.add_parser('part'); p.add_argument('-o', required=True); p.add_argument('--kind', required=True, choices=sorted(KINDS))
     p.add_argument('--version', required=True); p.add_argument('--cpu', default='dvf9918'); p.add_argument('--counter', type=int, default=0)
     p.add_argument('file')
@@ -532,7 +560,7 @@ def main(argv):
             print('%s: a %s (%s, generation %d) would install %s' % (a.file, a.model, dev.cpu or '-', dev.generation, ', '.join(used) or 'nothing'))
         return 1 if bad or not used else 0
     elif a.cmd == 'build':
-        files = [(k, rd(getattr(a, k))) for k in ('core', 'base', 'prog') if getattr(a, k)]
+        files = [(k.replace('_', '.'), rd(getattr(a, k))) for k in ('core', 'core_dvf9919', 'base', 'prog') if getattr(a, k)]
         img = build(files, a.model, a.version, a.cpu, bits=bits_tuple(a.bits) if a.bits else None,
                     model_key=a.model_key)
         open(a.o, 'wb').write(img)

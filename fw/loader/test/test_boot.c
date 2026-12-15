@@ -311,9 +311,118 @@ static void test_not_from_flash(void)
     CHECK_EQ_I(R.action, LD_RESET); CHECK_EQ_I(R.why, LD_W_NOIMAGE); CHECK(untouched_outside(0, 0));
 }
 
+#if LD_DTB_SWAP
+/* The DVF9919's loader: the one system image (a zImage with the DVF9918
+ * board's tree appended) goes to RAM with this board's tree in that one's
+ * place. A stand-in zImage: its header words where the real one has them
+ * (0x24 magic, 0x28 linked at 0, 0x2C its end), then a tree. */
+static uint8_t tree_new[3000];
+static void make_tree(uint8_t *t, uint32_t n, uint8_t seed)
+{
+    uint32_t i;
+    for (i = 0; i < n; i++) t[i] = (uint8_t)(seed + i * 7);
+    put32be(t, 0xD00DFEED); put32be(t + 4, n);
+}
+/* a system image of ours in base of `set`: zImage of z octets, tree of t */
+static uint32_t put_system(int set, uint32_t z, uint32_t t, uint8_t seed)
+{
+    uint32_t base = set ? LD_BASE_B : LD_BASE_A, n = z + t;
+    uint8_t *img = malloc(n), *h = S.mem + base + 0x200, *d = h + 64; uint32_t i;
+    for (i = 0; i < z; i++) img[i] = (uint8_t)(seed + i * 13 + (i >> 9));
+    put32le(img + 0x24, 0x016F2818ul); put32le(img + 0x28, 0); put32le(img + 0x2C, z);
+    make_tree(img + z, t, (uint8_t)(seed + 1));
+    memset(S.mem + base, 0xFF, 0x300000);
+    put_gs(base, 64 + n, 5);
+    memcpy(d, img, n); free(img);
+    memset(h, 0, 64);
+    put32be(h, 0x27051956); put32be(h + 12, n); put32be(h + 16, LD_LOAD); put32be(h + 20, LD_LOAD);
+    put32be(h + 24, ld_crc32(0, d, n));
+    h[28] = 5; h[29] = 2; h[30] = 2; h[31] = 0;
+    strcpy((char *)h + 32, "v90d ht802 0.19.0");
+    put32be(h + 4, ld_crc32(0, h, 64));
+    return n;
+}
+/* RAM holds the zImage of `set`'s base, then tree_new, then nothing */
+static int ram_is_swapped(int set, uint32_t z, uint32_t t)
+{
+    uint32_t base = set ? LD_BASE_B : LD_BASE_A;
+    return R.size == z + t && memcmp(ram, S.mem + base + 0x200 + 64, z) == 0 && memcmp(ram + z, tree_new, t) == 0 && ram[z + t] == 0xEE;
+}
+
+static void test_dtb_swap(void)
+{
+    int set;
+    uint32_t z = 300013;
+    make_tree(tree_new, sizeof tree_new, 0x5A);
+    /* both sets: started, the board's tree after the zImage, counted, nothing else written */
+    for (set = 0; set < 2; set++) {
+        uint32_t core = set ? LD_CORE_B : LD_CORE_A;
+        fresh(); install(set, 5000, 3); put_system(set, z, 2100, 9); E.fdt = set ? fdt_b : fdt_a;
+        E.dtb = tree_new; E.dtb_len = sizeof tree_new; keep();
+        ld_run(&E, &R);
+        CHECK_EQ_I(R.action, LD_BOOT); CHECK_EQ_I(R.why, LD_W_OK); CHECK_EQ_I(R.set, set); CHECK_EQ_I(R.image_set, set);
+        CHECK(ram_is_swapped(set, z, sizeof tree_new)); CHECK_EQ_I(R.tries, 1);
+        CHECK(untouched_outside(core + LD_STATE_OFF, core + LD_STATE_OFF + 4));
+        CHECK_EQ_I(word(core + LD_STATE_OFF) == 0xFFFFFFFEul, 1); CHECK_EQ_I((int)S.bad, 0);
+    }
+    /* a tree smaller than the one it replaces: the image gets shorter, no stale octets counted */
+    fresh(); install(0, 5000, 3); put_system(0, z, 9000, 4); E.dtb = tree_new; E.dtb_len = sizeof tree_new; keep();
+    ld_run(&E, &R);
+    CHECK_EQ_I(R.action, LD_BOOT); CHECK_EQ_I(R.size, z + sizeof tree_new);
+    CHECK(memcmp(ram + z, tree_new, sizeof tree_new) == 0);
+    /* what is not a zImage with exactly one tree behind it is not started;
+     * with no other image that is the way back to stock */
+    fresh(); install(0, 5000, 3); E.dtb = tree_new; E.dtb_len = sizeof tree_new; keep();   /* random octets, no zImage */
+    ld_run(&E, &R);
+    CHECK_EQ_I(R.action, LD_RESET); CHECK_EQ_I(R.why, LD_W_NOIMAGE); CHECK_EQ_I(word(LD_CORE_A) == 0, 1);
+    CHECK(untouched_outside(LD_CORE_A, LD_CORE_A + 4));
+    /* the other set's image, when ours cannot be used */
+    fresh(); install(0, 5000, 3); install(1, 5000, 3); put_system(1, z, 2100, 6); E.dtb = tree_new; E.dtb_len = sizeof tree_new; keep();
+    ld_run(&E, &R);
+    CHECK_EQ_I(R.action, LD_BOOT); CHECK_EQ_I(R.set, 0); CHECK_EQ_I(R.image_set, 1); CHECK(ram_is_swapped(1, z, sizeof tree_new));
+    /* the board's tree does not fit the room behind the zImage */
+    fresh(); install(0, 5000, 3); put_system(0, z, 2100, 4); E.dtb = tree_new; E.dtb_len = sizeof tree_new;
+    E.ram_max = z + 2100 + 100; keep();
+    ld_run(&E, &R);
+    CHECK_EQ_I(R.action, LD_RESET); CHECK_EQ_I(R.why, LD_W_NOIMAGE);
+    CHECK_EQ_I(ram[z + 2100 + 100], 0xEE);
+    /* the board's tree is damaged (its length disagrees): nothing is started */
+    fresh(); install(0, 5000, 3); put_system(0, z, 2100, 4); E.dtb = tree_new; E.dtb_len = sizeof tree_new - 1; keep();
+    ld_run(&E, &R);
+    CHECK_EQ_I(R.action, LD_RESET); CHECK_EQ_I(R.why, LD_W_NOIMAGE);
+
+    /* the swap alone, on images made in RAM */
+    fresh(); E.dtb = tree_new; E.dtb_len = sizeof tree_new;
+    put32le(ram + 0x24, 0x016F2818ul); put32le(ram + 0x28, 0); put32le(ram + 0x2C, 4096); make_tree(ram + 4096, 512, 1);
+    CHECK_EQ_I(ld_dtb_swap(&E, 4096 + 512), 4096 + sizeof tree_new);
+    put32le(ram + 0x2C, 4096); make_tree(ram + 4096, 512, 1);
+    CHECK_EQ_I(ld_dtb_swap(&E, 4096 + 513), 0);                          /* octets behind the tree */
+    CHECK_EQ_I(ld_dtb_swap(&E, 4096 + 511), 0);                          /* the tree runs past the image */
+    put32le(ram + 0x28, 0xC8008000ul);
+    CHECK_EQ_I(ld_dtb_swap(&E, 4096 + 512), 0);                          /* a zImage tied to one address */
+    put32le(ram + 0x28, 0); put32le(ram + 0x24, 0x016F2819ul);
+    CHECK_EQ_I(ld_dtb_swap(&E, 4096 + 512), 0);                          /* no zImage */
+    put32le(ram + 0x24, 0x016F2818ul); ram[4096] = 0;
+    CHECK_EQ_I(ld_dtb_swap(&E, 4096 + 512), 0);                          /* no tree after it */
+    make_tree(ram + 4096, 512, 1); put32le(ram + 0x2C, 0x20);
+    CHECK_EQ_I(ld_dtb_swap(&E, 4096 + 512), 0);                          /* an end inside the header */
+    put32le(ram + 0x2C, 0xFFFFFFF0ul);
+    CHECK_EQ_I(ld_dtb_swap(&E, 4096 + 512), 0);                          /* an end past the image */
+    put32le(ram + 0x2C, 4096);
+    CHECK_EQ_I(ld_dtb_swap(&E, 0x30), 0);                                /* too short to hold the header */
+    E.dtb = 0;
+    CHECK_EQ_I(ld_dtb_swap(&E, 777), 777);                               /* no tree to put in: left as it is */
+}
+#endif
+
 int main(void)
 {
     test_pieces(); test_shared_tests(); test_boots(0); test_boots(1); test_three_starts_then_stock(); test_bad_image();
     test_other_hardware(); test_flash_trouble(); test_not_from_flash();
+#if LD_DTB_SWAP
+    test_dtb_swap();
+    T_REPORT("loader (DVF9919: RAM at 0x40000000, device tree swap)");
+#else
     T_REPORT("loader");
+#endif
 }

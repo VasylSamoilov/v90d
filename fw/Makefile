@@ -14,6 +14,9 @@
 #   make release ALLOW_DEBUG=1
 #                   build/release/v90d-ht80Xfw-bench.bin, for the bench: the
 #                   same around the build/v90d.zimage that is there
+#   make release DVF9919=1
+#                   the HT802 file with a second loader in it, for HT802s on
+#                   the DVF9919 (not in the published release yet; below)
 #   make tools      the helpers; make test-v90nv, make test-release: the tests
 #   make test-host  the tests of those that run on the build machine alone
 #                   (no toolchain, no qemu; the top level's make check-host)
@@ -174,9 +177,19 @@ REL_ZIMAGE801 := $(if $(ALLOW_DEBUG),build/v90d-ht801.zimage,$(REL)/v90d-ht801.z
 REL_UIMAGE802 := $(if $(ALLOW_DEBUG),build/v90d-ht802-bench.uimage,$(REL)/v90d-ht802.uimage)
 REL_UIMAGE801 := $(if $(ALLOW_DEBUG),build/v90d-ht801-bench.uimage,$(REL)/v90d-ht801.uimage)
 REL_UIMAGE813 := $(if $(ALLOW_DEBUG),build/v90d-ht813-bench.uimage,$(REL)/v90d-ht813.uimage)
+# DVF9919=1: the HT802 file carries a second loader, for HT802s on the
+# DVF9919 (board 9610003730A, issue #115; refs/dvf9919-facts.md), built
+# with that board's device tree, which it puts in place of the HT802's
+# when it starts the one system image. Base and prog are then marked for
+# either processor, as the stock HT802 files are. Off until such a unit has
+# shown that our loader starts on it: without it the file and everything
+# in it stay exactly as they are.
+DTB9919     := $(KOUT)/arch/arm/boot/dts/dspg/dvf99-ht802-dvf9919.dtb
+LOADER9919  := loader/build/dvf9919/loader.uimage
 .PHONY: release release-image loader test-release test-v90nv test-v90nv-host test-host
 loader:
 	$(MAKE) -C loader
+	$(if $(DVF9919),$(MAKE) -C loader SOC=dvf9919 DTB=$(DTB9919))
 release-image:
 	@mkdir -p $(REL)
 	$(MAKE) kernel DEBUG= KARGS= LIST=$(CURDIR)/$(REL)/initramfs.list
@@ -194,8 +207,11 @@ release: loader tools/v90nv.host $(if $(ALLOW_DEBUG),,release-image)
 	python3 tools/mkuimage.py $(REL_ZIMAGE801) $(REL_UIMAGE801) $(VERSION) ht801
 	python3 tools/mkuimage.py $(REL_ZIMAGE813) $(REL_UIMAGE813) $(VERSION) ht813
 	python3 tools/mkgsfw.py build -o $(REL_FILE) --version $(REL_VERSION) --bits $(REL_BITS) \
-	    --core loader/build/loader.uimage --base $(REL_UIMAGE802) --prog $(REL)/prog.txt
+	    --core loader/build/loader.uimage --base $(REL_UIMAGE802) --prog $(REL)/prog.txt \
+	    $(if $(DVF9919),--core-dvf9919 $(LOADER9919))
 	python3 tools/mkgsfw.py verify $(REL_FILE)
+	$(if $(DVF9919),python3 tools/mkgsfw.py verify $(REL_FILE) --cpu dvf9919)
+	$(if $(DVF9919),python3 tools/mkgsfw.py verify $(REL_FILE) --cpu dvf9919 --generation 0 --required-bits 0000:0000:0000:03ff)
 	python3 tools/mkgsfw.py build -o $(REL_FILE801) --model ht801 --version $(REL_VERSION) \
 	    --core loader/build/loader.uimage --base $(REL_UIMAGE801) --prog $(REL)/prog.txt
 	python3 tools/mkgsfw.py verify $(REL_FILE801) --model ht801
@@ -204,6 +220,7 @@ release: loader tools/v90nv.host $(if $(ALLOW_DEBUG),,release-image)
 	python3 tools/mkgsfw.py verify $(REL_FILE813) --model ht813
 	@python3 tools/mkgsfw.py extract $(REL_FILE) $(REL)/flash > /dev/null
 	$(MAKE) -s -C loader release-test CORE=$(CURDIR)/$(REL)/flash/ht802core.bin BASE=$(CURDIR)/$(REL)/flash/ht802base.bin ZIMAGE=$(CURDIR)/$(REL_ZIMAGE)
+	$(if $(DVF9919),$(MAKE) -s -C loader release-test SOC=dvf9919 DTB=$(DTB9919) CORE=$(CURDIR)/$(REL)/flash/ht802core.dvf9919.bin BASE=$(CURDIR)/$(REL)/flash/ht802base.bin ZIMAGE=$(CURDIR)/$(REL_ZIMAGE))
 	@python3 tools/test_v90nv_boot.py --make-flash $(REL)/box.bin $(REL)/box.uimage && \
 	  tools/v90nv.host -f $(REL)/box.bin check $(REL_FILE) && tools/v90nv.host -f $(REL)/box.bin check $(REL_UIMAGE802); \
 	  r=$$?; rm -f $(REL)/box.bin $(REL)/box.uimage; exit $$r
@@ -216,7 +233,7 @@ QEMU ?= qemu-arm-static
 test-v90nv-host: tools/v90nv.host tools/test_nvcrc.host
 	tools/test_nvcrc.host
 	tools/test_v90nv.sh tools/v90nv.host
-	@$(MAKE) -s -C loader build/flash_decide
+	@$(MAKE) -s -C loader build/flash_decide build/flash_decide_dvf9919
 	python3 tools/test_v90nv_boot.py
 test-v90nv: test-v90nv-host tools/v90nv.arm
 	tools/test_v90nv.sh tools/v90nv.arm $(QEMU)

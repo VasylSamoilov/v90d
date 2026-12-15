@@ -101,6 +101,33 @@ int ld_loader_hdr(const uint8_t *g, const uint8_t *h) { return loader_hdr(g, h);
 uint32_t ld_image_hdr(const uint8_t *h) { return image_hdr(h); }
 #endif
 
+#if LD_DTB_SWAP
+/* The system image in RAM, n octets, is a zImage with one device tree
+ * appended (fw/Makefile: cat zImage dtb). Put the board's tree (e->dtb) in
+ * that one's place. The zImage says where it ends: 0x24 its magic, 0x28
+ * where it was linked (0: it runs anywhere), 0x2C its end, which is where
+ * the kernel looks for an appended tree. Anything else is not an image this
+ * loader knows how to start: 0. Otherwise the new length. */
+#define ZIMAGE_MAGIC  0x016F2818ul
+static uint32_t dtb_swap(const ld_env *e, uint32_t n)
+{
+    uint8_t *k = e->ram;
+    uint32_t z, i;
+    if (!e->dtb) return n;
+    if (e->dtb_len < 8 || ld_be32(e->dtb) != FDT_MAGIC || ld_be32(e->dtb + 4) != e->dtb_len) return 0;
+    if (n < 0x30 + 8 || ld_le32(k + 0x24) != ZIMAGE_MAGIC || ld_le32(k + 0x28) != 0) return 0;
+    z = ld_le32(k + 0x2C);
+    /* exactly one tree, from where the zImage ends to where the image ends */
+    if (z < 0x30 || z > n - 8 || ld_be32(k + z) != FDT_MAGIC || ld_be32(k + z + 4) != n - z) return 0;
+    if (e->dtb_len > e->ram_max - z) return 0;
+    for (i = 0; i < e->dtb_len; i++) k[z + i] = e->dtb[i];
+    return z + e->dtb_len;
+}
+#if __STDC_HOSTED__
+uint32_t ld_dtb_swap(const ld_env *e, uint32_t n) { return dtb_swap(e, n); }
+#endif
+#endif
+
 /* our system image at flash offset `at`: copied to RAM and checked there */
 static int load_image(qspi_t *q, uint32_t at, const ld_env *e, uint32_t *size)
 {
@@ -110,6 +137,9 @@ static int load_image(qspi_t *q, uint32_t at, const ld_env *e, uint32_t *size)
     if (n == 0 || n > e->ram_max) return 0;
     if (qspi_read(q, at + UIMAGE_HDR, e->ram, n) != QSPI_OK) return 0;
     if (ld_crc32(0, e->ram, n) != ld_be32(h + 24)) return 0;
+#if LD_DTB_SWAP
+    if ((n = dtb_swap(e, n)) == 0) return 0;
+#endif
     *size = n;
     return 1;
 }
