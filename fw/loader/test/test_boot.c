@@ -212,6 +212,11 @@ static void test_other_hardware(void)
     /* the HT802 V1.5A (issue #48), on the reference unit's flash */
     fresh(); install(0, 50000, 7); memcpy(S.mem + LD_BOARD_OFF, "9610003715A", 12); keep();
     ld_run(&E, &R); CHECK_EQ_I(R.action, LD_BOOT); CHECK_EQ_I(R.size, 50000);
+    /* HT802 V3.0A (issue #115), simulated on the reference flash */
+    fresh(); install(0, 50000, 7); memcpy(S.mem + LD_BOARD_OFF, "9610003730A", 12); keep();
+    ld_run(&E, &R); CHECK_EQ_I(R.action, LD_BOOT); CHECK_EQ_I(R.size, 50000);
+    fresh(); install(0, 50000, 7); memcpy(S.mem + LD_BOARD_OFF, "9610003730B", 12); keep();
+    ld_run(&E, &R); CHECK_EQ_I(R.action, LD_RESET); CHECK_EQ_I(R.why, LD_W_BOARD);
     /* the HT801 V3.0A (issue #75), on the reference unit's flash */
     fresh(); install(0, 50000, 7); memcpy(S.mem + LD_BOARD_OFF, "9610003630A", 12); keep();
     ld_run(&E, &R); CHECK_EQ_I(R.action, LD_BOOT); CHECK_EQ_I(R.size, 50000);
