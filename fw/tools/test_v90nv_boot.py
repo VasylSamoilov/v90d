@@ -528,6 +528,22 @@ class Upgrade(unittest.TestCase):
             self.assertEqual(w['model'], 'ht801')
             self.assertEqual(w['tried'], 'no')
 
+    def test_ht802_v30a(self):
+        f = bytearray(loader_flash(0))
+        f[0x4020:0x4020 + 12] = b'9610003730A\0'
+        b = Box(self, bytes(f))
+        w = b.where()
+        self.assertEqual(w['board'], '9610003730A known')
+        self.assertEqual((w['model'], w['tried']), ('ht802', 'no'))
+        ht801 = system(5, 21000, name='v90d ht801 0.2.0')
+        ht802 = system(5, 21000, name='v90d ht802 0.2.0')
+        self.assertEqual(b.nv('check', b.file('x', ht802))[0], 0)
+        self.assertEqual(b.nv('upgrade', b.file('x', ht801))[0], 1)
+        self.assertEqual(b.get(), bytes(f))
+        for _ in range(3):
+            self.assertEqual(b.start()[0], 'loader')
+        self.assertEqual(b.start(), ('stock', 1))
+
     def test_refused_on_another_board(self):
         f = bytearray(loader_flash(0))
         f[0x4020:0x4020 + 12] = b'9610003703A\0'

@@ -435,6 +435,7 @@ output.
 | HT802 V1.6A | `9610003716A` | 2 | **Confirmed by its owner** (issue #4) |
 | HT802 V1.5A | `9610003715A` | 2 | **Confirmed by its owner** (issue #48) |
 | HT802 V2.1A | `9610003721A` | 2 | **Confirmed by its owner** (issue #26) |
+| HT802 V3.0A | `9610003730A` | 2 | **Accepted by the loader, untested** (issue #115) |
 | HT801 V1.0A | `9610003610A` | 1 | **Confirmed by its owner** (a V.90 call) |
 | HT801 V1.1A | `9610003611A` | 1 | runs v90d from flash; no dial-up call yet |
 | HT801 V3.0A | `9610003630A` | 1 | **Confirmed by its owner** (issue #75) |
