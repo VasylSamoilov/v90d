@@ -1,37 +1,10 @@
 #!/bin/sh
-# What the running system can say about this board, as one text download:
-# for the work on its SLIC and its Ethernet (issue #115). Read only.
+# What the running system can say about this board (probelib.sh,
+# probe_facts), as one text download. Read only.
 # Ours; written for this image.
 . "${PROBE_LIB:-/etc/probe/probelib.sh}"
 probe_require_address
 RUN=${PROBE_RUN:-/tmp/probe}
-WHERE=${PROBE_WHERE:-/tmp/v90d.where}
-R=${PROBE_ROOT:-}
-f() { echo "== $1"; cat "$R$1" 2>&1; echo; }
-{
-    echo "== v90d where"; cat "$WHERE" 2>&1; echo
-    f /proc/version
-    f /proc/cmdline
-    f /proc/cpuinfo
-    f /proc/meminfo
-    f /proc/iomem
-    f /proc/interrupts
-    f /proc/mtd
-    echo "== device tree in force: model"; tr '\0' '\n' < "$R/sys/firmware/devicetree/base/model" 2>&1; echo
-    f /sys/class/net/eth0/address
-    f /sys/class/net/eth0/carrier
-    f /sys/class/net/eth0/speed
-    f /sys/class/net/eth0/duplex
-    for s in rx_packets rx_errors rx_crc_errors tx_packets tx_errors tx_carrier_errors; do
-        f /sys/class/net/eth0/statistics/$s
-    done
-    echo "== MDIO devices (phy_id)"
-    for d in "$R"/sys/bus/mdio_bus/devices/*; do
-        [ -e "$d" ] || continue
-        echo "${d##*/} $(cat "$d/phy_id" 2>/dev/null)"
-    done
-    echo
-    echo "== addresses"; ${PROBE_IFCONFIG:-ifconfig} 2>&1
-} > "$RUN/facts.$$" 2>&1
+probe_facts > "$RUN/facts.$$" 2>&1
 probe_send "$RUN/facts.$$" "ht802-$PROBE_BOARD-facts.txt" "text/plain; charset=utf-8"
 rm -f "$RUN/facts.$$"

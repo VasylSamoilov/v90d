@@ -8,13 +8,22 @@
 # its SLIC is wired, rcS brings up the network as everywhere and then waits
 # for a line that never comes: no daemon, so no pages and no confirmed
 # start, and after three starts the loader gives the box back to the stock
-# firmware. The probe adds what such a box can do without a line: a web
-# page (busybox httpd, fw/probe/*.cgi) with the factory device tree, the
-# kernel log and a few system facts to download, and "Back to the stock
-# firmware". A start is confirmed once that page has gone to somebody on
-# the network (fw/probe/index.cgi): then the box is known to be reachable
-# both ways, and the button is the way back. Before that, three starts
-# still end in the stock firmware.
+# firmware. The probe adds what such a box can do without a line:
+# - first, on the serial port, the factory device tree, the kernel log and
+#   a few system facts (probelib.sh, probe_dump), whether or not the
+#   network works; then the kernel's messages on that port again (rcS
+#   keeps them off it for the sake of calls, and there are none here);
+# - a web page (busybox httpd, fw/probe/*.cgi) with the same three files
+#   to download, and "Back to the stock firmware". A start is confirmed
+#   once that page has gone to somebody on the network
+#   (fw/probe/index.cgi): then the box is known to be reachable both
+#   ways, and the button is the way back. Before that, three starts still
+#   end in the stock firmware.
+# Two more ways it is run:
+#   /etc/init.d/probe console   by init on ttyS0 (fw/probe/inittab): on
+#               this board, once the dump is out, a root shell after Enter;
+#               anywhere else it waits for ever and says nothing
+#   /etc/init.d/probe dump      the serial dump again, from that shell
 #
 # Paths and programs can be changed for the host test (fw/tools/test_probe.sh).
 # Ours; written for this image.
@@ -28,13 +37,33 @@ RUN=${PROBE_RUN:-/tmp/probe}
 WWW=${PROBE_WWW:-/etc/probe/www}
 HTTPD=${PROBE_HTTPD:-httpd}
 V90NV=${V90NV:-v90nv}
+CONSOLE=${PROBE_CONSOLE:-/dev/console}
 say() { echo "probe: $*" >> "${PROBE_KMSG:-/dev/kmsg}"; }
+LINE=${PROBE_LINE:-/dev/v90line}
+IDLE=${PROBE_IDLE:-sleep 2147483647}
 
-probe_wanted "$DT" "$WHERE" "${PROBE_LINE:-/dev/v90line}" || exit 0
-say "an HT802 on the DVF9919 with no telephone line: the probe's page instead of the daemon's"
+case "$1" in
+dump)
+    mkdir -p "$RUN" && probe_dump "$RUN" > "$CONSOLE"
+    exit ;;
+console)
+    # init starts this again a second after it ends: elsewhere it never does
+    probe_wanted "$DT" "$WHERE" "$LINE" || exec $IDLE
+    i=0
+    while [ ! -e "$RUN/dumped" ] && [ $i -lt "${PROBE_DUMPWAIT:-300}" ]; do sleep 1; i=$((i + 1)); done
+    printf '\nv90d probe: press Enter for a root shell (the serial dump again: /etc/init.d/probe dump)\n'
+    read -r _ || exit 0
+    exec ${PROBE_SHELL:-/bin/sh -l} ;;
+esac
 
-mkdir -p "$RUN" && chmod 700 "$RUN" || { say "no room for the probe's files: no page"; exit 0; }
-rm -f "$RUN/seen" "$RUN/seen.new"
+probe_wanted "$DT" "$WHERE" "$LINE" || exit 0
+
+mkdir -p "$RUN" && chmod 700 "$RUN" || { say "no room for the probe's files: no dump, no page"; exit 0; }
+rm -f "$RUN/seen" "$RUN/seen.new" "$RUN/dumped"
+probe_dump "$RUN" > "$CONSOLE" 2>/dev/null
+: > "$RUN/dumped"
+echo 7 > "${PROBE_PRINTK:-/proc/sys/kernel/printk}" 2>/dev/null
+say "an HT802 on the DVF9919 with no telephone line: the serial dump is out, the probe's page instead of the daemon's"
 export PROBE_LIB PROBE_RUN="$RUN" PROBE_WHERE="$WHERE" V90NV
 
 # Where and how the daemon would serve its pages, from [status] in the

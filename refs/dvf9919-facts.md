@@ -321,7 +321,23 @@ this board has, and whether it is at address 0, is in its factory data
   started by init after `rcS`, it ends at once unless the device tree in
   force is this one (compatible `dspg,dvf9919`, which no DVF9918 box is
   ever given), `v90nv where` says board 9610003730A and there is no
-  `/dev/v90line`. Then `rcS` has brought the network up as on every box
+  `/dev/v90line`. It then first sends the factory device tree, the
+  kernel log and the system facts out on the serial port, as base64
+  between `v90d-dump BEGIN NAME LENGTH SHA256` and `v90d-dump END NAME`
+  lines, 76 characters a line with 20 ms after each (`fw/tools/probedump.py
+  CAPTURE` turns a capture back into the files and checks them), whether
+  or not the network works; then it sets the console's log level back to
+  7, which `rcS` had lowered to 4 for the sake of calls (there are none
+  here). init also runs `/etc/init.d/probe console` on ttyS0: on this
+  board, once the dump is out, "press Enter for a root shell" and a shell
+  without a password (the serial port needs the case open); on any other
+  box it sleeps and says nothing. `/etc/init.d/probe dump` sends the dump
+  again. Under rc1 the probe very likely ran [I]: everything it said went
+  to `/dev/kmsg` at the default level 4, which the console no longer
+  showed once `rcS` had run `quiet_console` (the last line on the
+  owner's log says so), and its page could not be reached with no
+  carrier on the cable. rc1 had no shell on the serial port at all.
+  Meanwhile `rcS` has brought the network up as on every box
   (DHCP, the rescue address 169.254.90.1), and the probe serves busybox
   httpd where the daemon would: nowhere with `[status] listen = off` or a
   value the daemon would refuse, otherwise on the daemon's port on the

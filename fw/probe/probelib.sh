@@ -148,6 +148,54 @@ probe_tree() {
     dd if="$1" bs=1024 skip=32 count=16 2>/dev/null | head -c "$_n"
 }
 
+# What the running system can say about this board, as text: for the work
+# on its SLIC and its Ethernet (issue #115). Read only.   probe_facts
+probe_facts() {
+    _r=${PROBE_ROOT:-}
+    echo "== v90d where"; cat "${PROBE_WHERE:-/tmp/v90d.where}" 2>&1; echo
+    for _f in /proc/version /proc/cmdline /proc/cpuinfo /proc/meminfo /proc/iomem /proc/interrupts \
+              /proc/mtd /sys/class/net/eth0/address /sys/class/net/eth0/carrier /sys/class/net/eth0/operstate \
+              /sys/class/net/eth0/speed /sys/class/net/eth0/duplex; do
+        echo "== $_f"; cat "$_r$_f" 2>&1; echo
+    done
+    echo "== device tree in force: model"; tr '\0' '\n' < "$_r/sys/firmware/devicetree/base/model" 2>&1; echo
+    for _s in rx_packets rx_errors rx_crc_errors tx_packets tx_errors tx_carrier_errors; do
+        echo "== eth0 $_s"; cat "$_r/sys/class/net/eth0/statistics/$_s" 2>&1; echo
+    done
+    echo "== MDIO devices (phy_id)"
+    for _d in "$_r"/sys/bus/mdio_bus/devices/*; do
+        [ -e "$_d" ] || continue
+        echo "${_d##*/} $(cat "$_d/phy_id" 2>/dev/null)"
+    done
+    echo
+    echo "== addresses"; ${PROBE_IFCONFIG:-ifconfig} 2>&1
+}
+
+# The serial dump, for a box whose network does not come up (issue #115):
+# what the page offers, on the serial port. The factory device tree, the
+# kernel log and the system facts, each as base64 (lines of 76) between a
+# BEGIN line (name, length, SHA-256) and an END line, with a pause of
+# PROBE_PACE seconds after every line for whatever captures it.
+# fw/tools/probedump.py turns a capture back into the files and checks
+# them.   probe_dump DIR (where its files are made for the while)
+probe_dump() {
+    echo "v90d-dump START: fw/tools/probedump.py turns this back into files"
+    : > "$1/d.tree"
+    _m=${PROBE_MTD:-$(probe_mtd)}
+    [ -n "$_m" ] && probe_tree "$_m" > "$1/d.tree" 2>/dev/null
+    ${PROBE_DMESG:-dmesg} > "$1/d.log" 2>&1
+    probe_facts > "$1/d.facts" 2>&1
+    for _f in tree:factory.dtb log:kernel-log.txt facts:facts.txt; do
+        _p=$1/d.${_f%%:*} _n=ht802-$PROBE_BOARD-${_f#*:}
+        _s=$(sha256sum < "$_p")
+        echo "v90d-dump BEGIN $_n $(wc -c < "$_p" | tr -d ' ') ${_s%% *}"
+        base64 < "$_p" | while read -r _l; do echo "$_l"; sleep "${PROBE_PACE:-0.02}"; done
+        echo "v90d-dump END $_n"
+    done
+    rm -f "$1/d.tree" "$1/d.log" "$1/d.facts"
+    echo "v90d-dump DONE"
+}
+
 # One value of the daemon's settings file, unquoted as the daemon reads it
 # (cfg/config.c: bare word, or "..." with \\, \" and \xHH; # or ; starts a
 # comment line).   probe_conf_value FILE SECTION KEY

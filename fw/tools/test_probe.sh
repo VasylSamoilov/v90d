@@ -168,9 +168,10 @@ ok "[ \"\$(env PROBE_IFCONFIG=$d/ifc2 $SH -c '. $P/probelib.sh; probe_if_addr et
 ok "[ -z \"\$(env PROBE_IFCONFIG=$d/ifc3 $SH -c '. $P/probelib.sh; probe_if_addr eth0')\" ]"              # no IPv4 address yet
 
 # --- the image: one more inittab line, and only with DVF9919=1
-strip() { grep -v '^#' "$1" | grep -v '^::once:/etc/init.d/probe$'; }
+strip() { grep -v '^#' "$1" | grep -v -e '^::once:/etc/init.d/probe$' -e '^ttyS0::respawn:/etc/init.d/probe console$'; }
 ok "[ \"\$(strip $fw/inittab)\" = \"\$(strip $P/inittab)\" ]"
 ok "grep -qx '::once:/etc/init.d/probe' $P/inittab"
+ok "grep -qx 'ttyS0::respawn:/etc/init.d/probe console' $P/inittab"   # the serial port's shell
 ok "! grep -q probe $fw/inittab"
 ok "grep -q 'mkinitramfs.sh \$(if \$(DEBUG),debug) \$(if \$(DVF9919),dvf9919)' $fw/Makefile"
 if [ -x $fw/build/busybox-1.36.1/busybox ] && [ -f $fw/build/v90d.bbs.gz ] && [ -f $fw/../arch/build/v90arch-arm ] && [ -f $fw/build/vpn/openvpn ]; then
@@ -292,11 +293,12 @@ stop() {    # everything a start left running
     return 0
 }
 start() {   # start [VAR=value...]: the probe's start script against this box
-    stop; rm -rf $d/run $d/httpd.args $d/v90nv.calls; : > $d/kmsg; : > $d/tcp
+    stop; rm -rf $d/run $d/httpd.args $d/v90nv.calls $d/console; : > $d/kmsg; : > $d/tcp; echo 4 > $d/printk
     env PROBE_LIB=$P/probelib.sh PROBE_DT=$d/dt PROBE_WHERE=$d/where PROBE_CONF=$d/conf PROBE_RUN=$d/run \
         PROBE_WWW=$P/www PROBE_HTTPD=$d/httpd V90NV=$d/v90nv PROBE_LINE=$d/noline PROBE_KMSG=$d/kmsg \
         PROBE_CMDLINE=$d/cmdline PROBE_DELAY=0 PROBE_POLL=0.1 PROBE_NETTCP=$d/tcp PROBE_IFCONFIG=$d/ifconfig \
-        PROBE_WATCH=0.2 "$@" $SH $P/probe.sh
+        PROBE_WATCH=0.2 PROBE_CONSOLE=$d/console PROBE_PRINTK=$d/printk PROBE_PACE=0 PROBE_MTD=$d/flash \
+        PROBE_DMESG='echo kernel says hello' PROBE_ROOT=$d/root "$@" $SH $P/probe.sh
 }
 waitfor() { i=0; while [ $i -lt 50 ]; do eval "$1" && return 0; sleep 0.1; i=$((i+1)); done; return 1; }
 srv() { echo "-f -p $1 -h $P/www -c $d/run/httpd.conf -r v90d"; }   # the arguments of a server on $1
@@ -304,13 +306,42 @@ cp $fw/v90d.conf $d/conf; echo 'console=ttyS0,115200' > $d/cmdline; : > $d/lanad
 
 printf 'grandstream,ht802\0dspg,dvf9918\0dspg,dvf99\0' > $d/dt/compatible
 start; ok "[ $? -eq 0 ] && [ ! -e $d/httpd.args ] && [ ! -e $d/run ] && [ ! -s $d/kmsg ]"   # any other box: nothing at all
+ok "[ ! -e $d/console ] && [ \"\$(cat $d/printk)\" = 4 ]"     # not a word on its serial port, its console as quiet
 printf 'grandstream,ht802\0dspg,dvf9919\0dspg,dvf99\0' > $d/dt/compatible
-start PROBE_LINE=/dev/null; ok "[ ! -e $d/httpd.args ] && [ ! -e $d/run ]"      # a line: the daemon's start
+start PROBE_LINE=/dev/null; ok "[ ! -e $d/httpd.args ] && [ ! -e $d/run ] && [ ! -e $d/console ]"   # a line: the daemon's start
 
 # where the daemon listens: the rescue address at once, the LAN port's own
 # address once it has one, never every address
 start
 ok "[ \"\$(head -n 1 $d/httpd.args)\" = \"\$(srv 169.254.90.1:80)\" ]"
+cp $d/console $d/capture
+
+# the serial dump, out before the page: whether or not the network works,
+# the same three files on the serial port, and then the console's kernel
+# messages back (no line, no calls to keep quiet for)
+ok "[ \"\$(head -n 1 $d/capture | cut -c1-16)\" = 'v90d-dump START:' ] && [ \"\$(tail -n 1 $d/capture)\" = 'v90d-dump DONE' ]"
+ok "[ \$(grep -c '^v90d-dump BEGIN ht802-9610003730A-' $d/capture) -eq 3 ] && [ \$(grep -c '^v90d-dump END ' $d/capture) -eq 3 ]"
+ok "grep -qx \"v90d-dump BEGIN ht802-9610003730A-factory.dtb \$(wc -c < $d/t.dtb | tr -d ' ') \$(sha256sum < $d/t.dtb | cut -d' ' -f1)\" $d/capture"
+ok "! awk 'length(\$0) > 76 && !/^v90d-dump/' $d/capture | grep -q ."   # base64 in lines of 76
+ok "[ -e $d/run/dumped ] && [ \"\$(cat $d/printk)\" = 7 ]"
+ok "[ -z \"\$(ls $d/run | grep '^d\\.')\" ]"                    # its files gone again
+dec() { python3 $here/probedump.py "$@" > $d/dec.out 2>&1; }
+rm -rf $d/dec; dec $d/capture $d/dec; ok "[ $? -eq 0 ]"
+ok "cmp -s $d/dec/ht802-9610003730A-factory.dtb $d/t.dtb"
+ok "[ \"\$(cat $d/dec/ht802-9610003730A-kernel-log.txt)\" = 'kernel says hello' ]"
+ok "grep -q '^board=9610003730A known' $d/dec/ht802-9610003730A-facts.txt && grep -q '^Linux version 6.6.63' $d/dec/ht802-9610003730A-facts.txt"
+# a kernel message in the middle of the dump, and a CR at every line end
+awk '/BEGIN .*factory/ { print; print "[   12.345] stmmaceth eth0: Link is Up"; next } { print }' $d/capture | sed 's/$/\r/' > $d/cap2
+rm -rf $d/dec; dec $d/cap2 $d/dec; ok "[ $? -eq 0 ] && cmp -s $d/dec/ht802-9610003730A-factory.dtb $d/t.dtb"
+# one octet wrong: that file is not given as good, the others are
+awk 'f == 1 && !d { d = 1; $0 = (substr($0, 1, 1) == "A" ? "B" : "A") substr($0, 2) } /BEGIN .*factory/ { f = 1 } { print }' $d/capture > $d/cap3
+rm -rf $d/dec; dec $d/cap3 $d/dec; ok "[ $? -eq 1 ] && [ ! -e $d/dec/ht802-9610003730A-factory.dtb ] && [ -e $d/dec/ht802-9610003730A-factory.dtb.bad ]"
+ok "grep -q 'factory.dtb: BAD' $d/dec.out && [ -e $d/dec/ht802-9610003730A-kernel-log.txt ]"
+sed '/^v90d-dump END ht802-9610003730A-facts/,$d' $d/capture > $d/cap4   # the capture cut short
+rm -rf $d/dec; dec $d/cap4 $d/dec; ok "[ $? -eq 1 ] && grep -q 'facts.txt: BAD' $d/dec.out"
+printf 'v90d-dump BEGIN ../x 0 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\nv90d-dump END ../x\n' > $d/cap5
+rm -rf $d/dec; dec $d/cap5 $d/dec; ok "[ $? -eq 1 ] && [ ! -e $d/x ] && [ ! -e $d/x.bad ]"   # no name that leaves the folder
+: > $d/cap6; dec $d/cap6 $d/dec; ok "[ $? -eq 1 ]"   # nothing in it: not a success
 ok "grep -q 'page on http://169.254.90.1:80/' $d/kmsg"
 ok "[ \"\$(cat $d/run/httpd.conf)\" = '/:admin:\$1\$salt\$hash-of-admin' ]"     # the daemon's login, hashed
 ok "[ \$(stat -c %a $d/run) = 700 ] && [ \$(stat -c %a $d/run/httpd.conf) = 600 ]"
@@ -339,6 +370,26 @@ cgi REMOTE_ADDR=192.168.1.9 $SH ./index.cgi > /dev/null
 ok "waitfor '[ -s $d/v90nv.calls ]' && [ \"\$(head -n 1 $d/v90nv.calls)\" = confirm ]"
 ok "waitfor 'grep -q \"start confirmed: the page went to 192.168.1.9\" $d/kmsg'"
 ok "waitfor 'grep -qx where $d/v90nv.calls'"         # where is read again for the page
+
+# the serial port's root shell (inittab: ttyS0::respawn:/etc/init.d/probe
+# console), on this board only, once the dump is out; elsewhere it waits
+# for ever without a word
+con() { env PROBE_LIB=$P/probelib.sh PROBE_DT=$d/dt PROBE_WHERE=$d/where PROBE_RUN=$d/run PROBE_LINE=$d/noline \
+        PROBE_IDLE='echo idle' PROBE_SHELL='echo shell' PROBE_DUMPWAIT=1 "$@" $SH $P/probe.sh console; }
+echo | con > $d/con
+ok "grep -q 'press Enter for a root shell' $d/con && [ \"\$(tail -n 1 $d/con)\" = shell ]"
+ok "[ \"\$(echo | con PROBE_LINE=/dev/null)\" = idle ]"                      # a line: the daemon's box
+printf 'grandstream,ht802\0dspg,dvf9918\0dspg,dvf99\0' > $d/dt/compatible
+ok "[ \"\$(echo | con)\" = idle ]"                                            # a DVF9918: nothing
+printf 'grandstream,ht802\0dspg,dvf9919\0dspg,dvf99\0' > $d/dt/compatible
+ok "[ \"\$(con < /dev/null | tail -n 1)\" != shell ]"                          # no Enter, no shell
+rm $d/run/dumped; t0=$(date +%s); echo | con > $d/con
+ok "[ \$((\$(date +%s) - t0)) -ge 1 ] && [ \"\$(tail -n 1 $d/con)\" = shell ]"   # waits for the dump, not for ever
+# the dump again, from that shell
+rm -f $d/console
+env PROBE_LIB=$P/probelib.sh PROBE_WHERE=$d/where PROBE_RUN=$d/run PROBE_CONSOLE=$d/console PROBE_PACE=0 \
+    PROBE_MTD=$d/flash PROBE_DMESG='echo kernel says hello' PROBE_ROOT=$d/root PROBE_IFCONFIG=true $SH $P/probe.sh dump
+rm -rf $d/dec; dec $d/console $d/dec; ok "[ $? -eq 0 ] && cmp -s $d/dec/ht802-9610003730A-factory.dtb $d/t.dtb"
 
 # [status] listen, port and admin_password, as the daemon takes them
 printf '[status]\nlisten = off\n' > $d/conf

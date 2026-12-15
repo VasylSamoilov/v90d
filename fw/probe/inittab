@@ -1,8 +1,10 @@
 # v90d: busybox init. Ours; written for this image.
-# fw/inittab with one line more, in images built with DVF9919=1
-# (fw/mkinitramfs.sh): the probe of an HT802 on the DVF9919, which ends at
-# once on every other box (fw/probe/probe.sh).
+# fw/inittab with two lines more, in images built with DVF9919=1
+# (fw/mkinitramfs.sh): the probe of an HT802 on the DVF9919, and a root
+# shell on its serial port, both of which do nothing on every other box
+# (fw/probe/probe.sh).
 ::sysinit:/etc/init.d/rcS
 ::once:/etc/init.d/probe
+ttyS0::respawn:/etc/init.d/probe console
 ::ctrlaltdel:/bin/busybox reboot
 ::shutdown:/bin/busybox killall v90d
