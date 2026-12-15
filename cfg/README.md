@@ -119,7 +119,7 @@ daemon's decision.
 | line | `dreamcast_host` | Hostname or IPv4 address for `other` | empty |
 | line | `dreamcast_port` | TCP port for `other`, 1 to 65535 | `7654` |
 | line | `dreamcast_prefixes` | Enable `*69` for DC-Net and `*68` for Dreamcast Live | `off` |
-| line | `dreamcast_now` | `on`, `off`: with `service = dreamcast`, report the game being played to the Dreamcast Now site | `off` |
+| line | `dreamcast_now` | `on`, `off`: with `service = dreamcast`, report the game being played to the Dreamcast Now site; while on, the Dreamcast page links to this box's profile there (`http://dreamcast.online/now/configure/<sha256 of the MAC>/`) to set its name and Gravatar picture | `off` |
 | line | `dreamcast_lan` | `on`, `off`: with `service = dreamcast`, the console is a host on the network with an address of its own (DHCP) | `off` |
 | line | `dreamcast_upnp` | `on`, `off`: with `service = dreamcast`, ask the network's router to pass the games' ports on (UPnP) | `off` |
 | line | `saturn_matchmaking` | `on`, `off`: with `service = saturn`, pair players through saturn.dreampipe.net (off = direct only) | `off` |

@@ -1258,6 +1258,10 @@ int main(int argc, char **argv)
     callspec_clear(spec_dir);           /* the numbers begin again at 1 */
     httpd_spec_dir(&H, spec_dir);
     { char r[48]; settings_set_vpn(netsvc_vpn_remote(r, sizeof r) ? r : NULL); }
+    {   /* this box's name at Dreamcast Now, for the link to its profile page */
+        uint8_t m[6]; char box[65];
+        if (if_mac(lan_if, m) == 0) { dcnow_box(m, box); settings_set_dcnow(box); }
+    }
     {
         static const httpd_fw_t fw = { V90D_VERSION " (built " __DATE__ ")", fw_text, fw_take, fw_install, NULL };
         httpd_on_firmware(&H, &fw);

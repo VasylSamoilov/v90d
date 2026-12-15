@@ -54,15 +54,20 @@ void sha256_hex(const void *data, size_t len, char out[65])
     out[64] = 0;
 }
 
-void dcnow_start(dcnow_t *d, const uint8_t mac[6])
+void dcnow_box(const uint8_t mac[6], char out[65])
 {
     static const char hx[] = "0123456789ABCDEF";
     char text[18]; int i;
-    memset(d, 0, sizeof *d);
     for (i = 0; i < 6; i++) { text[3 * i] = hx[mac[i] >> 4]; text[3 * i + 1] = hx[mac[i] & 15]; text[3 * i + 2] = ':'; }
     text[17] = 0;
+    sha256_hex(text, 17, out);
+}
+
+void dcnow_start(dcnow_t *d, const uint8_t mac[6])
+{
+    memset(d, 0, sizeof *d);
     memcpy(d->path, "/api/update/", 12);
-    sha256_hex(text, 17, d->path + 12);
+    dcnow_box(mac, d->path + 12);
     d->path[76] = '/'; d->path[77] = 0;
 }
 

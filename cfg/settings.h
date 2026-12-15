@@ -138,6 +138,10 @@ int settings_render_page_add(const cfg_t *c, int page, int saved, int add, const
  * owner keeps: "host port" of its server, or NULL when none is stored. The
  * profile itself is never shown. */
 void settings_set_vpn(const char *remote);
+/* This box's name at Dreamcast Now (srv/dcnow.h, dcnow_box: 64 hex digits;
+ * the daemon tells the web layer once at start). With Dreamcast Now on, the
+ * Dreamcast page links to its profile page there. NULL or "": no link. */
+void settings_set_dcnow(const char *box);
 /* How many FXS ports the box has (the daemon tells the web layer once at
  * start: an HT801 has one, an HT802 two). With one, the settings pages show
  * no Port 2 switch, the port-2 paths (/line2, /modem2, /dreamcast2) do not
