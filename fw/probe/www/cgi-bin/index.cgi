@@ -47,7 +47,7 @@ the next start is the stock firmware's (switching it off and on four times is al
 
 <h2>Downloads</h2>
 <table>
-<tr><th><a href="/cgi-bin/tree">Factory device tree</a></th><td>From the flash at 0x8000, as long as its header says (16 KiB at most).
+<tr><th><a href="/cgi-bin/tree">Factory device tree</a></th><td>From the flash at 0x8000, as long as its header says (32 KiB at most).
 Only read, never written.</td></tr>
 <tr><th><a href="/cgi-bin/log">Kernel log</a></th><td>What Linux said while it started on this processor.</td></tr>
 <tr><th><a href="/cgi-bin/facts">System facts</a></th><td>Processor, memory map, interrupts, flash partitions, the Ethernet port and where v90d runs from.</td></tr>

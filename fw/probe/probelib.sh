@@ -133,19 +133,20 @@ probe_mtd() {
     [ -n "$_n" ] && echo "/dev/mtd$_n"
 }
 
-# The device tree in the factory partition (flash 0x8000, room for 16 KiB;
-# HARDWARE.md) to standard output: as long as its own header says, when
-# that header is there and says 16 KiB or less, else the 16 KiB as they
-# are.   probe_tree DEV
+# The device tree in the factory partition to standard output: it starts
+# at flash 0x8000 (factory offset 0x4000) and may run to the partition's
+# end at 0x10000, the 32 KiB U-Boot copies for the kernel (HARDWARE.md).
+# As long as its own header says, when that header is there and says 32
+# KiB or less, else the 32 KiB as they are.   probe_tree DEV
 probe_tree() {
     _h=$(dd if="$1" bs=1024 skip=32 count=1 2>/dev/null | head -c 8 | od -An -tx1 | tr -d ' \n')
-    _n=16384
+    _n=32768
     case "$_h" in
     d00dfeed????????)
         _s=$((0x${_h#d00dfeed}))
-        [ "$_s" -ge 40 ] && [ "$_s" -le 16384 ] && _n=$_s ;;
+        [ "$_s" -ge 40 ] && [ "$_s" -le 32768 ] && _n=$_s ;;
     esac
-    dd if="$1" bs=1024 skip=32 count=16 2>/dev/null | head -c "$_n"
+    dd if="$1" bs=1024 skip=32 count=32 2>/dev/null | head -c "$_n"
 }
 
 # What the running system can say about this board, as text: for the work

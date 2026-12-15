@@ -83,9 +83,10 @@ ok "[ \"\$(lib 'probe_mtd $d/mtd')\" = /dev/mtd12 ]"
 printf 'dev:    size   erasesize  name\nmtd0: 00010000 00010000 "v90d-conf"\n' > $d/mtd
 ok "[ -z \"\$(lib 'probe_mtd $d/mtd')\" ] && ! lib 'probe_mtd $d/mtd'"
 
-# --- the factory device tree off the flash (0x8000, 16 KiB at most)
-flash() {   # flash FILE [TREE]: 64 KiB of 0xFF with TREE at 0x8000
-    head -c 65536 /dev/zero | tr '\0' '\377' > "$1"
+# --- the factory device tree off the flash (0x8000, to the factory
+# partition's end at 0x10000: 32 KiB at most)
+flash() {   # flash FILE [TREE]: 96 KiB of 0xFF with TREE at 0x8000
+    head -c 98304 /dev/zero | tr '\0' '\377' > "$1"
     [ -n "$2" ] && dd if="$2" of="$1" bs=1024 seek=32 conv=notrunc 2>/dev/null
     return 0
 }
@@ -100,15 +101,22 @@ lib "probe_tree $d/flash" > $d/out
 ok "cmp -s $d/out $d/t.dtb"                          # exactly the tree, as long as its header says
 flash $d/flash
 lib "probe_tree $d/flash" > $d/out
-ok "[ \$(wc -c < $d/out) -eq 16384 ]"                # no tree there: the 16 KiB as they are
-printf '\320\015\376\355\000\000\100\001' > $d/big; head -c 100 /dev/zero >> $d/big
+ok "[ \$(wc -c < $d/out) -eq 32768 ]"                # no tree there: the 32 KiB as they are
+dd if=$d/flash bs=1024 skip=32 count=32 2>/dev/null > $d/part
+ok "cmp -s $d/out $d/part"                           # and those are flash 0x8000 to 0x10000
+# the owner's tree (issue #115): its header says 18371, more than 16 KiB
+printf '\320\015\376\355\000\000\107\303' > $d/big; head -c 18363 /dev/urandom >> $d/big
 flash $d/flash $d/big
 lib "probe_tree $d/flash" > $d/out
-ok "[ \$(wc -c < $d/out) -eq 16384 ]"                # a header that says more than 16 KiB: not believed
+ok "cmp -s $d/out $d/big"                            # all of it
+printf '\320\015\376\355\000\000\200\001' > $d/huge; head -c 100 /dev/zero >> $d/huge
+flash $d/flash $d/huge
+lib "probe_tree $d/flash" > $d/out
+ok "[ \$(wc -c < $d/out) -eq 32768 ]"                # a header that says more than the partition: not believed
 printf '\320\015\376\355\000\000\000\010' > $d/small; head -c 100 /dev/zero >> $d/small
 flash $d/flash $d/small
 lib "probe_tree $d/flash" > $d/out
-ok "[ \$(wc -c < $d/out) -eq 16384 ]"                # nor one that says less than a header
+ok "[ \$(wc -c < $d/out) -eq 32768 ]"                # nor one that says less than a header
 lib "probe_tree $d/nothing" > $d/out
 ok "[ ! -s $d/out ]"
 
