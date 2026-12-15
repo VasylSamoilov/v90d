@@ -170,36 +170,133 @@ a reset loop ends in stock by itself, a hang after three power cycles.
   ours speaks SPI1 yet [U: register layout].
 - **The lights** [U]: the HT812 has them on GPIO bank 4, 23 to 26; the
   HT802 tree has EGPIO24 to 27.
-- **Clocks** [U]: our trees give the AHB as a fixed 133.33 MHz (DVF9918).
-  Nothing read so far says the DVF9919's. A different value makes the
-  kernel's timer run fast or slow; it does not stop the boot.
-- **CPU clock** [U]: the loader's busy waits are counted for 400 MHz. At
-  twice that they halve; the longest wait the flash needs (a 4 KiB erase,
-  400 ms at most) still has 4 s of polling against it.
-- **Ethernet** [I, likely]: the same MAC block, address and interrupt in
-  `dvf99.dtsi`, the tree Grandstream's GPL shares between both processors.
-  All 20 board trees it publishes (six HT802 boards, none of them this
-  one; the HT812 and HT814 boards, all with RAM at 0x40000000) say RMII
-  with a fixed link at 100 Mbit/s full duplex [V], and so do the factory
-  trees read off DVF9918 units (HARDWARE.md). The
-  stock kernel runs the MAC on that fixed link and treats only a QCA8334
-  switch apart [V: GPL `stmmac_main.c`, `CONFIG_HT81X_QSPI`]; its DVF9919
-  build knows these Ethernet parts by name: KSZ8873, KSZ8863, KSZ8051,
-  KSZ8031, RTL8363SB, KSZ8081, QCA8334, RTL8304MB, YT8512H, RTL8363NB,
-  RTL8201F [V: strings of the 1.0.65 `ht802core.dvf9919.bin` kernel].
-  The interface mode, the MAC's clocks and its pins are set by U-Boot's
-  `board_eth_init` on every start (the `CONFIG_HT81X_QSPI` branch reads
-  the interface and clock source from the factory data) [V: GPL U-Boot;
-  the owner's DVF9919 U-Boot 1.0.33.1 and the 1.0.65 one carry its
-  strings, "Net:", "rmii_if", "clksrc: %d, eth: %d", "Invalid ethernet
-  interface mode"], and Linux leaves them alone, as on the
-  DVF9918 boards. So our tree for this board takes the fixed link too
-  (as the HT813's does, run on a unit) and nothing in it depends on which
-  PHY is fitted or at which MDIO address. What is not known: the PHY
-  itself; whether it needs a register setting that only the stock kernel
-  makes (none is in the GPL source); the AHB clock, which only sets the
-  MDIO clock and the timer. A link partner that is not at 100 Mbit/s
-  full duplex does not work with the stock firmware either.
+- **Clocks** [V+I]: the AHB is 200 MHz, not the DVF9918's 133.33 MHz
+  (below, "Clocks"). Our DVF9919 tree says so since rc2.
+- **CPU clock** [U]: the loader's busy waits are counted for 400 MHz. A
+  faster CPU shortens them in proportion; at twice that the longest wait
+  the flash needs (a 4 KiB erase, 400 ms at most) still has 2 s of
+  polling against it.
+- **Ethernet** [V]: the same MAC block, address and interrupt in
+  `dvf99.dtsi`, the tree Grandstream's GPL shares between both
+  processors. How the stock firmware brings it up is below; rc1 did not
+  do what the stock kernel does (it ran a fixed link and never spoke to
+  the PHY) and the owner saw no carrier on the cable.
+
+## Ethernet and clocks, as the stock firmware does them
+
+Read off the owner's U-Boot (`ht802boot.dvf9919.bin` of 1.0.33.4, U-Boot
+1.0.33.1, its image at file offset 0x46C, run at 0x41000000) and the
+stock kernel of the same file (`ht802core.dvf9919.bin`, Linux 3.4.20 at
+0xC0008000), with `objdump`; addresses are run addresses. Facts only,
+nothing of either is in our image. The GPL sources (U-Boot 2012.04
+`board/dspg/evb99/ethernet.c`, Linux 3.4.20 `mach-dvf/clock.c`,
+`stmmac_*.c`) agree where they cover the same code.
+
+### U-Boot sets the Ethernet up on every start [V]
+
+The boot log shows no "Net:" line because U-Boot mutes its console, not
+because it skips the network: `board_init_r` prints In/Out/Err
+(`console_init_r`, 0x41002784), then calls 0x41001E2C, which stores 1 to
+the flag at 0x410365C0; `serial_puts` (0x41001DC4), `getc` (0x41001B64)
+and `tstc` (0x41001C88) return at once while it is set. Only the
+environment's `console=yes` clears it (0x41002734 to 0x41002764), and that
+is read before. Then `puts("Net:   ")` (0x410027E8), `eth_initialize`
+(called at 0x410027F4) and from it `board_eth_init` (0x41028938, the
+board's own, not the weak one at 0x41025EB8), then `main_loop` and the
+boot. The DVF9918's 1.0.65.1 U-Boot mutes the same way before "Net:"
+(0xC84026EC). So all of the following happens before our loader runs,
+on every start:
+
+1. **Factory data** [V: 0x41029520 to 0x41029548]: from the hardware
+   info U-Boot reads out of the factory partition, the Ethernet part
+   (offset 0x344), the interface (0x348) and the RMII clock source
+   (0x674). Printed (muted) as "clksrc: %d, eth: %d". The part numbers
+   [I: from the kernel's list of names and the code paths]: 6 KSZ8081, 9
+   YT8512H (1 KSZ8873, 2 KSZ8863, 3 KSZ8051, 4 KSZ8031, 5 RTL8363SB, 7
+   QCA8334, 8 RTL8304MB, 10 RTL8363NB). Clock source 0 external, 1
+   internal.
+2. **Mode** [V: 0x41028938]: interface 0 is RGMII (clock mode 4, GCR1
+   mode 1), 1 is RMII (clock mode 2, GCR1 mode 4), anything else
+   "Invalid ethernet interface mode". BGPIO31 is taken off GPIO, then
+   SYSCFG GCR1 (0x05200004) = (old & ~0xE0) | 2 | mode << 5.
+3. **Clocks** (`clk_eth_config`, 0x41001234; field writes through
+   0x41000A60): clock source external: CMU 0x20 bit 23 = 1, the internal
+   reference clock off, the TX clock pad driven by the PHY. Internal: CMU
+   0x1C bit 25 = 1 (PLL2), the reference clock set to 50 MHz (on failure
+   bit 25 = 0, sysclk, and again), CMU 0x20 bit 23 = 0, the clock on.
+   Always: CMU 0x1C bits 23, 24, 31:30, 29, 28 from the table at
+   0x41034F90 (RMII row 1, 1, 0, 0, 1, 1), the "ethrin" clock on and CMU
+   0x24 bits 5:0 = 1 (50 MHz / 25 MHz - 1: 100 Mbit/s).
+4. **Gates and pins**: for RMII the "rmii_if" reset released and clock
+   on, then "ethmac"; EGPIO 0 to 5, 7, 8, 9 taken off GPIO; EGPIO6 a GPIO
+   input, EGPIO11 and 12 GPIO outputs, low; the "emaca" pad group on
+   (0x4100185C).
+5. **PHY reset** [V: 0x410288F8]: only for parts 6 and 9, DGPIO26 (U-Boot
+   code 0x1201A; written into the code, not read from the factory data)
+   driven low, 15 ms, high, 150 ms. For any other part nothing is pulsed.
+6. **MAC and PHY** (`gmac_eth_register`, 0x41017480, PHY address 0
+   written into the code): part 6: BMCR = 0x8000 (soft reset), 100 us,
+   register 0x16 &= 0x7FFF, and with the internal clock register 0x1F |=
+   0x80 (the KSZ8081's 50 MHz clock mode). Part 9 (extended registers
+   through 0x1E and 0x1F, 0x41017D30 and 0x41017CE4): 0x40C0 = 0x0F31,
+   0x40C3 = 0x0030, 0x50 |= 0x40, 0x200A &= ~0x0400, 0x2027 &= ~0x8000,
+   then BMCR = 0x8000. The MAC itself is only registered; nothing starts
+   it unless a network command runs.
+
+### What the stock kernel adds [V]
+
+- No clock, pad, mode or PHY reset: `dvf_eth_config` (0xC00134E4) has no
+  caller in the kernel (only its export entry, 0xC026C3DC) nor in a stock
+  module; no YT8512 register is written anywhere; the only PHY driver is
+  the generic one.
+- It attaches the PHY: `stmmac_init_phy` (0xC016807C) builds the PHY's
+  name from `plat->phy_addr` (0xC01680C0) and calls `phy_connect`
+  (0xC01680EC); only when that fails does it fall back to
+  `of_phy_connect_fixed_link` (0xC0168104). `plat->phy_addr` starts at
+  -1 and the MDIO scan sets it to the first address that answers [GPL
+  `stmmac_platform.c` 81, `stmmac_mdio.c` 318]. Attaching wakes the PHY
+  (the generic driver clears power down and isolate, restarts
+  autonegotiation) and the link state then comes from the PHY. The
+  fixed link at 100 Mbit/s full duplex that all 20 board trees of the
+  GPL release carry (and the factory trees of DVF9918 units) is that
+  fallback, not what runs when a PHY answers.
+- On a speed change its link handler (0xC016838C) resets the RMII
+  divider for 10 or 100 Mbit/s (`clk_update_etherdiv`, 0xC0013470). Ours
+  does not: 100 Mbit/s works, 10 does not (as on the DVF9918 boards).
+
+So the hardware set-up is complete when U-Boot hands over, also to our
+loader, and what rc1 lacked is the kernel's half: talking to the PHY.
+Duplicating U-Boot's steps in our loader would redo, on every start and
+before the kernel, what has just been done, with factory-data reads and
+PHY writes of our own; it would not attach the PHY. Our DVF9919 tree
+therefore does what the stock kernel does: no phy-handle and no MDIO
+child, so Linux 6.6 scans the bus, takes the first PHY that answers and
+drives it with the generic driver (no PHY-specific driver is built,
+which keeps every register U-Boot wrote: the generic driver does no soft
+reset). Unlike 3.4.20 it has no fixed-link fallback: if no PHY answers,
+there is no eth0, and the probe's serial dump (below) says so. Which part
+this board has, and whether it is at address 0, is in its factory data
+[U]; nothing in our tree depends on it.
+
+### Clocks [V+I]
+
+- U-Boot's bus clock is `sysclk / (CPUCLKCNTRL[5:4] + 1)`, 0 counting as
+  /3 (0x41000FE0); it derives its UART divisor (0x41001C00) and its timer
+  (hclk / 16, 0x41001AD4) from it. The PLL code that sets 400 MHz and /3
+  on the DVF9918 (`clk_reconfigure`, here 0x410014DC) has no caller in
+  this U-Boot: the rate is what the preloader ("Bootastic", in the log)
+  left, and no file says it.
+- The owner's log under rc1 (133.33 MHz in the tree): U-Boot's 115200
+  worked, and from Linux's own UART set-up on the port ran at about
+  172800. Our driver divides by `div16 = uartclk / baud` = 133333333 /
+  115200 = 1157 (`dvf99_uart.c`), so the real clock is about 172800 x
+  1157 = 199.9 MHz: **200 MHz** [I, from one measurement]. The timer
+  (hclk / 16) then ran 1.5 times fast under rc1, and the MDIO clock
+  (stmmac's range for 100 to 150 MHz, /62) was 3.2 MHz, above the 2.5 MHz
+  MDIO limit; at 200 MHz stmmac picks /102, 1.96 MHz.
+- `sched_clock: 32 bits at 8MHz` in that log is the tree's 133.33 MHz /
+  16, not a reading of the chip, and the 199.06 BogoMIPS were counted
+  against that fast timer; neither gives the CPU's rate [U].
 
 ## What our DVF9919 build does (make release DVF9919=1)
 
@@ -215,9 +312,11 @@ a reset loop ends in stock by itself, a hang after three power cycles.
   (`CONFIG_ARM_PATCH_PHYS_VIRT`, `CONFIG_AUTO_ZRELADDR`) and takes the
   appended tree (`CONFIG_ARM_APPENDED_DTB`). No `mach-dvf99` change.
 - `dvf99-ht802-dvf9919.dts`: the HT802 tree with RAM at 0x40000000 (128
-  MiB), without the lights and ramoops, with the line device off and the
-  Ethernet on a fixed link (above). With no line device the daemon never
-  starts.
+  MiB), without the lights and ramoops, with the line device off, the
+  bus clock at 200 MHz and the Ethernet PHY found on the MDIO bus and
+  driven by the generic driver (above; rc1 had a fixed link and 133.33
+  MHz). With no line device the daemon never starts. Checked as built by
+  `fw/tools/test_dvf9919_tree.sh` (make release DVF9919=1).
 - The probe (`fw/probe/`, in the image of every model when DVF9919=1):
   started by init after `rcS`, it ends at once unless the device tree in
   force is this one (compatible `dspg,dvf9919`, which no DVF9918 box is
