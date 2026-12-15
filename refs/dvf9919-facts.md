@@ -240,6 +240,12 @@ a reset loop ends in stock by itself, a hang after three power cycles.
 - `base` and `prog` say `any`; the system image is the one the DVF9918
   boxes get from the same file (with DVF9919=1 it carries the probe, which
   does nothing on them).
+- Room [V: `make release` with and without DVF9919=1, v0.18.21 sources,
+  2026-12-14]: `base` holds a system image of 3145216 octets at most
+  (0x300000 less the stock header). The HT802's is 3134860 octets without
+  DVF9919=1 (10356 left) and 3141220 with it (3996 left: the probe costs
+  6360 octets compressed); the HT801's and HT813's grow the same. The
+  HT802 file grows from 3144776 to 3162632 octets with the second core.
 
 ## What would settle the unknowns
 
