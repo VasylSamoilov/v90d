@@ -287,6 +287,8 @@
     ".statusgrid section>table tr>th:only-of-type{width:47%;padding:6px 9px}" \
     "input[type=submit],input[type=button],input[type=reset]{cursor:pointer;font-size:12px;padding:8px 16px;font-weight:bold;letter-spacing:.25px;border-radius:2px}" \
     "input[type=submit]:not(.secondary),input[type=button]:not(.no){background:#075c84;color:white;border-color:#064466}" \
+    "form.hup{float:right;margin:-2px 0 -2px 10px}.hup input[type]{padding:3px 10px;font-size:11px;line-height:12px;background:none;color:var(--warning);border:1px solid}" \
+    ".hup input:hover,.hup input:focus,.pop input.hup{background:var(--warning);color:var(--paper);border-color:var(--warning)}.pop>.muted{margin:12px 15px}" \
     ".pop h2 button{color:white}.pop .bottom{flex-wrap:wrap}.pop .bottom .sendnote{padding:0;flex:1}.pop .tabs .copy{margin-left:auto}" \
     ".pop .bottom span:empty{display:none}.pop .bottom .sendnote:empty{display:block}" \
     "tr>th+td{border-left:1px solid var(--border)}.actions+section{margin-top:14px}.meter .sl span:last-child{color:white}" \
@@ -641,7 +643,8 @@ void page_rail(sbuf_t *b, const char *help);
     " pop=make('div','ov','',d.body);\n" \
     " var w=make('div','pop','',pop),p,y,n;w.style.cssText='width:auto;overflow:visible';w.setAttribute('role','alertdialog');w.setAttribute('aria-modal','true');\n" \
     " w.setAttribute('aria-label',make('h2','','Are you sure you want to hang up?',w).textContent);\n" \
-    " p=make('p','bottom','',w);p.style.justifyContent='flex-end';y=button('Yes',p);n=button('No',p);n.className='no secondary';\n" \
+    " var r=b.closest&&b.closest('tr');make('p','muted',b.title.slice(8)+(r?', '+r.cells[2].textContent:''),w);\n" \
+    " p=make('p','bottom','',w);p.style.justifyContent='flex-end';y=button('Yes',p);y.className='hup';n=button('No',p);n.className='no secondary';\n" \
     " y.onclick=function(){y.disabled=true;b.form.submit();};n.onclick=close;\n" \
     " pop.onclick=function(e){if((e||window.event).target===pop)close();};\n" \
     " pop.stops=[y,n];n.focus();\n" \

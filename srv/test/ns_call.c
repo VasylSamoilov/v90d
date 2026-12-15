@@ -820,7 +820,7 @@ int main(int argc, char **argv)
         CHECK(http("GET /status.json HTTP/1.0\r\n\r\n", resp, sizeof resp) > 0);
         CHECK(strstr(resp, "\"line\":\"idle\",\"can_hang_up\":false,") != NULL);
         CHECK(http("GET / HTTP/1.0\r\n\r\n", resp, sizeof resp) > 0);
-        CHECK(strstr(resp, "<form method=post action=/hangup><input type=hidden name=port value=2><input type=hidden name=call value=3>") != NULL);
+        CHECK(strstr(resp, "<form class=hup method=post action=/hangup><input type=hidden name=port value=2><input type=hidden name=call value=3>") != NULL);
         CHECK(strstr(resp, "name=port value=1>") == NULL);
         body = "port=2&number=779";
         snprintf(post, sizeof post, "POST /line2 HTTP/1.0\r\nHost: 127.0.0.1:8080\r\nOrigin: http://127.0.0.1:8080\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: %d\r\n\r\n%s",

@@ -1620,19 +1620,22 @@ static void test_hang_up(void)
     a.line = ST_LINE_CONNECTED; a.calls_total = 6; a.can_hang_up = 1;
     b.line = ST_LINE_RINGING; b.calls_total = 2;        /* busy tone, say: nothing to end */
     CHECK(status_render_ports(two, 0, html, sizeof html) > 0);
-    CHECK(has(html, "<tr><td><a href=/#statusDetails>Line 1</a></td><td><i class=led></i>Connected"
-                    "<form method=post action=/hangup><input type=hidden name=port value=1><input type=hidden name=call value=7>"
-                    "<input type=submit class=secondary value=\"Hang up\"></form></td>"));
+    CHECK(has(html, "<tr><td><a href=/#statusDetails>Line 1</a></td><td>"
+                    "<form class=hup method=post action=/hangup><input type=hidden name=port value=1><input type=hidden name=call value=7>"
+                    "<input type=submit value=\"Hang up\" title=\"Hang up Line 1\" aria-label=\"Hang up Line 1\"></form>"
+                    "<i class=led></i>Connected</td>"));
+    CHECK(has(PAGE_STYLE, "form.hup{float:right;") && has(PAGE_STYLE, "color:var(--warning)"));
     CHECK(has(html, "<tr><td><a href=/port2#statusDetails>Line 2</a></td><td>Ringing</td>"));
     CHECK(!has(html, "name=port value=2>"));
     a.can_hang_up = 0; b.can_hang_up = 1;
     CHECK(status_render_ports(two, 1, html, sizeof html) > 0);
-    CHECK(has(html, "<td>Ringing<form method=post action=/hangup><input type=hidden name=port value=2><input type=hidden name=call value=3>"));
+    CHECK(has(html, "<td><form class=hup method=post action=/hangup><input type=hidden name=port value=2><input type=hidden name=call value=3>"
+                    "<input type=submit value=\"Hang up\" title=\"Hang up Line 2\" aria-label=\"Hang up Line 2\"></form>Ringing</td>"));
     CHECK(!has(html, "name=port value=1>"));
     /* with the script the button asks first, in a dialog (/ui.js); without
      * it the form posts as it is */
     CHECK(has(PAGE_JS, "b.form.getAttribute('action')==='/hangup')sure(e,b)")
-          && has(PAGE_JS, "'Are you sure you want to hang up?'") && has(PAGE_JS, "button('Yes',p)")
+          && has(PAGE_JS, "'Are you sure you want to hang up?'") && has(PAGE_JS, "y=button('Yes',p);y.className='hup'")
           && has(PAGE_JS, "button('No',p)") && has(PAGE_JS, "b.form.submit()"));
     CHECK(status_render_json(&b, json, sizeof json) > 0 && json_ok(json));
     CHECK(has(json, "\"line\":\"ringing\",\"can_hang_up\":true,"));

@@ -1060,15 +1060,18 @@ static void line_state(sbuf_t *b, const status_t *s)
 static void line_row(sbuf_t *b, const status_t *s, int second)
 {
     sb_puts(b, second ? "<tr><td><a href=/port2#statusDetails>Line 2</a>" : "<tr><td><a href=/#statusDetails>Line 1</a>");
-    sb_puts(b, "</td><td>"); line_state(b, s);
+    sb_puts(b, "</td><td>");
     if (s->can_hang_up) {
-        /* posts at once (httpd.c, POST /hangup); the call's number, so
-         * that a later call on the line is not the one ended */
-        sb_puts(b, "<form method=post action=/hangup><input type=hidden name=port value=");
-        sb_putc(b, second ? '2' : '1');
+        /* floats right of the state, so it comes first; posts (httpd.c,
+         * POST /hangup) once /ui.js has asked, or at once without it; the
+         * call's number, so that a later call on the line is not the one ended */
+        const char n = second ? '2' : '1';
+        sb_puts(b, "<form class=hup method=post action=/hangup><input type=hidden name=port value="); sb_putc(b, n);
         sb_puts(b, "><input type=hidden name=call value="); sb_u64(b, (uint64_t)s->calls_total + 1u);
-        sb_puts(b, "><input type=submit class=secondary value=\"Hang up\"></form>");
+        sb_puts(b, "><input type=submit value=\"Hang up\" title=\"Hang up Line "); sb_putc(b, n);
+        sb_puts(b, "\" aria-label=\"Hang up Line "); sb_putc(b, n); sb_puts(b, "\"></form>");
     }
+    line_state(b, s);
     sb_puts(b, "</td><td>"); sb_puts(b, service_name(s));
     sb_puts(b, "</td><td>"); sb_u64(b, s->calls_total);
     sb_puts(b, "</td><td>"); outcome(b, status_call(s, 0));
