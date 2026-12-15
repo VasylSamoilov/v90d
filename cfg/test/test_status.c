@@ -1621,13 +1621,13 @@ static void test_hang_up(void)
     b.line = ST_LINE_RINGING; b.calls_total = 2;        /* busy tone, say: nothing to end */
     CHECK(status_render_ports(two, 0, html, sizeof html) > 0);
     CHECK(has(html, "<tr><td><a href=/#statusDetails>Line 1</a></td><td><i class=led></i>Connected"
-                    "<form action=/hangup><input type=hidden name=port value=1><input type=hidden name=call value=7>"
+                    "<form method=post action=/hangup><input type=hidden name=port value=1><input type=hidden name=call value=7>"
                     "<input type=submit class=secondary value=\"Hang up\"></form></td>"));
     CHECK(has(html, "<tr><td><a href=/port2#statusDetails>Line 2</a></td><td>Ringing</td>"));
     CHECK(!has(html, "name=port value=2>"));
     a.can_hang_up = 0; b.can_hang_up = 1;
     CHECK(status_render_ports(two, 1, html, sizeof html) > 0);
-    CHECK(has(html, "<td>Ringing<form action=/hangup><input type=hidden name=port value=2><input type=hidden name=call value=3>"));
+    CHECK(has(html, "<td>Ringing<form method=post action=/hangup><input type=hidden name=port value=2><input type=hidden name=call value=3>"));
     CHECK(!has(html, "name=port value=1>"));
     CHECK(status_render_json(&b, json, sizeof json) > 0 && json_ok(json));
     CHECK(has(json, "\"line\":\"ringing\",\"can_hang_up\":true,"));

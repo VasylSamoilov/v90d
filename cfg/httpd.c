@@ -927,6 +927,22 @@ static void vpn_done(httpd_t *h, httpd_conn_t *c, uint32_t now)
 
 /* The body of a post is complete in tx[0..body_want): decode it, and save
  * or say why not. */
+/* POST /hangup, its body port=N&call=M (the button's hidden fields): the
+ * call goes to the owner (hangup_call) if it is still that line's call and
+ * can be ended, and the browser back to the Lines; 409 when it is not, 400
+ * for a port the box lacks or a body that is not that */
+#define HANGUP_BODY_MAX 32
+static void hangup_done(httpd_t *h, httpd_conn_t *c, uint32_t now)
+{
+    const status_t *st = NULL;
+    int port = 0;
+    uint32_t number = 0;
+    if (call_query(c->tx, c->body_want, &port, &number)) st = port == 1 ? h->status : port == 2 ? h->status2 : NULL;
+    if (!st || !st->can_hang_up || number != st->calls_total + 1u) { respond_text(h, c, st ? 409 : 400, NULL, NULL, 0, now); return; }
+    h->hangup_call[port - 1] = number;
+    respond_text(h, c, 303, "Location: /\r\n", NULL, 0, now);
+}
+
 static void post_done(httpd_t *h, httpd_conn_t *c, uint32_t now)
 {
     char *body = c->tx + HTTPD_HDR_RESERVE;
@@ -937,6 +953,7 @@ static void post_done(httpd_t *h, httpd_conn_t *c, uint32_t now)
 
     if (c->post_login == 1) { login_done(h, c, now); return; }
     if (c->post_login == 2) { vpn_done(h, c, now); return; }
+    if (c->post_login == 3) { hangup_done(h, c, now); return; }
     {
         /* the port is the page's: a post to a port-2 page says port=2, any
          * other page's does not (settings_apply reads it from the body) */
@@ -1309,34 +1326,10 @@ static void handle(httpd_t *h, httpd_conn_t *c, size_t n, uint32_t now)
         return;
     }
     if (plen == 7 && memcmp(uri, "/hangup", 7) == 0) {
-        /* /hangup?port=N&call=M, a line's Hang up button on Status > Lines:
-         * a GET or HEAD only asks (a button that posts here); the post,
-         * with the checks of /restart, hands the call to the owner
-         * (hangup_call), if it is still the line's call and can be ended */
-        const status_t *st = NULL;
-        sbuf_t s;
-        int port = 0;
-        uint32_t number = 0;
-
-        if (method == M_OTHER) { respond_text(h, c, 405, ALLOW_FORM, NULL, 0, now); return; }
-        if (!admin_door(h, c, n, method, now) || (method == M_POST && cross_site(h, c, c->rx, n, 1, now))) return;
-        if (q && call_query(q + 1, ulen - plen - 1, &port, &number)) st = port == 1 ? h->status : port == 2 ? h->status2 : NULL;
-        if (!st || !st->can_hang_up || number != st->calls_total + 1u) {
-            respond_text(h, c, st ? 409 : 400, NULL, NULL, method == M_HEAD, now); return;
-        }
-        if (method == M_POST) {
-            h->hangup_call[port - 1] = number;
-            respond_text(h, c, 303, "Location: /\r\n", NULL, 0, now);
-            return;
-        }
-        /* the form has no action: it posts to this same address, query and all */
-        sb_init(&s, c->tx + HTTPD_HDR_RESERVE, HTTPD_BODY_MAX);
-        page_top(&s, "hang up", "", -1, "Hang Up");
-        sb_puts(&s, "<div class=lg><form method=post><section><h2>Hang Up</h2><p>End the call on line ");
-        sb_putc(&s, (char)('0' + port));
-        sb_puts(&s, "? The caller hears busy tone until they hang up.</p><p class=act><input type=submit value=\"Hang up\"> &nbsp; "
-                    "<a href=/>No, go back</a></p></section></form></div>" PAGE_ALONE_END);
-        finish(h, c, 200, CT_HTML, NULL, sb_end(&s), method == M_HEAD, now);
+        /* a line's Hang up button on Status > Lines posts here, with the
+         * checks of /restart and of every form (take_body): hangup_done */
+        if (method != M_POST) { respond_text(h, c, 405, "Allow: POST\r\n", NULL, method == M_HEAD, now); return; }
+        if (admin_door(h, c, n, method, now)) take_body(h, c, n, HANGUP_BODY_MAX, 3, now);
         return;
     }
     if (plen == 6 && memcmp(uri, "/login", 6) == 0) {

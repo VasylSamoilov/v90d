@@ -820,21 +820,24 @@ int main(int argc, char **argv)
         CHECK(http("GET /status.json HTTP/1.0\r\n\r\n", resp, sizeof resp) > 0);
         CHECK(strstr(resp, "\"line\":\"idle\",\"can_hang_up\":false,") != NULL);
         CHECK(http("GET / HTTP/1.0\r\n\r\n", resp, sizeof resp) > 0);
-        CHECK(strstr(resp, "<form action=/hangup><input type=hidden name=port value=2><input type=hidden name=call value=3>") != NULL);
+        CHECK(strstr(resp, "<form method=post action=/hangup><input type=hidden name=port value=2><input type=hidden name=call value=3>") != NULL);
         CHECK(strstr(resp, "name=port value=1>") == NULL);
         body = "port=2&number=779";
         snprintf(post, sizeof post, "POST /line2 HTTP/1.0\r\nHost: 127.0.0.1:8080\r\nOrigin: http://127.0.0.1:8080\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: %d\r\n\r\n%s",
                  (int)strlen(body), body);
         CHECK(http(post, resp, sizeof resp) > 0 && strstr(resp, " 303 ") != NULL);
-        CHECK(http("POST /hangup?port=2&call=3 HTTP/1.0\r\nHost: 127.0.0.1:8080\r\nOrigin: http://evil.example\r\nContent-Length: 0\r\n\r\n", resp, sizeof resp) > 0);
+#define HANGUP_POST(origin, fields) "POST /hangup HTTP/1.0\r\nHost: 127.0.0.1:8080\r\nOrigin: " origin "\r\n" \
+            "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: 13\r\n\r\n" fields
+        CHECK(http(HANGUP_POST("http://evil.example", "port=2&call=3"), resp, sizeof resp) > 0);
         CHECK(strstr(resp, " 403 ") != NULL);
         CHECK(http("GET /hangup?port=2&call=3 HTTP/1.0\r\nHost: 127.0.0.1:8080\r\n\r\n", resp, sizeof resp) > 0);
-        CHECK(strstr(resp, " 200 ") != NULL && strstr(resp, "<form method=post><section><h2>Hang Up</h2><p>End the call on line 2?") != NULL);
-        CHECK(http("POST /hangup?port=1&call=1 HTTP/1.0\r\nHost: 127.0.0.1:8080\r\nOrigin: http://127.0.0.1:8080\r\nContent-Length: 0\r\n\r\n", resp, sizeof resp) > 0);
+        CHECK(strstr(resp, " 405 ") != NULL);                /* nothing to ask: the button posts */
+        CHECK(http(HANGUP_POST("http://127.0.0.1:8080", "port=1&call=1"), resp, sizeof resp) > 0);
         CHECK(strstr(resp, " 409 ") != NULL);                /* port 1 is idle */
         run_ms(500);
         CHECK(C.ppp.ip_up);                                 /* neither the GET nor the refused posts did it */
-        CHECK(http("POST /hangup?port=2&call=3 HTTP/1.0\r\nHost: 127.0.0.1:8080\r\nOrigin: http://127.0.0.1:8080\r\nContent-Length: 0\r\n\r\n", resp, sizeof resp) > 0);
+        CHECK(http(HANGUP_POST("http://127.0.0.1:8080", "port=2&call=3"), resp, sizeof resp) > 0);
+#undef HANGUP_POST
         CHECK(strstr(resp, " 303 ") != NULL && strstr(resp, "Location: /\r\n") != NULL);
         for (i = 0; i < 100 && C.ppp.ip_up; i++) run_ms(100);
         CHECK(!C.ppp.ip_up);                                /* the caller was told (LCP) */

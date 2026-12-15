@@ -34,9 +34,8 @@
  *                     button that posts to the same path
  *   POST /logout      ends the session (the checks of every post)
  *   POST /restart     sets restart_asked (the Restart button)
- *   GET /hangup?port=N&call=M   a button that posts to the same; the
- *                     line's Hang up button leads here
- *   POST /hangup?port=N&call=M  sets hangup_call (the checks of /restart;
+ *   POST /hangup      body port=N&call=M, a line's Hang up button: sets
+ *                     hangup_call (the checks of /restart and of a form;
  *                     409 when that call is not the line's or cannot be ended)
  *
  * With an admin password in the config every view above needs a login: the
@@ -164,7 +163,7 @@ typedef struct {
     size_t   file_left;          /* its octets not yet read */
     int      post_firmware;      /* return to Firmware after saving the daily check */
     int      post_page;          /* ... or the settings page (settings.h) it came from */
-    int      post_login;         /* the body being collected is a login form (1) or a VPN profile (2) */
+    int      post_login;         /* the body being collected is a login form (1), a VPN profile (2) or a Hang up (3) */
     char     rx[HTTPD_REQ_MAX];
     char     tx[HTTPD_TX_MAX];
 } httpd_conn_t;
