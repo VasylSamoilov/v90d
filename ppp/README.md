@@ -522,3 +522,13 @@ the full length), `make bench` (ratios on the sample files).
 - `test/test_mppe.c`: the RFC 3079 RC4 sample, round trips at 128/40/56-bit,
   loss recovery, and a plaintext frame refused.
 - `test/test_e2e.c`: client and server over the HDLC framing with loss.
+- `test/interop_kos.c` (`make test-kos KOS_ADDONS=<KallistiOS>/addons`,
+  host only, not in `make test`): KallistiOS libppp, the Dreamcast's PPP
+  stack (openMenu), built from a KallistiOS checkout's own sources against
+  `test/kos_shim` and run against the server over a simulated 33600 bit/s
+  line: openMenu's 5 s of silence, early frames lost or still waiting in
+  the console's buffer, a lost frame. Issue #113: libppp Acks both copies
+  of a retransmitted request, and once it has Acked our ACCM of 0 it sends
+  everything bare, its LCP too; a copy of an answer is now discarded
+  (`ppp_fsm_t.answered`) and before LCP is Opened only the octets our own
+  ACCM maps are removed.

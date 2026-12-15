@@ -645,6 +645,7 @@ void ppp_lower_up(ppp_t *p)
 
     /* a new call: fresh framing state, counters and bookkeeping */
     ppp_hdlc_rx_init(&p->rx, PPP_HDLC_BUF);
+    p->rx.rx_accm = p->cfg.accm;    /* see lcp_down */
     memset(&p->cnt, 0, sizeof p->cnt);
     p->tx_head = p->tx_tail = 0;
     p->end_reason = PPP_END_NONE;

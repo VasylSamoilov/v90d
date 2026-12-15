@@ -86,6 +86,10 @@ struct ppp_fsm {
     uint8_t   timer_on;
     uint32_t  timer_left;     /* ms until the Restart timer expires */
     uint16_t  rejected_codes; /* bit n set: peer Code-Rejected code n (8..15) */
+    uint8_t   answered;       /* our last Configure-Request has had its Ack,
+                                 Nak or Reject: a copy of that answer (to a
+                                 copy of the request) is discarded, not a
+                                 new event. (Last: it fills what was padding.) */
 };
 
 void ppp_fsm_init(ppp_fsm_t *f, const ppp_fsm_ops_t *ops, void *ctx,
