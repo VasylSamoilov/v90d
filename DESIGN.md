@@ -788,9 +788,17 @@ is the last gate: on an unknown board it leaves the stock set to start.
 HT802s on the DVF9919 (issue #115; refs/dvf9919-facts.md): `make release
 DVF9919=1` puts a second loader in the HT802 file as
 `ht802core.dvf9919.bin`, the way the stock files carry one core per
-processor, and marks base and prog "any". A DVF9918 unit takes exactly
-what it took before (core, base and prog payloads the same octets; only the
-cpu text of base and prog reads "any", as stock's does). The DVF9919
+processor, and marks base and prog "any". A DVF9918 unit takes what it
+took before (core and prog payloads the same octets; the cpu text of base
+and prog reads "any", as stock's does), with one addition in the system
+image: the probe (`fw/probe/`), which init starts after `rcS` and which
+ends at once unless the device tree in force is the DVF9919 loader's, the
+board is 9610003730A and there is no telephone line. On that board it
+serves a page in the daemon's place, with the factory device tree, the
+kernel log and "Back to the stock firmware", and it confirms a start only
+once that page has gone to an address on the network; three starts in a
+row without that, and the loader hands the box back to stock as before
+(refs/dvf9919-facts.md). Without DVF9919=1 the image has none of it. The DVF9919
 loader is the same source built for RAM at 0x40000000 (`SOC=dvf9919`). It
 starts the one system image at 0x40008000 and, first, puts its own board's
 device tree in place of the HT802's that the image carries; whatever is

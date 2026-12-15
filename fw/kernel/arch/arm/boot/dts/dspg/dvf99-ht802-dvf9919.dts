@@ -17,11 +17,23 @@
  *   driver knows only SPI2 (0x05E00000); its chip select, reset and
  *   interrupt lines are in the board's own tree in its "factory"
  *   partition, which nobody outside has read. The line stays off, so the
- *   daemon does not start and no start is confirmed: the loader gives the
- *   box back to the stock firmware after three.
+ *   daemon does not start. The image's probe (fw/probe/probe.sh) serves
+ *   a page in its place, to read that tree off the box; without it no
+ *   start is confirmed and the loader gives the box back to the stock
+ *   firmware after three.
  * - the lights' lines (another DVF9919 board, the HT812, has them one
  *   line lower than the HT802), and ramoops' place in RAM.
  * - the AHB clock; the DVF9918's 133.33 MHz is kept from the HT802 tree.
+ * - which Ethernet PHY is fitted, and at which MDIO address. So the link
+ *   to it is fixed at 100 Mbit/s full duplex, as in every HT80x and HT81x
+ *   tree Grandstream has published for either processor and as the stock
+ *   kernel runs it (it only treats a QCA8334 switch apart): nothing here
+ *   depends on the PHY's address or speaks to the PHY. The boot loader
+ *   sets the MAC's interface, clocks and pins on every start (U-Boot's
+ *   board_eth_init, the same code on both processors) and Linux leaves
+ *   them as they are, as on the DVF9918 boards. The MDIO bus stays
+ *   registered, so a PHY at address 0 shows up in the probe's facts. The
+ *   HT813 tree runs its switch link this way.
  *
  * Written for the v90d project.
  */
@@ -43,4 +55,13 @@
 
 &line {
 	status = "disabled";
+};
+
+&gmac {
+	/delete-property/ phy-handle;
+
+	fixed-link {
+		speed = <100>;
+		full-duplex;
+	};
 };

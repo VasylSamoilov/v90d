@@ -121,8 +121,30 @@ this layout; `loadaddr` itself needs more than 32 MiB.
 - **CPU clock** [U]: the loader's busy waits are counted for 400 MHz. At
   twice that they halve; the longest wait the flash needs (a 4 KiB erase,
   400 ms at most) still has 4 s of polling against it.
-- **Ethernet** [I]: the same MAC block and address in `dvf99.dtsi`; the
-  HT802's PHY at address 0 is not confirmed on this board.
+- **Ethernet** [I, likely]: the same MAC block, address and interrupt in
+  `dvf99.dtsi`, the tree Grandstream's GPL shares between both processors.
+  All 20 board trees it publishes (six HT802 boards, none of them this
+  one; the HT812 and HT814 boards, all with RAM at 0x40000000) say RMII
+  with a fixed link at 100 Mbit/s full duplex [V], and so do the factory
+  trees read off DVF9918 units (HARDWARE.md). The
+  stock kernel runs the MAC on that fixed link and treats only a QCA8334
+  switch apart [V: GPL `stmmac_main.c`, `CONFIG_HT81X_QSPI`]; its DVF9919
+  build knows these Ethernet parts by name: KSZ8873, KSZ8863, KSZ8051,
+  KSZ8031, RTL8363SB, KSZ8081, QCA8334, RTL8304MB, YT8512H, RTL8363NB,
+  RTL8201F [V: strings of the 1.0.65 `ht802core.dvf9919.bin` kernel].
+  The interface mode, the MAC's clocks and its pins are set by U-Boot's
+  `board_eth_init` on every start (the `CONFIG_HT81X_QSPI` branch reads
+  the interface and clock source from the factory data) [V: GPL U-Boot;
+  the owner's DVF9919 U-Boot 1.0.33.1 and the 1.0.65 one carry its
+  strings, "Net:", "rmii_if", "clksrc: %d, eth: %d", "Invalid ethernet
+  interface mode"], and Linux leaves them alone, as on the
+  DVF9918 boards. So our tree for this board takes the fixed link too
+  (as the HT813's does, run on a unit) and nothing in it depends on which
+  PHY is fitted or at which MDIO address. What is not known: the PHY
+  itself; whether it needs a register setting that only the stock kernel
+  makes (none is in the GPL source); the AHB clock, which only sets the
+  MDIO clock and the timer. A link partner that is not at 100 Mbit/s
+  full duplex does not work with the stock firmware either.
 
 ## What our DVF9919 build does (make release DVF9919=1)
 
@@ -138,12 +160,31 @@ this layout; `loadaddr` itself needs more than 32 MiB.
   (`CONFIG_ARM_PATCH_PHYS_VIRT`, `CONFIG_AUTO_ZRELADDR`) and takes the
   appended tree (`CONFIG_ARM_APPENDED_DTB`). No `mach-dvf99` change.
 - `dvf99-ht802-dvf9919.dts`: the HT802 tree with RAM at 0x40000000 (128
-  MiB), without the lights and ramoops, and with the line device off. With
-  no line device the daemon never starts, nothing confirms the start, and
-  after three starts the loader gives the box back to stock. That is the
-  intended outcome of a first install until the SLIC is understood.
-- `base` and `prog` say `any`; the system image is byte for byte the one
-  the DVF9918 boxes get.
+  MiB), without the lights and ramoops, with the line device off and the
+  Ethernet on a fixed link (above). With no line device the daemon never
+  starts.
+- The probe (`fw/probe/`, in the image of every model when DVF9919=1):
+  started by init after `rcS`, it ends at once unless the device tree in
+  force is this one (compatible `dspg,dvf9919`, which no DVF9918 box is
+  ever given), `v90nv where` says board 9610003730A and there is no
+  `/dev/v90line`. Then `rcS` has brought the network up as on every box
+  (DHCP, the rescue address 169.254.90.1), and the probe starts busybox
+  httpd on the daemon's port with the daemon's login (`admin` and the
+  settings' `admin_password`). Its page, at `/` and `/firmware`, offers
+  the factory device tree (flash 0x8000, as long as its header says, 16
+  KiB at most), the kernel log, a few system facts (`/proc` and the
+  Ethernet port's state, the MDIO bus) and "Back to the stock firmware",
+  which hands the same form to `v90nv serve-stock` as the daemon's page
+  does. A start is confirmed only once that page has been sent to an
+  address on the network (not the box's own loopback) and the start is a
+  minute old: then the box is known to be reachable both ways. Each start
+  needs its own: three starts in a row in which nobody opened the page,
+  and the loader gives the box back to stock, as before. If the Ethernet
+  does not come up, nobody can open the page and that is what happens.
+  Tests: `fw/tools/test_probe.sh`.
+- `base` and `prog` say `any`; the system image is the one the DVF9918
+  boxes get from the same file (with DVF9919=1 it carries the probe, which
+  does nothing on them).
 
 ## What would settle the unknowns
 
@@ -152,4 +193,5 @@ this layout; `loadaddr` itself needs more than 32 MiB.
 2. The device tree in the unit's `factory` partition (at factory offset
    0x4000 on the DVF9918 boards, HARDWARE.md; U-Boot hands 16 KiB of it to
    the kernel), for the SLIC's chip select, reset and interrupt lines. A
-   clip reader on the flash gets it without changing anything.
+   clip reader on the flash gets it without changing anything; so does the
+   probe's page, if our system comes up on the unit with its network.

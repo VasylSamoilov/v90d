@@ -1,9 +1,20 @@
 #!/bin/sh
 # Write the list of what goes into the image's root file system, in the
 # format of the kernel's gen_init_cpio (CONFIG_INITRAMFS_SOURCE).
-#   fw/mkinitramfs.sh [debug] > build/initramfs.list
+#   fw/mkinitramfs.sh [debug] [dvf9919] > build/initramfs.list
 # "debug" adds a root shell on telnet and the bring-up tools. Never ship that.
+# "dvf9919" (make DVF9919=1) adds the probe of an HT802 on the DVF9919
+# (fw/probe/probe.sh), which does nothing on any other box. Without it the
+# list is what it always was.
 set -e
+debug=; dvf9919=
+for a in "$@"; do
+    case "$a" in
+    debug) debug=1 ;;
+    dvf9919) dvf9919=1 ;;
+    *) echo "mkinitramfs.sh: unknown word $a" >&2; exit 1 ;;
+    esac
+done
 fw=$(cd "$(dirname "$0")" && pwd)
 top=$(dirname "$fw")
 bb=$fw/build/busybox-1.36.1/busybox
@@ -33,7 +44,7 @@ file /bin/busybox $bb 755 0 0
 slink /init /bin/busybox 777 0 0
 slink /sbin/init /bin/busybox 777 0 0
 slink /bin/sh /bin/busybox 777 0 0
-file /etc/inittab $fw/inittab 644 0 0
+file /etc/inittab $fw/${dvf9919:+probe/}inittab 644 0 0
 file /etc/init.d/rcS $fw/rcS 755 0 0
 file /etc/udhcpc.script $fw/udhcpc.script 755 0 0
 file /etc/dclease.script $fw/dclease.script 755 0 0
@@ -57,7 +68,21 @@ echo "file /usr/sbin/v90arch $top/arch/build/v90arch-arm 755 0 0"
 # OpenVPN, as it is (fw/mkvpn.sh): the tunnel to the IWANGO games' network
 [ -f "$fw/build/vpn/openvpn" ] || { echo "build OpenVPN first (sh fw/mkvpn.sh; fw/setup.sh does it)" >&2; exit 1; }
 echo "file /usr/sbin/openvpn $fw/build/vpn/openvpn 755 0 0"
-if [ "$1" = debug ]; then
+if [ -n "$dvf9919" ]; then
+    p=$fw/probe
+    cat <<LIST
+file /etc/init.d/probe $p/probe.sh 755 0 0
+dir /etc/probe 755 0 0
+file /etc/probe/probelib.sh $p/probelib.sh 644 0 0
+dir /etc/probe/www 755 0 0
+dir /etc/probe/www/firmware 755 0 0
+dir /etc/probe/www/cgi-bin 755 0 0
+LIST
+    for c in index.cgi tree log facts stock; do
+        echo "file /etc/probe/www/cgi-bin/$c $p/www/cgi-bin/$c 755 0 0"
+    done
+fi
+if [ -n "$debug" ]; then
     echo "file /etc/debug $fw/debug.note 644 0 0"
     for t in peek slicpoke tdmpoke fxotool; do
         [ -f "$fw/tools/$t.arm" ] && echo "file /usr/sbin/$t $fw/tools/$t.arm 755 0 0"

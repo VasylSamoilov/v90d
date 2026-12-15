@@ -1,0 +1,11 @@
+#!/bin/sh
+# The factory device tree as a download (fw/probe/probelib.sh, probe_tree).
+# Ours; written for this image.
+. "${PROBE_LIB:-/etc/probe/probelib.sh}"
+RUN=${PROBE_RUN:-/tmp/probe}
+dev=${PROBE_MTD:-$(probe_mtd)}
+[ -n "$dev" ] || { probe_fail "500 No flash" "The flash of the box cannot be found."; exit 0; }
+probe_tree "$dev" > "$RUN/tree.$$" 2>/dev/null
+if [ -s "$RUN/tree.$$" ]; then probe_send "$RUN/tree.$$" "ht802-$PROBE_BOARD-factory.dtb" application/octet-stream
+else probe_fail "500 Not read" "The flash of the box cannot be read."; fi
+rm -f "$RUN/tree.$$"

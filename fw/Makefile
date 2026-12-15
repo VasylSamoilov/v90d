@@ -16,7 +16,8 @@
 #                   same around the build/v90d.zimage that is there
 #   make release DVF9919=1
 #                   the HT802 file with a second loader in it, for HT802s on
-#                   the DVF9919 (not in the published release yet; below)
+#                   the DVF9919, and the image with that board's probe in it
+#                   (fw/probe; not in the published release yet; below)
 #   make tools      the helpers; make test-v90nv, make test-release: the tests
 #   make test-host  the tests of those that run on the build machine alone
 #                   (no toolchain, no qemu; the top level's make check-host)
@@ -109,7 +110,7 @@ kernel: parts
 	./kernel/apply.sh $(LINUX)
 	cmp -s kernel/ht802_defconfig $(LINUX)/arch/arm/configs/ht802_defconfig || \
 	  cp kernel/ht802_defconfig $(LINUX)/arch/arm/configs/ht802_defconfig
-	./mkinitramfs.sh $(if $(DEBUG),debug) > $(LIST).part
+	./mkinitramfs.sh $(if $(DEBUG),debug) $(if $(DVF9919),dvf9919) > $(LIST).part
 	@if cmp -s $(LIST).part $(LIST); then rm -f $(LIST).part; else mv $(LIST).part $(LIST); fi
 	$(KMAKE) ht802_defconfig
 	$(LINUX)/scripts/config --file $(KOUT)/.config --set-str INITRAMFS_SOURCE "$(LIST)"
@@ -181,15 +182,19 @@ REL_UIMAGE813 := $(if $(ALLOW_DEBUG),build/v90d-ht813-bench.uimage,$(REL)/v90d-h
 # DVF9919 (board 9610003730A, issue #115; refs/dvf9919-facts.md), built
 # with that board's device tree, which it puts in place of the HT802's
 # when it starts the one system image. Base and prog are then marked for
-# either processor, as the stock HT802 files are. Off until such a unit has
-# shown that our loader starts on it: without it the file and everything
-# in it stay exactly as they are.
+# either processor, as the stock HT802 files are. The image (for every
+# model) also gets the probe (fw/probe/probe.sh): on that board, with no
+# telephone line yet, a page to take its device tree and kernel log off it
+# and to go back to stock; on any other box it ends at once. Off until such
+# a unit has shown that our loader starts on it: without it the file and
+# everything in it stay exactly as they are. That loader is made in the
+# release's own recipe, once the kernel is built: its tree comes out of the
+# kernel's build (on a clean tree there is none before that).
 DTB9919     := $(KOUT)/arch/arm/boot/dts/dspg/dvf99-ht802-dvf9919.dtb
 LOADER9919  := loader/build/dvf9919/loader.uimage
 .PHONY: release release-image loader test-release test-v90nv test-v90nv-host test-host
 loader:
 	$(MAKE) -C loader
-	$(if $(DVF9919),$(MAKE) -C loader SOC=dvf9919 DTB=$(DTB9919))
 release-image:
 	@mkdir -p $(REL)
 	$(MAKE) kernel DEBUG= KARGS= LIST=$(CURDIR)/$(REL)/initramfs.list
@@ -201,6 +206,7 @@ release: loader tools/v90nv.host $(if $(ALLOW_DEBUG),,release-image)
 	@test -f $(REL_ZIMAGE813) || { echo "$(REL_ZIMAGE813) is not there: make uimage DEBUG=1 (it builds the kernel)"; exit 1; }
 	@test -f $(REL_ZIMAGE801) || { echo "$(REL_ZIMAGE801) is not there: make uimage DEBUG=1 (it builds the kernel)"; exit 1; }
 	@if [ -z "$(ALLOW_DEBUG)" ] && grep -q debug.note $(REL)/initramfs.list; then echo "the release image has the bring-up shell in it"; exit 1; fi
+	$(if $(DVF9919),$(MAKE) -C loader SOC=dvf9919 DTB=$(DTB9919))
 	@mkdir -p $(REL)
 	@printf 'v90d: this partition is not used. It is here because the stock boot\nloader only starts a set whose third part names the other two.\n' > $(REL)/prog.txt
 	python3 tools/mkuimage.py $(REL_ZIMAGE) $(REL_UIMAGE802) $(VERSION) ht802
@@ -245,6 +251,7 @@ test-v90nv: test-v90nv-host tools/v90nv.arm
 test-host: test-v90nv-host
 	tools/test_confpack.sh
 	tools/test_startgood.sh
+	tools/test_probe.sh
 	tools/test_quiet.sh
 	tools/test_bbsfetch.sh
 	tools/test_fwupdate.sh
