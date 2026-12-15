@@ -1920,6 +1920,92 @@ static void test_mss_cap(void)
     CHECK_EQ_I(status()->counters.mss_clamped, 1);
 }
 
+/* a control packet framed with the given ACCM (0: control octets bare) */
+static void push_cp_map(uint16_t proto, uint8_t code, uint8_t id,
+                        const uint8_t *d, size_t n, uint32_t accm)
+{
+    uint8_t h[4] = { 0xff, 0x03, (uint8_t)(proto >> 8), (uint8_t)proto };
+    uint8_t p[300];
+
+    p[0] = code; p[1] = id; p[2] = (uint8_t)((n + 4) >> 8); p[3] = (uint8_t)(n + 4);
+    if (n) memcpy(p + 4, d, n);
+    push_raw(h, 4, p, n + 4, accm);
+}
+
+/* Issue #113: KallistiOS libppp (a Dreamcast running openMenu), once it
+ * has Acked our request and its ACCM of 0, sends every frame with its
+ * control octets bare, LCP too (RFC 1662 7.1 would have LCP in the
+ * default map). It must be heard before LCP is Opened and again when the
+ * link renegotiates (it missed our Ack and asked again): we take as they
+ * come the octets our own ACCM does not ask the peer to escape, Opened or
+ * not, and remove only those it does. */
+static void test_bare_control_octets(void)
+{
+    ppp_config_t c;
+    frame_t *cr;
+    /* libppp's request: ACCM 0, Magic-Number, ACFC */
+    const uint8_t kos[] = { 2, 6, 0, 0, 0, 0, 5, 6, 0x6b, 0x20, 0xf9, 0x08, 8, 2 };
+    const uint8_t login[] = { 5, 'a', 'l', 'i', 'c', 'e',
+                              10, 'w', 'o', 'n', 'd', 'e', 'r', 'l', 'a', 'n', 'd' };
+
+    base_cfg(&c);
+    c.auth = PPP_AUTH_PAP;
+    start(&c);
+    pull();
+    cr = find(PPP_PROTO_LCP, PPP_CONF_REQ);
+    CHECK(cr != NULL);
+    if (!cr) return;
+    CHECK(status()->rx_accm == 0);
+    /* its Ack of our request, then its own request, both bare */
+    push_cp_map(PPP_PROTO_LCP, PPP_CONF_ACK, cr->d[1], cr->d + 4, cr->n - 4, 0);
+    push_cp_map(PPP_PROTO_LCP, PPP_CONF_REQ, 1, kos, sizeof kos, 0);
+    pull();
+    CHECK_EQ_I(status()->counters.rx_bad_fcs, 0);
+    CHECK(find(PPP_PROTO_LCP, PPP_CONF_ACK) != NULL);
+    CHECK_EQ_I(status()->lcp_state, PPP_FSM_OPENED);
+
+    /* the same request again: a renegotiation, our new request and our Ack */
+    push_cp_map(PPP_PROTO_LCP, PPP_CONF_REQ, 2, kos, sizeof kos, 0);
+    pull();
+    cr = find(PPP_PROTO_LCP, PPP_CONF_REQ);
+    CHECK(cr != NULL);
+    CHECK(find(PPP_PROTO_LCP, PPP_CONF_ACK) != NULL);
+    CHECK(status()->rx_accm == 0);
+    if (!cr) return;
+    push_cp_map(PPP_PROTO_LCP, PPP_CONF_ACK, cr->d[1], cr->d + 4, cr->n - 4, 0);
+    CHECK_EQ_I(status()->counters.rx_bad_fcs, 0);
+    CHECK_EQ_I(status()->lcp_state, PPP_FSM_OPENED);
+    /* and its login, bare */
+    push_cp_map(PPP_PROTO_PAP, 1, 1, login, sizeof login, 0);
+    pull();
+    CHECK(find(PPP_PROTO_PAP, 2) != NULL);
+    CHECK_EQ_I(status()->phase, PPP_PHASE_NETWORK);
+
+    /* octets we do ask to have escaped are still removed when they come
+     * bare (RFC 1662 4.2): XON in the middle of the peer's request */
+    c.accm = 0x000a0000u;
+    start(&c);
+    pull();
+    CHECK(status()->rx_accm == 0x000a0000u);
+    {
+        uint8_t w[100];
+        uint8_t h[4] = { 0xff, 0x03, 0xc0, 0x21 };
+        uint8_t p[4 + sizeof kos];
+        size_t k, j;
+
+        p[0] = PPP_CONF_REQ; p[1] = 1; p[2] = 0; p[3] = (uint8_t)sizeof p;
+        memcpy(p + 4, kos, sizeof kos);
+        k = ppp_hdlc_encode(w, sizeof w, h, 4, p, sizeof p, 0x000a0000u, 1);
+        for (j = k; j > 5; j--)
+            w[j] = w[j - 1];
+        w[5] = 0x11;                        /* inserted on the way */
+        ppp_input_bytes(&S, w, k + 1);
+    }
+    pull();
+    CHECK_EQ_I(status()->counters.rx_bad_fcs, 0);
+    CHECK(find(PPP_PROTO_LCP, PPP_CONF_ACK) != NULL);
+}
+
 static void test_compression_and_accm(void)
 {
     ppp_config_t c;
@@ -2674,6 +2760,7 @@ int main(void)
     test_pending_chap();
     test_ipcp();
     test_data_and_lcp_codes();
+    test_bare_control_octets();
     test_compression_and_accm();
     test_mss_clamp();
     test_mss_link();

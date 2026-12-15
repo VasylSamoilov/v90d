@@ -64,6 +64,7 @@ static void scr_id(ppp_fsm_t *f, int again)
         f->restart_count--;
     if (!again)
         f->req_id = f->next_id++;
+    f->answered = 0;
     n = f->ops->build_cr(f, f->scratch, f->scratch_size);
     f->ops->send(f, PPP_CONF_REQ, f->req_id, f->scratch, n, NULL, 0);
     start_timer(f);
@@ -341,12 +342,16 @@ static void rca(ppp_fsm_t *f, uint8_t id, const uint8_t *opts, size_t len)
         break;
     }
     /* RFC 1661 5.2: the identifier must match our last request and the
-     * options must be exactly the ones we sent; otherwise discard */
-    if (id != f->req_id)
+     * options must be exactly the ones we sent; otherwise discard. So is
+     * a second Ack of a request already answered: the peer's answer to a
+     * copy of it (a retransmission that waited in its modem's buffer with
+     * the first, issue #113), not a reason to tear the link down */
+    if (id != f->req_id || f->answered)
         return;
     n = f->ops->build_cr(f, f->scratch, f->scratch_size);
     if (n != len || (n && memcmp(f->scratch, opts, n) != 0))
         return;
+    f->answered = 1;
 
     switch (ST(f)) {
     case PPP_FSM_REQ_SENT:
@@ -393,8 +398,10 @@ static void rcn(ppp_fsm_t *f, uint8_t code, uint8_t id,
     default:
         break;
     }
-    if (id != f->req_id)
+    /* as for an Ack: one answer per request */
+    if (id != f->req_id || f->answered)
         return;
+    f->answered = 1;
 
     switch (st) {
     case PPP_FSM_REQ_SENT:

@@ -381,7 +381,14 @@ static void lcp_down(ppp_fsm_t *f)
     p->tx_accm = 0xffffffffu;
     p->peer_magic = 0;
     p->tx_pfc = p->tx_acfc = p->rx_pfc = p->rx_acfc = 0;
-    p->rx.rx_accm = 0xffffffffu;
+    /* Until LCP is Opened again, the octets our own ACCM leaves alone are
+     * taken as they come, escaped or not, and only those it maps are
+     * removed (RFC 1662 4.2). A caller that keeps sending in the map it
+     * Acked, its LCP included, is heard while the link renegotiates:
+     * KallistiOS libppp (Dreamcast, openMenu) does, and with the default
+     * map of all ones here it was never heard again (issue #113). What we
+     * send stays in the default map until LCP is Opened (tx_frame). */
+    p->rx.rx_accm = p->cfg.accm;
     p->lcp.peer_mru = 0;
 
     if (f->state == PPP_FSM_CLOSING || f->state == PPP_FSM_STOPPING)
