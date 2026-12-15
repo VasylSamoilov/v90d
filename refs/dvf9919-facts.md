@@ -212,10 +212,14 @@ on every start:
    info U-Boot reads out of the factory partition, the Ethernet part
    (offset 0x344), the interface (0x348) and the RMII clock source
    (0x674). Printed (muted) as "clksrc: %d, eth: %d". The part numbers
-   [I: from the kernel's list of names and the code paths]: 6 KSZ8081, 9
-   YT8512H (1 KSZ8873, 2 KSZ8863, 3 KSZ8051, 4 KSZ8031, 5 RTL8363SB, 7
-   QCA8334, 8 RTL8304MB, 10 RTL8363NB). Clock source 0 external, 1
-   internal.
+   [V: the stock kernel's hardware-info printer reads offset 0x344 at
+   0xC0014E78 and jumps through the table at 0xC0014E8C]: 0 KSZ8873, 1
+   IC+, 2 KSZ8051, 3 KSZ8863, 4 KSZ8031, 5 RTL8363SB, 6 KSZ8081, 7
+   QCA8334, 8 RTL8304MB, 9 YT8512H, 10 RTL8363NB; interface 0 prints
+   "RGMII" (0xC0014F10). U-Boot's own branches agree: part 6 gets the
+   KSZ8081's registers, part 9 the YT8512H's (item 6). Clock source 0
+   external, 1 internal [I: the order of the strings "External",
+   "Internal" and U-Boot's code].
 2. **Mode** [V: 0x41028938]: interface 0 is RGMII (clock mode 4, GCR1
    mode 1), 1 is RMII (clock mode 2, GCR1 mode 4), anything else
    "Invalid ethernet interface mode". BGPIO31 is taken off GPIO, then
@@ -243,6 +247,40 @@ on every start:
    0x40C3 = 0x0030, 0x50 |= 0x40, 0x200A &= ~0x0400, 0x2027 &= ~0x8000,
    then BMCR = 0x8000. The MAC itself is only registered; nothing starts
    it unless a network command runs.
+
+### The KSZ8081 case, against the DVF9918 and the HT801 V3.0A
+
+- The HT801 V3.0A (9610003630A, issue #75) is the same generation as this
+  board: Si32260, W25Q128JV, a KSZ8081 its owner read off the part, but a
+  DVF99185 (DVF9918). v90d runs there with the HT802 tree's PHY at MDIO
+  address 0 and the generic driver (BOARDS.md). So this board very likely
+  has a KSZ8081 in RMII too [I: not read off this board; its factory data
+  says, offset 0x344 = 6].
+- The DVF9918's GPL U-Boot does for the KSZ8081 (refs/dvf99-core-facts.md
+  6.5): reset EGPIO10 low 15 ms, high, 150 ms; BMCR soft reset; register
+  0x16 bit 15 cleared; with the internal clock, register 0x1F bit 7 set
+  (50 MHz reference input). The owner's DVF9919 U-Boot [V]: the same
+  register steps, chosen the same way, from the factory data: part (0x344,
+  read at 0x41017498 into r9) == 6 at 0x4101759C, BMCR = 0x8000 at
+  0x410175B8, 100 us, register 0x16 read, bit 15 cleared (0x410175E8),
+  written (0x410175FC); then only if the clock source (0x674, read at
+  0x410174A0 into sl) == 1 (0x41017600), register 0x1F read, `|= 0x80`
+  (0x4101762C), written (0x4101763C). The one difference is the reset
+  line: DGPIO26 on the DVF9919 (0x410288F8, also for part 9), EGPIO10 in
+  the DVF9918's source.
+- So the KSZ8081's set-up, the 0x1F bit 7 included, is done by U-Boot on
+  every start, exactly when and as the stock code does it, and nothing of
+  ours writes a PHY register: the generic driver does no soft reset
+  (which would clear 0x1F bit 7, the suspected way the Micrel driver
+  stopped the V1.x boards in 0.7.2) and only touches BMCR and the
+  advertisement. Neither the stock kernel nor our build branches on the
+  part: the stock kernel only prints its name [V: 0xC0014E78].
+- The SLIC [I for this board]: the HT801 V3.0A runs its Si32260 as port
+  1 on channel 0 through SPI2, chip select DGPIO16, reset EGPIO21 (our
+  HT802 tree, which works there). That does not carry over as it is: the
+  stock DVF9919 kernel binds the other SPI block (SPI1, `dspg,spi-dmw`;
+  above). Nothing of the HT801 V3.0A's own factory tree, dump or log is in
+  the repository to compare pins with.
 
 ### What the stock kernel adds [V]
 
