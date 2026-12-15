@@ -1,10 +1,10 @@
 build/
 build-asan/
 __pycache__/
-/toolchain/
+/toolchain
 /libv90modem/
 /peers/
-/recon/
+/recon
 /fw/dl/
 /refs/itu/
 /refs/rfc/
