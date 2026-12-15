@@ -159,17 +159,18 @@ a reset loop ends in stock by itself, a hang after three power cycles.
 
 ## What differs, and where we stand
 
-- **The SLIC's SPI block** [V: the stock DVF9919 kernel; the HT812 GPL
-  tree]. The DVF9918 boards reach their SLICs through SPI2 (0x05E00000,
-  `dspg,spi-dcx`), which is what fw/drv and the line driver know. The stock
-  DVF9919 kernel for the HT802 instead binds `dspg,spi-dmw` (SPI1,
-  0x05D00000, IRQ 45, chip selects on GPIOs). On the HT812 (also a
-  DVF9919) the SLIC hangs on SPI1 with chip select BGPIO10, reset DGPIO25,
-  interrupt DGPIO24, PCM on TDM0 (0x05F00000). For this HT802 those lines
-  are in the board's own tree in its factory partition [U]. No driver of
-  ours speaks SPI1 yet [U: register layout].
-- **The lights** [U]: the HT812 has them on GPIO bank 4, 23 to 26; the
-  HT802 tree has EGPIO24 to 27.
+- **The SLIC's SPI block** [V: the board's factory tree, below; the stock
+  DVF9919 kernel; the GPL sources]. The DVF9918 boards reach their SLICs
+  through SPI2 (0x05E00000, `dspg,spi-dcx`). This board has its Si32260
+  on SPI1 (0x05D00000, `dspg,spi-dmw`), chip select BGPIO10, reset
+  DGPIO25, interrupt DGPIO24, PCM on TDM0 (0x05F00000): the same lines as
+  the HT812 (also a DVF9919). The line driver speaks SPI1 for this board
+  (below, "SPI1, the DMW block").
+- **The lights** [V: the factory tree]: WAN EGPIO24, RJ45 EGPIO23, PHONE1
+  EGPIO25, PHONE2 EGPIO26, where the HT802 tree has WAN 24, RJ45 25,
+  PHONE1 26, PHONE2 27 (so WAN is the same line, RJ45 two lower, the
+  phones one lower). Active low [I: the same flags as the DVF9918 trees,
+  whose lights are active low on the unit].
 - **Clocks** [V+I]: the AHB is 200 MHz, not the DVF9918's 133.33 MHz
   (below, "Clocks"). Our DVF9919 tree says so since rc2.
 - **CPU clock** [U]: the loader's busy waits are counted for 400 MHz. A
@@ -275,12 +276,12 @@ on every start:
   stopped the V1.x boards in 0.7.2) and only touches BMCR and the
   advertisement. Neither the stock kernel nor our build branches on the
   part: the stock kernel only prints its name [V: 0xC0014E78].
-- The SLIC [I for this board]: the HT801 V3.0A runs its Si32260 as port
-  1 on channel 0 through SPI2, chip select DGPIO16, reset EGPIO21 (our
-  HT802 tree, which works there). That does not carry over as it is: the
-  stock DVF9919 kernel binds the other SPI block (SPI1, `dspg,spi-dmw`;
-  above). Nothing of the HT801 V3.0A's own factory tree, dump or log is in
-  the repository to compare pins with.
+- The SLIC: the HT801 V3.0A runs its Si32260 as port 1 on channel 0
+  through SPI2, chip select DGPIO16, reset EGPIO21 (our HT802 tree, which
+  works there). That does not carry over as it is: this board's factory
+  tree puts it on SPI1 with other lines (below). The part and the way it
+  is driven are the same (one dual-channel part, both channels on one
+  select, as on the HT802 V1.x).
 
 ### What the stock kernel adds [V]
 
@@ -337,6 +338,91 @@ this board has, and whether it is at address 0, is in its factory data
   16, not a reading of the chip, and the 199.06 BogoMIPS were counted
   against that fast timer; neither gives the CPU's rate [U].
 
+## The board's factory tree [V]
+
+The owner read it off the unit with rc2's probe and attached it to issue
+#115 (`ht802-9610003730A-factory.dtb`, the 16384 octets rc2's probe cut
+it to; its header says 18371, but its struct and strings blocks end at
+octet 6083, so nothing of it is missing). Read as data, with `dtc`. GPIO
+cells are <controller bank pin flags>, bank 0 to 4 = A to E; Linux
+numbers are bank * 32 + pin.
+
+| what | factory tree | Linux GPIO |
+|---|---|---|
+| SLIC | `spi@05d00000`, `dspg,spi-dmw`, IRQ 0x2D (45), okay; child `dspg,dvf_si32178_spi` at reg 0, `spi-max-frequency` 1000000, `id` 0 | |
+| SLIC chip select | `cs-gpios` BGPIO10 | 42 |
+| SLIC reset | the child's `rst-gpio` DGPIO25 | 121 |
+| SLIC interrupt | `silabs_int`, `int-gpio` DGPIO24 (as on the HT812) | 120 |
+| SPI2 | `spi@05e00000`, `dspg,spi-dcx`, disabled | |
+| PCM | `tdm@05f00000` id 0 ("TDM0"), IRQ 0x3C (60), reset 9, okay; `tdm@06000000` id 1 disabled; `css` `tdm-ownership` 3 | |
+| lights | `LED_PHONE1` EGPIO25, `LED_PHONE2` EGPIO26, `LED_WAN` EGPIO24, `LED_RJ45` EGPIO23, flags 0 | 153, 154, 152, 151 |
+| reset button | `reset_button` CGPIO23 | 87 |
+| Ethernet | `st,spear600-gmac`, `rmii`, `fixed-link` 100 full, an empty `mdio` | |
+| RAM | `<0x40000000 0x8000000>`, 128 MiB | |
+
+- The owner reported the SLIC as an Si32260, dual channel: one part for
+  both ports, its two channels on the one chip select, as on the HT802
+  V1.x and the HT801 V3.0A. The stock kernel's SPI glue for it asks SPI
+  mode 3, 8 bits (GPL `drivers/gs/gs-slic.c`, `si3217x_spi_probe`) and
+  only claims the reset line; the closed module pulses it.
+- "TDM0" at 0x05F00000 is the block the DVF9918 boards use for PCM, and
+  that the line driver and `refs/dvf99-io-facts.md` 0.3 call TDM1 (GPL
+  `DVF_TDM1_BASE`, `RESET_TDM1` = 9, IRQ 60): only the name differs.
+- The Ethernet is the fixed link of every GPL and DVF9918 factory tree;
+  the stock kernel attaches the PHY on the bus all the same (above,
+  "What the stock kernel adds").
+- The factory partition: U-Boot's `flash_boot` copies `qspi read.partial
+  factory ${devtree_addr} 0x4000`, which is the partition from offset
+  0x4000 to its end (GPL U-Boot `drivers/mtd/dspg-qspi.c`, `read.partial`:
+  `part->size - offset` octets), 32 KiB of the 48 KiB partition, not 16.
+  Our probe reads as much since this tree (`probe_tree`).
+
+### SPI1, the DMW block [V: GPL Linux 3.4.20 `drivers/spi/spi-dspg-dmw.c`; I where marked]
+
+32-bit registers at 0x05D00000: CFG 0x00, RATE 0x04, INT_EN 0x08,
+INT_STAT 0x0C, INT_CLR 0x10, INT_CAUSE 0x14, TX 0x18, RX 0x1C, DELAY
+0x20, RX_BUFF 0x3C, DBG 0x40; FIFOs of 16.
+
+- CFG: bit 31 on, 18 and 17 flush the FIFOs, 16 and 15 DMA, 8 ignore
+  what comes in, 7 select driven directly, 6 software select, 5 MSB
+  first, 4 and 3 hold / off for select 1, 2 and 1 for select 0, bit 0 the
+  clock's polarity (the GPL driver sets it for SPI_CPOL clear: 0 for mode
+  3).
+- INT_EN, INT_STAT, INT_CLR: bit 0 the receive FIFO at its watermark,
+  1 receive timeout, 2 receive underrun, 8 transmit FIFO at its
+  watermark, 9 transmit overrun; INT_EN bits 7:4 are the receive
+  watermark less 1, bits 15:12 the transmit's. INT_STAT bit 10 "done"
+  (an "idle" bit 15 is defined, never used). The GPL driver empties the receive FIFO by reading RX while
+  INT_STAT bit 0 is set with INT_EN at 0 (a watermark of one octet).
+- RATE: a code, the smallest that brings the clock divided at or below
+  the wanted rate: the GPL driver starts from clock / rate (2 at least)
+  and halves, rounding up, while that is above 2, at most 10 times. So
+  the divider is 2 << code [I]. The block's clock is the bus clock (GPL
+  `clock.c`: `spi1` is an AHB child, gate 38; `RESET_SPI1` = 38): at 200
+  MHz and 1 MHz wanted, code 7, 781 kHz [I: computed].
+- Per transfer (GPL, without DMA): RATE, DELAY = 0x100, CFG with the
+  flush, then without; INT_EN 0 and INT_CLR all; wait for "done", CFG |=
+  on; octets into TX; on the receive watermark, octets out of RX. With
+  chip selects on GPIOs (as here) the block's own select is never used.
+- U-Boot sets the block up on every start [V: the owner's U-Boot,
+  `board_init` 0x410282A8 calls 0x41028E4C, which is GPL U-Boot
+  `board/dspg/evb99/spi.c` `board_spi_init` for `CONFIG_HT81X_QSPI`]:
+  `spi1` out of reset and its clock on; BGPIO8 (data out), BGPIO9 (data
+  in) and BGPIO12 (clock) taken off GPIO with pulls; BGPIO10 and EGPIO10
+  left GPIOs; the `spi1` pads on; then the same for SPI2. Neither the stock
+  kernel nor ours sets these pins (as for SPI2 on the DVF9918 boards).
+
+What the line driver does with it (`v90d,dvf9919-line`): the same polled
+access as on SPI2, one octet per chip-select frame with interrupts off:
+CFG = mode 3, MSB first, select 0, direct (0xA8) with the flush and
+without, INT_EN 0, INT_CLR all, select low, wait for "done", CFG |= on,
+the octet into TX, wait for the receive watermark, RX read, select high.
+RATE from the node's clock (the tree's 200 MHz bus clock, code 7) and
+DELAY 0x100 once at probe, after the gate and reset U-Boot has already
+set. The interrupt line DGPIO24 is not used: the driver polls the hook,
+as on every board. Port 2 is the part's second channel, found by reading
+the part's family on the one select (as on the HT802 V1.x).
+
 ## What our DVF9919 build does (make release DVF9919=1)
 
 - `ht802core.dvf9919.bin`: our loader built for this memory map
@@ -351,11 +437,20 @@ this board has, and whether it is at address 0, is in its factory data
   (`CONFIG_ARM_PATCH_PHYS_VIRT`, `CONFIG_AUTO_ZRELADDR`) and takes the
   appended tree (`CONFIG_ARM_APPENDED_DTB`). No `mach-dvf99` change.
 - `dvf99-ht802-dvf9919.dts`: the HT802 tree with RAM at 0x40000000 (128
-  MiB), without the lights and ramoops, with the line device off, the
-  bus clock at 200 MHz and the Ethernet PHY found on the MDIO bus and
-  driven by the generic driver (above; rc1 had a fixed link and 133.33
-  MHz). With no line device the daemon never starts. Checked as built by
-  `fw/tools/test_dvf9919_tree.sh` (make release DVF9919=1).
+  MiB), without ramoops, the bus clock at 200 MHz, the Ethernet PHY found
+  on the MDIO bus and driven by the generic driver (above; rc1 had a
+  fixed link and 133.33 MHz), and since the factory tree the line on SPI1
+  with its lines and the lights at theirs (`v90d,dvf9919-line`, above;
+  rc1 and rc2 had the line off and no lights). With the line device
+  there, `/dev/v90line` exists, the probe ends at once and the daemon
+  runs as on the other boards: its page, its confirmation of the start
+  (`rcS`: up a minute, the daemon alive and, on a board new to this
+  firmware, the network heard), no serial dump and no shell on ttyS0. A
+  SLIC that does not answer leaves `/dev/v90line` there (the driver
+  registers port 1 before its thread brings the part up), so the daemon
+  and its page with "Back to the stock firmware" run all the same [I: as
+  on the DVF9918 boards; not seen on this one]. Checked as
+  built by `fw/tools/test_dvf9919_tree.sh` (make release DVF9919=1).
 - The probe (`fw/probe/`, in the image of every model when DVF9919=1):
   started by init after `rcS`, it ends at once unless the device tree in
   force is this one (compatible `dspg,dvf9919`, which no DVF9918 box is
@@ -390,8 +485,9 @@ this board has, and whether it is at address 0, is in its factory data
   unless its Origin, or else its Referer, names that Host apart from case
   (the daemon's rule: neither header, refused). Its page, at `/` and
   `/firmware`, offers
-  the factory device tree (flash 0x8000, as long as its header says, 16
-  KiB at most), the kernel log, a few system facts (`/proc` and the
+  the factory device tree (flash 0x8000, as long as its header says, 32
+  KiB at most: to the partition's end, what U-Boot copies; 16 KiB at most
+  in rc2), the kernel log, a few system facts (`/proc` and the
   Ethernet port's state, the MDIO bus) and "Back to the stock firmware",
   which hands the same form to `v90nv serve-stock` as the daemon's page
   does. A start is confirmed only once that page has been sent to an
@@ -405,26 +501,30 @@ this board has, and whether it is at address 0, is in its factory data
   boxes get from the same file (with DVF9919=1 it carries the probe, which
   does nothing on them).
 - Room [V: `make release` with and without DVF9919=1 from a clean
-  build, 2026-12-15, 0.18.21.1 sources with the serial dump and shell]:
-  `base` holds a system image of 3145216 octets at most (0x300000 less
-  the stock header). Octets left:
+  build, 2026-12-15, with the SPI1 line driver, the lights and the 32 KiB
+  tree read]: `base` holds a system image of 3145216 octets at most
+  (0x300000 less the stock header). Octets left:
 
   | model | without DVF9919=1 | with it |
   |---|---|---|
-  | HT802 | 3135148 (10068 left) | 3144020 (1196 left) |
-  | HT801 | 3135175 (10041 left) | 3144047 (1169 left) |
-  | HT813 | 3135171 (10045 left) | 3144043 (1173 left) |
+  | HT802 | 3134036 (11180 left) | 3143340 (1876 left) |
+  | HT801 | 3134063 (11153 left) | 3143367 (1849 left) |
+  | HT813 | 3134059 (11157 left) | 3143363 (1853 left) |
 
-  The probe costs 8872 octets compressed (7904 before the serial dump and
-  the shell). The DVF9918 loader is the same 7488 octets as v0.18.21's
-  (`cmp` against the payload of its released `ht802core.bin`).
+  Two clean builds of these sources gave the same images (same CRC). The
+  sources before the SPI1 work, built clean the same day, gave 3144492
+  for the HT802 with DVF9919=1, and on the day before 3144020: the
+  compressed size moves by some hundreds of octets with no change to the
+  image's contents we can name, so a margin under about 1 KiB is not
+  safe to count on. The DVF9918 loader is the same 7488 octets as
+  v0.18.21's (`cmp` against the payload of its released `ht802core.bin`).
 
 ## What would settle the unknowns
 
 1. A UART log of one stock boot of the unit (U-Boot banner, `bdinfo`,
    Linux's first lines: memory, clocks, the SPI and TDM probes).
-2. The device tree in the unit's `factory` partition (at factory offset
-   0x4000 on the DVF9918 boards, HARDWARE.md; U-Boot hands 16 KiB of it to
-   the kernel), for the SLIC's chip select, reset and interrupt lines. A
-   clip reader on the flash gets it without changing anything; so does the
-   probe's page, if our system comes up on the unit with its network.
+2. Settled: the device tree in the unit's `factory` partition, read with
+   rc2's probe (above, "The board's factory tree").
+3. Whether the SLIC answers on SPI1 as driven here (the line driver's
+   `stats` and kernel log on the unit: the part's family read on select
+   0, "dual-channel SLIC on chip select 0", both ports up).
