@@ -22,6 +22,10 @@ typedef struct {
     int  once[2];               /* the two once-a-call names have been said */
 } dcnow_t;
 
+/* this box's name at Dreamcast Now: the SHA-256 of its hardware address as
+ * "00:0B:82:B0:AC:DB" (upper case, colons), 64 lower-case hex digits and a 0;
+ * the reports' path and the profile page (dreamcast.online/now/configure/) */
+void dcnow_box(const uint8_t mac[6], char out[65]);
 /* a call begins; mac is this box's hardware address */
 void dcnow_start(dcnow_t *d, const uint8_t mac[6]);
 const char *dcnow_path(const dcnow_t *d);

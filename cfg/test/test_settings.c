@@ -2019,6 +2019,49 @@ static void test_services_page(void)
     settings_set_svc_rows(NULL);
 }
 
+/* Services > Consoles > Dreamcast: with Dreamcast Now on, a link to the
+ * box's own profile page at dreamcast.online, which is named as the reports
+ * name the box: sha256("00:0B:82:B0:AC:DB") for that address (srv/dcnow.c,
+ * dcnow_box; test_srv checks the hash) */
+static void test_dcnow_profile(void)
+{
+    static const char box[] = "9941796663f052add3a4db47214b091ff28d4a5eff04494417f9ee32a1cacc3c";
+    static const char link[] = "<tr><th>Dreamcast Now profile</th><td><a target=_blank rel=noopener"
+        " href=http://dreamcast.online/now/configure/9941796663f052add3a4db47214b091ff28d4a5eff04494417f9ee32a1cacc3c/>"
+        "dreamcast.online/now</a> <small>Set your name and Gravatar picture there.</small></td></tr>\n";
+    cfg_t c;
+    char bad[65];
+
+    base(&c);
+    c.service = CFG_SERVICE_DREAMCAST;
+    settings_set_dcnow(box);
+    /* off: nothing */
+    c.dc_now = 0;
+    CHECK(settings_render_page(&c, SETTINGS_CONSOLES, 0, NULL, html, sizeof html) > 0);
+    CHECK(has(html, "<select name=\"dreamcast_now\">") && !has(html, "Dreamcast Now profile") && !has(html, "dreamcast.online"));
+    /* on: the link, right below the switch */
+    c.dc_now = 1;
+    CHECK(settings_render_page(&c, SETTINGS_CONSOLES, 0, NULL, html, sizeof html) > 0);
+    CHECK(has(html, link));
+    CHECK(has(html, "</select></td></tr>\n<tr><th>Dreamcast Now profile</th>"));
+    /* port 2's page: its own switch, the same box */
+    c.dc_now = 0; c.port2.service = CFG_SERVICE_DREAMCAST; c.port2.dc_now = 1;
+    CHECK(settings_render_page(&c, SETTINGS_CONSOLES2, 0, NULL, html, sizeof html) > 0);
+    CHECK(has(html, link));
+    c.port2.dc_now = 0;
+    CHECK(settings_render_page(&c, SETTINGS_CONSOLES2, 0, NULL, html, sizeof html) > 0);
+    CHECK(!has(html, "dreamcast.online"));
+    /* no name known (no address read), or not one: no link */
+    c.dc_now = 1;
+    memcpy(bad, box, sizeof bad); bad[10] = 'G';
+    settings_set_dcnow(bad);
+    CHECK(settings_render_page(&c, SETTINGS_CONSOLES, 0, NULL, html, sizeof html) > 0 && !has(html, "dreamcast.online"));
+    settings_set_dcnow("<script>");
+    CHECK(settings_render_page(&c, SETTINGS_CONSOLES, 0, NULL, html, sizeof html) > 0 && !has(html, "dreamcast.online"));
+    settings_set_dcnow(NULL);
+    CHECK(settings_render_page(&c, SETTINGS_CONSOLES, 0, NULL, html, sizeof html) > 0 && !has(html, "dreamcast.online"));
+}
+
 int main(void)
 {
     test_page();
@@ -2032,6 +2075,7 @@ int main(void)
     test_radius_page();
     test_diag_settings();
     test_consoles_page();
+    test_dcnow_profile();
     test_routes();
     test_services_page();
     test_apply();

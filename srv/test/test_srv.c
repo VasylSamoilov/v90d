@@ -1442,6 +1442,13 @@ static void test_dcnow(void)
     /* the box is named by the hash of its hardware address as text */
     dcnow_start(&d, mac);
     CHECK(strcmp(dcnow_path(&d), "/api/update/5735e6ba4783c425216f577172aea3f8339c2d8263b7340fa8a7b2e57cfcaed0/") == 0);
+    {   /* the same name for the profile page: sha256("00:0B:82:B0:AC:DB") */
+        static const uint8_t gs[6] = { 0x00, 0x0b, 0x82, 0xb0, 0xac, 0xdb };
+        dcnow_box(mac, hex);
+        CHECK(strcmp(hex, "5735e6ba4783c425216f577172aea3f8339c2d8263b7340fa8a7b2e57cfcaed0") == 0);
+        dcnow_box(gs, hex);
+        CHECK(strcmp(hex, "9941796663f052add3a4db47214b091ff28d4a5eff04494417f9ee32a1cacc3c") == 0);
+    }
     /* nothing asked yet: an empty report */
     CHECK_EQ_I(dcnow_body(&d, "", body, sizeof body), 0); CHECK(body[0] == 0);
     /* a name: its hash, on every report while it is the last one */

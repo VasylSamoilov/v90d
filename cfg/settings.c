@@ -349,6 +349,16 @@ int settings_page_of(const char *path, size_t len)
 static settings_svc_rows_fn svc_rows;
 void settings_set_svc_rows(settings_svc_rows_fn fn) { svc_rows = fn; }
 
+static char dcnow_box[65];
+void settings_set_dcnow(const char *box)
+{
+    size_t i, n = box ? strlen(box) : 0;
+    dcnow_box[0] = 0;
+    if (n != 64) return;
+    for (i = 0; i < 64; i++) if (!((box[i] >= '0' && box[i] <= '9') || (box[i] >= 'a' && box[i] <= 'f'))) return;
+    memcpy(dcnow_box, box, 65);
+}
+
 static char vpn_remote[48]; static int vpn_stored;
 void settings_set_vpn(const char *remote)
 {
@@ -639,6 +649,14 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
                 " DC-Net and Other send PPP login and game traffic directly to the server over unencrypted TCP."
                 " Only use trusted servers. Never reuse a personal password.</p><h2>Dreamcast Live</h2><table>\n");
     in_select(&b, "Dreamcast Now", F_DCNOW, c->dc_now, cfg_n_onoff, t_dcnow, 2);
+    if (c->dc_now == 1 && dcnow_box[0]) {
+        /* the site's own form for this box's name and picture; nothing of
+         * it passes through the box */
+        row_open(&b, "Dreamcast Now profile");
+        sb_puts(&b, "<a target=_blank rel=noopener href=http://dreamcast.online/now/configure/");
+        sb_puts(&b, dcnow_box); sb_puts(&b, "/>dreamcast.online/now</a> ");
+        row_close(&b, "Set your name and Gravatar picture there.");
+    }
     in_select(&b, "Console on the network", F_DCLAN, c->dc_lan, cfg_n_onoff, t_dclan, 2);
     in_select(&b, "Game ports from the router", F_DCUPNP, c->dc_upnp, cfg_n_onoff, t_dcupnp, 2);
     in_select(&b, "IWANGO games", F_DCIWANGO, c->dc_iwango, cfg_n_onoff, t_dciwango, 2);

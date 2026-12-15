@@ -49,7 +49,8 @@ the stock firmware stays in the box, one click away.
     games' dead server addresses turned to today's, the games' ports let
     in. Optional switches (per port, off unless you turn them on): the
     console as a host of its own on the network (DHCP), port mapping on the
-    router by UPnP, reporting to "Dreamcast Now", and a VPN for the IWANGO
+    router by UPnP, reporting to "Dreamcast Now" (with a link to the box's
+    profile there, for its name and picture), and a VPN for the IWANGO
     games (below).
   - **Saturn**: two consoles that telephone each other (NetLink), each
     dialling into its own box, joined over the network. Dial `0` to wait,
