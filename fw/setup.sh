@@ -54,8 +54,11 @@ mkdir -p "$fw/build"
 if [ ! -x "$fw/build/$BB/busybox" ]; then
     echo "building busybox"
     cp "$fw/busybox.config" "$fw/build/$BB/.config"
-    make -s -C "$fw/build/$BB" ARCH=arm CROSS_COMPILE="$top/toolchain/$TC/bin/arm-linux-" oldconfig </dev/null >/dev/null
-    make -s -C "$fw/build/$BB" ARCH=arm CROSS_COMPILE="$top/toolchain/$TC/bin/arm-linux-" -j"$(nproc)" busybox
+    # Its banner's date is its release's, not the build's: the same busybox
+    # from every setup, so an image built here has the octets (and the size)
+    # of the one CI builds from the same commit, whatever the time zone.
+    TZ=UTC SOURCE_DATE_EPOCH=1684454400 make -s -C "$fw/build/$BB" ARCH=arm CROSS_COMPILE="$top/toolchain/$TC/bin/arm-linux-" oldconfig </dev/null >/dev/null
+    TZ=UTC SOURCE_DATE_EPOCH=1684454400 make -s -C "$fw/build/$BB" ARCH=arm CROSS_COMPILE="$top/toolchain/$TC/bin/arm-linux-" -j"$(nproc)" busybox
 fi
 ls -l "$fw/build/$BB/busybox"
 sh "$fw/mkvpn.sh"
