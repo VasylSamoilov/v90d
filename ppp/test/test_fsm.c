@@ -432,6 +432,91 @@ static void test_retransmit(void)
     CHECK_EQ_I(F.state, PPP_FSM_CLOSED);
 }
 
+/* Issue #113: a request that went out twice (retransmitted with the same
+ * identifier, both copies waiting in the caller's modem buffer) is Acked
+ * twice. Only the first Ack counts; the second, coming after the link is
+ * Opened, must not take it down and renegotiate (KallistiOS libppp, which
+ * then sends everything in the ACCM it Acked, was never heard again). The
+ * same for a second Nak or Reject: one answer per request (pppd tosses
+ * these too, fsm.c seen_ack). */
+static void test_duplicate_answer(void)
+{
+    static const uint8_t good[] = { 9, 3, 'G' };
+    static const uint8_t mine[] = { 1, 4, 0x05, 0xdc };
+    uint8_t first;
+    int sent;
+
+    /* Opened by Ack-Sent then Ack; the copy of the Ack changes nothing */
+    ppp_fsm_init(&F, &mock, NULL, scratch, sizeof scratch);
+    acks = naks = rejs = 0;
+    ppp_fsm_open(&F);
+    ppp_fsm_up(&F);
+    ppp_fsm_tick(&F, F.restart_ms);             /* the same request again */
+    first = F.req_id;
+    pkt(PPP_CONF_REQ, 0x51, good, 3);
+    CHECK_EQ_I(F.state, PPP_FSM_ACK_SENT);
+    pkt(PPP_CONF_ACK, first, mine, 4);
+    CHECK_EQ_I(F.state, PPP_FSM_OPENED);
+    logbuf[0] = 0; sent = n_sent;
+    pkt(PPP_CONF_ACK, first, mine, 4);
+    CHECK_EQ_I(F.state, PPP_FSM_OPENED);
+    CHECK_EQ_I(n_sent, sent);
+    CHECK(!has(logbuf, "tld"));
+    CHECK_EQ_I(acks, 1);
+    /* and a stray Nak or Reject of the answered request is no news either */
+    pkt(PPP_CONF_NAK, first, mine, 4);
+    pkt(PPP_CONF_REJ, first, mine, 4);
+    CHECK_EQ_I(F.state, PPP_FSM_OPENED);
+    CHECK_EQ_I(n_sent, sent);
+    CHECK_EQ_I(naks + rejs, 0);
+
+    /* Ack-Rcvd: the copy of the Ack is not a crossed connection */
+    ppp_fsm_init(&F, &mock, NULL, scratch, sizeof scratch);
+    ppp_fsm_open(&F);
+    ppp_fsm_up(&F);
+    first = F.req_id;
+    pkt(PPP_CONF_ACK, first, mine, 4);
+    CHECK_EQ_I(F.state, PPP_FSM_ACK_RCVD);
+    sent = n_sent;
+    pkt(PPP_CONF_ACK, first, mine, 4);
+    CHECK_EQ_I(F.state, PPP_FSM_ACK_RCVD);
+    CHECK_EQ_I(n_sent, sent);
+    pkt(PPP_CONF_REQ, 0x52, good, 3);
+    CHECK_EQ_I(F.state, PPP_FSM_OPENED);
+
+    /* a Nak answers the request: its copy is not a second Nak, while the
+     * request that follows is answered afresh */
+    ppp_fsm_init(&F, &mock, NULL, scratch, sizeof scratch);
+    acks = naks = rejs = 0;
+    ppp_fsm_open(&F);
+    ppp_fsm_up(&F);
+    first = F.req_id;
+    pkt(PPP_CONF_NAK, first, mine, 4);
+    CHECK_EQ_I(naks, 1);
+    CHECK(F.req_id != first);
+    pkt(PPP_CONF_NAK, first, mine, 4);
+    CHECK_EQ_I(naks, 1);
+    pkt(PPP_CONF_ACK, F.req_id, mine, 4);
+    CHECK_EQ_I(F.state, PPP_FSM_ACK_RCVD);
+    CHECK_EQ_I(acks, 1);
+
+    /* a retransmission is a new chance to answer: a peer that missed the
+     * Ack to its own request may Ack ours again after a Restart; in
+     * Req-Sent that Ack still counts (the copy went out after it) */
+    ppp_fsm_init(&F, &mock, NULL, scratch, sizeof scratch);
+    acks = 0;
+    ppp_fsm_open(&F);
+    ppp_fsm_up(&F);
+    first = F.req_id;
+    pkt(PPP_CONF_ACK, first, mine, 4);
+    CHECK_EQ_I(F.state, PPP_FSM_ACK_RCVD);
+    ppp_fsm_tick(&F, F.restart_ms);             /* Ack-Rcvd TO+: a new request */
+    CHECK_EQ_I(F.state, PPP_FSM_REQ_SENT);
+    pkt(PPP_CONF_ACK, F.req_id, mine, 4);
+    CHECK_EQ_I(F.state, PPP_FSM_ACK_RCVD);
+    CHECK_EQ_I(acks, 2);
+}
+
 static void test_validation(void)
 {
     uint8_t p[80];
@@ -512,6 +597,7 @@ int main(void)
     test_nak_rej();
     test_null_ack();
     test_retransmit();
+    test_duplicate_answer();
     test_validation();
     T_REPORT("test_fsm");
 }

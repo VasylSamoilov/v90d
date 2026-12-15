@@ -112,6 +112,33 @@ test-interop: $(BUILD)/interop_pppd $(BUILD)/pppd_shim.so
 	@echo "== running interop against pppdump and pppd =="
 	./$(BUILD)/interop_pppd $(BUILD)
 
+# Interop against KallistiOS libppp, the Dreamcast's PPP stack (openMenu,
+# issue #113), built from a KallistiOS checkout's own sources into this
+# test alone (host only, never shipped; nothing of KOS is kept in this
+# tree): make test-kos KOS_ADDONS=<KallistiOS>/addons
+KOS_ADDONS ?=
+KOS_SRC    := $(addprefix $(KOS_ADDONS)/libppp/,ppp.c lcp.c pap.c ipcp.c)
+KOS_CFLAGS := -std=gnu11 -O1 -w -DPPP_DEBUG -include test/kos_shim/prelude.h \
+              -Itest/kos_shim -I$(KOS_ADDONS)/include -I$(KOS_ADDONS)/libppp -Itest
+KOS_SHIM   := $(wildcard test/kos_shim/*.h test/kos_shim/*/*.h) test/kos_glue.h
+$(BUILD)/kos/%.o: $(KOS_ADDONS)/libppp/%.c $(KOS_SHIM) | $(BUILD)
+	@mkdir -p $(@D)
+	$(CC) $(KOS_CFLAGS) -c -o $@ $<
+$(BUILD)/kos/kos_glue.o: test/kos_glue.c $(KOS_SHIM) | $(BUILD)
+	@mkdir -p $(@D)
+	$(CC) $(KOS_CFLAGS) -c -o $@ $<
+KOS_OBJ := $(patsubst $(KOS_ADDONS)/libppp/%.c,$(BUILD)/kos/%.o,$(KOS_SRC)) $(BUILD)/kos/kos_glue.o
+$(BUILD)/interop_kos: test/interop_kos.c test/kos_glue.h $(KOS_OBJ) $(LIB_OBJ) $(LIB_HDR) | $(BUILD)
+	$(CC) $(CFLAGS) $(INC) -o $@ test/interop_kos.c $(KOS_OBJ) $(filter-out $(BUILD)/obj/test/%,$(LIB_OBJ))
+
+.PHONY: test-kos
+test-kos:
+	@test -n "$(KOS_ADDONS)" -a -f "$(KOS_ADDONS)/libppp/lcp.c" || \
+	  { echo "usage: make test-kos KOS_ADDONS=<KallistiOS checkout>/addons"; exit 2; }
+	@$(MAKE) --no-print-directory $(BUILD)/interop_kos
+	@echo "== running interop against KallistiOS libppp =="
+	./$(BUILD)/interop_kos $(KOS_ARGS)
+
 clean:
 	rm -rf $(BUILD) build-asan
 
