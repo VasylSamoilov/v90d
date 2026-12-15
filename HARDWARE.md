@@ -14,6 +14,9 @@ driver code is reproduced here.
 ## SoC and CPU
 - **DSPG DVF9918** (ARM926EJ-S, ARMv5TEJ), 400 MHz. `hw_features/cpu = dvf9918`.
   Confirmed on the unit; this is *not* the DVF9919 variant that newer boards use.
+  What differs on the DVF9919 (RAM at 0x40000000, U-Boot's addresses, the
+  SLIC's SPI block) and what is the same (gsboot, flash controller, reset)
+  is in refs/dvf9919-facts.md, with its sources.
 - No FPU, no hardware divide, no NEON (`neon_support=0`). Has ARMv5TE DSP
   multiplies. VIVT caches. One core.
 - Second on-chip DSP core "CSS" at 0x08200000 runs the closed voice firmware
@@ -666,7 +669,9 @@ left alone.
 - Container: 648-byte header (magic, per-file names/sizes/versions/masks) + each
   sub-file as 512-byte header (first 32 B AES-encrypted) + AES-CBC body. Multi-
   image: carries both DVF9918 and DVF9919 `boot`/`core`; `base` and `prog` are
-  single images shared across both SoC variants. The flasher `/bin/new_provision`
+  single images shared across both SoC variants (a DVF9919 unit takes
+  `ht802core.dvf9919.bin` and refuses a base or prog whose cpu text is
+  `dvf9918`: refs/dvf9919-facts.md). The flasher `/bin/new_provision`
   verifies magic + checksum + version/generation/hardware-mask only: **no
   public-key signature** (it links OpenSSL but imports only X509 cert-parse +
   MD5; "RSA+SHA256" in the status is the device TLS/provisioning cert, not image

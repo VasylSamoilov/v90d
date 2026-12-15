@@ -785,6 +785,24 @@ model or whose bits lack the unit's required bits; the file headers carry
 cpu "dvf9918", so a dvf9919 unit refuses it. The loader's part number check
 is the last gate: on an unknown board it leaves the stock set to start.
 
+HT802s on the DVF9919 (issue #115; refs/dvf9919-facts.md): `make release
+DVF9919=1` puts a second loader in the HT802 file as
+`ht802core.dvf9919.bin`, the way the stock files carry one core per
+processor, and marks base and prog "any". A DVF9918 unit takes exactly
+what it took before (core, base and prog payloads the same octets; only the
+cpu text of base and prog reads "any", as stock's does). The DVF9919
+loader is the same source built for RAM at 0x40000000 (`SOC=dvf9919`). It
+starts the one system image at 0x40008000 and, first, puts its own board's
+device tree in place of the HT802's that the image carries; whatever is
+not a zImage with one tree behind it it does not start, and the box goes
+back to stock. Its three-strikes rule and its way back are the DVF9918
+loader's, line for line. What it cannot cover: if it does not run at all
+on that silicon (a fault before it has counted a start), gsboot has no
+fallback and the box needs a serial console or a clip to come back. Its
+hardware access is the flash controller, the reset register and the RAM
+U-Boot itself uses on that board, but no unit has run it yet, so the
+option stays off in the published release.
+
 ### The stock header key in our files (decided by the owner, 2026-11-15)
 
 The stock upgrader only accepts a file whose header is encrypted with the
