@@ -33,7 +33,7 @@
 #include "page_gz.h"          /* made by mkpagegz.sh: /ui.css and /ui.js, gzipped */
 #include "vpn.h"
 
-enum { HC_FREE = 0, HC_RECV, HC_BODY, HC_SEND, HC_LINGER };
+enum { HC_FREE = 0, HC_RECV, HC_BODY, HC_SEND, HC_LINGER, HC_WAIT /* held for the owner: dcnow_wait */ };
 enum { V_ERROR = 0, V_HTML, V_JSON, V_CONFIG, V_HTML2, V_JSON2 /* port 2 */, V_CALLS, V_BBS, V_LOG, V_CALL_LOG, V_CALL_JSON, V_SYSLOG, V_CALL_SPEC };
 enum { M_GET, M_HEAD, M_POST, M_OTHER };
 
@@ -78,7 +78,9 @@ static const char *reason(int code)
     case 415: return "Unsupported Media Type";
     case 429: return "Too Many Requests";
     case 431: return "Request Header Fields Too Large";
+    case 502: return "Bad Gateway";
     case 503: return "Service Unavailable";
+    case 504: return "Gateway Timeout";
     default:  return "Internal Server Error";
     }
 }
@@ -943,6 +945,59 @@ static void hangup_done(httpd_t *h, httpd_conn_t *c, uint32_t now)
     respond_text(h, c, 303, "Location: /\r\n", NULL, 0, now);
 }
 
+/* ---- the Dreamcast Now profile (httpd_on_dcnow) ----------------------------- */
+
+static int dcnow_page(httpd_conn_t *c, const char *user, const char *note, const char *error, int saved)
+{
+    return settings_render_dcnow(user, note, error, saved, c->tx + HTTPD_HDR_RESERVE, HTTPD_BODY_MAX);
+}
+
+/* ask the owner to read (user NULL) or save, and hold the request: kind is
+ * c->dcnow's */
+static void dcnow_hold(httpd_t *h, httpd_conn_t *c, const char *user, const char *hash, int kind, uint32_t now)
+{
+    if (h->dcnow.start(h->dcnow.ctx, settings_dcnow(), user, hash, now) != 0) {
+        const char *busy = settings_dcnow_reason(DCPROF_BUSY);
+        finish(h, c, 503, CT_HTML, NULL, user ? dcnow_page(c, user, NULL, busy, 0) : dcnow_page(c, "", busy, NULL, 0), 0, now);
+        return;
+    }
+    c->dcnow = kind;
+    c->state = HC_WAIT;
+    c->deadline = now + HTTPD_DCNOW_WAIT_MS;
+}
+
+/* a held request, at each poll: answered once the owner has an outcome */
+static void dcnow_wait(httpd_t *h, httpd_conn_t *c, uint32_t now)
+{
+    char user[DCPROF_USER_MAX + 1];
+    int r;
+    user[0] = 0;
+    r = h->dcnow.poll ? h->dcnow.poll(h->dcnow.ctx, user, sizeof user, now) : DCPROF_UNREACHABLE;
+    if (r == DCPROF_RUNNING && !expired(now, c->deadline)) return;
+    if (r == DCPROF_RUNNING) r = DCPROF_TIMEOUT;
+    page_theme = c->dcnow_theme;
+    if (c->dcnow != 3)
+        finish(h, c, 200, CT_HTML, NULL, dcnow_page(c, user, r ? settings_dcnow_reason(r) : NULL, NULL, c->dcnow == 2), 0, now);
+    else if (r == DCPROF_OK)
+        respond_text(h, c, 303, "Location: /dreamcast/now?saved=1\r\n", NULL, 0, now);
+    else
+        finish(h, c, r == DCPROF_TIMEOUT ? 504 : 502, CT_HTML, NULL, dcnow_page(c, user, NULL, settings_dcnow_reason(r), 0), 0, now);
+}
+
+/* the form posted to /dreamcast/now is complete in tx[0..body_want) */
+static void dcnow_post(httpd_t *h, httpd_conn_t *c, uint32_t now)
+{
+    char user[DCPROF_USER_MAX + 1], hash[33];
+    const char *error;
+    int r = settings_dcnow_form(c->tx, c->body_want, user, hash, &error);
+    /* the email as it came: in the body, and in the head's buffer when it came with it */
+    memset(c->tx, 0, c->body_want);
+    memset(c->rx, 0, sizeof c->rx);
+    if (r) respond_text(h, c, 400, NULL, NULL, 0, now);
+    else if (error) finish(h, c, 400, CT_HTML, NULL, dcnow_page(c, user, NULL, error, 0), 0, now);
+    else dcnow_hold(h, c, user, hash, 3, now);
+}
+
 static void post_done(httpd_t *h, httpd_conn_t *c, uint32_t now)
 {
     char *body = c->tx + HTTPD_HDR_RESERVE;
@@ -954,6 +1009,7 @@ static void post_done(httpd_t *h, httpd_conn_t *c, uint32_t now)
     if (c->post_login == 1) { login_done(h, c, now); return; }
     if (c->post_login == 2) { vpn_done(h, c, now); return; }
     if (c->post_login == 3) { hangup_done(h, c, now); return; }
+    if (c->post_login == 4) { dcnow_post(h, c, now); return; }
     {
         /* the port is the page's: a post to a port-2 page says port=2, any
          * other page's does not (settings_apply reads it from the body) */
@@ -1077,6 +1133,21 @@ static void settings_request(httpd_t *h, httpd_conn_t *c, size_t n, int method, 
     c->post_firmware = page == SETTINGS_SYSTEM && query && qlen == 8 && !memcmp(query, "firmware", 8);
     c->post_page = page;
     take_body(h, c, n, HTTPD_POST_MAX, 0, now);
+}
+
+/* GET, HEAD or POST /dreamcast/now, the head c->rx[0..n) (httpd_on_dcnow) */
+static void dcnow_request(httpd_t *h, httpd_conn_t *c, size_t n, int method, const char *query, size_t qlen, uint32_t now)
+{
+    if (method == M_OTHER) { respond_text(h, c, 405, ALLOW_FORM, NULL, 0, now); return; }
+    if (!admin_door(h, c, n, method, now)) return;
+    if (!h->dcnow.start || !settings_dcnow()[0] || (h->cfg->dc_now != 1 && h->cfg->port2.dc_now != 1)) {
+        respond_text(h, c, 403, NULL, "Dreamcast Now is off.", method == M_HEAD, now);
+        return;
+    }
+    c->dcnow_theme = page_theme;
+    if (method == M_POST) take_body(h, c, n, SETTINGS_DCNOW_BODY_MAX, 4, now);
+    else if (method == M_HEAD) finish(h, c, 200, CT_HTML, NULL, dcnow_page(c, "", NULL, NULL, 0), 1, now);
+    else dcnow_hold(h, c, NULL, NULL, query && qlen == 7 && memcmp(query, "saved=1", 7) == 0 ? 2 : 1, now);
 }
 
 /* The head c->rx[0..n) announces a posted form: check it, collect the body
@@ -1242,6 +1313,10 @@ static void handle(httpd_t *h, httpd_conn_t *c, size_t n, uint32_t now)
     }
     if (settings_page_of(uri, plen) >= 0) {
         settings_request(h, c, n, method, settings_page_of(uri, plen), q ? q + 1 : NULL, q ? ulen - plen - 1 : 0, now);
+        return;
+    }
+    if (plen == 14 && memcmp(uri, "/dreamcast/now", 14) == 0) {
+        dcnow_request(h, c, n, method, q ? q + 1 : NULL, q ? ulen - plen - 1 : 0, now);
         return;
     }
     if (plen == 14 && memcmp(uri, "/dreamcast/vpn", 14) == 0) {
@@ -1519,6 +1594,12 @@ void httpd_on_firmware(httpd_t *h, const httpd_fw_t *fw)
 
 void httpd_on_bbs(httpd_t *h, status_bbs_rows rows, void *ctx) { h->bbs = rows; h->bbs_ctx = ctx; }
 
+void httpd_on_dcnow(httpd_t *h, const httpd_dcnow_t *d)
+{
+    if (d) h->dcnow = *d;
+    else memset(&h->dcnow, 0, sizeof h->dcnow);
+}
+
 void httpd_on_vpn(httpd_t *h, int (*keep)(void *ctx, const char *profile, size_t len), void *ctx)
 {
     h->vpn = keep;
@@ -1606,7 +1687,8 @@ void httpd_poll(httpd_t *h, uint32_t now_ms)
     }
     for (i = 0; i < HTTPD_MAX_CONN; i++) {
         httpd_conn_t *c = &h->conn[i];
-        if (c->state == HC_FREE) continue;
+        if (c->state == HC_WAIT) dcnow_wait(h, c, now_ms);     /* nothing to poll for while held */
+        if (c->state == HC_FREE || c->state == HC_WAIT) continue;
         if (expired(now_ms, c->deadline)) {
             h->stats.timeouts++;
             if (c->state == HC_RECV || c->state == HC_BODY) respond(h, c, 408, V_ERROR, 0, now_ms);

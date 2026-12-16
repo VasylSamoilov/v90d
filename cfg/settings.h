@@ -87,6 +87,7 @@
 
 #include <stddef.h>
 #include "config.h"
+#include "dcprof.h"
 
 #define SETTINGS_HTML_MAX  36864  /* settings_render_html never needs more */
 #define SETTINGS_BODY_MAX  8192   /* a browser's post of the whole form with
@@ -140,8 +141,27 @@ int settings_render_page_add(const cfg_t *c, int page, int saved, int add, const
 void settings_set_vpn(const char *remote);
 /* This box's name at Dreamcast Now (srv/dcnow.h, dcnow_box: 64 hex digits;
  * the daemon tells the web layer once at start). With Dreamcast Now on, the
- * Dreamcast page links to its profile page there. NULL or "": no link. */
+ * Dreamcast page has an Edit profile button for its profile there (dcprof.h):
+ * a pop-up (/ui.js) of /dreamcast/now, that page without the script. NULL or
+ * "": no button. settings_dcnow gives it back, "" for none. */
 void settings_set_dcnow(const char *box);
+const char *settings_dcnow(void);
+/* /dreamcast/now: the profile's form (section id=dcp, which the pop-up
+ * takes), posting user (the name) and email (the Gravatar email, blank: the
+ * picture stays). user fills the name ("" none); note says why it could not
+ * be read, under it; error why a save did not go through; saved says one did.
+ * NULL: none of them. */
+int settings_render_dcnow(const char *user, const char *note, const char *error, int saved, char *buf, size_t cap);
+/* what to say for an outcome of dcprof.h that is not DCPROF_OK */
+const char *settings_dcnow_reason(int outcome);
+/* The form posted back, body[0..len): 0 with the name (ASCII white space at
+ * either end taken off, as the site does) in user and the email's Gravatar
+ * hash in hash ("" for a blank email), or with *error saying what is wrong
+ * with them (user then holds what came, cut to fit); -1 when the body is
+ * malformed (a bad escape, another field, one twice or missing). The email
+ * is wiped from the decoder's memory before it returns. */
+#define SETTINGS_DCNOW_BODY_MAX (16 + 3 * (DCPROF_USER_MAX + DCPROF_EMAIL_MAX))
+int settings_dcnow_form(const char *body, size_t len, char user[DCPROF_USER_MAX + 1], char hash[33], const char **error);
 /* How many FXS ports the box has (the daemon tells the web layer once at
  * start: an HT801 has one, an HT802 two). With one, the settings pages show
  * no Port 2 switch, the port-2 paths (/line2, /modem2, /dreamcast2) do not

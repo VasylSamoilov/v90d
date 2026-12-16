@@ -37,6 +37,8 @@
  *   POST /hangup      body port=N&call=M, a line's Hang up button: sets
  *                     hangup_call (the checks of /restart and of a form;
  *                     409 when that call is not the line's or cannot be ended)
+ *   GET, POST /dreamcast/now   the box's Dreamcast Now profile: see
+ *                     httpd_on_dcnow()
  *
  * With an admin password in the config every view above needs a login: the
  * session cookie that POST /login hands out (a few sessions, each 15 minutes
@@ -163,7 +165,10 @@ typedef struct {
     size_t   file_left;          /* its octets not yet read */
     int      post_firmware;      /* return to Firmware after saving the daily check */
     int      post_page;          /* ... or the settings page (settings.h) it came from */
-    int      post_login;         /* the body being collected is a login form (1), a VPN profile (2) or a Hang up (3) */
+    int      post_login;         /* the body being collected is a login form (1), a VPN profile (2), a Hang up (3)
+                                    or the Dreamcast Now profile (4) */
+    int      dcnow;              /* held for the Dreamcast Now profile: its page (1), that after a save (2), a save (3) */
+    int      dcnow_theme;        /* the look that request asked for (page_theme) */
     char     rx[HTTPD_REQ_MAX];
     char     tx[HTTPD_TX_MAX];
 } httpd_conn_t;
@@ -208,6 +213,17 @@ typedef struct {
     void       *ctx;
 } httpd_fw_t;
 
+/* The owner's side of the Dreamcast Now profile (httpd_on_dcnow; the
+ * daemon's is srv/dcnowsvc.h): start a read (user NULL) or a save of user
+ * and hash ("" keeps the site's) for box, 0 or -1 while another runs; poll
+ * without waiting, DCPROF_RUNNING or the outcome with the name in user. */
+typedef struct {
+    int  (*start)(void *ctx, const char *box, const char *user, const char *hash, uint32_t now_ms);
+    int  (*poll)(void *ctx, char *user, size_t cap, uint32_t now_ms);
+    void  *ctx;
+} httpd_dcnow_t;
+#define HTTPD_DCNOW_WAIT_MS (DCPROF_TIME_MS + 2000u)  /* the most a request is held */
+
 /* Treat as private except the three timeouts, which may be changed after
  * httpd_init(), and stats, which may be read. */
 typedef struct httpd {
@@ -244,6 +260,7 @@ typedef struct httpd {
                                     of its status), 0 for none; the owner ends
                                     it if it is still that call, and clears it */
     httpd_fw_t      fw;
+    httpd_dcnow_t   dcnow;
     struct {                     /* client addresses with recent wrong logins */
         uint32_t    addr;        /* IPv4, host order (0: a client of no known address) */
         int         on;
@@ -298,6 +315,22 @@ void httpd_on_save(httpd_t *h, int (*save)(void *ctx, const cfg_t *newcfg), void
 /* The BBS page's boards (status.h, status_render_bbs); NULL = no list. */
 void httpd_on_bbs(httpd_t *h, status_bbs_rows rows, void *ctx);
 void httpd_on_vpn(httpd_t *h, int (*keep)(void *ctx, const char *profile, size_t len), void *ctx);
+/* The Dreamcast Now profile (dcprof.h), copied; NULL takes it away. GET
+ * /dreamcast/now is the page of its form (settings_render_dcnow), the name
+ * read from the site; POST there the form, user and email
+ * (settings_dcnow_form: only the email's hash goes on; the body is wiped
+ * once read). Both have the login, Host and Origin rules of the settings,
+ * and are 403 unless Dreamcast Now is on for a port, the box's name is known
+ * (settings_dcnow) and the owner's side is registered. The owner is asked
+ * to read or save, and the request is held (taking no other state of the
+ * server's loop, which goes on) until it has an outcome or
+ * HTTPD_DCNOW_WAIT_MS have passed. The page is then 200, with the name, or
+ * empty and why; a save that went through is 303 to /dreamcast/now?saved=1,
+ * one that did not the page with the reason and the name sent (502, 504 when
+ * too slow); 503 while another read or save runs; a form that is not
+ * acceptable 400 with the page, and a malformed one 400. HEAD shows the form
+ * without asking the site. */
+void httpd_on_dcnow(httpd_t *h, const httpd_dcnow_t *d);
 /* GET /log: a plain-text diagnostics dump (the daemon's recent log and the
  * kernel's) the owner can read or save and attach to a bug report, so a board
  * that misbehaves need not be opened for a serial console. Behind the same

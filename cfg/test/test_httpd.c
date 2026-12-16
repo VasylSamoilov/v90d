@@ -3015,6 +3015,171 @@ static void test_logout_guard(void)
     httpd_on_save(&H, on_save, &sv);
 }
 
+/* ---- the Dreamcast Now profile: held for the owner, who is faked here ---------- */
+
+static struct {
+    int  starts, busy, outcome, left, save;
+    char box[80], user[DCPROF_USER_MAX + 1], hash[40];
+} dn;
+static int dn_start(void *ctx, const char *box, const char *user, const char *hash, uint32_t t)
+{
+    (void)ctx; (void)t;
+    dn.starts++;
+    if (dn.busy) return -1;
+    snprintf(dn.box, sizeof dn.box, "%s", box);
+    dn.save = user != NULL;
+    snprintf(dn.user, sizeof dn.user, "%s", user ? user : "");
+    snprintf(dn.hash, sizeof dn.hash, "%s", hash ? hash : "-");
+    return 0;
+}
+static int dn_poll(void *ctx, char *user, size_t cap, uint32_t t)
+{
+    (void)ctx; (void)t;
+    if (dn.left < 0) return DCPROF_RUNNING;             /* never done */
+    if (dn.left > 0) { dn.left--; return DCPROF_RUNNING; }
+    snprintf(user, cap, "%s", dn.save ? dn.user : dn.outcome ? "" : "Old <Name> &");
+    return dn.outcome;
+}
+
+static void test_dcnow(void)
+{
+    static const char box[] = "9941796663f052add3a4db47214b091ff28d4a5eff04494417f9ee32a1cacc3c";
+    static const httpd_dcnow_t owner = { dn_start, dn_poll, NULL };
+    const char *here = "Host: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n";
+    const char *get = "GET /dreamcast/now HTTP/1.0\r\nHost: 192.168.1.2\r\n\r\n";
+    const char *form = "user=+Sonic+%26+Tails+&email=+MyEmailAddress%40example.com+";
+    cfg_t before = C;
+    resp_t r;
+    int len, c, i;
+
+    fixture();
+    memset(&dn, 0, sizeof dn);
+    dn.left = 3;
+    settings_set_dcnow(box);
+    /* nobody to ask, Dreamcast Now off, or the box unnamed: refused, nothing asked */
+    C.dc_now = 1;
+    CHECK_EQ_I(code_of(get), 403);
+    httpd_on_dcnow(&H, &owner);
+    C.dc_now = 0;
+    CHECK_EQ_I(code_of(get), 403);
+    CHECK_EQ_I(post_to("/dreamcast/now", here, form), 403);
+    C.dc_now = 1;
+    settings_set_dcnow(NULL);
+    CHECK_EQ_I(code_of(get), 403);
+    settings_set_dcnow(box);
+    CHECK_EQ_I(dn.starts, 0);
+    CHECK_EQ_I(code_of("PUT /dreamcast/now HTTP/1.0\r\nHost: 192.168.1.2\r\n\r\n"), 405);
+
+    /* the page: the owner asked to read, the request held until it answers */
+    dn.left = 5;
+    len = exchange(get, resp, sizeof resp);
+    CHECK(parse_resp(resp, len, &r) && r.code == 200 && r.clen == r.body_len);
+    CHECK_EQ_I(dn.starts, 1);
+    CHECK(strcmp(dn.box, box) == 0 && !dn.save);
+    CHECK(strstr(resp, "<section id=dcp>") != NULL);
+    CHECK(strstr(resp, "name=user size=28 maxlength=500 required value=\"Old &lt;Name&gt; &amp;\">") != NULL);
+    CHECK(strstr(resp, "Saved.") == NULL && strstr(resp, "could not be read") == NULL);
+    /* the other port's switch is as good; ?saved=1 says so */
+    C.dc_now = 0; C.port2.dc_now = 1;
+    len = exchange("GET /dreamcast/now?saved=1 HTTP/1.0\r\nHost: 192.168.1.2\r\n\r\n", resp, sizeof resp);
+    CHECK(parse_resp(resp, len, &r) && r.code == 200);
+    CHECK(strstr(resp, "<p role=status><b>Saved.</b></p>") != NULL);
+    C.dc_now = 1; C.port2.dc_now = 0;
+    /* the read failed: the field empty, why under it */
+    dn.outcome = DCPROF_UNREACHABLE;
+    len = exchange(get, resp, sizeof resp);
+    CHECK(parse_resp(resp, len, &r) && r.code == 200);
+    CHECK(strstr(resp, "required value=\"\"><small>The current name could not be read: dreamcast.online could not be reached.</small>") != NULL);
+    dn.outcome = DCPROF_OK;
+    /* HEAD: the form, nobody asked */
+    i = dn.starts;
+    len = exchange("HEAD /dreamcast/now HTTP/1.0\r\nHost: 192.168.1.2\r\n\r\n", resp, sizeof resp);
+    CHECK(parse_resp(resp, len, &r) && r.code == 200 && r.body_len == 0 && r.clen > 0);
+    CHECK_EQ_I(dn.starts, i);
+    /* another read or save running: 503 with the page */
+    dn.busy = 1;
+    len = exchange(get, resp, sizeof resp);
+    CHECK(parse_resp(resp, len, &r) && r.code == 503 && strstr(resp, "talking to dreamcast.online already") != NULL);
+    dn.busy = 0;
+
+    /* a save: the name trimmed, only the email's hash handed on, then 303 */
+    len = post_to("/dreamcast/now", here, form);
+    CHECK_EQ_I(len, 303);
+    CHECK(strstr(resp, "\r\nLocation: /dreamcast/now?saved=1\r\n") != NULL);
+    CHECK(dn.save && strcmp(dn.user, "Sonic & Tails") == 0 && strcmp(dn.hash, "0bc83cb571cd1c50ba6f3e8a78ef1346") == 0);
+    /* the email is nowhere in the server's memory */
+    for (i = 0; i + 14 <= (int)sizeof H; i++) if (memcmp((const char *)&H + i, "MyEmailAddress", 14) == 0) break;
+    CHECK(i + 14 > (int)sizeof H);
+    /* a blank email keeps the picture */
+    CHECK_EQ_I(post_to("/dreamcast/now", here, "user=Amy&email="), 303);
+    CHECK(strcmp(dn.user, "Amy") == 0 && dn.hash[0] == 0);
+    /* the site did not take it, or too slow: the page, why, the name sent */
+    dn.outcome = DCPROF_REFUSED;
+    CHECK_EQ_I(post_to("/dreamcast/now", here, "user=Amy%21&email="), 502);
+    CHECK(strstr(resp, "<p role=alert><b>Not saved:</b> dreamcast.online did not take the change.</p>") != NULL);
+    CHECK(strstr(resp, "required value=\"Amy!\">") != NULL);
+    dn.outcome = DCPROF_TIMEOUT;
+    CHECK_EQ_I(post_to("/dreamcast/now", here, "user=Amy&email="), 504);
+    dn.outcome = DCPROF_OK;
+    dn.busy = 1;
+    CHECK_EQ_I(post_to("/dreamcast/now", here, "user=Amy&email="), 503);
+    CHECK(strstr(resp, "<b>Not saved:</b> the box is talking to dreamcast.online already.") != NULL);
+    dn.busy = 0;
+    /* not acceptable, or malformed: nobody asked */
+    i = dn.starts;
+    CHECK_EQ_I(post_to("/dreamcast/now", here, "user=+&email="), 400);
+    CHECK(strstr(resp, "<b>Not saved:</b> Enter a name.") != NULL);
+    CHECK_EQ_I(post_to("/dreamcast/now", here, "user=Amy"), 400);
+    CHECK_EQ_I(post_to("/dreamcast/now", here, "user=Amy&email=&admin_password=x"), 400);
+    CHECK_EQ_I(dn.starts, i);
+    /* the doors of every form: another site, no site said, a name in place of
+     * the address without a password, no login with one */
+    CHECK_EQ_I(post_to("/dreamcast/now", "Origin: http://evil.example\r\nHost: 192.168.1.2\r\n", form), 403);
+    CHECK_EQ_I(post_to("/dreamcast/now", "Referer: http://evil.example/x\r\nHost: 192.168.1.2\r\n", form), 403);
+    CHECK_EQ_I(post_to("/dreamcast/now", "Host: 192.168.1.2\r\n", form), 403);
+    CHECK_EQ_I(post_to("/dreamcast/now", "Host: box.example\r\nOrigin: http://box.example\r\n", form), 403);
+    CHECK_EQ_I(code_of("GET /dreamcast/now HTTP/1.0\r\nHost: box.example\r\n\r\n"), 403);
+    strcpy(C.admin_password, "pw");
+    CHECK_EQ_I(post_to("/dreamcast/now", here, form), 401);
+    CHECK_EQ_I(code_of(get), 303);                          /* to the login */
+    {
+        char hdr[400];
+        snprintf(hdr, sizeof hdr, "%s%s", here, basic("admin", "pw"));
+        CHECK_EQ_I(post_to("/dreamcast/now", hdr, "user=Amy&email="), 303);
+    }
+    C.admin_password[0] = 0;
+    CHECK_EQ_I(dn.starts, i + 1);
+    /* a form wider than any acceptable one: 413, unread */
+    {
+        static char wide[SETTINGS_DCNOW_BODY_MAX + 2];
+        memset(wide, 'a', sizeof wide - 1);
+        memcpy(wide, "user=", 5);
+        CHECK_EQ_I(post_to("/dreamcast/now", here, wide), 413);
+    }
+
+    /* an owner that never answers: the request held no longer than
+     * HTTPD_DCNOW_WAIT_MS, then 504 on the page; the server serves others meanwhile */
+    dn.left = -1;
+    CHECK(open_conn(&c) >= 0);
+    cputs(c, get);
+    step(100);
+    CHECK_EQ_I(httpd_active(&H), 1);
+    CHECK_EQ_I(code_of("GET /status.json HTTP/1.0\r\n\r\n"), 200);
+    step((int)HTTPD_DCNOW_WAIT_MS - 200);
+    len = cread(c, resp, sizeof resp, 400);
+    close(c);
+    step(3);
+    CHECK(parse_resp(resp, len, &r) && r.code == 200);
+    CHECK(strstr(resp, "could not be read: dreamcast.online did not answer within 10 seconds.") != NULL);
+    dn.left = 0;
+    CHECK_EQ_I(httpd_active(&H), 0);
+
+    settings_set_dcnow(NULL);
+    C = before;
+    fixture();
+    httpd_on_save(&H, on_save, &sv);
+}
+
 static void test_settings_fuzz(void)
 {
     static const char *const seeds[] = {
@@ -3327,6 +3492,7 @@ int main(void)
     test_bbs_page();
     test_vpn_profile();
     test_settings_fuzz();
+    test_dcnow();
     httpd_close(&H);
     CHECK_EQ_I(httpd_active(&H), 0);
     CHECK_EQ_I(count_fds(), fds);               /* no descriptor leaked anywhere */

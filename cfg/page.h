@@ -288,7 +288,7 @@
     "input[type=submit],input[type=button],input[type=reset]{cursor:pointer;font-size:12px;padding:8px 16px;font-weight:bold;letter-spacing:.25px;border-radius:2px}" \
     "input[type=submit]:not(.secondary),input[type=button]:not(.no){background:#075c84;color:white;border-color:#064466}" \
     "form.hup{float:right;margin:-2px 0 -2px 10px}.hup input[type]{padding:3px 10px;font-size:11px;line-height:12px;background:none;color:var(--warning);border:1px solid}" \
-    ".hup input:hover,.hup input:focus,.pop input.hup{background:var(--warning);color:var(--paper);border-color:var(--warning)}.pop>.muted{margin:12px 15px}" \
+    ".hup input:hover,.hup input:focus,.pop input.hup{background:var(--warning);color:var(--paper);border-color:var(--warning)}.pop>.muted,.pop>p[role],.pop form{margin:12px 15px}" \
     ".pop h2 button{color:white}.pop .bottom{flex-wrap:wrap}.pop .bottom .sendnote{padding:0;flex:1}.pop .tabs .copy{margin-left:auto}" \
     ".pop .bottom span:empty{display:none}.pop .bottom .sendnote:empty{display:block}" \
     "tr>th+td{border-left:1px solid var(--border)}.actions+section{margin-top:14px}.meter .sl span:last-child{color:white}" \
@@ -415,7 +415,7 @@ void page_rail(sbuf_t *b, const char *help);
 #define PAGE_RAIL_END "</div></div>"
 
 /* The pages' one script, served at /ui.js (the policy allows script from
- * the box only, none inline). It does three things, and without it every
+ * the box only, none inline). It does four things, and without it every
  * page still works:
  * - an Add button that names a template (data-tpl) puts a copy of it into
  *   its table (data-rows), the IDX in its field names replaced by the next
@@ -437,6 +437,12 @@ void page_rail(sbuf_t *b, const char *help);
  *   it) or that it could not be read. Copy and Close are under both; Copy
  *   copies the text alone from either tab (the text's panel, when not
  *   shown, is put off the screen, so that it can still be selected);
+ * - a link marked data-form (the Dreamcast Now profile's Edit profile)
+ *   opens a window of the same kind with the form of the page it leads to
+ *   (its section id=dcp), Close and Esc, Tab round inside; Save posts it
+ *   from the window, which then shows the page that comes back (saved, or
+ *   why not) and Cancel closes it. When that page cannot be had (no such
+ *   section in the answer: a login that has ended) the link is followed;
  * - the page of calls (id="calls") is read again every 15 s, but not while
  *   such a window is open (without script the page does it itself). */
 #define PAGE_JS \
@@ -649,6 +655,34 @@ void page_rail(sbuf_t *b, const char *help);
     " pop.onclick=function(e){if((e||window.event).target===pop)close();};\n" \
     " pop.stops=[y,n];n.focus();\n" \
     "}\n" \
+    "function form(e,a){\n" \
+    " if(!window.DOMParser||!window.XMLHttpRequest||e.button||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;\n" \
+    " e.preventDefault();close();from=a;\n" \
+    " pop=make('div','ov','',d.body);\n" \
+    " var w=make('div','pop','',pop),dialog=pop;w.style.cssText='width:min(640px,96vw);overflow-x:hidden';w.setAttribute('role','dialog');w.setAttribute('aria-modal','true');w.setAttribute('aria-label','Dreamcast Now profile');\n" \
+    " function shut(){var x=make('button','','Close',w.getElementsByTagName('h2')[0]);x.onclick=close;return x;}\n" \
+    " function go(body){\n" \
+    "  var r=new XMLHttpRequest();\n" \
+    "  r.onreadystatechange=function(){\n" \
+    "   if(r.readyState!==4||dialog!==pop)return;\n" \
+    "   var s=new DOMParser().parseFromString(r.responseText,'text/html').getElementById('dcp'),f;\n" \
+    "   if(!s){window.location.href=a.href;return;}\n" \
+    "   w.innerHTML=s.innerHTML;shut();\n" \
+    "   f=w.getElementsByTagName('form')[0];\n" \
+    "   f.querySelector('.cancel').onclick=function(e){e.preventDefault();close();};\n" \
+    "   f.onsubmit=function(e){e.preventDefault();var b=f.querySelector('[type=submit]');b.disabled=true;b.value='Saving...';\n" \
+    "    go('user='+encodeURIComponent(f.user.value)+'&email='+encodeURIComponent(f.email.value));};\n" \
+    "   pop.stops=w.querySelectorAll('button,input,a');f.user.focus();\n" \
+    "  };\n" \
+    "  r.open(body?'POST':'GET',a.href,true);\n" \
+    "  if(body)r.setRequestHeader('Content-Type','application/x-www-form-urlencoded');\n" \
+    "  r.send(body||null);\n" \
+    " }\n" \
+    " make('h2','','Dreamcast Now profile',w);pop.stops=[shut()];pop.stops[0].focus();\n" \
+    " make('p','muted','Reading the profile from dreamcast.online...',w);\n" \
+    " pop.onclick=function(e){if((e||window.event).target===pop)close();};\n" \
+    " go();\n" \
+    "}\n" \
     "function open(e,a){\n" \
     " if(a.getAttribute('data-pop')===null||!window.XMLHttpRequest)return;\n" \
     " if(e.button||e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return;\n" \
@@ -664,7 +698,7 @@ void page_rail(sbuf_t *b, const char *help);
     "if(d.addEventListener){\n" \
     " d.addEventListener('click',function(e){\n" \
     "  var b=e.target;if(!b||!b.getAttribute)return;\n" \
-    "  if(b.tagName==='A')open(e,b);else if(b.type==='submit'&&b.form&&b.form.getAttribute('action')==='/hangup')sure(e,b);else add(e,b);\n" \
+    "  if(b.tagName==='A'){if(b.getAttribute('data-form')!==null)form(e,b);else open(e,b);}else if(b.type==='submit'&&b.form&&b.form.getAttribute('action')==='/hangup')sure(e,b);else add(e,b);\n" \
     " },false);\n" \
     " d.addEventListener('keydown',function(e){\n" \
     "  if(e.keyCode===27)close();else if(e.keyCode===9&&pop)tab(e);\n" \

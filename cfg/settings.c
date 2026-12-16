@@ -358,6 +358,7 @@ void settings_set_dcnow(const char *box)
     for (i = 0; i < 64; i++) if (!((box[i] >= '0' && box[i] <= '9') || (box[i] >= 'a' && box[i] <= 'f'))) return;
     memcpy(dcnow_box, box, 65);
 }
+const char *settings_dcnow(void) { return dcnow_box; }
 
 static char vpn_remote[48]; static int vpn_stored;
 void settings_set_vpn(const char *remote)
@@ -650,12 +651,11 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
                 " Only use trusted servers. Never reuse a personal password.</p><h2>Dreamcast Live</h2><table>\n");
     in_select(&b, "Dreamcast Now", F_DCNOW, c->dc_now, cfg_n_onoff, t_dcnow, 2);
     if (c->dc_now == 1 && dcnow_box[0]) {
-        /* the site's own form for this box's name and picture; nothing of
-         * it passes through the box */
+        /* this box's name and picture at the site: a pop-up (/ui.js) of
+         * the box's own form for them, which does the site's work (dcprof.h) */
         row_open(&b, "Dreamcast Now profile");
-        sb_puts(&b, "<a target=_blank rel=noopener href=http://dreamcast.online/now/configure/");
-        sb_puts(&b, dcnow_box); sb_puts(&b, "/>dreamcast.online/now</a> ");
-        row_close(&b, "Set your name and Gravatar picture there.");
+        sb_puts(&b, "<a class=secondary href=/dreamcast/now data-form>Edit profile</a> ");
+        row_close(&b, "Your name and Gravatar picture at dreamcast.online/now.");
     }
     in_select(&b, "Console on the network", F_DCLAN, c->dc_lan, cfg_n_onoff, t_dclan, 2);
     in_select(&b, "Game ports from the router", F_DCUPNP, c->dc_upnp, cfg_n_onoff, t_dcupnp, 2);
@@ -1687,4 +1687,83 @@ int login_check(const char *body, size_t len, const char *pw)
     for (i = 0; i < VAL_MAX && pw[i]; i++) wp[i] = pw[i];
     diff |= cfg_ct_diff(user, wu, sizeof user) | cfg_ct_diff(pass, wp, sizeof pass);
     return diff == 0;
+}
+
+/* ---- the Dreamcast Now profile (dcprof.h) ----------------------------------- */
+
+const char *settings_dcnow_reason(int outcome)
+{
+    switch (outcome) {
+    case DCPROF_BADPAGE: return "dreamcast.online did not answer with the profile form.";
+    case DCPROF_REFUSED: return "dreamcast.online did not take the change.";
+    case DCPROF_TIMEOUT: return "dreamcast.online did not answer within 10 seconds.";
+    case DCPROF_BUSY:    return "the box is talking to dreamcast.online already. Try again in a few seconds.";
+    default:             return "dreamcast.online could not be reached.";
+    }
+}
+
+int settings_render_dcnow(const char *user, const char *note, const char *error, int saved, char *buf, size_t cap)
+{
+    sbuf_t b;
+    sb_init(&b, buf, cap);
+    page_top(&b, "Dreamcast Now profile", "", PAGE_TAB_CONSOLES, NULL);
+    sb_puts(&b, "<div class=head><h1>Consoles</h1><a href=/dreamcast>Dreamcast settings</a></div>\n"
+                "<section id=dcp><h2>Dreamcast Now profile</h2>\n");
+    if (error) { sb_puts(&b, "<p role=alert><b>Not saved:</b> "); sb_html(&b, error, 200, 0); sb_puts(&b, "</p>\n"); }
+    else if (saved) sb_puts(&b, "<p role=status><b>Saved.</b></p>\n");
+    sb_puts(&b, "<form method=post action=/dreamcast/now><table>\n<tr><th><label for=dcpu>Name</label></th><td>"
+                "<input type=text id=dcpu name=user size=28 maxlength=500 required value=\"");
+    sb_html(&b, user, DCPROF_USER_MAX, 1);
+    sb_puts(&b, "\">");
+    if (note) { sb_puts(&b, "<small>The current name could not be read: "); sb_html(&b, note, 200, 0); sb_puts(&b, "</small>"); }
+    sb_puts(&b, "</td></tr>\n<tr><th><label for=dcpe>Gravatar email</label></th><td>"
+                "<input type=email id=dcpe name=email size=28 maxlength=254>"
+                "<small>Blank keeps the current picture. Only a hash of the email leaves the box; it is not kept.</small></td></tr>\n"
+                "</table>\n<div class=actions><input type=submit class=action value=Save>"
+                "<a class=\"secondary cancel\" href=/dreamcast>Cancel</a></div>\n"
+                "<p>dreamcast.online/now can take up to a minute to show the change."
+                " <a href=http://dreamcast.online/now target=_blank rel=noopener>dreamcast.online/now</a></p>\n"
+                "</form></section>\n" PAGE_END);
+    return sb_end(&b);
+}
+
+int settings_dcnow_form(const char *body, size_t len, char user[DCPROF_USER_MAX + 1], char hash[33], const char **error)
+{
+    char email[DCPROF_EMAIL_MAX + 1];
+    size_t pos = 0, ulen = 0, elen = 0, i;
+    unsigned seen = 0;
+    int r = 0;
+
+    *error = NULL;
+    user[0] = hash[0] = email[0] = 0;
+    while (pos < len && r == 0) {
+        const char *pair = body + pos, *eq;
+        size_t pl = 0, nl;
+        while (pos + pl < len && pair[pl] != '&') pl++;
+        if (pos + pl + 1 == len) r = -1;            /* a trailing & */
+        pos += pl + 1;
+        eq = memchr(pair, '=', pl);
+        nl = eq ? (size_t)(eq - pair) : 0;
+        if (!eq || r) r = -1;
+        else if (nl == 4 && memcmp(pair, "user", 4) == 0 && !(seen & 1)) {
+            seen |= 1; r = decode_max(eq + 1, pl - 5, user, DCPROF_USER_MAX, &ulen);
+        } else if (nl == 5 && memcmp(pair, "email", 5) == 0 && !(seen & 2)) {
+            seen |= 2; r = decode_max(eq + 1, pl - 6, email, DCPROF_EMAIL_MAX, &elen);
+        } else r = -1;
+    }
+    if (seen != 3) r = -1;
+    if (r == 0) {
+        static const char ws[] = " \t\n\r\v\f";
+        size_t n = ulen < DCPROF_USER_MAX ? ulen : DCPROF_USER_MAX, s = 0;
+        while (s < n && strchr(ws, user[s])) s++;
+        while (n > s && strchr(ws, user[n - 1])) n--;
+        memmove(user, user + s, n - s); user[n - s] = 0;
+        for (i = 0; user[i]; i++) if ((unsigned char)user[i] < 0x20 || user[i] == 0x7f) *error = "The name cannot hold control characters.";
+        if (ulen > DCPROF_USER_MAX) *error = "The name is longer than 500 octets.";
+        else if (elen > DCPROF_EMAIL_MAX) *error = "The email is longer than 254 octets.";
+        else if (!user[0]) *error = "Enter a name.";
+        if (!*error) (void)dcprof_email_hash(email, elen, hash);
+    }
+    memset(email, 0, sizeof email);
+    return r;
 }
