@@ -2019,27 +2019,29 @@ static void test_services_page(void)
     settings_set_svc_rows(NULL);
 }
 
-/* Services > Consoles > Dreamcast: with Dreamcast Now on, a link to the
- * box's own profile page at dreamcast.online, which is named as the reports
- * name the box: sha256("00:0B:82:B0:AC:DB") for that address (srv/dcnow.c,
- * dcnow_box; test_srv checks the hash) */
+/* Services > Consoles > Dreamcast: with Dreamcast Now on, an Edit profile
+ * button for the box's own profile at dreamcast.online (a pop-up of
+ * /dreamcast/now, that page without the script), the box named as the
+ * reports name it: sha256("00:0B:82:B0:AC:DB") for that address
+ * (srv/dcnow.c, dcnow_box; test_srv checks the hash) */
 static void test_dcnow_profile(void)
 {
     static const char box[] = "9941796663f052add3a4db47214b091ff28d4a5eff04494417f9ee32a1cacc3c";
-    static const char link[] = "<tr><th>Dreamcast Now profile</th><td><a target=_blank rel=noopener"
-        " href=http://dreamcast.online/now/configure/9941796663f052add3a4db47214b091ff28d4a5eff04494417f9ee32a1cacc3c/>"
-        "dreamcast.online/now</a> <small>Set your name and Gravatar picture there.</small></td></tr>\n";
+    static const char link[] = "<tr><th>Dreamcast Now profile</th><td><a class=secondary href=/dreamcast/now data-form>"
+        "Edit profile</a> <small>Your name and Gravatar picture at dreamcast.online/now.</small></td></tr>\n";
     cfg_t c;
     char bad[65];
 
     base(&c);
     c.service = CFG_SERVICE_DREAMCAST;
     settings_set_dcnow(box);
+    CHECK(strcmp(settings_dcnow(), box) == 0);
     /* off: nothing */
     c.dc_now = 0;
     CHECK(settings_render_page(&c, SETTINGS_CONSOLES, 0, NULL, html, sizeof html) > 0);
-    CHECK(has(html, "<select name=\"dreamcast_now\">") && !has(html, "Dreamcast Now profile") && !has(html, "dreamcast.online"));
-    /* on: the link, right below the switch */
+    CHECK(has(html, "<select name=\"dreamcast_now\">") && !has(html, "Dreamcast Now profile") && !has(html, "dreamcast.online")
+          && !has(html, "/dreamcast/now"));
+    /* on: the button, right below the switch */
     c.dc_now = 1;
     CHECK(settings_render_page(&c, SETTINGS_CONSOLES, 0, NULL, html, sizeof html) > 0);
     CHECK(has(html, link));
@@ -2060,6 +2062,104 @@ static void test_dcnow_profile(void)
     CHECK(settings_render_page(&c, SETTINGS_CONSOLES, 0, NULL, html, sizeof html) > 0 && !has(html, "dreamcast.online"));
     settings_set_dcnow(NULL);
     CHECK(settings_render_page(&c, SETTINGS_CONSOLES, 0, NULL, html, sizeof html) > 0 && !has(html, "dreamcast.online"));
+    CHECK(settings_dcnow()[0] == 0);
+}
+
+/* /dreamcast/now: the form the pop-up takes (form id=dcp), escaped, and
+ * what it says after a read that failed, a save, a save that did not go
+ * through. Laid out as a settings page: the section (heading, rows, note),
+ * then Save and Cancel under it */
+static void test_dcnow_page(void)
+{
+    int n;
+    const char *sec, *note, *act;
+
+    n = settings_render_dcnow("A&B <x> \"q\" \xc3\xa9", NULL, NULL, 0, html, sizeof html);
+    CHECK(n > 0 && (size_t)n < sizeof html);
+    CHECK(has(html, "<form id=dcp method=post action=/dreamcast/now><section><h2>Dreamcast Now profile</h2>\n"));
+    sec = strstr(html, "</section>"); note = strstr(html, "<p>dreamcast.online/now"); act = strstr(html, "<div class=actions>");
+    CHECK(sec && note && act && note < sec && sec < act && strstr(act, "</form>") != NULL);
+    CHECK(has(html, "<input type=text id=dcpu name=user size=28 maxlength=500 required value=\"A&amp;B &lt;x&gt; &quot;q&quot; \xc3\xa9\">"));
+    CHECK(has(html, "<input type=email id=dcpe name=email size=28 maxlength=254>"));
+    CHECK(has(html, "Blank keeps the current picture."));
+    CHECK(has(html, "<input type=submit class=action value=Save>"));
+    CHECK(has(html, "<a class=\"secondary cancel\" href=/dreamcast>Cancel</a>"));
+    CHECK(has(html, "dreamcast.online/now can take up to a minute to show the change."));
+    CHECK(has(html, "<a href=http://dreamcast.online/now target=_blank rel=noopener>dreamcast.online/now</a>"));
+    CHECK(!has(html, "Saved.") && !has(html, "Not saved") && !has(html, "could not be read"));
+    CHECK(has(html, "</section>") && has(html, "</html>"));
+
+    /* the name could not be read: the field empty, the reason under it */
+    n = settings_render_dcnow("", settings_dcnow_reason(DCPROF_TIMEOUT), NULL, 0, html, sizeof html);
+    CHECK(n > 0 && has(html, "required value=\"\">"));
+    CHECK(has(html, "<small>The current name could not be read: dreamcast.online did not answer within 10 seconds.</small>"));
+    /* after a save */
+    n = settings_render_dcnow("Amy", NULL, NULL, 1, html, sizeof html);
+    CHECK(n > 0 && has(html, "<p role=status><b>Saved.</b></p>"));
+    /* a save that did not go through: the reason, escaped */
+    n = settings_render_dcnow("Amy", NULL, "<b>", 0, html, sizeof html);
+    CHECK(n > 0 && has(html, "<p role=alert><b>Not saved:</b> &lt;b&gt;</p>"));
+    /* every outcome has words, none of them empty */
+    for (n = DCPROF_UNREACHABLE; n <= DCPROF_BUSY; n++) CHECK(settings_dcnow_reason(n)[0] != 0);
+    /* the longest name fits */
+    {
+        static char big[DCPROF_USER_MAX + 1];
+        memset(big, '&', DCPROF_USER_MAX);
+        CHECK(settings_render_dcnow(big, settings_dcnow_reason(DCPROF_BUSY), "x", 1, html, sizeof html) > 0);
+    }
+}
+
+/* the form posted back: name trimmed, the email hashed (Gravatar's rule)
+ * and gone; what is wrong said; malformed bodies refused */
+static void test_dcnow_form(void)
+{
+    char user[DCPROF_USER_MAX + 1], hash[33], b[4096];
+    const char *e;
+
+#define FORM(s) settings_dcnow_form((s), strlen(s), user, hash, &e)
+    CHECK_EQ_I(FORM("user=Sonic+%26+Tails&email=+MyEmailAddress%40example.com+"), 0);
+    CHECK(e == NULL && strcmp(user, "Sonic & Tails") == 0 && strcmp(hash, "0bc83cb571cd1c50ba6f3e8a78ef1346") == 0);
+    /* either order; a blank email keeps the picture; white space taken off the name */
+    CHECK_EQ_I(FORM("email=&user=%20Amy%09"), 0);
+    CHECK(e == NULL && strcmp(user, "Amy") == 0 && hash[0] == 0);
+    CHECK_EQ_I(FORM("user=Amy&email=+++"), 0);
+    CHECK(e == NULL && hash[0] == 0);
+    CHECK_EQ_I(FORM("user=%C3%A9&email=x"), 0);
+    CHECK(e == NULL && strcmp(user, "\xc3\xa9") == 0 && strcmp(hash, "9dd4e461268c8034f5c8564e155c67a6") == 0);  /* md5("x") */
+    /* not acceptable: said, nothing hashed */
+    CHECK_EQ_I(FORM("user=++&email=a%40b"), 0);
+    CHECK(e && has(e, "name") && hash[0] == 0);
+    CHECK_EQ_I(FORM("user=a%0Ab&email="), 0);
+    CHECK(e && has(e, "control"));
+    memset(b, 0, sizeof b);
+    strcpy(b, "email=&user=");
+    memset(b + 12, 'n', DCPROF_USER_MAX);
+    CHECK_EQ_I(FORM(b), 0);
+    CHECK(e == NULL && strlen(user) == DCPROF_USER_MAX);
+    b[12 + DCPROF_USER_MAX] = 'n';
+    CHECK_EQ_I(FORM(b), 0);
+    CHECK(e && has(e, "500") && strlen(user) == DCPROF_USER_MAX);
+    memset(b, 0, sizeof b);
+    strcpy(b, "user=Amy&email=");
+    memset(b + 15, 'm', DCPROF_EMAIL_MAX + 1);
+    CHECK_EQ_I(FORM(b), 0);
+    CHECK(e && has(e, "254") && hash[0] == 0);
+    b[15 + DCPROF_EMAIL_MAX] = 0;
+    CHECK_EQ_I(FORM(b), 0);
+    CHECK(e == NULL && hash[0] != 0);
+    /* the largest acceptable form fits the body the server takes */
+    CHECK(3 * (DCPROF_USER_MAX + DCPROF_EMAIL_MAX) + 11 <= SETTINGS_DCNOW_BODY_MAX);
+    /* malformed */
+    CHECK_EQ_I(FORM("user=Amy"), -1);
+    CHECK_EQ_I(FORM("email="), -1);
+    CHECK_EQ_I(FORM("user=Amy&email=&x=1"), -1);
+    CHECK_EQ_I(FORM("user=Amy&user=Bob&email="), -1);
+    CHECK_EQ_I(FORM("user=A%2&email="), -1);
+    CHECK_EQ_I(FORM("user=A%00&email="), -1);
+    CHECK_EQ_I(FORM("user=Amy&email=&"), -1);
+    CHECK_EQ_I(FORM("userAmy&email="), -1);
+    CHECK_EQ_I(FORM(""), -1);
+#undef FORM
 }
 
 int main(void)
@@ -2076,6 +2176,8 @@ int main(void)
     test_diag_settings();
     test_consoles_page();
     test_dcnow_profile();
+    test_dcnow_page();
+    test_dcnow_form();
     test_routes();
     test_services_page();
     test_apply();

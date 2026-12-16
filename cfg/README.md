@@ -119,7 +119,7 @@ daemon's decision.
 | line | `dreamcast_host` | Hostname or IPv4 address for `other` | empty |
 | line | `dreamcast_port` | TCP port for `other`, 1 to 65535 | `7654` |
 | line | `dreamcast_prefixes` | Enable `*69` for DC-Net and `*68` for Dreamcast Live | `off` |
-| line | `dreamcast_now` | `on`, `off`: with `service = dreamcast`, report the game being played to the Dreamcast Now site; while on, the Dreamcast page links to this box's profile there (`http://dreamcast.online/now/configure/<sha256 of the MAC>/`) to set its name and Gravatar picture | `off` |
+| line | `dreamcast_now` | `on`, `off`: with `service = dreamcast`, report the game being played to the Dreamcast Now site; while on, the Dreamcast page has an Edit profile button for this box's profile there (`http://dreamcast.online/now/configure/<sha256 of the MAC>/`): a pop-up (or, without script, the page `/dreamcast/now`) where the box reads the current name and saves a new name and Gravatar email for you (only the MD5 of the trimmed, lowercased email is sent; the email is not kept), each read or save a `wget` child held to 10 s | `off` |
 | line | `dreamcast_lan` | `on`, `off`: with `service = dreamcast`, the console is a host on the network with an address of its own (DHCP) | `off` |
 | line | `dreamcast_upnp` | `on`, `off`: with `service = dreamcast`, ask the network's router to pass the games' ports on (UPnP) | `off` |
 | line | `saturn_matchmaking` | `on`, `off`: with `service = saturn`, pair players through saturn.dreampipe.net (off = direct only) | `off` |
@@ -1208,7 +1208,7 @@ Refusals of a `POST /settings`, in the order they are checked:
   `Host` stands in for it; with neither header the post is refused (403),
   since it cannot be told from a forged one. This holds for every post that
   changes something: the settings pages, `/login`, `/restart`, `/hangup`,
-  `/dreamcast/vpn`, the firmware posts and sending a recording. A script
+  `/dreamcast/vpn`, `/dreamcast/now`, the firmware posts and sending a recording. A script
   sends `Origin: http://<box>` itself.
 
 ### Keeping it on the LAN

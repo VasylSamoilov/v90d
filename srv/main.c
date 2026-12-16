@@ -70,6 +70,7 @@
 #include "nat.h"
 #include "dclist.h"
 #include "dcnow.h"
+#include "dcnowsvc.h"
 #include "upnp.h"
 #include "daemon.h"
 #include "job.h"
@@ -1258,9 +1259,12 @@ int main(int argc, char **argv)
     callspec_clear(spec_dir);           /* the numbers begin again at 1 */
     httpd_spec_dir(&H, spec_dir);
     { char r[48]; settings_set_vpn(netsvc_vpn_remote(r, sizeof r) ? r : NULL); }
-    {   /* this box's name at Dreamcast Now, for the link to its profile page */
+    {   /* this box's name at Dreamcast Now, for its profile there (read and
+         * saved by wget children: dcnowsvc.h) */
+        static const httpd_dcnow_t dn = { dcnowsvc_start, dcnowsvc_poll, NULL };
         uint8_t m[6]; char box[65];
         if (if_mac(lan_if, m) == 0) { dcnow_box(m, box); settings_set_dcnow(box); }
+        httpd_on_dcnow(&H, &dn);
     }
     {
         static const httpd_fw_t fw = { V90D_VERSION " (built " __DATE__ ")", fw_text, fw_take, fw_install, NULL };
