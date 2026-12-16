@@ -115,7 +115,7 @@
     ".checkgrid{display:grid;grid-template-columns:repeat(5,1fr);gap:8px 12px}" \
     ".checkgrid label{white-space:nowrap}" \
     ".form td:first-child{width:24%;vertical-align:top;padding-top:10px}" \
-    ".form small{display:block;margin-top:4px}" \
+    ".form small,#dcp small,[data-form]+small{display:block;margin-top:4px}" \
     ".minor{display:flex;gap:14px;flex-wrap:wrap;margin-bottom:13px;font-size:12px}" \
     ".minor .sel{font-weight:bold;color:var(--navy);text-decoration:none}" \
     "footer{border-top:1px solid var(--edge);background:#f1f5f7;color:#536577;font-size:11px;padding:8px 14px}" \
@@ -282,13 +282,13 @@
     "td small{display:block}[data-pane=basic] td small{display:inline;margin-left:4px;color:inherit;font-size:inherit}" \
     "tr>th:first-child:not(:last-child){white-space:normal}" \
     "section>table tr>th:only-of-type,form>table tr>th:only-of-type{background:var(--pale);width:40%;text-align:right;font-size:12.5px;color:var(--ink);white-space:normal}" \
-    "main .rail form section>table tr>th:only-of-type{width:29%;vertical-align:top;padding-top:10px}" \
+    "main .rail form section>table tr>th:only-of-type,#dcp th{width:29%;vertical-align:top;padding-top:10px}" \
     "main .rail form .wide>table tr>th:only-of-type{width:40%;vertical-align:middle;padding-top:7px}" \
     ".statusgrid section>table tr>th:only-of-type{width:47%;padding:6px 9px}" \
     "input[type=submit],input[type=button],input[type=reset]{cursor:pointer;font-size:12px;padding:8px 16px;font-weight:bold;letter-spacing:.25px;border-radius:2px}" \
     "input[type=submit]:not(.secondary),input[type=button]:not(.no){background:#075c84;color:white;border-color:#064466}" \
     "form.hup{float:right;margin:-2px 0 -2px 10px}.hup input[type]{padding:3px 10px;font-size:11px;line-height:12px;background:none;color:var(--warning);border:1px solid}" \
-    ".hup input:hover,.hup input:focus,.pop input.hup{background:var(--warning);color:var(--paper);border-color:var(--warning)}.pop>.muted,.pop>p[role],.pop form{margin:12px 15px}" \
+    ".hup input:hover,.hup input:focus,.pop input.hup{background:var(--warning);color:var(--paper);border-color:var(--warning)}.pop>.muted,.pop .actions{margin:12px 15px}.pop section{border-width:0 0 1px;margin:0}" \
     ".pop h2 button{color:white}.pop .bottom{flex-wrap:wrap}.pop .bottom .sendnote{padding:0;flex:1}.pop .tabs .copy{margin-left:auto}" \
     ".pop .bottom span:empty{display:none}.pop .bottom .sendnote:empty{display:block}" \
     "tr>th+td{border-left:1px solid var(--border)}.actions+section{margin-top:14px}.meter .sl span:last-child{color:white}" \
@@ -439,10 +439,10 @@ void page_rail(sbuf_t *b, const char *help);
  *   shown, is put off the screen, so that it can still be selected);
  * - a link marked data-form (the Dreamcast Now profile's Edit profile)
  *   opens a window of the same kind with the form of the page it leads to
- *   (its section id=dcp), Close and Esc, Tab round inside; Save posts it
+ *   (its form id=dcp), Close and Esc, Tab round inside; Save posts it
  *   from the window, which then shows the page that comes back (saved, or
  *   why not) and Cancel closes it. When that page cannot be had (no such
- *   section in the answer: a login that has ended) the link is followed;
+ *   form in the answer: a login that has ended) the link is followed;
  * - the page of calls (id="calls") is read again every 15 s, but not while
  *   such a window is open (without script the page does it itself). */
 #define PAGE_JS \
@@ -667,7 +667,7 @@ void page_rail(sbuf_t *b, const char *help);
     "   if(r.readyState!==4||dialog!==pop)return;\n" \
     "   var s=new DOMParser().parseFromString(r.responseText,'text/html').getElementById('dcp'),f;\n" \
     "   if(!s){window.location.href=a.href;return;}\n" \
-    "   w.innerHTML=s.innerHTML;shut();\n" \
+    "   w.innerHTML=s.outerHTML;shut();\n" \
     "   f=w.getElementsByTagName('form')[0];\n" \
     "   f.querySelector('.cancel').onclick=function(e){e.preventDefault();close();};\n" \
     "   f.onsubmit=function(e){e.preventDefault();var b=f.querySelector('[type=submit]');b.disabled=true;b.value='Saving...';\n" \

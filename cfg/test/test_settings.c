@@ -2065,17 +2065,20 @@ static void test_dcnow_profile(void)
     CHECK(settings_dcnow()[0] == 0);
 }
 
-/* /dreamcast/now: the form the pop-up takes (section id=dcp), escaped, and
+/* /dreamcast/now: the form the pop-up takes (form id=dcp), escaped, and
  * what it says after a read that failed, a save, a save that did not go
- * through */
+ * through. Laid out as a settings page: the section (heading, rows, note),
+ * then Save and Cancel under it */
 static void test_dcnow_page(void)
 {
     int n;
+    const char *sec, *note, *act;
 
     n = settings_render_dcnow("A&B <x> \"q\" \xc3\xa9", NULL, NULL, 0, html, sizeof html);
     CHECK(n > 0 && (size_t)n < sizeof html);
-    CHECK(has(html, "<section id=dcp><h2>Dreamcast Now profile</h2>\n"));
-    CHECK(has(html, "<form method=post action=/dreamcast/now>"));
+    CHECK(has(html, "<form id=dcp method=post action=/dreamcast/now><section><h2>Dreamcast Now profile</h2>\n"));
+    sec = strstr(html, "</section>"); note = strstr(html, "<p>dreamcast.online/now"); act = strstr(html, "<div class=actions>");
+    CHECK(sec && note && act && note < sec && sec < act && strstr(act, "</form>") != NULL);
     CHECK(has(html, "<input type=text id=dcpu name=user size=28 maxlength=500 required value=\"A&amp;B &lt;x&gt; &quot;q&quot; \xc3\xa9\">"));
     CHECK(has(html, "<input type=email id=dcpe name=email size=28 maxlength=254>"));
     CHECK(has(html, "Blank keeps the current picture."));

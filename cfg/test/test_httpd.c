@@ -3076,7 +3076,7 @@ static void test_dcnow(void)
     CHECK(parse_resp(resp, len, &r) && r.code == 200 && r.clen == r.body_len);
     CHECK_EQ_I(dn.starts, 1);
     CHECK(strcmp(dn.box, box) == 0 && !dn.save);
-    CHECK(strstr(resp, "<section id=dcp>") != NULL);
+    CHECK(strstr(resp, "<form id=dcp method=post action=/dreamcast/now>") != NULL);
     CHECK(strstr(resp, "name=user size=28 maxlength=500 required value=\"Old &lt;Name&gt; &amp;\">") != NULL);
     CHECK(strstr(resp, "Saved.") == NULL && strstr(resp, "could not be read") == NULL);
     /* the other port's switch is as good; ?saved=1 says so */

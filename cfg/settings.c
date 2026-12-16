@@ -1708,10 +1708,10 @@ int settings_render_dcnow(const char *user, const char *note, const char *error,
     sb_init(&b, buf, cap);
     page_top(&b, "Dreamcast Now profile", "", PAGE_TAB_CONSOLES, NULL);
     sb_puts(&b, "<div class=head><h1>Consoles</h1><a href=/dreamcast>Dreamcast settings</a></div>\n"
-                "<section id=dcp><h2>Dreamcast Now profile</h2>\n");
+                "<form id=dcp method=post action=/dreamcast/now><section><h2>Dreamcast Now profile</h2>\n");
     if (error) { sb_puts(&b, "<p role=alert><b>Not saved:</b> "); sb_html(&b, error, 200, 0); sb_puts(&b, "</p>\n"); }
     else if (saved) sb_puts(&b, "<p role=status><b>Saved.</b></p>\n");
-    sb_puts(&b, "<form method=post action=/dreamcast/now><table>\n<tr><th><label for=dcpu>Name</label></th><td>"
+    sb_puts(&b, "<table>\n<tr><th><label for=dcpu>Name</label></th><td>"
                 "<input type=text id=dcpu name=user size=28 maxlength=500 required value=\"");
     sb_html(&b, user, DCPROF_USER_MAX, 1);
     sb_puts(&b, "\">");
@@ -1719,11 +1719,11 @@ int settings_render_dcnow(const char *user, const char *note, const char *error,
     sb_puts(&b, "</td></tr>\n<tr><th><label for=dcpe>Gravatar email</label></th><td>"
                 "<input type=email id=dcpe name=email size=28 maxlength=254>"
                 "<small>Blank keeps the current picture. Only a hash of the email leaves the box; it is not kept.</small></td></tr>\n"
-                "</table>\n<div class=actions><input type=submit class=action value=Save>"
+                "</table>\n<p>dreamcast.online/now can take up to a minute to show the change."
+                " <a href=http://dreamcast.online/now target=_blank rel=noopener>dreamcast.online/now</a></p></section>\n"
+                "<div class=actions><input type=submit class=action value=Save>"
                 "<a class=\"secondary cancel\" href=/dreamcast>Cancel</a></div>\n"
-                "<p>dreamcast.online/now can take up to a minute to show the change."
-                " <a href=http://dreamcast.online/now target=_blank rel=noopener>dreamcast.online/now</a></p>\n"
-                "</form></section>\n" PAGE_END);
+                "</form>\n" PAGE_END);
     return sb_end(&b);
 }
 
