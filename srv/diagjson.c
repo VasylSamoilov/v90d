@@ -390,6 +390,7 @@ static void modem_phase2(jw_t *w, const v90m_t *m)
         S_INT(w, got, v90m_phase2_t, p2, up_bps); S_INT(w, got, v90m_phase2_t, p2, down_bps);
         S_INT(w, got, v90m_phase2_t, p2, mp_up_max_bps); S_HEX(w, got, v90m_phase2_t, p2, mp_up_rates, 4);
         S_HEX(w, got, v90m_phase2_t, p2, cp_up_rates, 4); S_INT(w, got, v90m_phase2_t, p2, cp_down_bps);
+        S_INT(w, got, v90m_phase2_t, p2, b1u_fit); S_INT(w, got, v90m_phase2_t, p2, build_b1u_min);
     }
     close_(w, '}');
 }

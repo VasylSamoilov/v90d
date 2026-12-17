@@ -153,9 +153,40 @@ static int armed(dce_t *d)
     return n;
 }
 
+/* (libv90modem 0.9.4) a V.92 start-up's B1u fit is handed over once, as it
+ * leaves -1; the same record read again is not a new start-up, and only a
+ * record back at -1 (the retrain's Phase 2) lets the next one through */
+static void b1u_once(void)
+{
+    static dce_t d;
+    int fit = -2, min = -2;
+    uint32_t ms = 0;
+    memset(&d, 0, sizeof d);
+    CHECK_EQ_I(dce_take_b1u(&d, &fit, &min, &ms), 0);
+    dce_note_b1u(&d, -1, 100);                  /* B1u not yet in */
+    CHECK_EQ_I(dce_take_b1u(&d, &fit, &min, &ms), 0);
+    d.call_ms = 4321;
+    dce_note_b1u(&d, 87, 100);                  /* rejected: under the gate */
+    d.call_ms = 4331;
+    dce_note_b1u(&d, 87, 100);                  /* the same record, 10 ms on */
+    CHECK_EQ_I(dce_take_b1u(&d, &fit, &min, &ms), 1);
+    CHECK_EQ_I(fit, 87); CHECK_EQ_I(min, 100); CHECK_EQ_I((int)ms, 4321);
+    CHECK_EQ_I(dce_take_b1u(&d, &fit, &min, &ms), 0);
+    dce_note_b1u(&d, 87, 100);                  /* still the old record */
+    CHECK_EQ_I(dce_take_b1u(&d, &fit, &min, &ms), 0);
+    dce_note_b1u(&d, -1, 100);                  /* the retrain's Phase 2 replaced it */
+    d.call_ms = 9000;
+    dce_note_b1u(&d, 131, 100);
+    CHECK_EQ_I(dce_take_b1u(&d, &fit, &min, &ms), 1);
+    CHECK_EQ_I(fit, 131); CHECK_EQ_I((int)ms, 9000);
+}
+
 int main(void)
 {
+    int fit, min;
+    uint32_t ms;
     decision_ring();
+    b1u_once();
     call(V90M_MOD_V22, 0, "V.22, exact answer");
     call(V90M_MOD_V32BIS, 0, "V.32, exact answer");
     call(V90M_MOD_BELL103, 0, "Bell 103, exact answer");
@@ -167,6 +198,9 @@ int main(void)
     CHECK_EQ_I(O.modulation, V90M_CONN_V34);
     CHECK_EQ_I(armed(&O), 1);
     CHECK_EQ_I(armed(&A), 1);
+    /* no V.92 start-up in a V.34 call: no B1u fit for the log */
+    CHECK_EQ_I(dce_take_b1u(&O, &fit, &min, &ms), 0);
+    CHECK_EQ_I(dce_take_b1u(&A, &fit, &min, &ms), 0);
     /* dce_init_zeroed in memory already clear is dce_init: the same call */
     twin = 1;
     call(V90M_MOD_V34 | V90M_MOD_V22 | V90M_MOD_V21, 1, "V.34, a twin made by dce_init_zeroed");

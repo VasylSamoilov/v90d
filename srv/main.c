@@ -843,6 +843,21 @@ static void log_decisions(int port)
     }
 }
 
+/* (libv90modem 0.9.4) each V.92 start-up's B1u gate: how well the caller's
+ * B1u sat on its points, and whether the start-up went on to PCM upstream
+ * or failed there (the call retrains as V.90) */
+static void log_b1u(int port)
+{
+    int fit, min;
+    uint32_t ms;
+    char who[12] = "";
+    if (!dce_take_b1u(&S[port].dce, &fit, &min, &ms)) return;
+    if (n_ports > 1) snprintf(who, sizeof who, "port %d: ", port + 1);
+    modem_event(port, CFG_LOG_INFO, "%s  V.92 start-up at %lu.%03lu s: B1u fit %d of 144, gate %d: %s",
+                who, (unsigned long)ms / 1000, (unsigned long)ms % 1000, fit, min,
+                fit >= min ? "passed" : "failed, retraining as V.90");
+}
+
 static void log_last_call(int port)
 {
     const st_call_t *h = status_call(&S[port].status, 0);
@@ -1323,6 +1338,7 @@ int main(int argc, char **argv)
             else for (i = 0; i < LINE_BLOCK; i++) tx[i] = srv_tick(&S[p], offhook, rx[i]);
             log_stops(p);
             log_decisions(p);
+            log_b1u(p);
             if (p == cap_port && cap_path) {
                 /* 80 codewords heard, then the 80 sent in answer, per block; 8 MB at most */
                 if (offhook && cap_fd < 0 && cap_n == 0) {

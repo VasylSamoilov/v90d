@@ -175,7 +175,8 @@ set. Their defaults are the library's. What they do:
   mends such a step where it happens, in place of a lower rate or a
   retrain: V.32bis's and V.32terbo's receiver, the upstream's (V.34 either
   role, V.90's and V.92's upstream answering) and V.90's and V.92's
-  downstream (calling: a port that answers ignores it).
+  downstream (calling: a port that answers ignores it). From libv90modem
+  0.9.4 `up_slip` mends holes of 1 to 160 samples in V.92's upload.
 - `retrain_clean`: a V.34 start-up that trained in a burst of noise leaves
   the echo canceller with a model of that noise; with it, once the line is
   clean for 10 s, the modem retrains, three times a call at most.
@@ -818,6 +819,16 @@ rate the caller chose (0 before it chose one), no upstream rate and the
 PCM upstream training's SNR; one made later, data mode's. A library
 before 0.8.14 gave a start-up's record 0 ms, no modulation, 0/0 and no
 SNR.
+
+From libv90modem 0.9.4 V.92's answerer checks the caller's B1u before data
+mode: of its first 144 symbols, how many sat on their points. Under the
+library's threshold (100) the start-up fails there and the call retrains as
+V.90 (a caller whose clock runs apart from ours). The system log has a line
+for each V.92 start-up, "V.92 start-up at 7.412 s: B1u fit 131 of 144, gate
+100: passed" (or "failed, retraining as V.90"), and the call's diagnostics
+JSON has `b1u_fit` and `build_b1u_min` in `phase2` (-1: not measured).
+V.92's upload also has a bits watch that is always on: 4 s of garbled data
+after HDLC fill was seen retrains, decision `v92_garbled` in the system log.
 
 An answered call's text says, after "Last on", the start-up step our
 modem began last for a caller without V.8 (libv90modem's `v90m_get_step`,
