@@ -300,6 +300,14 @@ typedef struct dce {
     v90m_decision no_rate_rec; /* the first as the modem gave it: its action (V90M_ACT_RETRAIN);
                                   from libv90modem 0.8.14 one made in the call's first
                                   start-up has its own time, V.92, the rates and the SNR */
+    /* (libv90modem 0.9.4) V.92's B1u gate: each V.92 start-up's fit, taken
+     * as soon as v90m_phase2_t.b1u_fit leaves -1 (a rejected start-up's
+     * retrain replaces the record at its Phase 2), for the owner's log */
+    unsigned    b1u_tick;      /* samples, to read the record every 10 ms in training */
+    int         b1u_taken;     /* this start-up's fit already taken */
+    int         b1u_new;       /* taken, not yet given to dce_take_b1u */
+    int         b1u_fit, b1u_min;  /* the last taken: fit 0..144, the build's threshold */
+    uint32_t    b1u_ms;        /* call_ms when it was taken */
     uint32_t    peer_ip;
     uint32_t    ip_ms;         /* call_ms when PPP's IP was first seen up; 0 = not yet */
     unsigned    stops;         /* stops finished in this call */
@@ -353,6 +361,15 @@ unsigned dce_stop_log(const dce_t *d, dce_stop_t *k, unsigned max, unsigned *tot
 int dce_take_decision(dce_t *d, v90m_decision *r);
 /* keep a record in that ring (dce.c, and the tests) */
 void dce_note_decision(dce_t *d, const v90m_decision *r);
+/* (libv90modem 0.9.4) A V.92 start-up's B1u gate, once per start-up: 1
+ * with the fit of the caller's B1u (0..144 symbols that sat on their
+ * point), the build's threshold (under it the start-up failed and the call
+ * retrains as V.90) and call_ms when it was read; 0 when none is new. */
+int dce_take_b1u(dce_t *d, int *fit, int *min, uint32_t *ms);
+/* note the modem's B1u record (dce.c, and the tests): a fit is taken the
+ * first time it leaves -1 in a start-up, and again only after it went back
+ * to -1 (the next start-up's Phase 2) */
+void dce_note_b1u(dce_t *d, int fit, int min);
 
 /* Start a call: the line has just been answered. cfg is copied; what
  * cfg->ppp points to (strings, user table, callbacks) must stay valid. */

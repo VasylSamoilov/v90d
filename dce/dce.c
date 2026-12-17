@@ -1,5 +1,6 @@
 /* One answered call: modem + V.42 + PPP pumped from one sample clock.
  * See dce.h. */
+#include <stddef.h>
 #include <string.h>
 #include "dce.h"
 
@@ -385,6 +386,34 @@ int dce_take_decision(dce_t *d, v90m_decision *r)
     *r = d->dec[d->dec_head];
     d->dec_head = (d->dec_head + 1) % DCE_DEC_RING; d->dec_n--;
     return 1;
+}
+
+int dce_take_b1u(dce_t *d, int *fit, int *min, uint32_t *ms)
+{
+    if (!d->b1u_new) return 0;
+    d->b1u_new = 0;
+    *fit = d->b1u_fit; *min = d->b1u_min; *ms = d->b1u_ms;
+    return 1;
+}
+
+void dce_note_b1u(dce_t *d, int fit, int min)
+{
+    if (fit < 0) { d->b1u_taken = 0; return; }
+    if (d->b1u_taken) return;
+    d->b1u_taken = 1; d->b1u_new = 1;
+    d->b1u_fit = fit; d->b1u_min = min; d->b1u_ms = d->call_ms;
+}
+
+/* the V.92 B1u record, every 10 ms while the modem trains or retrains */
+static void watch_b1u(dce_t *d, int retraining)
+{
+    v90m_phase2_t p;
+    if (d->state != DCE_TRAINING && !retraining) return;
+    if (++d->b1u_tick % 80) return;
+    memset(&p, 0, sizeof p);
+    if (v90m_get_phase2(d->modem, &p, sizeof p) < 0) return;
+    if (p.size < offsetof(v90m_phase2_t, build_b1u_min) + sizeof p.build_b1u_min) return;
+    dce_note_b1u(d, p.b1u_fit, p.build_b1u_min);
 }
 
 unsigned dce_last_stop(const dce_t *d, dce_stop_t *k)
@@ -785,6 +814,7 @@ static int after_sample(dce_t *d)
         d->dec_pending = 0;
         while (v90m_get_decision(d->modem, &r, sizeof r) > 0) dce_note_decision(d, &r);
     }
+    watch_b1u(d, ms.retraining);
     if (ms.retraining != d->retraining) {    /* a retrain's edges: its count */
         d->retraining = ms.retraining;
         note_retrains(d);
