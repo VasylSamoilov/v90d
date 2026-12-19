@@ -621,7 +621,7 @@ static void v42_start(dce_t *d, int odp_bypass)
         vc.t400_ms = ODP_BYPASS_MS;
     }
     v90m_ec_reset(d->v42, &vc);
-    /* MNP times its frames from the line's rates (LAPM ignores them) */
+    /* MNP times its frames from them; LAPM's flag count needs them (0.9.6) */
     v90m_ec_set_rates(d->v42, (int)txr, (int)rxr);
     d->v42_on = 1;
     ppp_setup(d);
