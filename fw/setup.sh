@@ -17,8 +17,8 @@ BB=busybox-1.36.1
 # the modem: libv90modem, pinned to a released source tarball (a GitHub
 # release asset, so its bytes do not change under us). Bump both lines to
 # move to a new modem; libv90m.mk builds whatever is unpacked at $top/libv90modem.
-LIBV90M_VER=0.9.5
-LIBV90M_SHA=5bb67958b38c3a5ddfbb2976a8c8faf370451f3aacc1f7992c180fcd0b887780
+LIBV90M_VER=0.9.6
+LIBV90M_SHA=33a620d7263dd51746a830bea500d538311931579e81eae59e5351b1cdc37bec
 
 get() { # get URL FILE SHA256 [MIRROR]: the mirror when URL does not answer, checked the same
     mkdir -p "$(dirname "$2")"
