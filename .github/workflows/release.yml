@@ -137,7 +137,7 @@ jobs:
           import re, sys
           u = sys.argv[1]
           sums = dict(reversed(l.split()) for l in open("SHA256SUMS") if l.strip())
-          rows = [("v90d-ht802fw.bin", "Grandstream HT802 (V1.5A, V1.6A, V2.1A, V2.5A and untested V3.0A)"),
+          rows = [("v90d-ht802fw.bin", "Grandstream HT802 (V1.5A, V1.6A, V2.1A, V2.5A and untested V1.5B and V3.0A)"),
                   ("v90d-ht801fw.bin", "Grandstream HT801 (V1.0A confirmed, V1.1A boots; BOARDS.md)"),
                   ("v90d-ht813fw.bin", "Grandstream HT813 (bring-up: FXS port and FXO dial-out modem; BOARDS.md)"),
                   ("v90d-obi200.fw", "Obihai OBi200 on the community firmware (fw/obi/README.md)"),

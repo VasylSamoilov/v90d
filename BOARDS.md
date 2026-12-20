@@ -18,6 +18,7 @@ stock as before.
 | HT802 | V2.5A | `9610003725A` | DSPG DVF9918 | 2 | 2 × Si3217x | **Tested** |
 | HT802 | V1.6A | `9610003716A` | DVF99 (same device tree) | 2 | 1 × Si3226x (Si32260, dual-channel) | **Confirmed by its owner** (issue #4) |
 | HT802 | V1.5A | `9610003715A` | DVF99 (expected) | 2 | 1 × Si3226x (expected, as the V1.6A: one SLIC by the jacks, two DC-DC coils) | **Confirmed by its owner** (issue #48, v0.14.5-rc1: a V.90 call to data mode) |
+| HT802 | V1.5B | `9610003715B` | DVF99 (expected, as the V1.5A) | 2 | 1 × Si3226x (expected, as the V1.5A) | **Accepted by the loader, untested** (issue #131) |
 | HT802 | V2.1A | `9610003721A` | DVF9918 (expected) | 2 | 2 × Si3217x (expected) | **Confirmed by its owner** (issue #26, v0.11.1-rc1) |
 | HT802 | V3.0A | `9610003730A` | DSPG DVF9919 (chip marked DVF99195) | 2 | 1 × Si3226x (Si32260, dual-channel; port 2 its second channel) | **Dial tone and answer confirmed by its owner** (issue #115, v0.18.21.1-rc3: both ports give dial tone and the answer tone, lights right; network on a KSZ8081 at MDIO 0). Needs the release built with `DVF9919=1` (its stock upgrader wants a DVF9919 core). SLIC on SPI1, chip select BGPIO10, reset DGPIO25, PCM on TDM0, lights on EGPIO23 to 26, from its factory tree (refs/dvf9919-facts.md). No modem call through it yet |
 | HT802 | other V2.x | not yet known | DVF9918 (expected) | 2 | 2 × Si3217x (expected) | **Expected, untested** |
