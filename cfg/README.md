@@ -877,7 +877,9 @@ the kept ones and those before them) and `stops`, oldest first, each with
 `at_ms` and `dur_ms` (the timeline's clock), `since_ip_ms` (null: PPP's
 IP was not up), `kind` (`retrain` or `renegotiation`), `cause`
 (libv90modem's `v90m_cause_name`: `far` the caller, `ours`, `rx_errors`,
-`rx_lost`, `host`, `rx_frames`; null not known), `mod_before` and
+`rx_lost`, `host`, `rx_frames`, `ec_silent` the caller answered none of
+error control's polls; null not known; a stop with more than one retrain
+names the last), `mod_before` and
 `mod_after` (`v32terbo`, `v32bis` or `v32` where the line names one, else
 null), `tx_before`, `rx_before`, `open` (`true`: the call ended in it)
 and `tx_after`, `rx_after` (null when open), bit/s.

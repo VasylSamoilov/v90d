@@ -221,6 +221,7 @@ const char *srv_retrain_whose(int cause)
     case V90M_CAUSE_RX_LOST:   return " begun by us: the caller's signal lost";
     case V90M_CAUSE_HOST:      return " begun by us: asked by v90d";
     case V90M_CAUSE_RX_FRAMES: return " begun by us: out of step with the caller's data frames";
+    case V90M_CAUSE_EC_SILENT: return " begun by us: the caller stopped answering";   /* 0.9.7: LAPM polls unanswered */
     default:                   return "";
     }
 }
