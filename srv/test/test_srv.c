@@ -3285,6 +3285,8 @@ static void test_retrain_whose(void)
     CHECK(strcmp(srv_retrain_whose(V90M_CAUSE_RX_ERRORS), " begun by us: too many receive errors") == 0);
     CHECK(strcmp(srv_retrain_whose(V90M_CAUSE_RX_FRAMES),
                  " begun by us: out of step with the caller's data frames") == 0);
+    CHECK(strcmp(srv_retrain_whose(V90M_CAUSE_EC_SILENT), " begun by us: the caller stopped answering") == 0);   /* 0.9.7 */
+    CHECK(strcmp(v90m_cause_name(V90M_CAUSE_EC_SILENT), "ec_silent") == 0);     /* the JSON's name */
     CHECK(strcmp(srv_retrain_whose(-1), "") == 0);           /* unknown: nothing */
     /* (0.8.15) a stop's modulations, named where they say something: the
      * system log's "data stopped" line and the call log's alike */
