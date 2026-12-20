@@ -845,7 +845,8 @@ static void log_decisions(int port)
 
 /* (libv90modem 0.9.4) each V.92 start-up's B1u gate: how well the caller's
  * B1u sat on its points, and whether the start-up went on to PCM upstream
- * or failed there (the call retrains as V.90) */
+ * or failed there (the call retrains; after a failed one libv90modem may
+ * offer PCM upstream once more, so the next start-up says which) */
 static void log_b1u(int port)
 {
     int fit, min;
@@ -855,7 +856,7 @@ static void log_b1u(int port)
     if (n_ports > 1) snprintf(who, sizeof who, "port %d: ", port + 1);
     modem_event(port, CFG_LOG_INFO, "%s  V.92 start-up at %lu.%03lu s: B1u fit %d of 144, gate %d: %s",
                 who, (unsigned long)ms / 1000, (unsigned long)ms % 1000, fit, min,
-                fit >= min ? "passed" : "failed, retraining as V.90");
+                fit >= min ? "passed" : "failed, retraining");
 }
 
 static void log_last_call(int port)

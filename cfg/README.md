@@ -822,10 +822,11 @@ SNR.
 
 From libv90modem 0.9.4 V.92's answerer checks the caller's B1u before data
 mode: of its first 144 symbols, how many sat on their points. Under the
-library's threshold (100) the start-up fails there and the call retrains as
-V.90 (a caller whose clock runs apart from ours). The system log has a line
-for each V.92 start-up, "V.92 start-up at 7.412 s: B1u fit 131 of 144, gate
-100: passed" (or "failed, retraining as V.90"), and the call's diagnostics
+library's threshold (100) the start-up fails there and the call retrains,
+as V.90 or, from libv90modem 0.9.8, once more as V.92 after a call that had
+V.92 data (a caller whose clock runs apart from ours). The system log has a
+line for each V.92 start-up, "V.92 start-up at 7.412 s: B1u fit 131 of 144,
+gate 100: passed" (or "failed, retraining"), and the call's diagnostics
 JSON has `b1u_fit` and `build_b1u_min` in `phase2` (-1: not measured).
 V.92's upload also has a bits watch that is always on: 4 s of garbled data
 after HDLC fill was seen retrains, decision `v92_garbled` in the system log.
