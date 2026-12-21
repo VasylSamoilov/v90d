@@ -329,6 +329,24 @@ static void pump_up(dce_t *d)
     }
 }
 
+/* The end of a call: all that is left to read, at once (libv90modem 0.9.8
+ * keeps what the far end was told had arrived readable after the link's
+ * end; pump_up's 1 KiB a millisecond would leave a backlog behind, and
+ * decompression can put more behind what is read) */
+static void drain_up(dce_t *d)
+{
+    uint8_t buf[256];
+    size_t n;
+    int k;
+    if (!d->v42_on) return;
+    for (k = 0; k < 1024 && v90m_ec_read_avail(d->v42) > 0; k++) {
+        if ((n = v90m_ec_read(d->v42, buf, sizeof buf)) == 0) break;
+        d->octets_up += n;
+        if (d->raw) raw_in(d, buf, n);
+        else ppp_input_bytes(&d->ppp, buf, n);
+    }
+}
+
 static void pump_down(dce_t *d)
 {
     uint8_t buf[256];
@@ -491,32 +509,25 @@ static void ppp_down(dce_t *d)
     if (d->ppp_end == PPP_END_NONE) d->ppp_end = PPP_END_LOWER_DOWN;
 }
 
-/* Stop the V.42 endpoint without a word to the far end. v42ec has no call
- * for "the line is gone", so an established or establishing connection is
- * aborted at the LAPM level and the endpoint left to notice. */
+/* Stop the V.42 endpoint without a word to the far end. Since libv90modem
+ * 0.9.8 its timers are held while the line is stopped in every state,
+ * DETECT and ASYNC too, so it is aborted in every state (in DISCONNECTED
+ * that does nothing): V90M_EC_DISCONNECTED on return. */
 static void v42_down(dce_t *d)
 {
     if (!d->v42_on) return;
-    switch (v90m_ec_state(d->v42)) {
-    case V90M_EC_DISCONNECTED:
-        break;
-    case V90M_EC_DETECT:
-    case V90M_EC_ASYNC:
-        v90m_ec_release(d->v42);
-        break;
-    default:
-        v90m_ec_abort(d->v42);
-        v90m_ec_tick(d->v42, 0);
-        break;
-    }
+    v90m_ec_abort(d->v42);
+    v90m_ec_tick(d->v42, 0);
 }
 
 /* everything down, now */
 static void end_now(dce_t *d, dce_end_t why)
 {
     set_reason(d, why);
+    drain_up(d);
     ppp_down(d);
     v42_down(d);
+    drain_up(d);
     d->state = DCE_ENDED;
 }
 
@@ -527,7 +538,7 @@ static void begin_close(dce_t *d, dce_end_t why, int step)
     d->state = DCE_CLOSING;
     d->close_step = step;
     d->close_ms = 0;
-    if (step == 2) d->linger_bits = linger_bits(d);
+    if (step == 2) { drain_up(d); d->linger_bits = linger_bits(d); }
 }
 
 static dce_end_t reason_from_ppp(ppp_end_t e)
@@ -554,6 +565,7 @@ static void v42_lost(dce_t *d)
     v90m_ec_status vs;
     v90m_ec_get_status(d->v42, &vs);
     set_reason(d, reason_from_v42(vs.reason));
+    drain_up(d);                            /* the last of it, before PPP goes */
     ppp_down(d);
     begin_close(d, d->end_reason, 2);       /* let the final UA or DM out */
 }
