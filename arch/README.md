@@ -79,7 +79,7 @@ to the original destination address of the control connection.
 
     v90arch [-x proxyhost:port] [-d dnsport] [-w httpport] [-f ftpport]
             [-p pasvlo-pasvhi] [-n pool_base/prefix] [-b bind_address]
-            [-t idle_seconds] [-r] [-v]
+            [-t idle_seconds] [-l name=address]... [-r] [-v]
 
 | option | default | meaning |
 |--------|---------|---------|
@@ -91,6 +91,7 @@ to the original destination address of the control connection.
 | -n | 198.18.0.0/15 | address pool; prefix 8 to 22 (the pool must be larger than the name table) |
 | -b | 0.0.0.0 | address all listeners bind to |
 | -t | 120 | idle time in seconds after which a session is dropped |
+| -l | none | `name=a.b.c.d`, up to 8: an A query for exactly that name (any case, with or without a final dot) is answered with that address instead of a pool one, so the firewall can send the traffic to a local service (for example a speed test at the PPP gateway) and v90arch never sees it. Other query types for the name get the usual empty answer. An address inside the pool, 0.0.0.0, or a name given twice is a bad command line. |
 | -r | off | only connections the kernel redirected here (a caller's port 80 or 21, nat.c): one made to `-w` or `-f` itself, from the LAN, is closed at once. v90d starts the gateway with it. |
 | -v | off | one line per session on stderr, plus start and stop |
 

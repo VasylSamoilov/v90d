@@ -275,11 +275,77 @@ static void test_host_for(void)
     CHECK_EQ_S(h, "www.");
 }
 
+/* -l name=address: fixed answers for chosen names, ahead of the pool */
+static void test_local(void)
+{
+    uint8_t q[512], r[512];
+    size_t qn, rn;
+    char lit[32];
+    int i;
+
+    CHECK_EQ_I(dns_init(&d, IP(198, 18, 0, 0), 15), 0);
+    CHECK_EQ_I(dns_add_local(&d, "speedtest.netstalgia.online=10.77.0.1"), 0);
+    CHECK_EQ_I(dns_add_local(&d, "Router.Local.=192.168.1.1"), 0);
+    /* rejected: no '=', no name, bad address, trailing junk, a name the
+     * table cannot keep, 0.0.0.0, an address inside the pool, a name twice */
+    CHECK_EQ_I(dns_add_local(&d, "noequals"), -1);
+    CHECK_EQ_I(dns_add_local(&d, "=10.0.0.1"), -1);
+    CHECK_EQ_I(dns_add_local(&d, "x.example=10.0.0"), -1);
+    CHECK_EQ_I(dns_add_local(&d, "x.example=10.0.0.1x"), -1);
+    CHECK_EQ_I(dns_add_local(&d, "x.example=256.0.0.1"), -1);
+    CHECK_EQ_I(dns_add_local(&d, "bad name=10.0.0.1"), -1);
+    CHECK_EQ_I(dns_add_local(&d, "x.example=0.0.0.0"), -1);
+    CHECK_EQ_I(dns_add_local(&d, "x.example=198.19.0.5"), -1);
+    CHECK_EQ_I(dns_add_local(&d, "SPEEDTEST.netstalgia.online=10.77.0.2"), -1);
+
+    /* A query: the fixed address, any case, final dot or not; no pool entry */
+    qn = mkq(q, 0x4242, 0x0100, "SpeedTest.Netstalgia.Online", 1, 1);
+    rn = dns_answer(&d, q, qn, r, sizeof r);
+    CHECK_EQ_I(rn, qn + 16);
+    CHECK_EQ_I(r[3] & 0x0f, 0);
+    CHECK_EQ_I(r[7], 1);
+    CHECK(IP(r[qn + 12], r[qn + 13], r[qn + 14], r[qn + 15]) == IP(10, 77, 0, 1));
+    qn = mkq(q, 2, 0x0100, "router.local", 1, 1);
+    rn = dns_answer(&d, q, qn, r, sizeof r);
+    CHECK_EQ_I(rn, qn + 16);
+    CHECK(IP(r[qn + 12], r[qn + 13], r[qn + 14], r[qn + 15]) == IP(192, 168, 1, 1));
+    {
+        int n = 0;
+        for (i = 0; i < DNS_TAB; i++) if (d.e[i].addr) n++;
+        CHECK_EQ_I(n, 0);
+    }
+    /* exact match only: a subdomain goes to the pool */
+    qn = mkq(q, 3, 0x0100, "www.speedtest.netstalgia.online", 1, 1);
+    rn = dns_answer(&d, q, qn, r, sizeof r);
+    CHECK_EQ_I(rn, qn + 16);
+    CHECK(dns_in_pool(&d, IP(r[qn + 12], r[qn + 13], r[qn + 14], r[qn + 15])));
+    /* AAAA for a fixed name: the usual empty NOERROR answer */
+    qn = mkq(q, 4, 0x0100, "speedtest.netstalgia.online", 28, 1);
+    rn = dns_answer(&d, q, qn, r, sizeof r);
+    CHECK_EQ_I(rn, qn);
+    CHECK_EQ_I(r[3] & 0x0f, 0);
+    CHECK_EQ_I(r[7], 0);
+    /* the table is full at DNS_LOCAL_MAX */
+    CHECK_EQ_I(dns_init(&d, IP(198, 18, 0, 0), 15), 0);
+    for (i = 0; i < DNS_LOCAL_MAX; i++) {
+        snprintf(lit, sizeof lit, "l%d.example=10.0.0.%d", i, i + 1);
+        CHECK_EQ_I(dns_add_local(&d, lit), 0);
+    }
+    CHECK_EQ_I(dns_add_local(&d, "one.more=10.0.1.1"), -1);
+    /* dns_init forgets them */
+    CHECK_EQ_I(dns_init(&d, IP(198, 18, 0, 0), 15), 0);
+    qn = mkq(q, 5, 0x0100, "l0.example", 1, 1);
+    rn = dns_answer(&d, q, qn, r, sizeof r);
+    CHECK_EQ_I(rn, qn + 16);
+    CHECK(dns_in_pool(&d, IP(r[qn + 12], r[qn + 13], r[qn + 14], r[qn + 15])));
+}
+
 int main(void)
 {
     test_table();
     test_small_pool();
     test_packets();
     test_host_for();
+    test_local();
     T_REPORT("test_dns");
 }

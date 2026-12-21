@@ -10,6 +10,7 @@
 #define DNS_TAB      512   /* names remembered; least recently used replaced */
 #define DNS_NAME_MAX 128   /* longest name kept, with the NUL */
 #define DNS_TTL      60
+#define DNS_LOCAL_MAX 8    /* -l name=address entries */
 
 typedef struct {
     uint32_t addr;         /* 0: slot free */
@@ -24,10 +25,18 @@ typedef struct {
     uint32_t  tick;
     uint32_t  ttl;
     dns_ent_t e[DNS_TAB];
+    int       nlocal;
+    uint32_t  local_addr[DNS_LOCAL_MAX];
+    char      local_name[DNS_LOCAL_MAX][DNS_NAME_MAX];
 } dns_t;
 
 /* prefix 8..22 (the pool must be larger than the table). 0 ok, -1 bad. */
 int dns_init(dns_t *d, uint32_t base, int prefix);
+/* A fixed answer, "name=a.b.c.d": an A query for exactly that name (any case,
+ * final dot or not) gets that address, not a pool one. Call after dns_init.
+ * -1 for a bad entry, an address in the pool, a name given twice or a full
+ * table. */
+int dns_add_local(dns_t *d, const char *spec);
 /* The address of a name, assigning one when new. 0 for an unusable name. */
 uint32_t dns_assign(dns_t *d, const char *name);
 /* The name an address was given to, or NULL. Counts as a use. */

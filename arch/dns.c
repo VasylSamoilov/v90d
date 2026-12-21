@@ -63,6 +63,39 @@ static int name_clean(const char *name, char *out)
     return n > 0;
 }
 
+int dns_add_local(dns_t *d, const char *spec)
+{
+    char name[DNS_NAME_MAX], clean[DNS_NAME_MAX];
+    const char *eq = strchr(spec, '=');
+    uint32_t a;
+    size_t n;
+    int i;
+
+    if (eq == NULL || eq == spec || (size_t)(eq - spec) >= sizeof name || d->nlocal >= DNS_LOCAL_MAX)
+        return -1;
+    memcpy(name, spec, (size_t)(eq - spec));
+    name[eq - spec] = '\0';
+    n = dns_parse_quad(eq + 1, &a);
+    if (n == 0 || eq[1 + n] != '\0' || a == 0 || dns_in_pool(d, a) || !name_clean(name, clean))
+        return -1;
+    for (i = 0; i < d->nlocal; i++)
+        if (strcmp(d->local_name[i], clean) == 0) return -1;
+    memcpy(d->local_name[d->nlocal], clean, strlen(clean) + 1);
+    d->local_addr[d->nlocal++] = a;
+    return 0;
+}
+
+static uint32_t local_of(const dns_t *d, const char *name)
+{
+    char clean[DNS_NAME_MAX];
+    int i;
+
+    if (d->nlocal == 0 || !name_clean(name, clean)) return 0;
+    for (i = 0; i < d->nlocal; i++)
+        if (strcmp(d->local_name[i], clean) == 0) return d->local_addr[i];
+    return 0;
+}
+
 uint32_t dns_assign(dns_t *d, const char *name)
 {
     char clean[DNS_NAME_MAX];
@@ -139,7 +172,7 @@ size_t dns_answer(dns_t *d, const uint8_t *q, size_t qlen, uint8_t *out, size_t 
         rcode = 4;                                  /* not implemented */
     } else if (qtype == 1 && qclass == 1) {
         if (memchr(name, '\0', n) != NULL) addr = 0;
-        else addr = dns_assign(d, name);
+        else if ((addr = local_of(d, name)) == 0) addr = dns_assign(d, name);
         if (addr == 0) rcode = 3;                   /* a name we cannot keep: no such name */
     }
 
