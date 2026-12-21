@@ -1053,7 +1053,8 @@ static void usage(void)
     fprintf(stderr,
         "usage: v90arch [-x proxyhost:port] [-d dnsport] [-w httpport] [-f ftpport]\n"
         "               [-p pasvlo-pasvhi] [-n pool_base/prefix] [-b bind_address]\n"
-        "               [-t idle_seconds] [-r] [-v]\n"
+        "               [-t idle_seconds] [-l name=address]... [-r] [-v]\n"
+        "-l: answer that name (exact, any case) with that address instead of a pool one; up to 8\n"
         "-r: only connections the kernel redirected here (the callers'), none made to the ports themselves\n"
         "defaults: -x wayback.protoweb.org:7851 -d 8053 -w 8080 -f 8021\n"
         "          -p 50000-50015 -n 198.18.0.0/15 -b 0.0.0.0 -t 120\n");
@@ -1066,9 +1067,11 @@ int main(int argc, char **argv)
     struct sigaction sa;
     struct in_addr ia;
     int c, i, dfd, hfd, ffd, stop = 0;
+    const char *locals[DNS_LOCAL_MAX];
+    int nlocals = 0;
     char *p;
 
-    while ((c = getopt(argc, argv, "x:d:w:f:p:n:b:t:rv")) != -1) {
+    while ((c = getopt(argc, argv, "x:d:w:f:p:n:b:t:l:rv")) != -1) {
         int bad = 0;
         size_t n;
         switch (c) {
@@ -1097,6 +1100,10 @@ int main(int argc, char **argv)
             bad = (n == 0 || optarg[n] != '\0');
             break;
         case 't': bad = parse_num(optarg, 1, 86400, &idle_s); break;
+        case 'l':
+            if (nlocals >= DNS_LOCAL_MAX) bad = 1;
+            else locals[nlocals++] = optarg;
+            break;
         case 'r': redirected_only = 1; break;
         case 'v': verbose = 1; break;
         default: bad = 1; break;
@@ -1105,6 +1112,12 @@ int main(int argc, char **argv)
     }
     if (optind != argc) { usage(); return 2; }
     if (dns_init(&dns, pool_base, (int)pool_prefix) != 0) { usage(); return 2; }
+    for (i = 0; i < nlocals; i++)
+        if (dns_add_local(&dns, locals[i]) != 0) {
+            fprintf(stderr, "v90arch: bad -l %s\n", locals[i]);
+            usage();
+            return 2;
+        }
     if (connect_s > idle_s) connect_s = idle_s;
     if (linger_s > idle_s) linger_s = idle_s;
 
