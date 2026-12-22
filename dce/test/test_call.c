@@ -530,7 +530,7 @@ static void test_caller_hangs_up(void)
     CHECK(t > 0);
     s = status();
     printf("    server noticed %d ms after the carrier went: %s\n", t, dce_end_name(s->end_reason));
-    CHECK(t < 1000);
+    CHECK(t > 2000 && t < 3500);    /* libv90modem 0.9.10 rides out 2.5 s of silence */
     CHECK_EQ_I(s->end_reason, DCE_END_CARRIER_LOST);
     CHECK_EQ_I(s->ppp_end, PPP_END_LOWER_DOWN);
     check_all_down();
