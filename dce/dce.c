@@ -614,6 +614,15 @@ static void v42_start(dce_t *d, int odp_bypass)
     long t401 = frame_bits * 1000 / txr + 2 * frame_bits * 1000 / rxr + 300;
 
     vc.originator = d->cfg.originate != 0;
+    if (vc.originator) {
+        /* dce_cfg_default's are the answerer's: its wait for the caller's
+         * ODP is 3 s, the caller's own T400 is 750 ms. One the owner of
+         * this call set stays. */
+        v90m_ec_cfg ans, orig;
+        v90m_ec_cfg_default(&ans, 0);
+        v90m_ec_cfg_default(&orig, 1);
+        if (vc.t400_ms == ans.t400_ms) vc.t400_ms = orig.t400_ms;
+    }
     if (!d->cfg.fixed_timers && vc.lapm.t401_ms < t401) vc.lapm.t401_ms = (int)t401;
     if (d->cfg.raw_rx && !d->cfg.raw_ec) {
         /* octets as they are: straight to start-stop, as below */

@@ -181,12 +181,40 @@ static void b1u_once(void)
     CHECK_EQ_I(fit, 131); CHECK_EQ_I((int)ms, 9000);
 }
 
+/* calling a modem without error control: V.42's detection phase lasts the
+ * caller's T400, 750 ms, not the answerer's 3 s, unless the owner set one */
+static void detection(int t400_ms, uint32_t min, uint32_t max)
+{
+    dce_cfg_t oc, ac;
+    int16_t rx = 0, tx = 0; long n;
+    uint32_t took;
+    dce_cfg_default(&oc); dce_cfg_default(&ac);
+    oc.originate = 1; oc.raw_rx = rx_orig; oc.raw_ec = 1;
+    oc.modulations = ac.modulations = V90M_MOD_V22;
+    if (t400_ms) oc.v42.t400_ms = t400_ms;
+    ac.raw_rx = rx_ans;             /* no raw_ec: straight to start-stop */
+    memset(&s_orig, 0, sizeof s_orig); memset(&s_ans, 0, sizeof s_ans);
+    memset(&O, 0, sizeof O); memset(&A, 0, sizeof A);
+    dce_init(&O, &oc); dce_init(&A, &ac);
+    for (n = 0; n < MS(20000) && O.state != DCE_ONLINE; n++) {
+        if (!dce_tick(&O, rx, &tx)) break;
+        dce_tick(&A, tx, &rx);
+    }
+    took = O.call_ms - O.connect_ms;
+    printf("  calling a modem without error control, T400 %d: online %u ms after the connect\n", t400_ms, (unsigned)took);
+    CHECK_EQ_I(O.state, DCE_ONLINE);
+    CHECK(took >= min && took <= max);
+}
+
 int main(void)
 {
     int fit, min;
     uint32_t ms;
     decision_ring();
     b1u_once();
+    detection(0, 700, 900);
+    detection(1500, 1450, 1650);
+    detection(1, 0, 50);
     call(V90M_MOD_V22, 0, "V.22, exact answer");
     call(V90M_MOD_V32BIS, 0, "V.32, exact answer");
     call(V90M_MOD_BELL103, 0, "Bell 103, exact answer");
