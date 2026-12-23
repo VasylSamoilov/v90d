@@ -31,13 +31,21 @@ $(GEN_HDR): mkpagegz.sh page.h sbuf.h | $(BUILD)
 	sh mkpagegz.sh '$(HOSTCC)' $(BUILD) > $@.part && mv $@.part $@
 
 # the library is compiled once, into objects that every test links (the ARM
-# twins have their own directory)
-LIB_OBJ     := $(LIB_SRC:%.c=$(BUILD)/obj/%.o)
-LIB_OBJ_ARM := $(LIB_SRC:%.c=$(BUILD)/obj-arm/%.o)
+# twins have their own directory); a source from a sibling directory goes
+# under _/, or the two builds would share one object (obj/../ppp)
+src2obj      = $(patsubst %.c,$(1)/%.o,$(subst ../,_/,$(2)))
+LIB_OBJ     := $(call src2obj,$(BUILD)/obj,$(LIB_SRC))
+LIB_OBJ_ARM := $(call src2obj,$(BUILD)/obj-arm,$(LIB_SRC))
 $(BUILD)/obj/%.o: %.c $(LIB_HDR) $(SUP_HDR) $(GEN_HDR)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(INC) -c -o $@ $<
+$(BUILD)/obj/_/%.o: ../%.c $(LIB_HDR) $(SUP_HDR) $(GEN_HDR)
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INC) -c -o $@ $<
 $(BUILD)/obj-arm/%.o: %.c $(LIB_HDR) $(SUP_HDR) $(GEN_HDR)
+	@mkdir -p $(@D)
+	$(ARM_CC) $(CFLAGS) $(INC) -c -o $@ $<
+$(BUILD)/obj-arm/_/%.o: ../%.c $(LIB_HDR) $(SUP_HDR) $(GEN_HDR)
 	@mkdir -p $(@D)
 	$(ARM_CC) $(CFLAGS) $(INC) -c -o $@ $<
 .SECONDARY: $(LIB_OBJ) $(LIB_OBJ_ARM)
