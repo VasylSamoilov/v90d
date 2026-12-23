@@ -1,32 +1,40 @@
 /* RFC 1662 HDLC-like async framing. See ppp_hdlc.h. */
 #include "ppp_hdlc.h"
 
-/* FCS-16, polynomial x^16 + x^12 + x^5 + 1, processed least significant
- * bit first (reflected constant 0x8408). This table holds the effect of
- * shifting four bits; each octet is handled as two nibbles. */
-static const uint16_t fcs_nib[16] = {
-    0x0000, 0x1081, 0x2102, 0x3183, 0x4204, 0x5285, 0x6306, 0x7387,
-    0x8408, 0x9489, 0xa50a, 0xb58b, 0xc60c, 0xd68d, 0xe70e, 0xf78f
-};
-
-static uint16_t fcs_octet(uint16_t fcs, uint8_t b)
+/* FCS-16, polynomial x^16 + x^12 + x^5 + 1, least significant bit first
+ * (reflected constant 0x8408: bits 15, 10 and 3), an octet at a time and
+ * without a table. Of the eight one-bit shifts the i-th feeds back the bit
+ * y_i = x_i ^ y_(i-4), x the octet ^ the low half of the FCS (the tap at
+ * bit 3 is four shifts from coming out itself), so y = x ^ (x << 4) in
+ * eight bits; and after the shifts still to come it stands at the bits
+ * 8 + i, 3 + i and i - 4. Shifts and exclusive ors only: on the ARM926 as
+ * fast as a table of 256 entries, which would hold 512 octets of its
+ * 16 KB data cache. test_hdlc.c checks it against the bit by bit form. */
+static inline uint32_t fcs_octet(uint32_t fcs, uint8_t b)
 {
-    fcs = (uint16_t)((fcs >> 4) ^ fcs_nib[(fcs ^ b) & 15]);
-    fcs = (uint16_t)((fcs >> 4) ^ fcs_nib[(fcs ^ (b >> 4)) & 15]);
-    return fcs;
+    uint32_t y = (b ^ fcs) & 0xffu;
+
+    y = (y ^ (y << 4)) & 0xffu;
+    return (fcs >> 8) ^ (y << 8) ^ (y << 3) ^ (y >> 4);     /* 16 bits still */
 }
 
 uint16_t ppp_fcs16(uint16_t fcs, const uint8_t *p, size_t n)
 {
+    uint32_t f = fcs;
+
     while (n--)
-        fcs = fcs_octet(fcs, *p++);
-    return fcs;
+        f = fcs_octet(f, *p++);
+    return (uint16_t)f;
 }
 
-static int must_escape(uint8_t b, uint32_t accm)
+/* flag or escape */
+static inline int is_special(uint8_t b)
 {
-    if (b == PPP_FLAG || b == PPP_ESCAPE)
-        return 1;
+    return (unsigned)b - PPP_ESCAPE <= PPP_FLAG - PPP_ESCAPE;
+}
+
+static inline int is_mapped(uint8_t b, uint32_t accm)
+{
     return b < 0x20 && ((accm >> b) & 1u);
 }
 
@@ -37,16 +45,30 @@ static void tx_put(ppp_hdlc_tx_t *tx, uint8_t c)
     tx->n++;                       /* keeps counting past max: size probe */
 }
 
+/* octets into the frame, stuffed, and into the FCS, in one pass */
 static void tx_stuff(ppp_hdlc_tx_t *tx, const uint8_t *p, size_t n)
 {
-    while (n--) {
+    const uint8_t *end = p + n;
+    uint8_t *out = tx->out;
+    uint32_t accm = tx->accm, fcs = tx->fcs;
+    size_t k = tx->n, max = tx->max;
+
+    while (p < end) {
         uint8_t c = *p++;
-        if (must_escape(c, tx->accm)) {
-            tx_put(tx, PPP_ESCAPE);
+
+        fcs = fcs_octet(fcs, c);
+        if (is_special(c) || is_mapped(c, accm)) {
+            if (k < max)
+                out[k] = PPP_ESCAPE;
+            k++;
             c ^= 0x20;
         }
-        tx_put(tx, c);
+        if (k < max)
+            out[k] = c;
+        k++;
     }
+    tx->n = k;
+    tx->fcs = (uint16_t)fcs;
 }
 
 void ppp_hdlc_tx_begin(ppp_hdlc_tx_t *tx, uint8_t *out, size_t max,
@@ -63,8 +85,8 @@ void ppp_hdlc_tx_begin(ppp_hdlc_tx_t *tx, uint8_t *out, size_t max,
 
 void ppp_hdlc_tx_add(ppp_hdlc_tx_t *tx, const uint8_t *p, size_t n)
 {
-    tx->fcs = ppp_fcs16(tx->fcs, p, n);
-    tx_stuff(tx, p, n);
+    if (n)
+        tx_stuff(tx, p, n);
 }
 
 /* finish the frame; returns the size it has (or would have had) */
@@ -164,7 +186,7 @@ int ppp_hdlc_rx_byte(ppp_hdlc_rx_t *rx, uint8_t c)
         return 0;
     /* RFC 1662 4.2: mapped control characters are removed first; they may
      * have been inserted by intervening equipment */
-    if (c < 0x20 && ((rx->rx_accm >> c) & 1u))
+    if (is_mapped(c, rx->rx_accm))
         return 0;
     if (c == PPP_ESCAPE) {
         rx->escaped = 1;
@@ -182,8 +204,43 @@ int ppp_hdlc_rx_byte(ppp_hdlc_rx_t *rx, uint8_t c)
         return 0;
     }
     rx->buf[rx->pos++] = c;
-    rx->fcs = fcs_octet(rx->fcs, c);
+    rx->fcs = (uint16_t)fcs_octet(rx->fcs, c);
     return 0;
+}
+
+size_t ppp_hdlc_rx(ppp_hdlc_rx_t *rx, const uint8_t *in, size_t n, int *good)
+{
+    const uint8_t *p = in, *end = in + n;
+
+    *good = 0;
+    while (p < end) {
+        if (!(rx->hunting | rx->escaped | rx->dropping)) {
+            /* the plain octets of a frame, all that ppp_hdlc_rx_byte()
+             * would only store */
+            uint8_t *o = rx->buf + rx->pos;
+            size_t room = (size_t)(rx->max_frame - rx->pos);
+            const uint8_t *stop = (size_t)(end - p) > room ? p + room : end;
+            uint32_t accm = rx->rx_accm, fcs = rx->fcs;
+
+            for (; p < stop; p++) {
+                uint8_t c = *p;
+
+                if (is_special(c) || is_mapped(c, accm))
+                    break;
+                fcs = fcs_octet(fcs, c);
+                *o++ = c;
+            }
+            rx->fcs = (uint16_t)fcs;
+            rx->pos = (uint16_t)(o - rx->buf);
+            if (p == end)
+                break;
+        }
+        if (ppp_hdlc_rx_byte(rx, *p++)) {
+            *good = 1;
+            break;
+        }
+    }
+    return (size_t)(p - in);
 }
 
 int ppp_hdlc_parse(const uint8_t *f, size_t len, int acfc_ok, int pfc_ok,

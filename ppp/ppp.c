@@ -700,11 +700,14 @@ static void vj_check_lost(ppp_t *p)
 
 void ppp_input_bytes(ppp_t *p, const uint8_t *buf, size_t n)
 {
-    size_t i;
+    while (n > 0 && p->phase != PPP_PHASE_DEAD) {
+        int good;
+        size_t k = ppp_hdlc_rx(&p->rx, buf, n, &good);
 
-    for (i = 0; i < n && p->phase != PPP_PHASE_DEAD; i++) {
-        p->rx_octets++;
-        if (ppp_hdlc_rx_byte(&p->rx, buf[i])) {
+        buf += k;
+        n -= k;
+        p->rx_octets += (uint32_t)k;
+        if (good) {
             vj_check_lost(p);       /* one lost before this frame: toss first */
             handle_frame(p);
             run_pending(p);

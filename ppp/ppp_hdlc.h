@@ -87,6 +87,12 @@ void ppp_hdlc_rx_init(ppp_hdlc_rx_t *rx, size_t max_frame);
  * buf/len above), else 0. */
 int ppp_hdlc_rx_byte(ppp_hdlc_rx_t *rx, uint8_t octet);
 
+/* Feed octets up to the end of the first good frame, or all of them:
+ * exactly ppp_hdlc_rx_byte() on each, for less than half the work. Returns
+ * how many were taken; *good is 1 when the last of them completed a good
+ * frame, else 0 (then all n were taken). */
+size_t ppp_hdlc_rx(ppp_hdlc_rx_t *rx, const uint8_t *in, size_t n, int *good);
+
 /* Parse the address, control and protocol fields of a decoded frame.
  * acfc_ok / pfc_ok say whether Address-and-Control-Field-Compression and
  * Protocol-Field-Compression were negotiated for the receive direction; a
