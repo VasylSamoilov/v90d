@@ -154,10 +154,11 @@ quiet_console
 if [ -z "$NOFLASH" ]; then
     # the settings page saves to $CONF; carry a change to the flash
     while sleep 5; do
-        (umask 077; conf_pack > $CONF.new)
-        cmp -s $CONF.new $CONF.kept && continue
-        if flock /tmp/v90d.conf.lock v90nv conf-save $CONF.new; then mv $CONF.new $CONF.kept; say "settings kept in flash"
-        else say "settings NOT kept in flash"; sleep 60; fi
+        conf_keep new
+        case $? in
+        0) say "settings kept in flash" ;;
+        2) say "settings NOT kept in flash"; sleep 60 ;;
+        esac
     done &
     # Whoever started us counted this start before making it (U-Boot's
     # script, or our loader) and gives the box back to the stock firmware
@@ -183,10 +184,8 @@ fi
     [ -f /tmp/v90d.restart ] || continue
     say "restart asked"
     if [ -z "$NOFLASH" ]; then
-        # a file of its own, and one writer of the settings' flash at a time:
-        # the save loop above may be at it this very moment
-        (umask 077; conf_pack > $CONF.restart)
-        flock /tmp/v90d.conf.lock v90nv conf-save $CONF.restart
+        conf_keep restart
+        [ $? = 2 ] && say "settings NOT kept in flash"
         v90nv confirm >/dev/null 2>&1
     fi
     sync
