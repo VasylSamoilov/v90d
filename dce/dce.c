@@ -314,20 +314,32 @@ static void raw_in(dce_t *d, const uint8_t *b, size_t n)
     }
 }
 
-static void pump_up(dce_t *d)
+/* What the far end's error control brought, to its owner: at most max
+ * blocks of 256 octets. A break the caller sent (V.42 7.4, MNP's LN: a
+ * terminal program's Break) comes in its place among the octets, and
+ * nothing behind it can be read until it is taken: it is, and dropped.
+ * Neither PPP nor the octet calls have a use for it. */
+static void take_up(dce_t *d, int max)
 {
     uint8_t buf[256];
     size_t n;
-    int k;
-    /* at most 1 KiB a millisecond (a line with V.42bis brings some 30): a
-     * backlog, after a retransmission or an expanding burst, is spread over
-     * the next milliseconds instead of all going through PPP in one */
-    for (k = 0; k < 4 && (n = v90m_ec_read(d->v42, buf, sizeof buf)) > 0; k++) {
+    int opt, len10ms;
+    while (max-- > 0) {
+        n = v90m_ec_read(d->v42, buf, sizeof buf);
+        if (n == 0) {
+            if (!v90m_ec_get_break(d->v42, &opt, &len10ms)) return;
+            continue;
+        }
         d->octets_up += n;
         if (d->raw) raw_in(d, buf, n);
         else ppp_input_bytes(&d->ppp, buf, n);
     }
 }
+
+/* at most 1 KiB a millisecond (a line with V.42bis brings some 30): a
+ * backlog, after a retransmission or an expanding burst, is spread over
+ * the next milliseconds instead of all going through PPP in one */
+static void pump_up(dce_t *d) { take_up(d, 4); }
 
 /* The end of a call: all that is left to read, at once (libv90modem 0.9.8
  * keeps what the far end was told had arrived readable after the link's
@@ -335,16 +347,7 @@ static void pump_up(dce_t *d)
  * decompression can put more behind what is read) */
 static void drain_up(dce_t *d)
 {
-    uint8_t buf[256];
-    size_t n;
-    int k;
-    if (!d->v42_on) return;
-    for (k = 0; k < 1024 && v90m_ec_read_avail(d->v42) > 0; k++) {
-        if ((n = v90m_ec_read(d->v42, buf, sizeof buf)) == 0) break;
-        d->octets_up += n;
-        if (d->raw) raw_in(d, buf, n);
-        else ppp_input_bytes(&d->ppp, buf, n);
-    }
+    if (d->v42_on) take_up(d, 1024);
 }
 
 static void pump_down(dce_t *d)

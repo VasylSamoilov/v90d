@@ -317,6 +317,44 @@ static void test_raw_ec(void)
     CHECK_EQ_I(status()->end_reason, DCE_END_LOCAL);
 }
 
+/* The caller's terminal sends a break (V.42 7.4: BRK, answered BRKACK).
+ * libv90modem hands it up in its place among the octets, and reads stop
+ * there until it is taken (v90m_ec_get_break): what was typed after it
+ * must still arrive, on a board call and on a PPP one. */
+static void test_break(void)
+{
+    static const uint8_t opt[3] = { V42_BRK_NONDESTRUCTIVE_INSEQ, V42_BRK_NONDESTRUCTIVE_EXPEDITED,
+                                    V42_BRK_DESTRUCTIVE_EXPEDITED };
+    dce_cfg_t sc; caller_cfg_t cc; size_t i; int k, bad = 0; long r[2];
+
+    printf("(z) a break from the caller does not stop what follows it\n");
+    server_cfg(&sc); client_cfg(&cc);
+    sc.raw_rx = raw_srv_rx; sc.raw_ec = 1;
+    cc.raw_rx = raw_cli_rx; cc.raw_tx = raw_cli_tx;
+    raw_up_n = raw_dn_n = raw_cli_at = raw_cli_n = 0;
+    call_begin(&sc, &cc, &line_clean);
+    CHECK(run_until(p_raw_online, 40000) > 0);
+    for (k = 0; k < 3; k++) {
+        raw_cli_n += 100;
+        run_ms(3000);
+        CHECK_EQ_I(raw_up_n, raw_cli_n);
+        CHECK_EQ_I(v42ec_send_break(&C.v42, opt[k], 20), 0);
+        run_ms(3000);
+    }
+    raw_cli_n += 100;
+    run_ms(3000);
+    CHECK_EQ_I(raw_up_n, 400);
+    for (i = 0; i < raw_up_n; i++) if (raw_up[i] != (uint8_t)(i * 13 + 5)) bad++;
+    CHECK_EQ_I(bad, 0);
+
+    server_cfg(&sc); client_cfg(&cc);
+    call_begin(&sc, &cc, &line_clean);
+    CHECK(run_until(p_ip_up, 40000) > 0);
+    CHECK_EQ_I(v42ec_send_break(&C.v42, opt[0], 20), 0);
+    CHECK(traffic(TEXT, 5, 5, 30000, r));
+    CHECK_EQ_I(F[UP].n_rx, 5);
+}
+
 /* ------------------------------------------------------------------ (t) */
 /* Text first, then PPP on the same call (dce_start_ppp): a menu goes out,
  * the caller answers "1", the owner switches; the caller's PPP client then
@@ -1911,6 +1949,7 @@ int main(int argc, char **argv)
     RUN('c', test_no_error_control);
     RUN('r', test_raw);
     RUN('s', test_raw_ec);
+    RUN('z', test_break);
     RUN('t', test_text_then_ppp);
     RUN('u', test_detect_dun);
     RUN('v', test_detect_terminal);
