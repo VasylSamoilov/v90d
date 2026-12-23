@@ -17,6 +17,7 @@
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
+#include "bbsdial.h"
 #include "daemon.h"
 #include "job.h"
 #include "satlink.h"
@@ -81,7 +82,7 @@ static void sl_close(struct sat_link *l)
     if (l->lis >= 0) close(l->lis);
     if (l->tcp >= 0) close(l->tcp);
     if (l->udp >= 0) close(l->udp);
-    (void)job_kill(&l->q_job);
+    job_drop(&l->q_job);
     if (l->q_fd >= 0) close(l->q_fd);
     l->lis = l->tcp = l->udp = l->q_fd = -1;
 }
@@ -205,14 +206,15 @@ static void sl_stun_poll(uint32_t now_ms)
         if (r == 4) stun_ip = (uint32_t)a[0] << 24 | (uint32_t)a[1] << 16 | (uint32_t)a[2] << 8 | a[3];
         if (r == 4 || r == 0 || (r < 0 && errno != EAGAIN && errno != EINTR)) {
             close(stun_fd); stun_fd = -1;
-            (void)kill(stun_pid, SIGKILL); (void)waitpid(stun_pid, NULL, 0);   /* done, or as good as: it has written or gone */
+            (void)kill(stun_pid, SIGKILL); job_bury(stun_pid);   /* done, or as good as: it has written or gone */
             stun_pid = 0;
         }
         return;
     }
     if (stun_ip) return;
     for (k = 0; k < n_ports; k++) if (S[k].cfg.service == CFG_SERVICE_SATURN && S[k].cfg.sat_match) want = 1;
-    if (!want || (int32_t)(now_ms - stun_next) < 0) return;
+    if (!want) { stun_next = now_ms; return; }  /* wanted later: at once */
+    if ((int32_t)(now_ms - stun_next) < 0) return;
     stun_next = now_ms + 60000;                 /* not found: again in a minute */
     if (pipe2(pp, O_CLOEXEC | O_NONBLOCK) < 0) return;
     stun_pid = fork();
@@ -234,30 +236,48 @@ static void sl_stun_poll(uint32_t now_ms)
     if (stun_pid < 0) { stun_pid = 0; close(pp[0]); return; }
     stun_fd = pp[0];
 }
-/* start a match-server query for `action`; the answer is read over a pipe */
-static void sl_query(int k, const char *action)
+/* a match-server request for `action`, run as job j, its answer to fd out */
+static int sl_ask(struct sat_link *l, job_t *j, const char *action, int out)
 {
-    struct sat_link *l = &sl[k]; int pp[2], fds[2], r; char ip12[13], url[300], portstr[8];
+    int fds[2], r; char ip12[13], url[300], portstr[8];
     saturn_ip12(l->pub, ip12);
     snprintf(portstr, sizeof portstr, "%u", (unsigned)l->pub_port);
-    if (pipe2(pp, O_CLOEXEC | O_NONBLOCK) < 0) return;
-    l->q_len = 0; l->q_at = 0;
-    (void)fcntl(pp[1], F_SETFL, 0);
-    fds[0] = -1; fds[1] = pp[1];
+    fds[0] = -1; fds[1] = out;
     if (mm_cmd[0]) {
         const char *const argv[] = { "sh", "-c", mm_cmd, "mm", action, l->game, ip12, portstr, NULL };
-        r = job_spawn(&l->q_job, "/bin/sh", argv, NULL, fds, 2, 0);
+        r = job_spawn(j, "/bin/sh", argv, NULL, fds, 2, 0);
     } else {
         snprintf(url, sizeof url, "https://%s%s?action=%s&gameID=%s&client_ip=%s&port=%s&key=%s",
                  SATURN_MATCH_HOST, SATURN_MATCH_PATH, action, l->game, ip12, portstr, SATURN_MATCH_KEY);
         {
             const char *const argv[] = { "wget", "-q", "-T", "8", "-O", "-", "-U", SATURN_MATCH_AGENT, url, NULL };
-            r = job_spawn(&l->q_job, "wget", argv, NULL, fds, 2, JOB_PATH);
+            r = job_spawn(j, "wget", argv, NULL, fds, 2, JOB_PATH);
         }
     }
+    return r;
+}
+/* start a query; the answer is read over a pipe */
+static void sl_query(int k, const char *action)
+{
+    struct sat_link *l = &sl[k]; int pp[2], r;
+    if (pipe2(pp, O_CLOEXEC | O_NONBLOCK) < 0) return;
+    l->q_len = 0; l->q_at = 0;
+    (void)fcntl(pp[1], F_SETFL, 0);
+    r = sl_ask(l, &l->q_job, action, pp[1]);
     close(pp[1]);
     if (r < 0) { close(pp[0]); return; }
     l->q_fd = pp[0];
+}
+/* The match server told that this player waits no more. In a job of its own,
+ * which the end of the link (sl_close) leaves to run; nobody reads the
+ * answer. */
+static job_t bye_job[2];
+static void sl_bye(int k)
+{
+    int out = open("/dev/null", O_WRONLY | O_CLOEXEC);
+    if (out < 0) return;
+    (void)sl_ask(&sl[k], &bye_job[k], "timeout", out);
+    close(out);
 }
 static void sl_qdrain(struct sat_link *l)
 {
@@ -273,15 +293,7 @@ static void sl_qdrain(struct sat_link *l)
  * address inside the network. */
 static int sl_peer_ok(uint32_t a, uint32_t pub)
 {
-    unsigned hi = a >> 24;
-    if (mm_any) return 1;                                   /* the test uses loopback */
-    if (a == 0 || a == 0xFFFFFFFFu || a == pub) return 0;
-    if (hi == 127 || hi == 10 || hi >= 224) return 0;       /* loopback, 10/8, multicast and up */
-    if ((a & 0xFFF00000u) == 0xAC100000u) return 0;         /* 172.16/12 */
-    if ((a & 0xFFFF0000u) == 0xC0A80000u) return 0;         /* 192.168/16 */
-    if ((a & 0xFFC00000u) == 0x64400000u) return 0;         /* 100.64/10 (CGNAT) */
-    if ((a & 0xFFFF0000u) == 0xA9FE0000u) return 0;         /* 169.254/16 (link-local) */
-    return 1;
+    return mm_any /* the test uses loopback */ || (a != pub && bbsdial_is_public(a));
 }
 
 /* satlink_poll, port k on a game call whose modem is on: the way to the
@@ -366,7 +378,7 @@ static void sl_mm_query(int k, uint32_t now_ms)
             }
         }
         l->q_at = now_ms + 2000u;            /* ask again shortly */
-        if (l->mm_wait && now_ms - l->t0 >= SL_WAIT_MS) { sl_query(k, "timeout"); sl_over(k, "nobody was paired"); return; }
+        if (l->mm_wait && now_ms - l->t0 >= SL_WAIT_MS) { sl_bye(k); sl_over(k, "nobody was paired"); return; }
         if (!l->mm_wait && now_ms - l->t0 >= SL_REACH_MS) { sl_over(k, "nobody was paired"); return; }
         return;
     }
@@ -410,6 +422,7 @@ void satlink_poll(uint32_t now_ms)
 {
     int k;
     sl_stun_poll(now_ms);
+    for (k = 0; k < 2; k++) (void)job_poll(&bye_job[k]);
     for (k = 0; k < n_ports; k++) {
         struct sat_link *l = &sl[k]; uint32_t addr = 0; int on = 0, kind = srv_link(&S[k], &addr, &on);
         struct sockaddr_in sa; socklen_t sl_n; ssize_t r;

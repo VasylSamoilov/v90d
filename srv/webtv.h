@@ -12,11 +12,8 @@
 #define WEBTV_HOST     "community.webtv.zone"
 #define WEBTV_EVERY_MS 600000u          /* looked up again every 10 minutes */
 
-/* 1 when the address (host order) is a public IPv4 unicast address: not
- * private, shared, loopback, link-local, documentation, benchmarking,
- * multicast or reserved */
-int      webtv_public(uint32_t a);
-/* the first public IPv4 address among the answers (host order), 0 = none */
+/* the first public IPv4 address (bbsdial_is_public) among the answers
+ * (host order), 0 = none */
 uint32_t webtv_pick(const struct addrinfo *ai);
 
 #endif
