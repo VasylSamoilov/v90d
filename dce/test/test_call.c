@@ -1264,7 +1264,7 @@ static void test_v90_rate_change_ppp(void)
     dce_status_t *s;
     long r[2];
     uint32_t sent;
-    int before;
+    int before; unsigned n;
 
     printf("(y) V.90 without V.42: PPP's timers and queue bound follow a rate renegotiation\n");
     v90_cfgs(&sc, &cc);
@@ -1279,25 +1279,32 @@ static void test_v90_rate_change_ppp(void)
     check_ppp_rates(s, 1);
 
     CHECK_EQ_I(s->rate_changes, 0);
-    /* a renegotiation to the rate already in use changes nothing */
+    /* a renegotiation to the downstream already in use: nothing moves but
+     * what the upstream it comes back with asks for (our modem may offer
+     * another one: here 28800 becomes 26400) */
     {
-        uint32_t rs = D.ppp.cfg.restart_ms, cr = D.ppp.cfg.comp_reset_ms;
         size_t q = D.ppp.comp_queue;
+        int up = s->rx_bitrate;
+        v90m_state ms;
         before = s->bitrate;
         CHECK_EQ_I(p34a_renegotiate(&C.p34, 0, 0), 0);
         run_ms(2000);
         s = status();
+        v90m_get_state(D.modem, &ms);
         CHECK_EQ_I(C.p34.renegs, 1);
         CHECK_EQ_I(s->state, DCE_ONLINE);
         CHECK_EQ_I(s->bitrate, before);
-        CHECK_EQ_I((int)D.ppp.cfg.restart_ms, (int)rs);
-        CHECK_EQ_I((int)D.ppp.cfg.comp_reset_ms, (int)cr);
+        CHECK_EQ_I(s->rx_bitrate, ms.rx_bps);
+        CHECK_EQ_I(s->rate_changes, ms.rx_bps != up);
         CHECK_EQ_I((int)D.ppp.comp_queue, (int)q);
+        check_ppp_rates(s, 1);
+        printf("    renegotiated at the same %d bit/s down: %d -> %d up\n", before, up, ms.rx_bps);
     }
 
     /* to a lower one: everything derived from it moves, and PPP goes on
      * where it was (no new negotiation, the same session) */
     sent = D.ppp.cnt.tx_ip;
+    n = s->rate_changes;
     CHECK_EQ_I(p34a_renegotiate(&C.p34, C.p34.cfg.Kd - 6, 0), 0);
     run_ms(2000);
     s = status();
@@ -1307,12 +1314,31 @@ static void test_v90_rate_change_ppp(void)
     CHECK_EQ_I(C.p34.renegs, 2);
     CHECK_EQ_I(s->state, DCE_ONLINE);
     CHECK_EQ_I(s->bitrate, before - 6 * 8000 / 6);
-    CHECK_EQ_I(s->rate_changes, 1);
+    CHECK_EQ_I(s->rate_changes, n + 1);
     check_ppp_rates(s, 1);
     CHECK_EQ_I(D.ppp.phase, PPP_PHASE_NETWORK);
     CHECK_EQ_I(D.ppp.lcp.state, PPP_FSM_OPENED);
     CHECK_EQ_I(D.ppp.ipcp.state, PPP_FSM_OPENED);
     CHECK(D.ppp.cnt.tx_ip >= sent);
+
+    /* and the caller's V.34 upstream alone, as the answering modem does on a
+     * line gone noisy (libv90modem modem/sup90d.c: a lower rate in our MP,
+     * the caller's CP as it was) */
+    {
+        v90m_state ms;
+        int down = s->bitrate, up = s->rx_bitrate;
+        v90m__answer(D.modem)->p34.mp.max_rate = (uint8_t)(up / 2400 - 2);
+        CHECK_EQ_I(v90m_renegotiate(D.modem), V90M_OK);
+        run_ms(2000);
+        s = status();
+        v90m_get_state(D.modem, &ms);
+        printf("    renegotiated %d -> %d bit/s up, down as it was\n", up, ms.rx_bps);
+        CHECK_EQ_I(ms.rx_bps, up - 4800);
+        CHECK_EQ_I(s->bitrate, down);
+        CHECK_EQ_I(s->rx_bitrate, ms.rx_bps);
+        CHECK_EQ_I(s->rate_changes, n + 2);
+        check_ppp_rates(s, 1);
+    }
     traffic_lossy = 1;
     CHECK(traffic(TEXT, 10, 0, 60000, r) > 0);
     traffic_lossy = 0;

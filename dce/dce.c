@@ -886,13 +886,14 @@ static int after_sample(dce_t *d)
         d->moving = ms.moving;
     }
     if (d->state != DCE_TRAINING && ms.connected
-        && (ms.tx_bps != d->bitrate || (moving_mod(d, &ms) && (int)ms.modulation != d->modulation)
-            || (moving_mod(d, &ms) && (ms.modulation == V90M_CONN_V92 || ms.modulation == V90M_CONN_HST)
-                && ms.rx_bps != d->rx_bitrate))) {
-        /* a rate renegotiation (with V.92 it may change the upstream rate
-         * alone: CPd carries both, V.92 9.8); or a retrain after which the
-         * caller chose the other upstream (V.92 PCM or V.90's V.34, 9.3);
-         * HST: a channel reversal or a back channel's new rate */
+        && (ms.tx_bps != d->bitrate
+            || (moving_mod(d, &ms) && ((int)ms.modulation != d->modulation || ms.rx_bps != d->rx_bitrate)))) {
+        /* a rate renegotiation, which may change the caller's direction
+         * alone (V.90: our MP asks for a slower V.34 upstream on a noisy
+         * line and the caller's CP stays, 9.6; V.92: CPd carries both,
+         * 9.8; V.34's two directions are apart too); or a retrain after
+         * which the caller chose the other upstream (V.92 PCM or V.90's
+         * V.34, 9.3); HST: a channel reversal or a back channel's new rate */
         int moved = ms.tx_bps != d->bitrate || ms.rx_bps != d->rx_bitrate;
         if (moved && d->bitrate > 0 && d->rx_bitrate > 0 && ms.tx_bps > 0 && ms.rx_bps > 0)
             d->rate_changes++;
