@@ -31,23 +31,6 @@
 		reg = <0xc8000000 0x02000000>;
 	};
 
-	/*
-	 * The kernel log, kept where a warm reset and the stock firmware's
-	 * boot leave it alone long enough to be read back (bring-up aid).
-	 */
-	reserved-memory {
-		#address-cells = <1>;
-		#size-cells = <1>;
-		ranges;
-
-		ramoops@c9ce0000 {
-			compatible = "ramoops";
-			reg = <0xc9ce0000 0x20000>;
-			console-size = <0x10000>;
-			record-size = <0x4000>;
-		};
-	};
-
 	cpus {
 		#address-cells = <1>;
 		#size-cells = <0>;

@@ -40,8 +40,6 @@
  *   EGPIO26 (the HT802 tree: 24, 25, 26, 27). Active low as on the HT802
  *   (the factory trees of both give the same flags).
  *
- * Not known, so left out rather than guessed: ramoops' place in RAM.
- *
  * Written for the v90d project.
  */
 #include "dvf99-ht802.dts"
@@ -51,7 +49,6 @@
 	compatible = "grandstream,ht802", "dspg,dvf9919", "dspg,dvf99";
 
 	/delete-node/ memory@c8000000;
-	/delete-node/ reserved-memory;
 
 	memory@40000000 {
 		device_type = "memory";
