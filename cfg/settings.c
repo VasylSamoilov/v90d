@@ -501,8 +501,6 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
 
     sb_init(&b, buf, cap);
     if (page < 0 || page >= SETTINGS_PAGES) page = own = SETTINGS_ALL;
-    page_consoles_tab = c->service == CFG_SERVICE_DREAMCAST || c->port2.service == CFG_SERVICE_DREAMCAST
-                      || c->service == CFG_SERVICE_SATURN || c->port2.service == CFG_SERVICE_SATURN;
     if (page == SETTINGS_LINE2 || page == SETTINGS_MODEM2 || page == SETTINGS_CONSOLES2) {
         /* port 2: the same sections, filled from its settings */
         port2 = 1;
@@ -764,8 +762,8 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
     sb_puts(&b, "</table></section><section><h2>Local Accounts<span class=state id=count>");
     sb_u64(&b, (unsigned)c->n_users);
     sb_puts(&b, " of ");
-        sb_u64(&b, CFG_MAX_SERVICES);
-        sb_puts(&b, "</span></h2><div class=\"x\"><table class=accounts>\n"
+    sb_u64(&b, CFG_MAX_USERS);
+    sb_puts(&b, "</span></h2><div class=\"x\"><table class=accounts>\n"
                 "<thead><tr><th>#</th><th>User name</th><th>Password</th><th>Action</th></tr></thead>\n<tbody id=\"urows\">\n");
     n = c->n_users < 0 ? 0 : c->n_users > CFG_MAX_USERS ? CFG_MAX_USERS : c->n_users;
     /* the users there are, and an empty row when there is none yet or Add

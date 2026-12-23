@@ -78,6 +78,7 @@ static const char *reason(int code)
     case 415: return "Unsupported Media Type";
     case 429: return "Too Many Requests";
     case 431: return "Request Header Fields Too Large";
+    case 501: return "Not Implemented";
     case 502: return "Bad Gateway";
     case 503: return "Service Unavailable";
     case 504: return "Gateway Timeout";
@@ -1303,8 +1304,6 @@ static void handle(httpd_t *h, httpd_conn_t *c, size_t n, uint32_t now)
 
     q = memchr(uri, '?', ulen);
     plen = q ? (size_t)(q - uri) : ulen;
-    page_consoles_tab = h->cfg->service == CFG_SERVICE_DREAMCAST || h->cfg->port2.service == CFG_SERVICE_DREAMCAST
-                      || h->cfg->service == CFG_SERVICE_SATURN || h->cfg->port2.service == CFG_SERVICE_SATURN;
     settings_set_two_ports(h->status2 != NULL);    /* one port (HT801): no port-2 pages */
     status_side(h->status, h->status2);            /* the left side of every page */
     page_auto_reports = h->cfg->diag_auto;
