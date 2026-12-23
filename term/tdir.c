@@ -160,9 +160,11 @@ static char low(char c) { return c >= 'A' && c <= 'Z' ? (char)(c + 32) : c; }
 /* q (lower case) somewhere in s, letters compared without case */
 static int has(const char *s, const char *q, size_t qn)
 {
+    const char lo = q[0], up = lo >= 'a' && lo <= 'z' ? (char)(lo - 32) : lo;
     for (; *s; s++) {
         size_t i;
-        for (i = 0; i < qn && s[i] && low(s[i]) == q[i]; i++) ;
+        if (*s != lo && *s != up) continue;
+        for (i = 1; i < qn && s[i] && low(s[i]) == q[i]; i++) ;
         if (i == qn) return 1;
     }
     return 0;

@@ -99,6 +99,64 @@ static void setup(tmenu_cfg *c)
     c->draw = own;
 }
 
+static int drawn;                            /* times the opening screen or the menu was made */
+static void count_draws(void *ctx, int screen, tscr *s) { (void)ctx; (void)screen; (void)s; drawn++; }
+
+/* What one block of the line may cost: many keys at once are one screen, a
+ * search goes on in parts, and the keys that need its results wait in order */
+static void test_block_work(const tmenu_cfg *base)
+{
+    static tdir_t big;
+    tmenu_cfg c = *base;
+    int i, board = -1, sel;
+    char line[96];
+
+    c.extra = count_draws;
+    vt_init(&V);
+    tmenu_init(&M, &c, now); keys("y"); wait_ms(5); drain();
+    drawn = 0;
+    keys("+++++++++++++++++++++++++++++++++++++++++");
+    CHECK_EQ_I(drawn, 1);
+    drain();
+    CHECK_EQ_I(vt_diff(&V, &M.cur), 0);
+    sel = M.sel;
+    tmenu_init(&M, &c, now); keys("y"); wait_ms(5); drain();
+    for (i = 0; i < 41; i++) { keys("+"); drain(); }
+    CHECK_EQ_I(M.sel, sel);
+
+    /* 1,000 boards: more than a poll looks at */
+    tdir_init(&big);
+    for (i = 0; i < 1000; i++) {
+        snprintf(line, sizeof line, "bbs b%03d 2270000%03d host%d.example %s %03d", i, i, i, i % 100 == 99 ? "Zebra" : "Board", i);
+        tdir_bbs_line(&big, line, strlen(line));
+    }
+    tdir_sort(&big);
+    CHECK_EQ_I(big.n, 1000);
+    c = *base; c.dir = &big;
+    vt_init(&V);
+    tmenu_init(&M, &c, now); keys("y"); wait_ms(5); drain();
+    keys("3"); wait_ms(240); drain();
+    /* the search, Enter to end the typing, two down, and Enter to open it */
+    keys("/zebra\r\x18\x18\r");
+    CHECK(M.dirty_search && M.held_n == 3 && M.screen == 5);
+    wait_ms(3); CHECK(M.dirty_search);
+    wait_ms(20); drain();
+    CHECK(!M.dirty_search && !M.held_n);
+    CHECK(shows("ZEBRA 299"));
+    /* more keys than can wait: all of them count, the search done at once */
+    keys("x"); keys("\x1b"); wait_ms(330); drain();
+    keys("/board\r");
+    for (i = 0; i < TM_HELD + 3; i++) keys("+");
+    CHECK(!M.dirty_search && !M.held_n);
+    CHECK_EQ_I(M.dsel, TM_HELD + 3);
+    /* the operator's prompt: Enter twice at once, the list and then its first */
+    c.operator = 1;
+    tmenu_init(&M, &c, now); keys("y"); wait_ms(5); drain();
+    keys("zebra 7\r"); wait_ms(20); drain();
+    CHECK(shows("ZEBRA 799"));
+    (void)board;
+}
+
 int main(void)
 {
     static const char *B[] = { "bbs alcatraz 2272522872 alcatrazbbs.ddns.net:9000 Alcatraz Prison BBS",
@@ -106,13 +164,14 @@ int main(void)
                                "bbs floor13 2271384356 13th.hoyvision.com:6400 13th Floor BBS", NULL };
     static const char *I[] = { "board zruspa", "loc Madrid, Spain", "sw Synchronet", "nodes 4", "new NEW",
                                "upd 2020-04-18", "d A board in Spain.", NULL };
-    tmenu_cfg c; int i, board = -1; size_t n;
+    tmenu_cfg c, base; int i, board = -1; size_t n;
 
     tdir_init(&D);
     for (i = 0; B[i]; i++) tdir_bbs_line(&D, B[i], strlen(B[i]));
     for (i = 0; I[i]; i++) tdir_info_line(&D, I[i], strlen(I[i]));
     tdir_sort(&D);
     setup(&c);
+    base = c;
 
     /* the opening screen, whole, in colour */
     vt_init(&V);
@@ -326,7 +385,7 @@ int main(void)
     sent_n = 0;
     keys("zru"); drain();
     CHECK_EQ_I((long)sent_n, 3);                      /* only the echo */
-    keys("\r"); drain();
+    keys("\r"); wait_ms(5); drain();
     CHECK(line_has("1 found") && line_has("BBS: zru"));
     keys("spa\r"); drain();
     CHECK(line_has("Putting you through to Zruspa's BBS"));
@@ -347,14 +406,14 @@ int main(void)
         for (i = 0; i < 5; i++) keys("a\x7f");
         keys("zru");
         CHECK(M.out_head + M.out_n > TM_OUT);   /* round the end */
-        keys("\r");
+        keys("\r"); wait_ms(5);
+        sent_n = 0; drain();
         for (i = 0; i < 250 + 5; i++) { memcpy(want + k, "a\b \b", 4); k += 4; }
         memcpy(want + k, "zru", 3); k += 3;
         wn = tscr_ansi(&M.cur, 0, want + k, sizeof want - k);
         k += wn;
         memcpy(want + k, "BBS: zru", 8); k += 8;
         CHECK(wn > 200 && k < sizeof want);
-        sent_n = 0; drain();
         CHECK_EQ_I(sent_n, k);
         CHECK(sent_n == k && memcmp(sent, want, k) == 0);
     }
@@ -364,5 +423,6 @@ int main(void)
     CHECK_EQ_I(tdir_find(&D, "227978772"), -1);
     CHECK_EQ_I(tdir_find(&D, "zrusp"), -1);
     CHECK_EQ_I(tdir_find(&D, ""), -1);
+    test_block_work(&base);
     T_REPORT("tmenu");
 }
