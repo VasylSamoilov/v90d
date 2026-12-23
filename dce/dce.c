@@ -45,9 +45,12 @@ void dce_trace_tx(int bit);
 static int line_getbit(void *user)
 {
     dce_t *d = user;
-    if (!d->v42_on) return 1;
     int bit;
+    if (!d->v42_on) return 1;
     d->line_bits_tx++;
+#ifndef P34D_TRACE
+    if (d->linger_bits <= 0) return v90m_ec_tx_bit(d->v42);     /* all but a call's last bits */
+#endif
     bit = v90m_ec_tx_bit(d->v42);
 #ifdef P34D_TRACE
     dce_trace_tx(bit);
@@ -353,15 +356,15 @@ static void drain_up(dce_t *d)
 static void pump_down(dce_t *d)
 {
     uint8_t buf[256];
-    v90m_ec_status vs;
-    size_t room, n;
+    size_t room, queued, n;
 
-    for (;;) {
-        /* tx_queued is all we need; the status call is cheap enough per ms */
-        v90m_ec_get_status(d->v42, &vs);
-        if (vs.tx_queued >= V42_TX_TARGET) break;
-        room = V42_TX_TARGET - vs.tx_queued;
+    while (d->raw ? d->raw_n > 0 : ppp_output_pending(&d->ppp) > 0) {
+        /* what waits in V.42 (its status' tx_queued) is what its buffer
+         * lacks of the room it had empty; no room at all once released */
         n = v90m_ec_write_space(d->v42);
+        queued = d->v42_room - n;
+        if (queued >= V42_TX_TARGET) break;
+        room = V42_TX_TARGET - queued;
         if (room > n) room = n;
         if (room > sizeof buf) room = sizeof buf;
         if (room == 0) break;
@@ -647,6 +650,7 @@ static void v42_start(dce_t *d, int odp_bypass)
     v90m_ec_reset(d->v42, &vc);
     /* MNP times its frames from them; LAPM's flag count needs them (0.9.6) */
     v90m_ec_set_rates(d->v42, (int)txr, (int)rxr);
+    d->v42_room = v90m_ec_write_space(d->v42);      /* nothing written yet */
     d->v42_on = 1;
     ppp_setup(d);
 }
