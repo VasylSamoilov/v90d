@@ -1126,8 +1126,10 @@ static int row_of(const char *p, size_t n, const char *prefix, int max)
 static int field_of(const char *p, size_t n)
 {
     int f, k;
-    for (f = 0; f < F_COUNT; f++)
-        if (strlen(fname(f)) == n && memcmp(fname(f), p, n) == 0) return f;
+    for (f = 0; f < F_COUNT; f++) {
+        const char *z = fname(f);
+        if (n && z[0] == p[0] && strlen(z) == n && memcmp(z, p, n) == 0) return f;
+    }
     for (k = 0; k < S_COLS; k++)
         if ((f = row_of(p, n, svc_col[k], k >= P_NAME ? CFG_PROFILES : CFG_MAX_SERVICES)) >= 0) return F_SVC + 100 * k + f;
     if (n >= 5 && n <= 6 && (memcmp(p, "user", 4) == 0 || memcmp(p, "pass", 4) == 0)) {
