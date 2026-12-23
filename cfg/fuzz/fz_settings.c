@@ -25,12 +25,12 @@ static void fail(const char *what, const char *err)
 static void setup(void)
 {
     static const char rich[] =
-        "[users]\nalice = wonderland\nbob = \"hunter 2\"\n"
-        "[network]\nhttp_port = 80\n"
+        "[ppp]\nuser = alice wonderland\nuser = bob \"hunter 2\"\n"
+        "[status]\nport = 8080\n"
         "[services]\nservice = 5551234 telehack.com:23 telnet Telehack\n";
     char err[CFG_ERR_MAX];
     cfg_default(&cur[0]);
-    if (cfg_parse(&cur[1], "rich", rich, sizeof rich - 1, err, sizeof err) != CFG_OK) cur[1] = cur[0];
+    if (cfg_parse(&cur[1], "rich", rich, sizeof rich - 1, err, sizeof err) != CFG_OK) fail("the seed config", err);
     ready = 1;
 }
 
