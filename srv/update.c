@@ -130,7 +130,11 @@ void update_poll(uint32_t now_ms)
 {
     int r, fd, fds[2];
     if ((r = job_poll(&ud.job)) == JOB_RUNNING) return;     /* a check is running */
-    if (r != JOB_NONE) { checked(now_ms, r == 0); return; }
+    if (r != JOB_NONE) {
+        if (enabled) checked(now_ms, r == 0);
+        else (void)unlink(ud.tmp);         /* turned off while it ran: its answer is not wanted */
+        return;
+    }
     if (!enabled || !check_cmd[0] || !running[0]) return;
     if (ud.started && (int32_t)(now_ms - ud.next_ms) < 0) return;
     ud.started = 1; ud.next_ms = now_ms + 900000u;
