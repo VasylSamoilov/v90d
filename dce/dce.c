@@ -185,6 +185,7 @@ void dce_cfg_default(dce_cfg_t *cfg)
 static void modem_event(void *user, v90m_event ev)
 {
     dce_t *d = user;
+    d->modem_ev = 1;
     if (ev == V90M_EV_NEGOTIATION) d->neg_changed = 1;
     else if (ev == V90M_EV_DECISION) d->dec_pending = 1;
 }
@@ -831,8 +832,9 @@ void dce_get_neg(const dce_t *d, dce_neg_t *n)
     }
 }
 
-/* after every modem sample; returns 1 while the call is alive */
-static int after_sample(dce_t *d)
+/* what the modem says of itself, taken over: its state, the logs' records,
+ * the rates. Returns 1 while the call is alive */
+static int modem_state(dce_t *d)
 {
     v90m_state ms;
     v90m_get_state(d->modem, &ms);
@@ -931,9 +933,22 @@ static int after_sample(dce_t *d)
         v42_start(d, ms.odp_bypass);
         d->state = DCE_NEGOTIATING;
     }
+    return 1;
+}
+
+/* after every modem sample; returns 1 while the call is alive. While data
+ * moves, whatever changes in the modem's state comes with an event
+ * (v90modem.h: DATA_STOPPED ahead of any retrain, RATES, ENDED), so
+ * without one it is not read again. */
+static int after_sample(dce_t *d)
+{
+    if (d->modem_ev || !d->moving) {
+        d->modem_ev = 0;
+        if (!modem_state(d)) return 0;
+    }
     if (++d->sub == SAMPLES_PER_MS) {
         d->sub = 0;
-        ms_step(d, ms.retraining);
+        ms_step(d, d->retraining);
         if (d->state == DCE_ENDED) return 0;
     }
     return 1;
