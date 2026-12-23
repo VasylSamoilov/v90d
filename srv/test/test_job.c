@@ -59,11 +59,21 @@ static int sh_output(const char *cmd, char *buf, size_t cap)
     return settle(&j);
 }
 
+static volatile int held;
+static int vfork_holds(void)
+{
+    pid_t pid = vfork();
+    if (pid == 0) { held = 1; _exit(0); }
+    (void)waitpid(pid, NULL, 0);
+    return held;
+}
+
 /* From a real-time process, as the daemon is, on a CPU that others keep
  * busy: the start of a job does not wait for its turn among them, and the
  * program itself runs at normal priority. Needs the right to real-time
- * priority (root): left out without it. In a child, so that the rest of the
- * tests run as they are. */
+ * priority (root), and a vfork that holds the caller until the program runs
+ * (qemu's user emulation makes a plain fork of it): left out without them.
+ * In a child, so that the rest of the tests run as they are. */
 static int realtime(void)
 {
     struct sched_param sp;
@@ -75,6 +85,7 @@ static int realtime(void)
     int i, late = 0, bad = 0;
     const char *const argv[] = { "true", NULL };
 
+    if (!vfork_holds()) return 77;
     CPU_ZERO(&one); CPU_SET(sched_getcpu(), &one);
     memset(&sp, 0, sizeof sp); sp.sched_priority = 50;
     if (sched_setaffinity(0, sizeof one, &one) < 0) return 77;
@@ -248,7 +259,7 @@ int main(void)
     fflush(stdout);
     if ((i = (int)fork()) == 0) { r = realtime(); fflush(stdout); _exit(r); }
     CHECK(waitpid((pid_t)i, &r, 0) == (pid_t)i && WIFEXITED(r));
-    if (WEXITSTATUS(r) == 77) printf("    (no real-time priority here: a job's start on a busy CPU is not timed)\n");
+    if (WEXITSTATUS(r) == 77) printf("    (no real-time priority, or no true vfork, here: a job's start on a busy CPU is not timed)\n");
     else CHECK_EQ_I(WEXITSTATUS(r), 0);
 
     T_REPORT("job");

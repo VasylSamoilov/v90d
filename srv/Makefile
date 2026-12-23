@@ -354,7 +354,7 @@ $(BUILD)/arm_test_xlat: test/test_xlat.c xlat.c xlat.h bbsdial.c bbsdial.h | $(B
 # test_reports has flags of its own (the daemon's includes, its version,
 # sections): its objects are in a directory of their own, compiled with them.
 OBJ_REP   := $(BUILD)/obj-reports
-REP_SRC   := test/test_reports.c job.c logout.c srv.c diagjson.c diagcap.c diagsvc.c callspec.c ../cfg/httpd.c $(CFG_SRC) ../dce/dce.c
+REP_SRC   := test/test_reports.c job.c logout.c srv.c diagjson.c diagcap.c diagsvc.c callspec.c dcnowsvc.c ../cfg/httpd.c ../cfg/dcprof.c $(CFG_SRC) ../dce/dce.c
 REP_OBJ   := $(call src2obj,$(OBJ_REP),$(REP_SRC))
 REP_FLAGS := $(CFLAGS) $(DAEMON_INC) -I$(BUILD)/synthetic -I$(BUILD) $(DAEMON_DEF) -ffunction-sections -fdata-sections
 REP_DEPS  := main.c logout.h $(HDRS) $(BUILD)/build_epoch.h $(PAGE_GZ) $(BUILD)/synthetic/diagtoken.h
