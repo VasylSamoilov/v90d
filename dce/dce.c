@@ -141,6 +141,15 @@ static void ppp_line_timers(const dce_t *d, uint32_t *restart_ms, uint32_t *comp
     *comp_reset_ms = reset;
 }
 
+/* the session's timers for the rates as they are now, the session left as
+ * it is (a timer running keeps its time) */
+static void ppp_retime(dce_t *d)
+{
+    uint32_t restart, reset;
+    ppp_line_timers(d, &restart, &reset);
+    ppp_set_timers(&d->ppp, restart, reset);
+}
+
 /* Without error control a damaged frame is a lost one, and a lost
  * compressed packet takes those queued behind it along (ppp.h). Not more
  * than two seconds of line in that queue, and room for a packet or two at
@@ -653,7 +662,7 @@ static void v42_start(dce_t *d, int odp_bypass)
     v90m_ec_set_rates(d->v42, (int)txr, (int)rxr);
     d->v42_room = v90m_ec_write_space(d->v42);      /* nothing written yet */
     d->v42_on = 1;
-    ppp_setup(d);
+    ppp_retime(d);          /* set up in dce_init and not used yet: only the rates are new */
 }
 
 static void ms_step(dce_t *d, int retraining)
@@ -908,12 +917,9 @@ static int modem_state(dce_t *d)
         d->bitrate = ms.tx_bps;
         d->rx_bitrate = ms.rx_bps;
         if (d->v42_on && ms.tx_bps > 0 && ms.rx_bps > 0) v90m_ec_set_rates(d->v42, ms.tx_bps, ms.rx_bps);
-        /* and PPP's timers and queue bound, as at the start, with the
-         * session left as it is (a timer running keeps its time) */
+        /* and PPP's timers and queue bound, as at the start */
         if (moved && d->v42_on && ms.tx_bps > 0 && ms.rx_bps > 0) {
-            uint32_t rs, cr;
-            ppp_line_timers(d, &rs, &cr);
-            ppp_set_timers(&d->ppp, rs, cr);
+            ppp_retime(d);
             if (d->ppp_up && !d->raw) ppp_line_queue(d);
         }
     }
