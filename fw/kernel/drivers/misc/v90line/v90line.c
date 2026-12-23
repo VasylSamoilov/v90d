@@ -230,6 +230,17 @@ static inline u8 pcmmode_of(int alaw, int lin)
 	return lin ? SLIC_PCM_LINEAR : alaw ? SLIC_PCM_ALAW : SLIC_PCM_ULAW;
 }
 
+/* A long wait of a line's thread, in short steps: kthread_stop's wake-up
+ * alone does not end msleep_interruptible, and a reboot (line_shutdown)
+ * would wait for the rest of the minute. */
+static void line_nap(unsigned int ms)
+{
+	unsigned int t;
+
+	for (t = 0; t < ms && !kthread_should_stop(); t += 100)
+		msleep_interruptible(100);
+}
+
 /* ---- SPI: one octet in one chip-select frame, polled ---- */
 
 static int spi_wait_clear(struct v90line *l, unsigned int reg, u16 mask)
@@ -563,12 +574,18 @@ static void slic_debug(struct v90port *p)
 /* record a channel's bring-up result: stats and a log line */
 static int chan_report(struct v90port *p, int r, const slic_info *info)
 {
+	/* The first failure goes to the console, the ones after it (every
+	 * minute, for good) to the kernel's log only: a console line keeps
+	 * interrupts off for up to 14 ms (HARDWARE.md), which the other
+	 * port's call would hear. */
+	const char *level = p->last_err ? KERN_WARNING : KERN_ERR;
+
 	p->inits++;
 	p->last_err = r;
 	p->last_stage = info->stage;
 	p->vbat_mv = info->vbat_mv;
 	if (r)
-		dev_err(p->l->dev, "port %d: SLIC start failed: %d at stage %d (id %02x, battery %ld mV)\n",
+		dev_printk(level, p->l->dev, "port %d: SLIC start failed: %d at stage %d (id %02x, battery %ld mV)\n",
 			p->idx + 1, r, info->stage, info->id, info->vbat_mv);
 	else
 		dev_info(p->l->dev, "port %d: SLIC id %02x up, battery %ld mV, %s, %s receive\n", p->idx + 1,
@@ -690,7 +707,7 @@ static int line_thread(void *data)
 				if (st == CH_FAILED) {
 					fails++;
 					WRITE_ONCE(p->chan, CH_DOWN);
-					msleep_interruptible(fails < 5 ? 5000 : 60000);
+					line_nap(fails < 5 ? 5000 : 60000);
 					if (READ_ONCE(p->chan) == CH_DOWN && READ_ONCE(p->owner->up))
 						WRITE_ONCE(p->l->redo, 1);
 				} else {
@@ -713,7 +730,7 @@ static int line_thread(void *data)
 			if (slic_up(p)) {
 				/* a shorted or missing line: try again, slowly */
 				fails++;
-				msleep_interruptible(fails < 5 ? 5000 : 60000);
+				line_nap(fails < 5 ? 5000 : 60000);
 				continue;
 			}
 			fails = 0;
@@ -806,6 +823,7 @@ static int fxo_thread(void *data)
 		u8 bits;
 
 		if (!p->up) {
+			const char *level = p->last_err ? KERN_WARNING : KERN_ERR;	/* chan_report */
 			int r;
 
 			fxo_reset_pulse(l);
@@ -813,10 +831,10 @@ static int fxo_thread(void *data)
 			p->inits++;
 			p->last_err = r;
 			if (r) {
-				dev_err(l->dev, "FXO: Si3050 start failed: %d\n", r);
+				dev_printk(level, l->dev, "FXO: Si3050 start failed: %d\n", r);
 				gpiod_set_raw_value(l->fxo_rst, 0);
 				fails++;
-				msleep_interruptible(fails < 5 ? 5000 : 60000);
+				line_nap(fails < 5 ? 5000 : 60000);
 				continue;
 			}
 			fails = 0;
