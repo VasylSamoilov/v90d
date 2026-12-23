@@ -5,12 +5,14 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <sched.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <sys/wait.h>
 #include "test.h"
 #include "job.h"
 
@@ -55,6 +57,42 @@ static int sh_output(const char *cmd, char *buf, size_t cap)
     buf[n] = 0;
     close(pp[0]);
     return settle(&j);
+}
+
+/* From a real-time process, as the daemon is, on a CPU that others keep
+ * busy: the start of a job does not wait for its turn among them, and the
+ * program itself runs at normal priority. Needs the right to real-time
+ * priority (root): left out without it. In a child, so that the rest of the
+ * tests run as they are. */
+static int realtime(void)
+{
+    struct sched_param sp;
+    struct timespec a, b;
+    cpu_set_t one;
+    pid_t busy[2];
+    job_t j = { 0, 0 };
+    char out[64];
+    int i, late = 0, bad = 0;
+    const char *const argv[] = { "true", NULL };
+
+    CPU_ZERO(&one); CPU_SET(sched_getcpu(), &one);
+    memset(&sp, 0, sizeof sp); sp.sched_priority = 50;
+    if (sched_setaffinity(0, sizeof one, &one) < 0) return 77;
+    for (i = 0; i < 2; i++) if ((busy[i] = fork()) == 0) for (;;) ;
+    if (sched_setscheduler(0, SCHED_FIFO, &sp) < 0) bad = 77;
+    for (i = 0; i < 40 && !bad; i++) {
+        clock_gettime(CLOCK_MONOTONIC, &a);
+        if (job_spawn(&j, "true", argv, NULL, NULL, 0, JOB_PATH) < 0) bad = 1;
+        clock_gettime(CLOCK_MONOTONIC, &b);
+        if ((b.tv_sec - a.tv_sec) * 1000000L + (b.tv_nsec - a.tv_nsec) / 1000 > 1500) late++;
+        (void)job_wait(&j);
+    }
+    /* field 41 of its stat: the policy, 0 = SCHED_OTHER */
+    if (!bad && (sh_output("read -r l < /proc/$$/stat; set -- $l; shift 40; echo policy $1", out, sizeof out) != 0
+                 || strcmp(out, "policy 0\n") != 0)) bad = 2;
+    for (i = 0; i < 2; i++) { (void)kill(busy[i], SIGKILL); (void)waitpid(busy[i], NULL, 0); }
+    if (!bad) printf("    40 jobs started by a real-time process on a busy CPU: %d took over 1.5 ms\n", late);
+    return bad ? bad : late > 10 ? 3 : 0;
 }
 
 int main(void)
@@ -196,6 +234,12 @@ int main(void)
     CHECK_EQ_I(job_shell(&j, "exit 4", NULL, 0, 0), 0);
     nap_ms(50);
     CHECK_EQ_I(job_wait(&j), 4);
+
+    fflush(stdout);
+    if ((i = (int)fork()) == 0) { r = realtime(); fflush(stdout); _exit(r); }
+    CHECK(waitpid((pid_t)i, &r, 0) == (pid_t)i && WIFEXITED(r));
+    if (WEXITSTATUS(r) == 77) printf("    (no real-time priority here: a job's start on a busy CPU is not timed)\n");
+    else CHECK_EQ_I(WEXITSTATUS(r), 0);
 
     T_REPORT("job");
 }
