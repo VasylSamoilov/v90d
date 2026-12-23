@@ -222,7 +222,9 @@ ssize_t tun_read(int fd, uint8_t *buf, size_t cap)
         while (d->in_pos < d->in_n) {
             const uint8_t *f;
             size_t n, h = 0;
-            if (!ppp_hdlc_rx_byte(&d->rx, d->in[d->in_pos++])) continue;
+            int good;
+            d->in_pos += (int)ppp_hdlc_rx(&d->rx, d->in + d->in_pos, (size_t)(d->in_n - d->in_pos), &good);
+            if (!good) continue;
             f = d->rx.buf; n = d->rx.len;
             if (n >= 2 && f[0] == 0xff && f[1] == 0x03) h = 2;     /* address and control */
             if (n < h + 1) continue;

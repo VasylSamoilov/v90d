@@ -217,9 +217,13 @@ void l2tp_from_modem(void *ctx, const uint8_t *oct, size_t n)
     tunnel *t = &lines[(srv_t *)ctx-S];
     if (t->state != UP) return;
     /* Several short frames can arrive together following decompression. */
-    while (n--) if (ppp_hdlc_rx_byte(&t->rx, *oct++)) {
-        size_t size = t->rx.len+6;
+    while (n) {
+        int good;
+        size_t k = ppp_hdlc_rx(&t->rx, oct, n, &good), size;
         uint8_t *p = t->out+t->send_n;
+        oct += k; n -= k;
+        if (!good) continue;
+        size = t->rx.len+6;
         if (size+2 > sizeof t->out-t->send_n) continue;
         wr16(p, size); wr16(p+2, 2); wr16(p+4, t->peer_t); wr16(p+6, t->peer_s);
         memcpy(p+8, t->rx.buf, t->rx.len); t->send_n += size+2;
