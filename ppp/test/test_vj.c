@@ -392,12 +392,39 @@ static void test_fuzz(void)
     }
 }
 
+/* ECN (RFC 3168, later than RFC 1144): ECE and CWR, and the reserved bits
+ * beside the header length, come and go within a connection and have no
+ * place in a compressed header; the TCP checksum is carried as it was, so
+ * a packet rebuilt without them is one the receiver throws away */
+static void test_ecn(void)
+{
+    static const uint8_t extra[] = { 0, 0x40, 0x40, 0, 0x80, 0, 0xc0, 0x40, 0 };
+    uint8_t p[600];
+    conn_t c;
+    size_t i;
+
+    reset_counts();
+    ppp_vj_tx_init(&tx, 16, 1); ppp_vj_rx_init(&rx, 16);
+    conn_init(&c, 0);
+    for (i = 0; i < 2 * sizeof extra; i++) {
+        size_t len;
+        c.flags = (uint8_t)(F_ACK | extra[i / 2]);
+        len = mk(p, &c, 100);
+        if (i == 9) p[32] |= 1;                 /* the first of the reserved bits (RFC 3540's) */
+        through(p, len, 0);
+        c.seq += 100; c.id++;
+    }
+    CHECK_EQ_I(bad, 0);
+    CHECK_EQ_I(comp, 9);                        /* where the flags stay as they were */
+}
+
 int main(void)
 {
     test_stream();
     test_plain();
     test_slots();
     test_toss();
+    test_ecn();
     test_malformed();
     test_fuzz();
     T_REPORT("vj");
