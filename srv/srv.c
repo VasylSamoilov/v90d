@@ -1478,6 +1478,9 @@ uint8_t srv_tick_lin(srv_t *s, int offhook, int16_t lin)
 #ifdef V90M_HAS_V32_START
         if (training && (!(sample % 8) || s->dce.state != DCE_TRAINING)) v32_note(s, sample);
 #endif
+        /* data mode reached: its rates now, for those who go by s->ds (the
+         * tunnel's connect message, the menu), not up to a second later */
+        if (alive && s->dce.state == DCE_ONLINE && s->ds.state != DCE_ONLINE) dce_get_status(&s->dce, &s->ds);
         if (alive && s->forward_login && s->dce.state == DCE_ONLINE) {
             s->forward_login = 0;
             if (dce_forward_ppp(&s->dce, raw_from_caller)) srv_hangup(s);
