@@ -235,6 +235,16 @@ int main(void)
     nap_ms(50);
     CHECK_EQ_I(job_wait(&j), 4);
 
+    /* dropped: the job is free at once, what ran is killed and reaped later */
+    for (i = 0; i < 20; i++) {                          /* more than wait for it at a time */
+        const char *const argv[] = { "sleep", "10", NULL };
+        CHECK_EQ_I(job_spawn(&j, "sleep", argv, NULL, NULL, 0, JOB_PATH), 0);
+        job_drop(&j);
+        CHECK_EQ_I(job_poll(&j), JOB_NONE);
+    }
+    for (i = 0; i < 100; i++) { job_reap(); nap_ms(2); }
+    CHECK(waitpid(-1, NULL, WNOHANG) == -1);            /* no child is left */
+
     fflush(stdout);
     if ((i = (int)fork()) == 0) { r = realtime(); fflush(stdout); _exit(r); }
     CHECK(waitpid((pid_t)i, &r, 0) == (pid_t)i && WIFEXITED(r));

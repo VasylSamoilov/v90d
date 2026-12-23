@@ -188,3 +188,38 @@ int job_kill(job_t *j)
     (void)kill(j->pid, SIGKILL);
     return job_wait(j);
 }
+
+/* children that were killed and are not gone yet */
+static pid_t dying[16];
+static int n_dying;
+
+void job_reap(void)
+{
+    int i, st;
+    for (i = 0; i < n_dying; ) {
+        pid_t r = waitpid(dying[i], &st, WNOHANG);
+        if (r == 0 || (r < 0 && errno == EINTR)) i++;
+        else dying[i] = dying[--n_dying];
+    }
+}
+
+void job_bury(pid_t pid)
+{
+    int st;
+    if (pid <= 0) return;
+    if (n_dying == (int)(sizeof dying / sizeof dying[0])) job_reap();
+    if (n_dying == (int)(sizeof dying / sizeof dying[0])) {         /* more than there can be */
+        while (waitpid(pid, &st, 0) < 0 && errno == EINTR) ;
+        return;
+    }
+    dying[n_dying++] = pid;
+    job_reap();
+}
+
+void job_drop(job_t *j)
+{
+    if (j->pid <= 0) return;
+    (void)kill(j->pid, SIGKILL);
+    job_bury(j->pid);
+    j->pid = 0; j->status = -1;
+}

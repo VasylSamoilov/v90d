@@ -24,7 +24,7 @@ void lfile_init(lfile_t *f);
  * says EAGAIN until zcat has more). Its end of file is the list's end; a
  * .gz that is not gzip reads as nothing. */
 int  lfile_open(lfile_t *f, const char *path, int nonblock);
-/* Closed, and zcat stopped and reaped if it still runs; f->fd -1 again. */
+/* Closed, and zcat stopped if it still runs (job_drop); f->fd -1 again. */
 void lfile_close(lfile_t *f);
 /* bbs_serial (bbssig.h) of the whole of the list at path: its serial, 0
  * when it has none or cannot be read. Reads the file to its end, waiting:

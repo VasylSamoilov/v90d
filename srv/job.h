@@ -49,7 +49,16 @@ int job_poll(job_t *j);
 int job_wait(job_t *j);
 /* signal sig to it, when it runs; 0, or -1 with errno */
 int job_signal(job_t *j, int sig);
-/* stopped (SIGKILL) and reaped; job_wait's result */
+/* stopped (SIGKILL) and reaped; job_wait's result. Waits until it is gone,
+ * which takes a child at normal priority a turn of the CPU: for the
+ * daemon's own end and for tests, not for its loop. */
 int job_kill(job_t *j);
+/* The same without waiting, for the loop: stopped, and the job free for
+ * another program at once. What is not gone yet is reaped by job_reap, to be
+ * called now and then (the daemon does once a block). */
+void job_drop(job_t *j);
+/* a child of the daemon's own (fork) that was sent SIGKILL: reaped the same way */
+void job_bury(pid_t pid);
+void job_reap(void);
 
 #endif

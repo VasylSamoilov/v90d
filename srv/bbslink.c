@@ -309,7 +309,7 @@ static void say(struct bbs_link *l, const char *s)
 }
 static void bl_close(struct bbs_link *l)
 {
-    if (l->pid > 0) { (void)kill(l->pid, SIGKILL); (void)waitpid(l->pid, NULL, 0); }
+    if (l->pid > 0) { (void)kill(l->pid, SIGKILL); job_bury(l->pid); }
     if (l->fd >= 0) close(l->fd);
     scan_close(&l->sc);
     l->pid = 0; l->fd = -1;
@@ -623,12 +623,22 @@ size_t bbslink_svc_rows(char *buf, size_t cap, int *shown, int *left)
     return r.n;
 }
 
+/* a list's fetch still running */
+static void lf_stop(lister_t *L)
+{
+    if (L->pid <= 0) return;
+    (void)kill(L->pid, SIGKILL);
+    (void)waitpid(L->pid, NULL, 0);
+    L->pid = 0;
+}
+
 void bbslink_stop(void)
 {
     int k;
     for (k = 0; k < PORTS; k++) bl_close(&bl[k]);
-    if (bbs_list.pid > 0) { (void)kill(bbs_list.pid, SIGKILL); (void)waitpid(bbs_list.pid, NULL, 0); bbs_list.pid = 0; }
-    if (svc_list.pid > 0) { (void)kill(svc_list.pid, SIGKILL); (void)waitpid(svc_list.pid, NULL, 0); svc_list.pid = 0; }
+    lf_stop(&bbs_list);
+    lf_stop(&svc_list);
+    lf_stop(&info_list);
 }
 
 void bbslink_set_builtin(const char *path) { bbs_list.builtin = path; }

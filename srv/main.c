@@ -1023,6 +1023,7 @@ static void block_services(uint32_t now_ms, int *blocks, uint32_t *listen_addr, 
         if (have_unsaved) { have_unsaved = 0; (void)store(&unsaved); }
         if (net_dirty) netsvc_apply();
     }
+    job_reap();
     satlink_poll(now_ms);
     bbslink_poll(now_ms);
     termsvc_poll(now_ms);
