@@ -405,7 +405,11 @@ static int draw_bye(tmenu_t *m, tscr *s)
 
 /* ---- making the screen, sending it ------------------------------------ */
 
-static void redraw(tmenu_t *m)
+/* the screen has to be made again: emit() does it, once, however many keys
+ * came in one block, and not before the line has room for it */
+static void redraw(tmenu_t *m) { m->dirty = m->stale = 1; }
+
+static void draw(tmenu_t *m)
 {
     tscr *s = &m->cur;
     int c = -1;
@@ -422,7 +426,7 @@ static void redraw(tmenu_t *m)
     default:        c = draw_bye(m, s); break;
     }
     if (c >= 0) { s->cy = c / 256; s->cx = c % 256; } else s->cx = -1;
-    m->dirty = 1;
+    m->stale = 0;
 }
 
 static void out_put(tmenu_t *m, const char *p, size_t n)
@@ -456,6 +460,7 @@ static void emit(tmenu_t *m)
     size_t n, room;
     char *at;
     if (!m->dirty || m->out_n > DIR_BUDGET) return;
+    if (m->stale) draw(m);
     out_front(m);
     at = m->out + m->out_n;
     room = TM_OUT - m->out_n;                   /* and the octet for the NUL */
@@ -496,6 +501,36 @@ static void dir_search(tmenu_t *m)
 
 /* the same, done at once: a screen without colour is sent whole, so it
  * should not go out before its list is complete */
+/* The boards a search still going has not looked at: tmenu_poll goes
+ * through them a part at a time, because another line may be in a call and
+ * all of them at once take the time of a block. A key that needs all the
+ * results (one that moves in them, Enter on one) waits until they are
+ * there, and those behind it with it, so they stay in order: 1 when it
+ * does. Only when more come than can wait is the search finished at once. */
+static void key(tmenu_t *m, int k);
+static void search_done(tmenu_t *m)
+{
+    uint16_t held[TM_HELD];
+    int i, n = m->held_n;
+    m->dirty_search = 0;
+    m->held_n = 0;
+    memcpy(held, m->held, sizeof held);
+    if (m->screen == S_BBS) redraw(m);
+    for (i = 0; i < n; i++) key(m, held[i]);
+}
+static int hold(tmenu_t *m, int k)
+{
+    if (!m->dirty_search) return 0;
+    if (m->held_n == TM_HELD) {
+        (void)tdir_step(m->cfg.dir, &m->view, TDIR_MAX);
+        search_done(m);
+        key(m, k);
+        return 1;
+    }
+    m->held[m->held_n++] = (uint16_t)k;
+    return 1;
+}
+
 static void dir_search_now(tmenu_t *m)
 {
     dir_search(m);
@@ -570,11 +605,10 @@ static void key_op(tmenu_t *m, int k)
         for (l = 0; m->q[l]; l++) low[l] = m->q[l] >= 'A' && m->q[l] <= 'Z' ? (char)(m->q[l] + 32) : m->q[l];
         low[l] = '\0';
         if (strcmp(low, m->view.q) != 0) {        /* typed without colour: the list for it first */
-            dir_search_now(m);
-            redraw(m);
+            dir_search(m);                         /* tmenu_poll shows it once it is whole */
             return;
         }
-        if (m->dirty_search) { (void)tdir_step(m->cfg.dir, &m->view, TDIR_MAX); m->dirty_search = 0; }
+        if (hold(m, k)) return;
         if (m->view.nres) { m->board = m->view.res[m->dsel]; show(m, S_BOARD); }
         return;
     }
@@ -583,7 +617,7 @@ static void key_op(tmenu_t *m, int k)
         if (l < TDIR_Q_MAX && l < 40) { m->q[l] = (char)k; m->q[l + 1] = '\0'; op_typed(m, k); }
         return;
     }
-    if (m->dirty_search) { (void)tdir_step(m->cfg.dir, &m->view, TDIR_MAX); m->dirty_search = 0; }
+    if (hold(m, k)) return;
     n = m->view.nres;
     if (k == K_DOWN || k == '+' || k == 24) { if (m->dsel < n - 1) m->dsel++; }
     else if (k == K_UP || k == 5) { if (m->dsel > 0) m->dsel--; }
@@ -608,9 +642,7 @@ static void key_dir(tmenu_t *m, int k)
         redraw(m);
         return;
     }
-    /* a key that moves in the results wants all of them: a search still
-     * going is finished now (rare: a poll or two finishes one) */
-    if (m->dirty_search) { (void)tdir_step(m->cfg.dir, &m->view, TDIR_MAX); m->dirty_search = 0; }
+    if (hold(m, k)) return;
     n = m->view.nres;
     if (k == K_ESC) {
         if (m->q[0]) { m->q[0] = '\0'; dir_search(m); redraw(m); }
@@ -634,6 +666,7 @@ static void key_dir(tmenu_t *m, int k)
 static void key(tmenu_t *m, int k)
 {
     if (m->action && m->act_wait) return;      /* on its way out: keys wait */
+    if (m->held_n && hold(m, k)) return;       /* behind one that waits for the search */
     switch (m->screen) {
     case S_CONNECT:
         if (k == 'y' || k == 'Y' || k == K_ENTER) m->ansi = 1;
@@ -720,10 +753,8 @@ void tmenu_poll(tmenu_t *m, uint32_t now_ms)
     else if (m->esc_n > 1 && (int32_t)(now_ms - m->esc_at) >= 4 * ESC_MS) m->esc_n = 0;
     if (m->go_at && (int32_t)(now_ms - m->go_at) >= 0) { m->go_at = 0; open_item(m, m->go_to); }
     if (m->screen == S_OWN && m->not_ready && (int32_t)(now_ms - m->retry_at) >= 0) redraw(m);
-    if (m->dirty_search && m->cfg.dir && tdir_step(m->cfg.dir, &m->view, SEARCH_STEP)) {
-        m->dirty_search = 0;
-        if (m->screen == S_BBS) redraw(m);
-    }
+    if (m->dirty_search && m->cfg.dir && tdir_step(m->cfg.dir, &m->view, SEARCH_STEP))
+        search_done(m);
     minute = (int)((now_ms - m->t0) / 60000u);
     if (minute != m->minute) {        /* the clocks in the bars */
         m->minute = minute;

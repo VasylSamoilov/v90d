@@ -41,13 +41,16 @@ static void close_from(int lo)
 /* In the child, between vfork() and exec: it runs in the daemon's memory
  * and on its stack while the daemon waits, so only system calls that change
  * this process alone (no malloc, no stdio, no setenv), and it never returns.
- * The priority goes last: until then the child is as quick as the daemon
- * that waits for it. */
+ * A real-time caller's child stays real-time, one below it, until it has
+ * become the program: the caller waits for that, and a child already at
+ * normal priority would first queue behind whatever else is running.
+ * job_spawn takes the priority away the moment it goes on. */
 typedef struct {
     const char *prog, *path;            /* path: PATH, when prog is to be looked for there */
     char *const *argv, *const *envp;
     const int *fds; int nfd; unsigned flags;
     sigset_t mask;                      /* the caller's, for the program */
+    int prio;                           /* the caller's SCHED_FIFO priority, 0 = none */
 } spawn_t;
 static void child(const spawn_t *s)
 {
@@ -72,7 +75,8 @@ static void child(const spawn_t *s)
     if (s->flags & JOB_CLOSE_REST) close_from(s->nfd > 3 ? s->nfd : 3);
     (void)sigprocmask(SIG_SETMASK, &s->mask, NULL);
     memset(&sp, 0, sizeof sp);
-    (void)sched_setscheduler(0, SCHED_OTHER, &sp);
+    sp.sched_priority = s->prio > 1 ? s->prio - 1 : 0;
+    (void)sched_setscheduler(0, s->prio > 1 ? SCHED_FIFO : SCHED_OTHER, &sp);
     if (path && !strchr(prog, '/')) {
         /* each directory of PATH in turn, as execvp (which is not safe here) */
         size_t lp = strlen(prog);
@@ -108,6 +112,7 @@ int job_spawn(job_t *j, const char *prog, const char *const argv[], const char *
               const int *fds, int nfd, unsigned flags)
 {
     spawn_t s;
+    struct sched_param sp;
     sigset_t all;
     pid_t pid;
     int e;
@@ -117,10 +122,16 @@ int job_spawn(job_t *j, const char *prog, const char *const argv[], const char *
     s.argv = (char *const *)argv; s.envp = envp ? (char *const *)envp : environ;
     s.fds = fds; s.nfd = nfd; s.flags = flags;
     if (flags & JOB_PATH) { s.path = getenv("PATH"); if (!s.path) s.path = "/bin:/usr/bin"; }
+    memset(&sp, 0, sizeof sp);
+    s.prio = sched_getscheduler(0) == SCHED_FIFO && sched_getparam(0, &sp) == 0 ? sp.sched_priority : 0;
     sigfillset(&all);
     if (sigprocmask(SIG_SETMASK, &all, &s.mask) < 0) return -1;
     pid = start(&s);
     e = errno;                          /* (only meaningful when vfork failed: the child shares it) */
+    if (pid > 0 && s.prio > 1) {        /* the program runs, but not before us: at normal priority from here */
+        memset(&sp, 0, sizeof sp);
+        (void)sched_setscheduler(pid, SCHED_OTHER, &sp);
+    }
     (void)sigprocmask(SIG_SETMASK, &s.mask, NULL);
     if (pid < 0) { errno = e; return -1; }
     j->pid = pid; j->status = 0;
@@ -176,4 +187,39 @@ int job_kill(job_t *j)
     if (j->pid <= 0) return JOB_NONE;
     (void)kill(j->pid, SIGKILL);
     return job_wait(j);
+}
+
+/* children that were killed and are not gone yet */
+static pid_t dying[16];
+static int n_dying;
+
+void job_reap(void)
+{
+    int i, st;
+    for (i = 0; i < n_dying; ) {
+        pid_t r = waitpid(dying[i], &st, WNOHANG);
+        if (r == 0 || (r < 0 && errno == EINTR)) i++;
+        else dying[i] = dying[--n_dying];
+    }
+}
+
+void job_bury(pid_t pid)
+{
+    int st;
+    if (pid <= 0) return;
+    if (n_dying == (int)(sizeof dying / sizeof dying[0])) job_reap();
+    if (n_dying == (int)(sizeof dying / sizeof dying[0])) {         /* more than there can be */
+        while (waitpid(pid, &st, 0) < 0 && errno == EINTR) ;
+        return;
+    }
+    dying[n_dying++] = pid;
+    job_reap();
+}
+
+void job_drop(job_t *j)
+{
+    if (j->pid <= 0) return;
+    (void)kill(j->pid, SIGKILL);
+    job_bury(j->pid);
+    j->pid = 0; j->status = -1;
 }

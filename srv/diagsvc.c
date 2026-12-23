@@ -141,13 +141,13 @@ static void drain_err(void)
 
 /* the try under way ended: its child, and the TLS client it started (one
  * process group, the child's: a client left running would go on sending
- * what it read, during a call), stopped and reaped */
+ * what it read, during a call), stopped (job_bury reaps it) */
 static void end_try(void)
 {
     if (q.pid > 0) {
         (void)kill(-q.pid, SIGKILL);
         (void)kill(q.pid, SIGKILL);
-        (void)waitpid(q.pid, NULL, 0);
+        job_bury(q.pid);
     }
     q.pid = 0;
     if (q.err_fd >= 0) { close(q.err_fd); q.err_fd = -1; }

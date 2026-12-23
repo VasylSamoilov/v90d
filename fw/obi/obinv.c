@@ -49,7 +49,6 @@
 #include "sbuf.h"
 #include "page.h"
 
-int page_consoles_tab;
 int page_fxo_tab;
 void (*page_side)(sbuf_t *b);
 const char *page_model;

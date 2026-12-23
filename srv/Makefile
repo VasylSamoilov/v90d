@@ -211,7 +211,7 @@ test-ns: $(BUILD)/v90d-nstest $(BUILD)/ns_call test-ns-nat test-ns-upnp
 	@rm -f $(BUILD)/ns_flash.bin
 	@$(MAKE) -s test-ns-pppd
 
-test: $(BUILD)/test_l2tp $(BUILD)/test_reports $(BUILD)/test_srv $(BUILD)/test_tickwork $(BUILD)/test_rig $(BUILD)/test_orig $(BUILD)/test_dialout $(BUILD)/test_rfc2217 $(BUILD)/test_update $(BUILD)/test_acts $(BUILD)/test_dnsrelay $(BUILD)/test_ra6 $(BUILD)/test_xlat $(BUILD)/test_webtv $(BUILD)/test_radius $(BUILD)/test_radsvc $(DIAGSVC_TEST) $(BUILD)/test_logout $(BUILD)/test_job $(BUILD)/test_dcnowsvc $(BUILD)/test_tun $(BUILD)/test_nat $(BUILD)/test_dialsvc $(BUILD)/test_lfile
+test: $(BUILD)/test_l2tp $(BUILD)/test_reports $(BUILD)/test_srv $(BUILD)/test_tickwork $(BUILD)/test_rig $(BUILD)/test_orig $(BUILD)/test_dialout $(BUILD)/test_rfc2217 $(BUILD)/test_update $(BUILD)/test_acts $(BUILD)/test_dnsrelay $(BUILD)/test_ra6 $(BUILD)/test_xlat $(BUILD)/test_webtv $(BUILD)/test_radius $(BUILD)/test_radsvc $(DIAGSVC_TEST) $(BUILD)/test_logout $(BUILD)/test_job $(BUILD)/test_dcnowsvc $(BUILD)/test_tun $(BUILD)/test_nat $(BUILD)/test_dialsvc $(BUILD)/test_lfile $(BUILD)/test_netsvc $(BUILD)/test_satlink
 	./$(BUILD)/test_l2tp
 	./$(BUILD)/test_reports
 	./$(BUILD)/test_srv
@@ -226,6 +226,8 @@ test: $(BUILD)/test_l2tp $(BUILD)/test_reports $(BUILD)/test_srv $(BUILD)/test_t
 	./$(BUILD)/test_job
 	./$(BUILD)/test_dcnowsvc
 	./$(BUILD)/test_lfile
+	./$(BUILD)/test_netsvc
+	./$(BUILD)/test_satlink
 	./$(BUILD)/test_tun
 	./$(BUILD)/test_nat
 ifneq ($(DIAGSVC_TEST),)
@@ -250,7 +252,7 @@ ASAN_FLAGS ?= -fsanitize=address,undefined -fno-omit-frame-pointer -O1 -g -Wno-e
 test-asan:
 	@UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 $(MAKE) BUILD=build-asan CFLAGS="$(CFLAGS) $(ASAN_FLAGS)" test
 
-test-arm: $(BUILD)/arm_test_l2tp $(BUILD)/arm_test_srv $(BUILD)/arm_test_tickwork $(BUILD)/arm_test_rig $(BUILD)/arm_test_orig $(BUILD)/arm_test_dialout $(BUILD)/arm_test_rfc2217 $(BUILD)/arm_test_update $(BUILD)/arm_test_acts $(BUILD)/arm_test_dnsrelay $(BUILD)/arm_test_ra6 $(BUILD)/arm_test_xlat $(BUILD)/arm_test_webtv $(BUILD)/arm_test_radius $(BUILD)/arm_test_radsvc $(BUILD)/arm_test_logout $(BUILD)/arm_test_job $(BUILD)/arm_test_dcnowsvc $(BUILD)/arm_test_tun $(BUILD)/arm_test_nat $(BUILD)/arm_test_dialsvc $(BUILD)/arm_test_lfile
+test-arm: $(BUILD)/arm_test_l2tp $(BUILD)/arm_test_srv $(BUILD)/arm_test_tickwork $(BUILD)/arm_test_rig $(BUILD)/arm_test_orig $(BUILD)/arm_test_dialout $(BUILD)/arm_test_rfc2217 $(BUILD)/arm_test_update $(BUILD)/arm_test_acts $(BUILD)/arm_test_dnsrelay $(BUILD)/arm_test_ra6 $(BUILD)/arm_test_xlat $(BUILD)/arm_test_webtv $(BUILD)/arm_test_radius $(BUILD)/arm_test_radsvc $(BUILD)/arm_test_logout $(BUILD)/arm_test_job $(BUILD)/arm_test_dcnowsvc $(BUILD)/arm_test_tun $(BUILD)/arm_test_nat $(BUILD)/arm_test_dialsvc $(BUILD)/arm_test_lfile $(BUILD)/arm_test_netsvc $(BUILD)/arm_test_satlink
 	$(QEMU) ./$(BUILD)/arm_test_l2tp
 	$(QEMU) ./$(BUILD)/arm_test_srv
 	$(QEMU) ./$(BUILD)/arm_test_tickwork
@@ -264,6 +266,8 @@ test-arm: $(BUILD)/arm_test_l2tp $(BUILD)/arm_test_srv $(BUILD)/arm_test_tickwor
 	$(QEMU) ./$(BUILD)/arm_test_job
 	$(QEMU) ./$(BUILD)/arm_test_dcnowsvc
 	$(QEMU) ./$(BUILD)/arm_test_lfile
+	$(QEMU) ./$(BUILD)/arm_test_netsvc
+	$(QEMU) ./$(BUILD)/arm_test_satlink
 	$(QEMU) ./$(BUILD)/arm_test_tun
 	$(QEMU) ./$(BUILD)/arm_test_nat
 	$(QEMU) ./$(BUILD)/arm_test_rig
@@ -286,6 +290,21 @@ $(BUILD)/test_dialsvc: test/test_dialsvc.c dialsvc.c $(CORE_OBJ) $(SIM_OBJ) $(HD
 $(BUILD)/arm_test_dialsvc: test/test_dialsvc.c dialsvc.c $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(HDRS)
 	@mkdir -p $(BUILD)
 	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_dialsvc.c dialsvc.c $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(LDLIBS)
+# the network services and the match server's side, their programs stood in
+# for (each test includes its .c and looks at its state)
+NETSVC_SRC := nat.c job.c tun.c webtv.c ../cfg/vpn.c
+$(BUILD)/test_netsvc: test/test_netsvc.c netsvc.c $(NETSVC_SRC) $(CORE_OBJ) $(SIM_OBJ) $(HDRS)
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) $(INC) -o $@ test/test_netsvc.c $(NETSVC_SRC) $(CORE_OBJ) $(SIM_OBJ) $(LDLIBS)
+$(BUILD)/arm_test_netsvc: test/test_netsvc.c netsvc.c $(NETSVC_SRC) $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(HDRS)
+	@mkdir -p $(BUILD)
+	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_netsvc.c $(NETSVC_SRC) $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(LDLIBS)
+$(BUILD)/test_satlink: test/test_satlink.c satlink.c job.c $(CORE_OBJ) $(SIM_OBJ) $(HDRS)
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) $(INC) -o $@ test/test_satlink.c job.c $(CORE_OBJ) $(SIM_OBJ) $(LDLIBS)
+$(BUILD)/arm_test_satlink: test/test_satlink.c satlink.c job.c $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(HDRS)
+	@mkdir -p $(BUILD)
+	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_satlink.c job.c $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(LDLIBS)
 # the RADIUS client's packets, and the client against a server on 127.0.0.1
 RAD_SRC := radius.c ../ppp/ppp_md5.c ../ppp/ppp_crypto.c
 $(BUILD)/test_radius: test/test_radius.c test/radsrv.h radius.c radius.h $(HDRS) | $(BUILD)
@@ -310,10 +329,10 @@ $(BUILD)/arm_test_orig: test/test_orig.c $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(HDRS)
 	@mkdir -p $(BUILD)
 	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_orig.c $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(LDLIBS)
 
-$(BUILD)/test_webtv: test/test_webtv.c webtv.c webtv.h | $(BUILD)
-	$(CC) $(CFLAGS) $(INC) -o $@ test/test_webtv.c webtv.c $(LDLIBS)
-$(BUILD)/arm_test_webtv: test/test_webtv.c webtv.c webtv.h | $(BUILD)
-	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_webtv.c webtv.c $(LDLIBS)
+$(BUILD)/test_webtv: test/test_webtv.c webtv.c webtv.h bbsdial.c bbsdial.h | $(BUILD)
+	$(CC) $(CFLAGS) $(INC) -o $@ test/test_webtv.c webtv.c bbsdial.c $(LDLIBS)
+$(BUILD)/arm_test_webtv: test/test_webtv.c webtv.c webtv.h bbsdial.c bbsdial.h | $(BUILD)
+	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_webtv.c webtv.c bbsdial.c $(LDLIBS)
 $(BUILD)/test_acts: test/test_acts.c acts.c acts.h | $(BUILD)
 	$(CC) $(CFLAGS) $(INC) -o $@ test/test_acts.c acts.c $(LDLIBS)
 $(BUILD)/arm_test_acts: test/test_acts.c acts.c acts.h | $(BUILD)
@@ -335,7 +354,7 @@ $(BUILD)/arm_test_xlat: test/test_xlat.c xlat.c xlat.h bbsdial.c bbsdial.h | $(B
 # test_reports has flags of its own (the daemon's includes, its version,
 # sections): its objects are in a directory of their own, compiled with them.
 OBJ_REP   := $(BUILD)/obj-reports
-REP_SRC   := test/test_reports.c job.c logout.c srv.c diagjson.c diagcap.c diagsvc.c callspec.c ../cfg/httpd.c $(CFG_SRC) ../dce/dce.c
+REP_SRC   := test/test_reports.c job.c logout.c srv.c diagjson.c diagcap.c diagsvc.c callspec.c dcnowsvc.c ../cfg/httpd.c ../cfg/dcprof.c $(CFG_SRC) ../dce/dce.c
 REP_OBJ   := $(call src2obj,$(OBJ_REP),$(REP_SRC))
 REP_FLAGS := $(CFLAGS) $(DAEMON_INC) -I$(BUILD)/synthetic -I$(BUILD) $(DAEMON_DEF) -ffunction-sections -fdata-sections
 REP_DEPS  := main.c logout.h $(HDRS) $(BUILD)/build_epoch.h $(PAGE_GZ) $(BUILD)/synthetic/diagtoken.h

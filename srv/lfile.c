@@ -50,7 +50,7 @@ void lfile_close(lfile_t *f)
     if (f->fd >= 0) close(f->fd);
     /* done or not, zcat is no longer wanted: it has ended, or would end at
      * its next write to a pipe nobody reads */
-    if (f->job.pid > 0) (void)job_kill(&f->job);
+    job_drop(&f->job);
     lfile_init(f);
 }
 

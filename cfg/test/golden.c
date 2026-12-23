@@ -10,8 +10,9 @@
  * change of behaviour, on purpose); build it by hand, in cfg/ after make:
  *
  *   cc -std=c99 -O1 -Wall -Wextra -D_POSIX_C_SOURCE=200809L -I. -I../test \
- *      -Ibuild -o build/golden test/golden.c config.c status.c settings.c \
- *      firmware.c httpd.c vpn.c sbuf.c pagetop.c
+ *      -I../ppp -Ibuild -o build/golden test/golden.c config.c status.c \
+ *      settings.c firmware.c httpd.c vpn.c dcprof.c sbuf.c pagetop.c \
+ *      ../ppp/ppp_md5.c
  *   build/golden > after.txt; diff before.txt after.txt
  *
  * The struct hashes (s=) take the padding of cfg_t too: compare dumps made

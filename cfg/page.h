@@ -376,10 +376,6 @@
 #define PAGE_TAB_PROFILES 16
 #define PAGE_TAB_PPP 17
 #define PAGE_TAB_L2TP 18
-/* The Dreamcast tab is shown only while a port has that service. Whoever
- * knows the settings says so before a page is made (the settings pages by
- * themselves, the server for the others); defined in status.c. */
-extern int page_consoles_tab;   /* a port uses the dreamcast or saturn service */
 /* The box has an FXO line (the HT813): its dial-out modem gets a page, Modem
  * (FXO), and the page of the phone ports' modem is called Modem (FXS).
  * Set once at start (settings_set_fxo); defined in status.c. */

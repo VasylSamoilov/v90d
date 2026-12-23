@@ -102,7 +102,7 @@ int dcnowsvc_poll(void *ctx, char *user, size_t cap, uint32_t now_ms)
         drain();
         r = job_poll(&R.job);
         if (r == JOB_RUNNING && (int32_t)(now_ms - R.until) < 0) return DCPROF_RUNNING;
-        if (r == JOB_RUNNING) { (void)job_kill(&R.job); finish(DCPROF_TIMEOUT); }
+        if (r == JOB_RUNNING) { job_drop(&R.job); finish(DCPROF_TIMEOUT); }
         else step_done(r);
         if (R.step) return DCPROF_RUNNING;
     }

@@ -141,9 +141,8 @@ int tx_frame(ppp_t *p, uint16_t proto,
                     const uint8_t *b, size_t bn, size_t reserve)
 {
     uint8_t hdr[4];
-    size_t hl = 0, n = 0;
+    size_t hl = 0, n, held;
     uint32_t accm;
-    int attempt;
 
     if (proto == PPP_PROTO_LCP) {
         /* RFC 1662 7: LCP always goes out in the default framing, so the
@@ -166,30 +165,34 @@ int tx_frame(ppp_t *p, uint16_t proto,
 
     if (p->tx_head == p->tx_tail)
         p->tx_head = p->tx_tail = 0;
-    for (attempt = 0; attempt < 2 && n == 0; attempt++) {
+    held = p->tx_tail - p->tx_head;
+    /* no room even without a single escape (FCS and flag: 3 more): the
+     * owner offers a packet that has to wait again every 10 ms, and it is
+     * not framed each time only to find that out */
+    if (held + reserve + hl + hn + an + bn + 3 > PPP_TX_BUF)
+        return -1;
+    for (;;) {
         ppp_hdlc_tx_t tx;
         size_t room = PPP_TX_BUF - p->tx_tail;
 
         room = room > reserve ? room - reserve : 0;
         /* an opening flag only when the line has been idle */
-        ppp_hdlc_tx_begin(&tx, p->txbuf + p->tx_tail, room, accm,
-                          p->tx_head == p->tx_tail);
+        ppp_hdlc_tx_begin(&tx, p->txbuf + p->tx_tail, room, accm, held == 0);
         ppp_hdlc_tx_add(&tx, hdr, hl);
         ppp_hdlc_tx_add(&tx, h, hn);
         ppp_hdlc_tx_add(&tx, a, an);
         ppp_hdlc_tx_add(&tx, b, bn);
         n = ppp_hdlc_tx_end(&tx);
-        if (n == 0) {
-            if (p->tx_head == 0)
-                break;
-            /* slide the unsent octets down and try once more */
-            memmove(p->txbuf, p->txbuf + p->tx_head, p->tx_tail - p->tx_head);
-            p->tx_tail -= p->tx_head;
-            p->tx_head = 0;
-        }
+        if (n > 0)
+            break;
+        /* tx.n: the size it would have had */
+        if (p->tx_head == 0 || tx.n > PPP_TX_BUF - held - reserve)
+            return -1;
+        /* slide the unsent octets down: now it fits */
+        memmove(p->txbuf, p->txbuf + p->tx_head, held);
+        p->tx_tail = held;
+        p->tx_head = 0;
     }
-    if (n == 0)
-        return -1;
     p->tx_tail += n;
     p->cnt.tx_frames++;
     trace(p, 1, proto, h, hn, a, an, b, bn);
@@ -697,11 +700,14 @@ static void vj_check_lost(ppp_t *p)
 
 void ppp_input_bytes(ppp_t *p, const uint8_t *buf, size_t n)
 {
-    size_t i;
+    while (n > 0 && p->phase != PPP_PHASE_DEAD) {
+        int good;
+        size_t k = ppp_hdlc_rx(&p->rx, buf, n, &good);
 
-    for (i = 0; i < n && p->phase != PPP_PHASE_DEAD; i++) {
-        p->rx_octets++;
-        if (ppp_hdlc_rx_byte(&p->rx, buf[i])) {
+        buf += k;
+        n -= k;
+        p->rx_octets += (uint32_t)k;
+        if (good) {
             vj_check_lost(p);       /* one lost before this frame: toss first */
             handle_frame(p);
             run_pending(p);

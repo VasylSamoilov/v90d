@@ -140,10 +140,12 @@ uint16_t ppp_vj_compress_begin(const ppp_vj_t *v, const uint8_t *ip, size_t len,
     oip = cs->hdr;
     oth = cs->hdr + (size_t)(oip[0] & 0x0f) * 4;
     /* what must be the same for a compressed packet: version, header length
-     * and TOS; fragment field; TTL and protocol; the TCP header length;
-     * IP and TCP options */
+     * and TOS; fragment field; TTL and protocol; the TCP header length
+     * with the reserved bits beside it, and ECN's ECE and CWR (RFC 3168:
+     * no compressed header has them, and without them the TCP checksum
+     * would be wrong at the far end); IP and TCP options */
     if (cs->hlen != hlen || memcmp(oip, ip, 2) != 0 || memcmp(oip + 6, ip + 6, 4) != 0 ||
-        (oth[12] >> 4) != (th[12] >> 4) ||
+        oth[12] != th[12] || ((oth[13] ^ th[13]) & 0xc0) ||
         memcmp(oip + 20, ip + 20, ihl - 20) != 0 || memcmp(oth + 20, th + 20, hlen - ihl - 20) != 0)
         goto uncompressed;
 

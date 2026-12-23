@@ -43,6 +43,16 @@ static int feed(ppp_hdlc_rx_t *rx, const uint8_t *p, size_t n)
 
 static void test_fcs(void)
 {
+    /* every state of the register with every octet's worth of input: the
+     * step depends on the high half and on the low half ^ the octet */
+    {
+        unsigned v, bad = 0;
+        for (v = 0; v < 0x10000u; v++) {
+            uint8_t o = (uint8_t)(v * 7u >> 3);
+            if (ppp_fcs16((uint16_t)v, &o, 1) != ref_fcs((uint16_t)v, &o, 1)) bad++;
+        }
+        CHECK_EQ_I(bad, 0);
+    }
     const uint8_t chk[] = "123456789";
     const uint8_t lcp[] = { 0xff, 0x03, 0xc0, 0x21, 0x01, 0x01, 0x00, 0x04 };
     uint8_t buf[300];
@@ -258,6 +268,46 @@ static void test_rx_accm(void)
     CHECK(memcmp(last, msg, 40) == 0);
 }
 
+/* ppp_hdlc_rx() on pieces of any size is ppp_hdlc_rx_byte() on each octet:
+ * the same frames at the same octets, counters and state, over frames good
+ * and damaged, every map, and a max_frame that some exceed */
+static void test_rx_run(void)
+{
+    static ppp_hdlc_rx_t a, b;
+    static uint8_t body[1600], wire[8000];
+    int t, frames = 0, differ = 0;
+
+    for (t = 0; t < 400; t++) {
+        uint32_t accm = t % 4 == 0 ? 0 : t % 4 == 1 ? 0xffffffffu : t % 4 == 2 ? 0x000a0000u
+                        : (uint32_t)rnd() << 24 | (uint32_t)rnd() << 16 | (uint32_t)rnd() << 8 | rnd();
+        size_t max = t % 5 == 0 ? 100 : PPP_HDLC_BUF, n = 0, at = 0;
+        int k;
+
+        ppp_hdlc_rx_init(&a, max); ppp_hdlc_rx_init(&b, max);
+        a.rx_accm = b.rx_accm = accm;
+        memset(a.buf, 0, sizeof a.buf); memset(b.buf, 0, sizeof b.buf);
+        for (k = 0; k < 6; k++) {
+            size_t i, l = (size_t)(rnd() % 3 ? rnd() % 120 : (rnd() << 8 | rnd()) % 1500);
+            for (i = 0; i < l; i++) body[i] = rnd() % 8 ? rnd() : (uint8_t)(0x7c + rnd() % 4);
+            n += ppp_hdlc_encode(wire + n, sizeof wire - n, body, l, NULL, 0, accm, rnd() & 1);
+        }
+        for (k = t % 3 ? rnd() % 8 : 0; k > 0 && n; k--)
+            wire[(size_t)(rnd() << 8 | rnd()) % n] = rnd() & 1 ? rnd() : (uint8_t)(0x7d + (rnd() & 1));
+        while (at < n) {
+            size_t piece = 1 + (size_t)(rnd() % 4 ? rnd() : rnd() % 4), end, used, i;
+            int good, gb = 0;
+            end = piece > n - at ? n : at + piece;
+            used = ppp_hdlc_rx(&a, wire + at, end - at, &good);
+            for (i = at; i < end && !gb; i++) gb = ppp_hdlc_rx_byte(&b, wire[i]);
+            if (at + used != i || good != gb || memcmp(&a, &b, sizeof a) != 0) differ++;
+            frames += good;
+            at = i;
+        }
+    }
+    CHECK_EQ_I(differ, 0);
+    CHECK(frames > 1000);
+}
+
 static void test_header(void)
 {
     uint16_t proto = 0;
@@ -303,6 +353,7 @@ int main(void)
     test_roundtrip();
     test_invalid();
     test_rx_accm();
+    test_rx_run();
     test_header();
     T_REPORT("test_hdlc");
 }

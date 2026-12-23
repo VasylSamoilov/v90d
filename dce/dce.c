@@ -45,9 +45,12 @@ void dce_trace_tx(int bit);
 static int line_getbit(void *user)
 {
     dce_t *d = user;
-    if (!d->v42_on) return 1;
     int bit;
+    if (!d->v42_on) return 1;
     d->line_bits_tx++;
+#ifndef P34D_TRACE
+    if (d->linger_bits <= 0) return v90m_ec_tx_bit(d->v42);     /* all but a call's last bits */
+#endif
     bit = v90m_ec_tx_bit(d->v42);
 #ifdef P34D_TRACE
     dce_trace_tx(bit);
@@ -138,6 +141,15 @@ static void ppp_line_timers(const dce_t *d, uint32_t *restart_ms, uint32_t *comp
     *comp_reset_ms = reset;
 }
 
+/* the session's timers for the rates as they are now, the session left as
+ * it is (a timer running keeps its time) */
+static void ppp_retime(dce_t *d)
+{
+    uint32_t restart, reset;
+    ppp_line_timers(d, &restart, &reset);
+    ppp_set_timers(&d->ppp, restart, reset);
+}
+
 /* Without error control a damaged frame is a lost one, and a lost
  * compressed packet takes those queued behind it along (ppp.h). Not more
  * than two seconds of line in that queue, and room for a packet or two at
@@ -182,6 +194,7 @@ void dce_cfg_default(dce_cfg_t *cfg)
 static void modem_event(void *user, v90m_event ev)
 {
     dce_t *d = user;
+    d->modem_ev = 1;
     if (ev == V90M_EV_NEGOTIATION) d->neg_changed = 1;
     else if (ev == V90M_EV_DECISION) d->dec_pending = 1;
 }
@@ -314,20 +327,32 @@ static void raw_in(dce_t *d, const uint8_t *b, size_t n)
     }
 }
 
-static void pump_up(dce_t *d)
+/* What the far end's error control brought, to its owner: at most max
+ * blocks of 256 octets. A break the caller sent (V.42 7.4, MNP's LN: a
+ * terminal program's Break) comes in its place among the octets, and
+ * nothing behind it can be read until it is taken: it is, and dropped.
+ * Neither PPP nor the octet calls have a use for it. */
+static void take_up(dce_t *d, int max)
 {
     uint8_t buf[256];
     size_t n;
-    int k;
-    /* at most 1 KiB a millisecond (a line with V.42bis brings some 30): a
-     * backlog, after a retransmission or an expanding burst, is spread over
-     * the next milliseconds instead of all going through PPP in one */
-    for (k = 0; k < 4 && (n = v90m_ec_read(d->v42, buf, sizeof buf)) > 0; k++) {
+    int opt, len10ms;
+    while (max-- > 0) {
+        n = v90m_ec_read(d->v42, buf, sizeof buf);
+        if (n == 0) {
+            if (!v90m_ec_get_break(d->v42, &opt, &len10ms)) return;
+            continue;
+        }
         d->octets_up += n;
         if (d->raw) raw_in(d, buf, n);
         else ppp_input_bytes(&d->ppp, buf, n);
     }
 }
+
+/* at most 1 KiB a millisecond (a line with V.42bis brings some 30): a
+ * backlog, after a retransmission or an expanding burst, is spread over
+ * the next milliseconds instead of all going through PPP in one */
+static void pump_up(dce_t *d) { take_up(d, 4); }
 
 /* The end of a call: all that is left to read, at once (libv90modem 0.9.8
  * keeps what the far end was told had arrived readable after the link's
@@ -335,30 +360,21 @@ static void pump_up(dce_t *d)
  * decompression can put more behind what is read) */
 static void drain_up(dce_t *d)
 {
-    uint8_t buf[256];
-    size_t n;
-    int k;
-    if (!d->v42_on) return;
-    for (k = 0; k < 1024 && v90m_ec_read_avail(d->v42) > 0; k++) {
-        if ((n = v90m_ec_read(d->v42, buf, sizeof buf)) == 0) break;
-        d->octets_up += n;
-        if (d->raw) raw_in(d, buf, n);
-        else ppp_input_bytes(&d->ppp, buf, n);
-    }
+    if (d->v42_on) take_up(d, 1024);
 }
 
 static void pump_down(dce_t *d)
 {
     uint8_t buf[256];
-    v90m_ec_status vs;
-    size_t room, n;
+    size_t room, queued, n;
 
-    for (;;) {
-        /* tx_queued is all we need; the status call is cheap enough per ms */
-        v90m_ec_get_status(d->v42, &vs);
-        if (vs.tx_queued >= V42_TX_TARGET) break;
-        room = V42_TX_TARGET - vs.tx_queued;
+    while (d->raw ? d->raw_n > 0 : ppp_output_pending(&d->ppp) > 0) {
+        /* what waits in V.42 (its status' tx_queued) is what its buffer
+         * lacks of the room it had empty; no room at all once released */
         n = v90m_ec_write_space(d->v42);
+        queued = d->v42_room - n;
+        if (queued >= V42_TX_TARGET) break;
+        room = V42_TX_TARGET - queued;
         if (room > n) room = n;
         if (room > sizeof buf) room = sizeof buf;
         if (room == 0) break;
@@ -644,8 +660,9 @@ static void v42_start(dce_t *d, int odp_bypass)
     v90m_ec_reset(d->v42, &vc);
     /* MNP times its frames from them; LAPM's flag count needs them (0.9.6) */
     v90m_ec_set_rates(d->v42, (int)txr, (int)rxr);
+    d->v42_room = v90m_ec_write_space(d->v42);      /* nothing written yet */
     d->v42_on = 1;
-    ppp_setup(d);
+    ppp_retime(d);          /* set up in dce_init and not used yet: only the rates are new */
 }
 
 static void ms_step(dce_t *d, int retraining)
@@ -824,8 +841,9 @@ void dce_get_neg(const dce_t *d, dce_neg_t *n)
     }
 }
 
-/* after every modem sample; returns 1 while the call is alive */
-static int after_sample(dce_t *d)
+/* what the modem says of itself, taken over: its state, the logs' records,
+ * the rates. Returns 1 while the call is alive */
+static int modem_state(dce_t *d)
 {
     v90m_state ms;
     v90m_get_state(d->modem, &ms);
@@ -883,13 +901,14 @@ static int after_sample(dce_t *d)
         d->moving = ms.moving;
     }
     if (d->state != DCE_TRAINING && ms.connected
-        && (ms.tx_bps != d->bitrate || (moving_mod(d, &ms) && (int)ms.modulation != d->modulation)
-            || (moving_mod(d, &ms) && (ms.modulation == V90M_CONN_V92 || ms.modulation == V90M_CONN_HST)
-                && ms.rx_bps != d->rx_bitrate))) {
-        /* a rate renegotiation (with V.92 it may change the upstream rate
-         * alone: CPd carries both, V.92 9.8); or a retrain after which the
-         * caller chose the other upstream (V.92 PCM or V.90's V.34, 9.3);
-         * HST: a channel reversal or a back channel's new rate */
+        && (ms.tx_bps != d->bitrate
+            || (moving_mod(d, &ms) && ((int)ms.modulation != d->modulation || ms.rx_bps != d->rx_bitrate)))) {
+        /* a rate renegotiation, which may change the caller's direction
+         * alone (V.90: our MP asks for a slower V.34 upstream on a noisy
+         * line and the caller's CP stays, 9.6; V.92: CPd carries both,
+         * 9.8; V.34's two directions are apart too); or a retrain after
+         * which the caller chose the other upstream (V.92 PCM or V.90's
+         * V.34, 9.3); HST: a channel reversal or a back channel's new rate */
         int moved = ms.tx_bps != d->bitrate || ms.rx_bps != d->rx_bitrate;
         if (moved && d->bitrate > 0 && d->rx_bitrate > 0 && ms.tx_bps > 0 && ms.rx_bps > 0)
             d->rate_changes++;
@@ -898,12 +917,9 @@ static int after_sample(dce_t *d)
         d->bitrate = ms.tx_bps;
         d->rx_bitrate = ms.rx_bps;
         if (d->v42_on && ms.tx_bps > 0 && ms.rx_bps > 0) v90m_ec_set_rates(d->v42, ms.tx_bps, ms.rx_bps);
-        /* and PPP's timers and queue bound, as at the start, with the
-         * session left as it is (a timer running keeps its time) */
+        /* and PPP's timers and queue bound, as at the start */
         if (moved && d->v42_on && ms.tx_bps > 0 && ms.rx_bps > 0) {
-            uint32_t rs, cr;
-            ppp_line_timers(d, &rs, &cr);
-            ppp_set_timers(&d->ppp, rs, cr);
+            ppp_retime(d);
             if (d->ppp_up && !d->raw) ppp_line_queue(d);
         }
     }
@@ -923,10 +939,24 @@ static int after_sample(dce_t *d)
         v42_start(d, ms.odp_bypass);
         d->state = DCE_NEGOTIATING;
     }
+    return 1;
+}
+
+/* after every modem sample; returns 1 while the call is alive. While data
+ * moves, whatever changes in the modem's state comes with an event
+ * (v90modem.h: DATA_STOPPED ahead of any retrain, RATES, ENDED), so
+ * without one it is read every 8 ms only, in case one ever comes without. */
+static int after_sample(dce_t *d)
+{
+    if (d->modem_ev || !d->moving) {
+        d->modem_ev = 0;
+        if (!modem_state(d)) return 0;
+    }
     if (++d->sub == SAMPLES_PER_MS) {
         d->sub = 0;
-        ms_step(d, ms.retraining);
+        ms_step(d, d->retraining);
         if (d->state == DCE_ENDED) return 0;
+        if (!(d->call_ms & 7)) d->modem_ev = 1;
     }
     return 1;
 }

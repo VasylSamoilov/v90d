@@ -528,7 +528,7 @@ int main(int argc, char **argv)
     CHECK(strstr(resp, "<select name=\"compression\">") != NULL);
 
     /* 3. the settings form during the call: accepted, written once the line is free */
-    body = "number=42&busy_chance=0&service=archive&v92=on&compression=off";
+    body = "number=42&busy_chance=0&service=archive&compression=off";
     snprintf(post, sizeof post, "POST /settings HTTP/1.0\r\nHost: 127.0.0.1:8080\r\nOrigin: http://127.0.0.1:8080\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: %d\r\n\r\n%s",
              (int)strlen(body), body);
     CHECK(http(post, resp, sizeof resp) > 0);
@@ -627,7 +627,7 @@ int main(int argc, char **argv)
     /* the calls are on their own page, each with its port */
     CHECK(http("GET /calls HTTP/1.0\r\n\r\n", resp, sizeof resp) > 0);
     CHECK(strstr(resp, "wrong number") != NULL || strstr(resp, "Wrong number") != NULL);
-    CHECK(strstr(resp, "<th>Port</th>") != NULL && strstr(resp, "<tr><td>1</td><td>") != NULL);
+    CHECK(strstr(resp, "<th>Line</th>") != NULL && strstr(resp, "</td><td>1</td><td title=") != NULL);
 
     /* 4b. V.92 was switched on with that form too: a V.92 modem now gets PCM
      * upstream (up to the max_upstream of the file: 33600 gives 33333) */
@@ -742,7 +742,7 @@ int main(int argc, char **argv)
         run_ms(2500);
         CHECK(http("GET / HTTP/1.0\r\n\r\n", resp, sizeof resp) > 0);
         CHECK(strstr(resp, "200 OK") != NULL);
-        CHECK(strstr(resp, "<b>Port 1</b> <a href=\"/port2\">Port 2</a>") != NULL);
+        CHECK(strstr(resp, "<a class=sel>Line 1</a><a href=/port2#statusDetails>Line 2</a>") != NULL);
         CHECK_EQ_I(if_address("ppp0"), PPP_LOCAL);
         CHECK_EQ_I(if_address("ppp1"), PPP_LOCAL);
         /* the console service of port 2: the list was fetched and read, and
@@ -1934,9 +1934,10 @@ int main(int argc, char **argv)
         hang_up();
         /* (d) a V.90 box that renegotiates at the rate it has (as a Rockwell
          * probing for more does): the stop is in the log, begun by the caller (libv90modem's v90m_get_restarts) */
+        /* (not the toll-free number: V.90 is not offered there) */
         hook = 1; run_ms(500);
-        dial("18009328800");
-        run_ms(2000 + 300);
+        dial("5550000");
+        run_ms(3000 + 2000 + 300);
         start_modem(1);
         CHECK(wait_ip(60000) >= 0);
         run_ms(1000);

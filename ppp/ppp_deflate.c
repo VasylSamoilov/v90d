@@ -630,24 +630,41 @@ typedef struct {
     int      bad;
 } bitr_t;
 
-static unsigned get(bitr_t *r, unsigned nbits)
+/* at least nbits (at most 24) in the accumulator, or all that is left */
+static void fill(bitr_t *r, unsigned nbits)
 {
     static const uint8_t tail[4] = { 0x00, 0x00, 0xff, 0xff };
-    unsigned v;
 
-    while (r->cnt < nbits) {
-        if (r->pos >= r->n + 4) {
-            r->bad = 1;
-            return 0;
-        }
+    while (r->cnt < nbits && r->pos < r->n + 4) {
         r->acc |= (uint32_t)(r->pos < r->n ? r->in[r->pos] : tail[r->pos - r->n]) << r->cnt;
         r->pos++;
         r->cnt += 8;
+    }
+}
+
+static unsigned get(bitr_t *r, unsigned nbits)
+{
+    unsigned v;
+
+    if (r->cnt < nbits) {
+        fill(r, nbits);
+        if (r->cnt < nbits) {
+            r->bad = 1;
+            return 0;
+        }
     }
     v = r->acc & ((1u << nbits) - 1);
     r->acc >>= nbits;
     r->cnt -= nbits;
     return v;
+}
+
+/* to the octet boundary; whole octets read ahead are given back */
+static void align(bitr_t *r)
+{
+    r->pos -= r->cnt >> 3;
+    r->acc = 0;
+    r->cnt = 0;
 }
 
 /* 3.2.2 from the reader's side. Returns -1 for lengths that describe more
@@ -681,16 +698,23 @@ static int code_build(ppp_deflate_code_t *c, uint16_t *sym, const uint8_t *len, 
 
 static int code_read(bitr_t *r, const ppp_deflate_code_t *c, const uint16_t *sym)
 {
-    unsigned code = 0, len;
+    unsigned code = 0, len, k;
+    uint32_t acc;
 
-    for (len = 1; len <= 15; len++) {
-        code = code << 1 | get(r, 1);
-        if (r->bad)
-            return -1;
-        if (code >= c->first[len] && code - c->first[len] < c->count[len])
-            return sym[c->index[len] + (code - c->first[len])];
+    if (r->cnt < 15)
+        fill(r, 15);
+    acc = r->acc;
+    for (len = 1; len <= 15 && len <= r->cnt; len++) {
+        code = code << 1 | (acc & 1);
+        acc >>= 1;
+        k = code - c->first[len];               /* below it: larger than any count */
+        if (k < c->count[len]) {
+            r->acc = acc;
+            r->cnt -= len;
+            return sym[c->index[len] + k];
+        }
     }
-    return -1;
+    return -1;                                  /* no such code, or the packet ends in it */
 }
 
 /* 3.2.7: the two codes of a dynamic block */
@@ -763,7 +787,7 @@ int ppp_deflate_decompress(ppp_deflate_dec_t *d, const uint8_t *in, size_t n,
         if (type == 0) {
             unsigned len, nlen;
 
-            get(&r, r.cnt);                     /* to the octet boundary */
+            align(&r);
             len = get(&r, 16);
             nlen = get(&r, 16);
             if (r.bad || (len ^ nlen) != 0xffffu)

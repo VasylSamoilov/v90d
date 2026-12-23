@@ -82,6 +82,11 @@ void srv_set_entropy(srv_t *s, const uint8_t *b, size_t n)
 }
 int  srv_protoweb(const srv_t *s) { return s->in_call && s->protoweb; }
 int  srv_webtv(const srv_t *s) { return s->in_call && s->webtv; }
+int  srv_port_service(const srv_t *s) { return s->lent ? s->lent - 1 : s->cfg.service; }
+int  srv_port_dc(const srv_t *s)
+{
+    return srv_port_service(s) == CFG_SERVICE_DREAMCAST && (s->cfg.dc.server == CFG_DC_LIVE || s->cfg.dc.prefixes);
+}
 
 size_t srv_mppe_note(const ppp_counters_t *k, char *buf, size_t n)
 {
@@ -486,7 +491,7 @@ static void tel_settings(const srv_t *s, tel_cfg *t)
 static void adopt(srv_t *s, const cfg_t *cfg)
 {
     tel_cfg t; int i;
-    s->cfg = *cfg; s->have_next = 0;
+    s->cfg = *cfg; s->have_next = s->lent = 0;
     s->sil = v90m_g711_encode(cfg->law == CFG_LAW_ALAW, 0);   /* not per sample: 32% of an idle block */
     s->status.service = cfg->service;
     s->status.v92 = (cfg->exact_mode ? cfg->exact_mode == CFG_EXACT_V92 : cfg->v92) && full_options(cfg, 0);
@@ -914,6 +919,7 @@ static void apply_route(srv_t *s, const cfg_service_t *e)
     s->radius_route = e->mode == CFG_SVC_RADIUS;
     if (s->radius_route && !s->tel.will_busy) s->tel.hold_answer = 1;
     if (e->mode >= CFG_SVC_PPP) {
+        if (!s->lent) s->lent = 1 + c->service;
         c->service = e->mode == CFG_SVC_WEBTV ? CFG_SERVICE_WEBTV :
                      e->mode == CFG_SVC_ARCHIVE ? CFG_SERVICE_ARCHIVE : CFG_SERVICE_INTERNET;
         s->status.service = c->service;
@@ -1478,6 +1484,9 @@ uint8_t srv_tick_lin(srv_t *s, int offhook, int16_t lin)
 #ifdef V90M_HAS_V32_START
         if (training && (!(sample % 8) || s->dce.state != DCE_TRAINING)) v32_note(s, sample);
 #endif
+        /* data mode reached: its rates now, for those who go by s->ds (the
+         * tunnel's connect message, the menu), not up to a second later */
+        if (alive && s->dce.state == DCE_ONLINE && s->ds.state != DCE_ONLINE) dce_get_status(&s->dce, &s->ds);
         if (alive && s->forward_login && s->dce.state == DCE_ONLINE) {
             s->forward_login = 0;
             if (dce_forward_ppp(&s->dce, raw_from_caller)) srv_hangup(s);

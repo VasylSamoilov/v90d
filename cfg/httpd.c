@@ -40,7 +40,7 @@ enum { M_GET, M_HEAD, M_POST, M_OTHER };
 #define CRED_MAX (6 + CFG_SECRET_MAX)   /* "admin:" and the longest password */
 
 /* the body of a post waits in tx[], and every page fits a response */
-typedef char httpd_post_fits_tx[HTTPD_POST_MAX <= HTTPD_TX_MAX ? 1 : -1];
+typedef char httpd_post_fits_tx[HTTPD_POST_MAX <= HTTPD_TX_MAX && VPN_PROFILE_MAX + 12 <= HTTPD_TX_MAX ? 1 : -1];
 typedef char httpd_pages_fit[HTTPD_BODY_MAX >= STATUS_HTML_MAX && HTTPD_BODY_MAX >= STATUS_JSON_MAX &&
                              HTTPD_BODY_MAX >= CFG_TEXT_REDACTED_MAX &&
                              HTTPD_BODY_MAX >= SETTINGS_HTML_MAX && HTTPD_BODY_MAX >= FIRMWARE_HTML_MAX ? 1 : -1];
@@ -78,6 +78,7 @@ static const char *reason(int code)
     case 415: return "Unsupported Media Type";
     case 429: return "Too Many Requests";
     case 431: return "Request Header Fields Too Large";
+    case 501: return "Not Implemented";
     case 502: return "Bad Gateway";
     case 503: return "Service Unavailable";
     case 504: return "Gateway Timeout";
@@ -270,24 +271,19 @@ static void spec_send(httpd_t *h, httpd_conn_t *c, int head_only, uint32_t now)
     finish_len(h, c, 200, CT_BIN, NULL, (int)k, (size_t)st.st_size, head_only, now);
 }
 
-/* Room for one request's raw input while its answer is made: the log
- * behind GET /syslog (render_syslog) or a posted VPN profile (vpn_done).
- * Each fills it and is done with it before it returns, nothing they call
- * comes back here (the log is read by h->diag, the profile written by
- * h->vpn, both before they return), and one request is answered at a
- * time, so the two never hold it at once. Nothing is kept in it from one
- * call to the next: each reads only what it has just put there. */
-static char scratch[HTTPD_BODY_MAX];
-typedef char httpd_scratch_fits[sizeof scratch >= VPN_PROFILE_MAX + 1 ? 1 : -1];
-
 /* GET /syslog: the log of /log in the frame of the pages, under Status. As
  * much of its end as fits once escaped, from the start of a line, the
- * newest at the bottom; the whole file is a click away (Download log). */
+ * newest at the bottom; the whole file is a click away (Download log). The
+ * raw log is read into the page's own buffer and escaped from its far end
+ * forward: a character never takes less room escaped, so what is written
+ * cannot catch up with what is still to be read. */
+static size_t html_width(char ch) { return ch == '&' ? 5u : ch == '<' || ch == '>' ? 4u : 1u; }
+
 static int render_syslog(httpd_t *h, char *buf, size_t cap)
 {
     static const char tail[] = "</pre></section>\n" PAGE_END;
-    char *syslog_raw = scratch;
     sbuf_t b;
+    char *raw;
     int n = 0;
     size_t room, i, start, need = 0;
 
@@ -296,26 +292,32 @@ static int render_syslog(httpd_t *h, char *buf, size_t cap)
     sb_puts(&b, "<div class=head><h1>System Log</h1><a href=/calls>Call log</a></div>"
                 "<section><h2>Recent Events<a href=\"/log\" download=\"v90d-log.txt\">Download log</a></h2>\n"
                 "<pre class=\"log\">");
-    if (h->diag) n = h->diag(h->diag_ctx, syslog_raw, sizeof scratch);
-    if (n < 0) n = 0;
-    if (n > (int)sizeof scratch - 1) n = (int)sizeof scratch - 1;
+    if (b.ovf) return -1;
     room = b.len + sizeof tail + 40 < cap ? cap - b.len - sizeof tail - 40 : 0;
+    raw = buf + b.len;
+    if (h->diag && room) n = h->diag(h->diag_ctx, raw, room);
+    if (n < 0) n = 0;
+    if (n > 0 && (size_t)n > room - 1) n = (int)room - 1;
     start = (size_t)n;
     while (start > 0) {                 /* from the end back, while it fits */
-        unsigned char ch = (unsigned char)syslog_raw[start - 1];
-        size_t w = ch == '&' ? 5u : (ch == '<' || ch == '>') ? 4u : 1u;
+        size_t w = html_width(raw[start - 1]);
         if (need + w > room) break;
         need += w;
         start--;
     }
-    while (start > 0 && start < (size_t)n && syslog_raw[start - 1] != '\n') start++;
-    for (i = start; i < (size_t)n; i++) {
-        unsigned char ch = (unsigned char)syslog_raw[i];
-        if (ch == '&') sb_puts(&b, "&amp;");
-        else if (ch == '<') sb_puts(&b, "&lt;");
-        else if (ch == '>') sb_puts(&b, "&gt;");
-        else if (ch == '\n' || ch == '\t' || (ch >= 32 && ch < 127)) sb_putc(&b, (char)ch);
-        else sb_putc(&b, '?');
+    while (start > 0 && start < (size_t)n && raw[start - 1] != '\n') start++;
+    n -= (int)start;
+    memmove(buf + cap - (size_t)n, raw + start, (size_t)n);
+    raw = buf + cap - (size_t)n;
+    for (i = 0; i < (size_t)n; ) {
+        size_t k = i;                       /* a run of plain text in one move */
+        while (k < (size_t)n && raw[k] >= 32 && raw[k] < 127 && html_width(raw[k]) == 1) k++;
+        if (k > i) { memmove(b.p + b.len, raw + i, k - i); b.len += k - i; i = k; continue; }
+        if (raw[i] == '&') sb_puts(&b, "&amp;");
+        else if (raw[i] == '<') sb_puts(&b, "&lt;");
+        else if (raw[i] == '>') sb_puts(&b, "&gt;");
+        else sb_putc(&b, raw[i] == '\n' || raw[i] == '\t' ? raw[i] : '?');
+        i++;
     }
     if (!n) sb_puts(&b, h->diag ? "(the log is empty)" : "(this box keeps no log)");
     sb_puts(&b, tail);
@@ -886,7 +888,7 @@ static void login_done(httpd_t *h, httpd_conn_t *c, uint32_t now)
  * `remove=1`. */
 static void vpn_done(httpd_t *h, httpd_conn_t *c, uint32_t now)
 {
-    char *text = scratch;                   /* VPN_PROFILE_MAX + 1 octets at least */
+    char *text = c->tx + 8;                 /* where it came, behind `profile=`; read before any page is made */
     char *body = c->tx + HTTPD_HDR_RESERVE;
     char msg[VPN_MSG_MAX], remote[48];
     size_t n = c->body_want, len = 0;
@@ -899,7 +901,6 @@ static void vpn_done(httpd_t *h, httpd_conn_t *c, uint32_t now)
     } else if (n >= 8 && memcmp(c->tx, "profile=", 8) == 0) {
         len = n - 8;
         if (len > VPN_PROFILE_MAX) { respond_text(h, c, 413, NULL, NULL, 0, now); return; }
-        memcpy(text, c->tx + 8, len);
         text[len++] = '\n';                 /* the end of its last line */
         if (vpn_profile_check(text, len, msg, sizeof msg) != 0) {
             finish(h, c, 400, CT_HTML, NULL, settings_render_page(h->cfg, page, 0, msg, body, HTTPD_BODY_MAX), 0, now);
@@ -956,6 +957,11 @@ static int dcnow_page(httpd_conn_t *c, const char *user, const char *note, const
  * c->dcnow's */
 static void dcnow_hold(httpd_t *h, httpd_conn_t *c, const char *user, const char *hash, int kind, uint32_t now)
 {
+    int i;
+    /* one read is held at a time: a reload's old request, whose browser has
+     * gone (a held connection is not polled), does not keep its place */
+    for (i = 0; kind != 3 && i < HTTPD_MAX_CONN; i++)
+        if (h->conn[i].state == HC_WAIT && h->conn[i].dcnow != 3) conn_close(&h->conn[i]);
     if (h->dcnow.start(h->dcnow.ctx, settings_dcnow(), user, hash, now) != 0) {
         const char *busy = settings_dcnow_reason(DCPROF_BUSY);
         finish(h, c, 503, CT_HTML, NULL, user ? dcnow_page(c, user, NULL, busy, 0) : dcnow_page(c, "", busy, NULL, 0), 0, now);
@@ -1298,8 +1304,6 @@ static void handle(httpd_t *h, httpd_conn_t *c, size_t n, uint32_t now)
 
     q = memchr(uri, '?', ulen);
     plen = q ? (size_t)(q - uri) : ulen;
-    page_consoles_tab = h->cfg->service == CFG_SERVICE_DREAMCAST || h->cfg->port2.service == CFG_SERVICE_DREAMCAST
-                      || h->cfg->service == CFG_SERVICE_SATURN || h->cfg->port2.service == CFG_SERVICE_SATURN;
     settings_set_two_ports(h->status2 != NULL);    /* one port (HT801): no port-2 pages */
     status_side(h->status, h->status2);            /* the left side of every page */
     page_auto_reports = h->cfg->diag_auto;

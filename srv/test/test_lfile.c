@@ -49,6 +49,19 @@ static int boards(const char *buf, long n)
     return c;
 }
 
+/* job_reap() as the daemon calls it, every block, until no child is left */
+static int none_left(void)
+{
+    int i;
+    for (i = 0; i < 200; i++) {
+        siginfo_t si;
+        job_reap();
+        if (waitid(P_ALL, 0, &si, WEXITED | WNOHANG | WNOWAIT) < 0 && errno == ECHILD) return 1;
+        nap_ms(5);
+    }
+    return 0;
+}
+
 int main(void)
 {
     char dir[] = "/tmp/test_lfile.XXXXXX", gz[64], txt[64], bad[64], cmd[512];
@@ -90,7 +103,7 @@ int main(void)
     CHECK(boards(got, m) > 1000 && boards(got, m) == boards(plain, n));
     lfile_close(&f);
     CHECK(f.fd == -1 && f.job.pid == 0);
-    CHECK(waitpid(-1, NULL, WNOHANG) == -1 && errno == ECHILD);   /* zcat reaped */
+    CHECK(none_left());                 /* zcat reaped, by the poll that comes round */
 
     /* a blocking one, for the BBS page (read whole, while no line is in use) */
     CHECK(lfile_open(&f, gz, 0) >= 0);
@@ -107,7 +120,7 @@ int main(void)
         lfile_close(&f);
         CHECK(f.fd == -1 && f.job.pid == 0);
     }
-    CHECK(waitpid(-1, NULL, WNOHANG) == -1 && errno == ECHILD);
+    CHECK(none_left());
 
     /* not there: does not open, as open() would not; no zcat started */
     snprintf(cmd, sizeof cmd, "%s/none.gz", dir);
@@ -120,14 +133,14 @@ int main(void)
     m = drain(&f, got, sizeof got, &again);
     CHECK_EQ_I(m, 0);
     lfile_close(&f);
-    CHECK(waitpid(-1, NULL, WNOHANG) == -1 && errno == ECHILD);
+    CHECK(none_left());
 
     /* the serial of the image's list, gzipped or not, as bbs_serial_file says */
     CHECK(bbs_serial_file(txt) > 0);
     CHECK(lfile_serial(gz) == bbs_serial_file(txt));
     CHECK(lfile_serial(txt) == bbs_serial_file(txt));
     CHECK(lfile_serial(bad) == 0 && lfile_serial(cmd) == 0);
-    CHECK(waitpid(-1, NULL, WNOHANG) == -1 && errno == ECHILD);
+    CHECK(none_left());
 
     snprintf(cmd, sizeof cmd, "rm -rf %s", dir);
     CHECK(system(cmd) == 0);

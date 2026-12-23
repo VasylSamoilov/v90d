@@ -81,6 +81,7 @@ typedef struct {
     void (*extra)(void *ctx, int screen, tscr *s);
 } tmenu_cfg;
 
+#define TM_HELD 16
 typedef struct {
     tmenu_cfg cfg;
     int       screen, sel, ansi, typed;
@@ -94,9 +95,10 @@ typedef struct {
     int       board;              /* index into the directory of the open board */
     /* keys */
     uint8_t   esc[8]; int esc_n; uint32_t esc_at; int last_cr;
+    uint16_t  held[TM_HELD]; int held_n;   /* keys that wait for the search's results */
     /* the line */
     tscr      cur, sent;
-    int       dirty, full, minute;
+    int       dirty, stale, full, minute;   /* stale: cur is to be drawn again */
     char      out[TM_OUT + 1];    /* a ring; a screen is made straight into
                                      what is free of it, and the octet past
                                      the end takes tscr's terminating NUL */

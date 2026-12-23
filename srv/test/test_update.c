@@ -61,6 +61,17 @@ int main(void)
     /* the command fails outright: nothing offered */
     CHECK(!run_check("exit 1", "0.5.2", ver, sizeof ver));
 
+    /* switched off while a check runs: its answer is not an offer */
+    {
+        int i;
+        update_set_cmd("sleep 0.1; printf 'version=9.9.9\\n'");
+        update_config(0, "0.5.2"); update_config(1, "0.5.2");
+        update_poll(10);
+        update_config(0, "0.5.2");
+        for (i = 0; i < 60; i++) { update_poll(20u + (uint32_t)i * 10u); nap_ms(5); }
+        CHECK(!update_available(ver, sizeof ver));
+    }
+
     update_stop();
     unlink("build/test_update.state");
     T_REPORT("update");

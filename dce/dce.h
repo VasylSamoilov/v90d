@@ -271,7 +271,9 @@ typedef struct dce {
     unsigned    rate_changes;
     int         ec_established;
     int         v42_on;        /* v42ec_init done */
+    size_t      v42_room;      /* what V.42's transmit buffer takes when empty */
     int         moving;        /* the modem carried data at the last sample */
+    int         modem_ev;      /* an event of the modem's since its state was last read */
     int         ppp_up;        /* ppp_lower_up done, ppp_lower_down not yet */
     int         ppp_dead;      /* PPP reached Dead by itself */
     int         hangup_req;

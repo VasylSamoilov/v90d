@@ -6,6 +6,7 @@
 #include "test.h"
 #include "page.h"
 #include "settings.h"
+#include "status.h"
 
 static char html[SETTINGS_HTML_MAX];
 static char body[4 * SETTINGS_BODY_MAX];
@@ -600,6 +601,43 @@ static void test_one_port(void)
     /* a port=2 post is refused on a one-port box */
     CHECK_EQ_I(apply(&c, "port=2&rings=3", &out), SETTINGS_BAD);
     settings_set_two_ports(1);                                  /* back for the other tests */
+}
+
+/* The Numbers page, the longest, as the daemon shows it: with the left
+ * side of both lines, the model and a look of its own, 16 rows and an error.
+ * A post it refuses comes back as it was typed, quotes and all. */
+static size_t no_rows(char *buf, size_t cap, int *shown, int *left) { (void)buf; (void)cap; *shown = 0; *left = 99999; return 0; }
+static void test_numbers_page_fits(void)
+{
+    static status_t st[2];
+    char msg[SETTINGS_MSG_MAX];
+    cfg_t c;
+    int i, n;
+
+    worst(&c);
+    for (i = 0; i < 2; i++) {
+        memset(&st[i], 0xff, sizeof st[i]);
+        st[i].line = ST_LINE_HANGUP; st[i].modulation = ST_MOD_V32TERBO;
+        st[i].v42 = ST_V42_DETECT; st[i].ppp = ST_PPP_AUTHENTICATE;
+        memset(st[i].peer_name, '"', sizeof st[i].peer_name);
+        st[i].n_calls = 0;
+    }
+    c.n_services = CFG_MAX_SERVICES;
+    for (i = 0; i < CFG_MAX_SERVICES; i++) {
+        cfg_service_t *e = &c.services[i];
+        memset(e->number, '"', sizeof e->number - 1);
+        memset(e->host, '"', sizeof e->host - 1);
+        memset(e->name, '"', sizeof e->name - 1);
+        e->port = 65535; e->profile = 1;
+    }
+    memset(msg, '"', sizeof msg - 1); msg[sizeof msg - 1] = '\0';
+    status_side(&st[0], &st[1]); status_model("Grandstream HT802"); page_theme = 2;
+    settings_set_svc_rows(no_rows); settings_set_fxo(1); settings_set_two_ports(1);
+    n = settings_render_page(&c, SETTINGS_SERVICES, 0, msg, html, sizeof html);
+    printf("  worst-case Numbers page %d of %d bytes\n", n, SETTINGS_HTML_MAX);
+    CHECK(n > 0 && n < SETTINGS_HTML_MAX);
+    page_side = NULL; page_model = NULL; page_theme = 0;
+    settings_set_svc_rows(NULL); settings_set_fxo(0);
 }
 
 /* a box with an FXO line (the HT813): a Modem (FXO) page for the dial-out
@@ -2172,6 +2210,7 @@ int main(void)
     test_port2();
     test_one_port();
     test_dialout_page();
+    test_numbers_page_fits();
     test_radius_page();
     test_diag_settings();
     test_consoles_page();

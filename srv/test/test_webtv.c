@@ -5,6 +5,7 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include "test.h"
+#include "bbsdial.h"
 #include "webtv.h"
 
 #define IP4(a, b, c, d) (((uint32_t)(a) << 24) | ((uint32_t)(b) << 16) | ((uint32_t)(c) << 8) | (uint32_t)(d))
@@ -48,9 +49,9 @@ int main(void)
     a6.ai_next = NULL;
     CHECK(webtv_pick(&a6) == 0);
     /* the private and special blocks one by one */
-    CHECK(!webtv_public(IP4(10, 255, 0, 1)) && !webtv_public(IP4(100, 127, 255, 255)) && webtv_public(IP4(100, 128, 0, 1)));
-    CHECK(!webtv_public(IP4(172, 31, 0, 1)) && webtv_public(IP4(172, 32, 0, 1)) && !webtv_public(IP4(192, 0, 2, 7)));
-    CHECK(!webtv_public(IP4(198, 18, 0, 1)) && !webtv_public(IP4(198, 51, 100, 7)) && !webtv_public(IP4(203, 0, 113, 9)));
-    CHECK(webtv_public(IP4(1, 1, 1, 1)) && webtv_public(IP4(223, 255, 255, 254)));
+    CHECK(!bbsdial_is_public(IP4(10, 255, 0, 1)) && !bbsdial_is_public(IP4(100, 127, 255, 255)) && bbsdial_is_public(IP4(100, 128, 0, 1)));
+    CHECK(!bbsdial_is_public(IP4(172, 31, 0, 1)) && bbsdial_is_public(IP4(172, 32, 0, 1)) && !bbsdial_is_public(IP4(192, 0, 2, 7)));
+    CHECK(!bbsdial_is_public(IP4(198, 18, 0, 1)) && !bbsdial_is_public(IP4(198, 51, 100, 7)) && !bbsdial_is_public(IP4(203, 0, 113, 9)));
+    CHECK(bbsdial_is_public(IP4(1, 1, 1, 1)) && bbsdial_is_public(IP4(223, 255, 255, 254)));
     T_REPORT("webtv");
 }

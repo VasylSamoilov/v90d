@@ -34,6 +34,36 @@ ok "cmp -s $d/conf $d/conf.orig"; ok "[ ! -e $d/vpn ]"
 # a profile that was there is gone after a split of settings without one
 cp $d/vpn.orig $d/vpn; cp $d/conf.orig $d/conf; run "conf_split"; ok "[ ! -e $d/vpn ]"
 
+# a full /tmp: said, so that half a file never goes to the flash
+cp $d/conf.orig $d/conf; rm -f $d/vpn
+ok "! run 'conf_pack > /dev/full' 2>/dev/null"
+cp $d/vpn.orig $d/vpn; : > $d/conf
+ok "! run 'conf_pack > /dev/full' 2>/dev/null"
+cp $d/conf.orig $d/conf
+
+# to the flash (conf_keep): when they changed, and only then. v90nv stands
+# in for the program: conf-save FILE
+mkdir $d/bin
+printf '#!/bin/sh\n[ -e %s/broken ] && exit 1\ncp "$2" %s/flash; echo x >> %s/writes\n' $d $d $d > $d/bin/v90nv
+chmod 755 $d/bin/v90nv; PATH=$d/bin:$PATH; : > $d/writes
+keep() { run "conf_keep $1"; r=$?; }
+writes() { wc -l < $d/writes | tr -d ' '; }
+echo "the owner's own" > $d/flash; run "conf_pack > $d/conf.kept"
+# as a start leaves it when this firmware did not understand the owner's
+# settings and took the factory's: a restart leaves the owner's in flash
+keep restart; ok "[ $r = 1 ]"; ok "[ $(writes) = 0 ]"; ok "grep -q own $d/flash"
+# saved on the settings page
+echo 'number = 5550000' >> $d/conf
+keep new; ok "[ $r = 0 ]"; ok "[ $(writes) = 1 ]"
+run "conf_pack > $d/all"; ok "cmp -s $d/flash $d/all"; ok "cmp -s $d/conf.kept $d/all"
+ok "[ \$(stat -c %a $d/conf.kept) = 600 ]"
+keep new; ok "[ $r = 1 ]"; ok "[ $(writes) = 1 ]"
+# another profile, and a flash that will not take it: tried again next time
+echo 'verb 3' >> $d/vpn; : > $d/broken
+keep new; ok "[ $r = 2 ]"
+rm $d/broken; keep restart; ok "[ $r = 0 ]"; ok "[ $(writes) = 2 ]"
+ok "[ ! -e $d/conf.new ] && [ ! -e $d/conf.restart ]"
+
 rm -rf $d
 echo "test_confpack ($SH): $n checks, $fail failures"
 [ $fail -eq 0 ]

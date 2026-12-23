@@ -1,6 +1,7 @@
-/* Octets in network order (big-endian) and IPv4 addresses as text: the
- * small helpers srv's packet code shares, one copy for every file that
- * used to keep its own. Ours; written for this project. */
+/* Octets in network order (big-endian), IPv4 addresses as text and seconds
+ * out of the loop's clock: the small helpers srv's packet code shares, one
+ * copy for every file that used to keep its own. Ours; written for this
+ * project. */
 #ifndef V90D_OCTETS_H
 #define V90D_OCTETS_H
 #include <stdint.h>
@@ -17,6 +18,17 @@ static inline const char *ip_str(uint32_t ip, char buf[16])
 {
     snprintf(buf, 16, "%u.%u.%u.%u", (unsigned)(ip >> 24), (unsigned)(ip >> 16) & 255, (unsigned)(ip >> 8) & 255, (unsigned)ip & 255);
     return buf;
+}
+
+/* Seconds of the loop's clock, counted on: now_ms / 1000 itself goes from
+ * 4294967 back to 0 every 49.7 days, and a time "until" kept in it would
+ * then be weeks away. Zeroed at first; asked at least once in 24 days. */
+typedef struct { uint32_t s, at_ms; } secs_t;
+static inline uint32_t secs_count(secs_t *c, uint32_t now_ms)
+{
+    uint32_t d = (now_ms - c->at_ms) / 1000u;
+    c->at_ms += d * 1000u;
+    return c->s += d;
 }
 
 #endif
