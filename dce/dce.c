@@ -945,7 +945,7 @@ static int modem_state(dce_t *d)
 /* after every modem sample; returns 1 while the call is alive. While data
  * moves, whatever changes in the modem's state comes with an event
  * (v90modem.h: DATA_STOPPED ahead of any retrain, RATES, ENDED), so
- * without one it is not read again. */
+ * without one it is read every 8 ms only, in case one ever comes without. */
 static int after_sample(dce_t *d)
 {
     if (d->modem_ev || !d->moving) {
@@ -956,6 +956,7 @@ static int after_sample(dce_t *d)
         d->sub = 0;
         ms_step(d, d->retraining);
         if (d->state == DCE_ENDED) return 0;
+        if (!(d->call_ms & 7)) d->modem_ev = 1;
     }
     return 1;
 }
