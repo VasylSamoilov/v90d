@@ -1,6 +1,7 @@
 /* What the router says (srv/ra6.h): the name servers (RDNSS) and the NAT64
  * prefix (PREF64) of a router advertisement, and the resolv.conf they go
  * into. The socket is in ns_call (19). */
+#include "octets.h"
 #include "../ra6.h"
 #include "../../test/test.h"
 #include <arpa/inet.h>
@@ -209,5 +210,14 @@ int main(void)
         CHECK_EQ_I(in.n_dns, 1); CHECK(is(in.dns[0], "2001:db8::9"));
     }
     test_resolv();
+    {   /* the seconds go on where the clock of milliseconds starts again */
+        secs_t c = { 0, 0 };
+        uint32_t now = 0; int h;
+        for (h = 0; h < 24 * 60; h++) (void)secs_count(&c, now += 3600000u);     /* 60 days */
+        CHECK(c.s == 60u * 24u * 3600u);
+        memset(&c, 0, sizeof c);
+        for (h = 0, now = 0; h < 100; h++) (void)secs_count(&c, now += 10u);     /* a block at a time */
+        CHECK(c.s == 1);
+    }
     T_REPORT("ra6");
 }

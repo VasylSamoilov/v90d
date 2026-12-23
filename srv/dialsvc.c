@@ -254,6 +254,8 @@ void dialsvc_poll(uint32_t now_ms)
         for (k = 0; k < 2; k++)
             if (lport[k] && lst[k] < 0 && (lst[k] = listen_lan(lport[k])) >= 0)
                 logf_(CFG_LOG_INFO, "dial-out modem: TCP port %u on %s (%s)", lport[k], lan_if, KIND[k]);
+    } else if (!(lport[0] && lst[0] < 0) && !(lport[1] && lst[1] < 0)) {
+        listen_retry_ms = now_ms;           /* none to try again: the next one that fails, at once */
     }
     /* a host connecting, on either port */
     for (k = 0; k < 2; k++) {

@@ -211,7 +211,7 @@ test-ns: $(BUILD)/v90d-nstest $(BUILD)/ns_call test-ns-nat test-ns-upnp
 	@rm -f $(BUILD)/ns_flash.bin
 	@$(MAKE) -s test-ns-pppd
 
-test: $(BUILD)/test_l2tp $(BUILD)/test_reports $(BUILD)/test_srv $(BUILD)/test_tickwork $(BUILD)/test_rig $(BUILD)/test_orig $(BUILD)/test_dialout $(BUILD)/test_rfc2217 $(BUILD)/test_update $(BUILD)/test_acts $(BUILD)/test_dnsrelay $(BUILD)/test_ra6 $(BUILD)/test_xlat $(BUILD)/test_webtv $(BUILD)/test_radius $(BUILD)/test_radsvc $(DIAGSVC_TEST) $(BUILD)/test_logout $(BUILD)/test_job $(BUILD)/test_dcnowsvc $(BUILD)/test_tun $(BUILD)/test_nat $(BUILD)/test_dialsvc $(BUILD)/test_lfile $(BUILD)/test_satlink
+test: $(BUILD)/test_l2tp $(BUILD)/test_reports $(BUILD)/test_srv $(BUILD)/test_tickwork $(BUILD)/test_rig $(BUILD)/test_orig $(BUILD)/test_dialout $(BUILD)/test_rfc2217 $(BUILD)/test_update $(BUILD)/test_acts $(BUILD)/test_dnsrelay $(BUILD)/test_ra6 $(BUILD)/test_xlat $(BUILD)/test_webtv $(BUILD)/test_radius $(BUILD)/test_radsvc $(DIAGSVC_TEST) $(BUILD)/test_logout $(BUILD)/test_job $(BUILD)/test_dcnowsvc $(BUILD)/test_tun $(BUILD)/test_nat $(BUILD)/test_dialsvc $(BUILD)/test_lfile $(BUILD)/test_netsvc $(BUILD)/test_satlink
 	./$(BUILD)/test_l2tp
 	./$(BUILD)/test_reports
 	./$(BUILD)/test_srv
@@ -226,6 +226,7 @@ test: $(BUILD)/test_l2tp $(BUILD)/test_reports $(BUILD)/test_srv $(BUILD)/test_t
 	./$(BUILD)/test_job
 	./$(BUILD)/test_dcnowsvc
 	./$(BUILD)/test_lfile
+	./$(BUILD)/test_netsvc
 	./$(BUILD)/test_satlink
 	./$(BUILD)/test_tun
 	./$(BUILD)/test_nat
@@ -251,7 +252,7 @@ ASAN_FLAGS ?= -fsanitize=address,undefined -fno-omit-frame-pointer -O1 -g -Wno-e
 test-asan:
 	@UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 $(MAKE) BUILD=build-asan CFLAGS="$(CFLAGS) $(ASAN_FLAGS)" test
 
-test-arm: $(BUILD)/arm_test_l2tp $(BUILD)/arm_test_srv $(BUILD)/arm_test_tickwork $(BUILD)/arm_test_rig $(BUILD)/arm_test_orig $(BUILD)/arm_test_dialout $(BUILD)/arm_test_rfc2217 $(BUILD)/arm_test_update $(BUILD)/arm_test_acts $(BUILD)/arm_test_dnsrelay $(BUILD)/arm_test_ra6 $(BUILD)/arm_test_xlat $(BUILD)/arm_test_webtv $(BUILD)/arm_test_radius $(BUILD)/arm_test_radsvc $(BUILD)/arm_test_logout $(BUILD)/arm_test_job $(BUILD)/arm_test_dcnowsvc $(BUILD)/arm_test_tun $(BUILD)/arm_test_nat $(BUILD)/arm_test_dialsvc $(BUILD)/arm_test_lfile $(BUILD)/arm_test_satlink
+test-arm: $(BUILD)/arm_test_l2tp $(BUILD)/arm_test_srv $(BUILD)/arm_test_tickwork $(BUILD)/arm_test_rig $(BUILD)/arm_test_orig $(BUILD)/arm_test_dialout $(BUILD)/arm_test_rfc2217 $(BUILD)/arm_test_update $(BUILD)/arm_test_acts $(BUILD)/arm_test_dnsrelay $(BUILD)/arm_test_ra6 $(BUILD)/arm_test_xlat $(BUILD)/arm_test_webtv $(BUILD)/arm_test_radius $(BUILD)/arm_test_radsvc $(BUILD)/arm_test_logout $(BUILD)/arm_test_job $(BUILD)/arm_test_dcnowsvc $(BUILD)/arm_test_tun $(BUILD)/arm_test_nat $(BUILD)/arm_test_dialsvc $(BUILD)/arm_test_lfile $(BUILD)/arm_test_netsvc $(BUILD)/arm_test_satlink
 	$(QEMU) ./$(BUILD)/arm_test_l2tp
 	$(QEMU) ./$(BUILD)/arm_test_srv
 	$(QEMU) ./$(BUILD)/arm_test_tickwork
@@ -265,6 +266,7 @@ test-arm: $(BUILD)/arm_test_l2tp $(BUILD)/arm_test_srv $(BUILD)/arm_test_tickwor
 	$(QEMU) ./$(BUILD)/arm_test_job
 	$(QEMU) ./$(BUILD)/arm_test_dcnowsvc
 	$(QEMU) ./$(BUILD)/arm_test_lfile
+	$(QEMU) ./$(BUILD)/arm_test_netsvc
 	$(QEMU) ./$(BUILD)/arm_test_satlink
 	$(QEMU) ./$(BUILD)/arm_test_tun
 	$(QEMU) ./$(BUILD)/arm_test_nat
@@ -288,8 +290,15 @@ $(BUILD)/test_dialsvc: test/test_dialsvc.c dialsvc.c $(CORE_OBJ) $(SIM_OBJ) $(HD
 $(BUILD)/arm_test_dialsvc: test/test_dialsvc.c dialsvc.c $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(HDRS)
 	@mkdir -p $(BUILD)
 	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_dialsvc.c dialsvc.c $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(LDLIBS)
-# the match server's side, its programs stood in for (the test includes
-# satlink.c and looks at its state)
+# the network services and the match server's side, their programs stood in
+# for (each test includes its .c and looks at its state)
+NETSVC_SRC := nat.c job.c tun.c webtv.c ../cfg/vpn.c
+$(BUILD)/test_netsvc: test/test_netsvc.c netsvc.c $(NETSVC_SRC) $(CORE_OBJ) $(SIM_OBJ) $(HDRS)
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) $(INC) -o $@ test/test_netsvc.c $(NETSVC_SRC) $(CORE_OBJ) $(SIM_OBJ) $(LDLIBS)
+$(BUILD)/arm_test_netsvc: test/test_netsvc.c netsvc.c $(NETSVC_SRC) $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(HDRS)
+	@mkdir -p $(BUILD)
+	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_netsvc.c $(NETSVC_SRC) $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(LDLIBS)
 $(BUILD)/test_satlink: test/test_satlink.c satlink.c job.c $(CORE_OBJ) $(SIM_OBJ) $(HDRS)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(INC) -o $@ test/test_satlink.c job.c $(CORE_OBJ) $(SIM_OBJ) $(LDLIBS)

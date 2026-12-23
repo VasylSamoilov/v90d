@@ -81,6 +81,7 @@ static struct {
     unsigned ifindex;
     ra6_info in;
     uint32_t next_solicit, next_resolv;
+    secs_t s;
     int inited;
 } R;
 
@@ -201,8 +202,8 @@ int ra6_resolv(const char *file, const ra6_info *in)
 
 void ra6_poll(uint32_t now_ms)
 {
-    uint32_t now_s = now_ms / 1000;
-    if (!R.on) return;
+    uint32_t now_s = secs_count(&R.s, now_ms);
+    if (!R.on) { R.next_solicit = R.next_resolv = now_ms; return; }    /* switched on later: at once */
     if (R.fd < 0) {
         if ((int32_t)(now_ms - R.next_solicit) < 0) return;
         open_socket();
@@ -211,7 +212,8 @@ void ra6_poll(uint32_t now_ms)
     }
     hear(now_s);
     ra6_expire(&R.in, now_s);
-    if (!R.in.heard && (int32_t)(now_ms - R.next_solicit) >= 0) { solicit(); R.next_solicit = now_ms + SOLICIT_MS; }
+    if (R.in.heard) R.next_solicit = now_ms;
+    else if ((int32_t)(now_ms - R.next_solicit) >= 0) { solicit(); R.next_solicit = now_ms + SOLICIT_MS; }
     if ((int32_t)(now_ms - R.next_resolv) >= 0) {
         (void)ra6_resolv(getenv("V90D_RESOLV") ? getenv("V90D_RESOLV") : "/etc/resolv.conf", &R.in);
         R.next_resolv = now_ms + RESOLV_MS;

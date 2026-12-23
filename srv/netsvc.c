@@ -242,6 +242,8 @@ static void la_poll(uint32_t now_ms)
                     uint32_t again = 1800000u;
                     la[i].timed = 0;
                     if (secs && secs < 40u * 24u * 3600u) {
+                        /* until_ms is 2^31 ms ahead at most (24.8 days); it is renewed long before */
+                        if (secs > 20u * 24u * 3600u) secs = 20u * 24u * 3600u;
                         la[i].timed = 1; la[i].until_ms = now_ms + (uint32_t)secs * 1000u;
                         if (secs * 500u < again) again = (uint32_t)(secs * 500u);      /* at half time */
                     }
@@ -381,7 +383,8 @@ static void vp_poll(uint32_t now_ms)
         return;
     }
     vp_dirty = 0;
-    if (!want || (int32_t)(now_ms - vp_next) < 0) return;
+    if (!want) { vp_next = now_ms; return; }        /* wanted later: at once */
+    if ((int32_t)(now_ms - vp_next) < 0) return;
     (void)vp_remote(remote, sizeof remote);
     {
         /* after the profile, so that it cannot say otherwise: our device,

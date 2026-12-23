@@ -22,6 +22,7 @@ static struct {
     int want, up, fd, v4;
     char lan[16];
     uint32_t next_route, next_try, now_s;
+    secs_t   s;
     uint8_t pref64[16]; int pref64_len;
     xlat_t x;
     uint8_t out[1600];
@@ -104,8 +105,8 @@ void clat_poll(uint32_t now)
 {
     const ra6_info *r = ra6_now();
     int i;
-    if (!C.want) return;
-    C.now_s = now / 1000;
+    C.now_s = secs_count(&C.s, now);
+    if (!C.want) { C.next_route = C.next_try = C.next_log = now; return; }          /* wanted later: at once */
     if ((int32_t)(now - C.next_route) >= 0) {
         int v4 = v4_route();
         C.next_route = now + ROUTE_MS;
@@ -118,7 +119,8 @@ void clat_poll(uint32_t now)
         memcpy(C.pref64, r->pref64, 16); C.pref64_len = r->pref64_len;
         if (C.up) xlat_set_pref64(&C.x, C.pref64, C.pref64_len);
     }
-    if (!C.up && C.pref64_len && (int32_t)(now - C.next_try) >= 0) {
+    if (C.up || !C.pref64_len) C.next_try = now;
+    else if ((int32_t)(now - C.next_try) >= 0) {
         bring_up(now);
         if (C.up) {
             char a[INET6_ADDRSTRLEN];
@@ -146,7 +148,7 @@ void clat_poll(uint32_t now)
         int p;
         ssize_t r6 = tun_read(C.fd, in, sizeof in);
         if (r6 <= 0) break;
-        if (xlat_6to4(&C.x, in, (size_t)r6, C.out, sizeof C.out, &n, now / 1000) != XLAT_OUT) { C.n_drop++; continue; }
+        if (xlat_6to4(&C.x, in, (size_t)r6, C.out, sizeof C.out, &n, C.now_s) != XLAT_OUT) { C.n_drop++; continue; }
         C.n_back++;
         dst = (uint32_t)C.out[16] << 24 | (uint32_t)C.out[17] << 16 | (uint32_t)C.out[18] << 8 | C.out[19];
         for (p = 0; p < n_ports; p++)
