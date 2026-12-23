@@ -956,6 +956,11 @@ static int dcnow_page(httpd_conn_t *c, const char *user, const char *note, const
  * c->dcnow's */
 static void dcnow_hold(httpd_t *h, httpd_conn_t *c, const char *user, const char *hash, int kind, uint32_t now)
 {
+    int i;
+    /* one read is held at a time: a reload's old request, whose browser has
+     * gone (a held connection is not polled), does not keep its place */
+    for (i = 0; kind != 3 && i < HTTPD_MAX_CONN; i++)
+        if (h->conn[i].state == HC_WAIT && h->conn[i].dcnow != 3) conn_close(&h->conn[i]);
     if (h->dcnow.start(h->dcnow.ctx, settings_dcnow(), user, hash, now) != 0) {
         const char *busy = settings_dcnow_reason(DCPROF_BUSY);
         finish(h, c, 503, CT_HTML, NULL, user ? dcnow_page(c, user, NULL, busy, 0) : dcnow_page(c, "", busy, NULL, 0), 0, now);

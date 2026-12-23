@@ -3174,6 +3174,41 @@ static void test_dcnow(void)
     dn.left = 0;
     CHECK_EQ_I(httpd_active(&H), 0);
 
+    /* the page loaded again and again while the site is slow: each load
+     * takes the place of the one before it (whose browser has gone, which a
+     * held connection does not notice), so the server has room for others */
+    dn.left = -1;
+    for (i = 0; i < HTTPD_MAX_CONN + 1; i++) {
+        CHECK(open_conn(&c) >= 0);
+        cputs(c, get);
+        step(20);
+        close(c);
+        CHECK_EQ_I(httpd_active(&H), 1);
+    }
+    CHECK_EQ_I(code_of("GET /status.json HTTP/1.0\r\n\r\n"), 200);
+    step((int)HTTPD_DCNOW_WAIT_MS);
+    dn.left = 0;
+    CHECK_EQ_I(httpd_active(&H), 0);
+    /* but a save under way keeps its place */
+    dn.left = -1;
+    CHECK(open_conn(&c) >= 0);
+    {
+        char post[300];
+        snprintf(post, sizeof post, "POST /dreamcast/now HTTP/1.0\r\n%sContent-Type: application/x-www-form-urlencoded\r\n"
+                 "Content-Length: 15\r\n\r\nuser=Amy&email=", here);
+        cputs(c, post);
+    }
+    step(20);
+    dn.busy = 1;
+    CHECK_EQ_I(code_of(get), 503);
+    dn.busy = 0; dn.left = 0;
+    step(20);
+    len = cread(c, resp, sizeof resp, 400);
+    close(c);
+    step(3);
+    CHECK(parse_resp(resp, len, &r) && r.code == 303);
+    CHECK_EQ_I(httpd_active(&H), 0);
+
     settings_set_dcnow(NULL);
     C = before;
     fixture();
