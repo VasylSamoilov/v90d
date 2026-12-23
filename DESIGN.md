@@ -812,8 +812,11 @@ loader's, line for line. What it cannot cover: if it does not run at all
 on that silicon (a fault before it has counted a start), gsboot has no
 fallback and the box needs a serial console or a clip to come back. Its
 hardware access is the flash controller, the reset register and the RAM
-U-Boot itself uses on that board, but no unit has run it yet, so the
-option stays off in the published release.
+U-Boot itself uses on that board. A V3.0A has given dial tone and answered
+with it (issue #115), and the published release is built with the option.
+The tree is the loader's, so our own Firmware page, which writes the system
+image alone, does not bring such a box a new one: a change to it reaches a
+V3.0A through the stock firmware's page only.
 
 ### The stock header key in our files (decided by the owner, 2026-11-15)
 

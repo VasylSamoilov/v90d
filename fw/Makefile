@@ -17,7 +17,7 @@
 #   make release DVF9919=1
 #                   the HT802 file with a second loader in it, for HT802s on
 #                   the DVF9919, and the image with that board's probe in it
-#                   (fw/probe; not in the published release yet; below)
+#                   (fw/probe; the published release is built so; below)
 #   make tools      the helpers; make test-v90nv, make test-release: the tests
 #   make test-host  the tests of those that run on the build machine alone
 #                   (no toolchain, no qemu; the top level's make check-host)
@@ -169,7 +169,7 @@ REL_BITS    ?= 0000:0000:0000:7fff
 REL         := build/release
 REL_FILE    := $(REL)/v90d-ht802fw$(if $(ALLOW_DEBUG),-bench).bin
 REL_FILE801 := $(REL)/v90d-ht801fw$(if $(ALLOW_DEBUG),-bench).bin
-# the HT813 (BOARDS.md): not tried on a unit yet, so not in the published release
+# the HT813 (BOARDS.md)
 REL_FILE813 := $(REL)/v90d-ht813fw$(if $(ALLOW_DEBUG),-bench).bin
 REL_ZIMAGE  := $(if $(ALLOW_DEBUG),build/v90d.zimage,$(REL)/v90d.zimage)
 REL_ZIMAGE813 := $(if $(ALLOW_DEBUG),build/v90d-ht813.zimage,$(REL)/v90d-ht813.zimage)
@@ -186,12 +186,16 @@ REL_UIMAGE813 := $(if $(ALLOW_DEBUG),build/v90d-ht813-bench.uimage,$(REL)/v90d-h
 # when it starts the one system image. Base and prog are then marked for
 # either processor, as the stock HT802 files are. The image (for every
 # model) also gets the probe (fw/probe/probe.sh): on that board, with no
-# telephone line yet, a page to take its device tree and kernel log off it
-# and to go back to stock; on any other box it ends at once. Off until such
-# a unit has shown that our loader starts on it: without it the file and
-# everything in it stay exactly as they are. That loader is made in the
-# release's own recipe, once the kernel is built: its tree comes out of the
-# kernel's build (on a clean tree there is none before that).
+# telephone line, a page to take its device tree and kernel log off it
+# and to go back to stock; on any other box it ends at once. The published
+# release has it since a V3.0A gave dial tone and answered with it (issue
+# #115); without it the file and everything in it are the DVF9918's alone.
+# An upgrade on our own Firmware page writes base only, so a V3.0A keeps the
+# loader, and with it the device tree, of the file it was first installed
+# with: a change to that tree reaches it through the stock page alone.
+# That loader is made in the release's own recipe, once the kernel is built:
+# its tree comes out of the kernel's build (on a clean tree there is none
+# before that).
 DTB9919     := $(KOUT)/arch/arm/boot/dts/dspg/dvf99-ht802-dvf9919.dtb
 LOADER9919  := loader/build/dvf9919/loader.uimage
 .PHONY: release release-image loader test-release test-v90nv test-v90nv-host test-host
@@ -234,6 +238,7 @@ release: loader tools/v90nv.host $(if $(ALLOW_DEBUG),,release-image)
 	  tools/v90nv.host -f $(REL)/box.bin check $(REL_FILE) && tools/v90nv.host -f $(REL)/box.bin check $(REL_UIMAGE802); \
 	  r=$$?; rm -f $(REL)/box.bin $(REL)/box.uimage; exit $$r
 	@ls -l $(REL_FILE) $(REL_FILE801) $(REL_FILE813)
+	@tools/roomleft.sh $(REL_UIMAGE802) $(REL_UIMAGE801) $(REL_UIMAGE813)
 
 # the running system's flash tool: the plain commands, and what it does to a
 # box (where, confirm, to-stock, upgrade, settings, the web page's two
