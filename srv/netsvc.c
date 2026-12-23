@@ -196,7 +196,7 @@ static const char *la_cmd;              /* -E; null = udhcpc on lan_if */
 static uint32_t peer_conf[PORTS];       /* the caller's address as the settings have it */
 static struct { uint32_t ip; job_t job; int fd; uint32_t next_ms; int started; char text[64]; size_t len;
                 uint32_t until_ms; int timed; } la[PORTS];     /* timed: the lease ends at until_ms */
-static int lan_wanted(int i) { return cfg_dc_live(&S[i].cfg) && S[i].cfg.dc_lan; }
+static int lan_wanted(int i) { return srv_port_dc(&S[i]) && S[i].cfg.dc_lan; }
 static int any_lan(void)
 {
     int i;
@@ -298,7 +298,7 @@ static void up_poll(uint32_t now_ms)
     uint32_t want = 0; int i;
     if (up_pid > 0) { if (waitpid(up_pid, NULL, WNOHANG) != up_pid) return; up_pid = 0; }
     for (i = 0; i < n_ports && !want; i++)
-        if (cfg_dc_live(&S[i].cfg) && S[i].cfg.dc_upnp)
+        if (srv_port_dc(&S[i]) && S[i].cfg.dc_upnp)
             want = lan_wanted(i) && la[i].ip ? la[i].ip : if_address(lan_if);
     if (want == up_ip && !(want && (up_dirty || (int32_t)(now_ms - up_next_ms) >= 0))) return;
     if (!want && !up_ip) return;
@@ -323,7 +323,7 @@ static job_t    vp_job; static uint32_t vp_next; static int vp_dirty, vp_stoppin
 static int vp_switch(void)
 {
     int i;
-    for (i = 0; i < n_ports; i++) if (cfg_dc_live(&S[i].cfg) && S[i].cfg.dc_iwango) return 1;
+    for (i = 0; i < n_ports; i++) if (srv_port_dc(&S[i]) && S[i].cfg.dc_iwango) return 1;
     return 0;
 }
 static int vp_routes;       /* route lines in the stored profile */

@@ -86,6 +86,7 @@ typedef struct srv {
     int        heavy_held;      /* 1 = this call reserved the heavy slot */
     int        profile_v22;  /* exact 1200 bit/s profile on this number */
     int        radius_route, tunnel_call, forward_login;
+    int        lent;            /* 1 + the port's own service while this call's number has another (srv_port_service) */
     int        in_call;         /* the call object is running */
     int        episode;         /* the line is off hook and not yet in the history */
     int        hangup_sent;
@@ -249,6 +250,13 @@ void    srv_set_protoweb(srv_t *s, int on);/* A WebTV port ([line] service = web
  * while such a call is in progress (the daemon then sends its WebTV
  * service to the WebTV server, [services] webtv_server). */
 int     srv_webtv(const srv_t *s);
+/* The port's own service (CFG_SERVICE_*), also while a call to a number
+ * with a service of its own ([services], a PPP route) has cfg.service
+ * changed for as long as it lasts. */
+int     srv_port_service(const srv_t *s);
+/* ... and whether that is the Dreamcast's (cfg_dc_live): what the port keeps
+ * up between calls (its lease, VPN and game ports) goes by this */
+int     srv_port_dc(const srv_t *s);
 /* the K56flex line of a call's log, from libv90modem's v90m_k56: what our
  * V.8bis CL offered and what the client chose (a declined client is one
  * that would have run K56flex version 1). "" and 0 when no CL went out (or
