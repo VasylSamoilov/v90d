@@ -171,18 +171,21 @@ typedef struct {
     size_t nbits, at;
 } bitr_t;
 
-/* the next n bits, or -1 past the end */
+/* the next n bits (1..16), or -1 past the end */
 static long get(bitr_t *r, unsigned n)
 {
-    long v = 0;
+    const uint8_t *p = r->in + (r->at >> 3);
+    size_t left = r->nbits - r->at;
+    unsigned k = 24 - (unsigned)(r->at & 7) - n;    /* bits of the window behind them */
+    uint32_t w;
 
-    if (r->nbits - r->at < n)
+    if (left < n)
         return -1;
-    while (n-- > 0) {
-        v = v << 1 | (r->in[r->at >> 3] >> (7 - (r->at & 7)) & 1);
-        r->at++;
-    }
-    return v;
+    w = (uint32_t)p[0] << 16;
+    if (k < 16) w |= (uint32_t)p[1] << 8;
+    if (k < 8)  w |= p[2];
+    r->at += n;
+    return (long)(w >> k & ((1u << n) - 1));
 }
 
 int ppp_mppc_decompress(ppp_mppc_dec_t *d, int at_front,
@@ -199,23 +202,23 @@ int ppp_mppc_decompress(ppp_mppc_dec_t *d, int at_front,
     r.in = in; r.nbits = n * 8; r.at = 0;
     /* every element is at least 8 bits long; fewer left over are padding */
     while (r.nbits - r.at >= 8) {
-        long v, off, len;
+        long v, off, len, c;
         unsigned ones;
-        /* 4.1: 0 + 7 bits, or 10 + 7 bits for the upper half (at least
-         * eight bits are left, so these two are there) */
-        unsigned high = 0, literal = 1;
-
-        if (get(&r, 1) == 1) {
-            if (get(&r, 1) == 0) high = 0x80;
-            else literal = 0;
-        }
-        if (literal) {
-            v = get(&r, 7);
-            if (v < 0 || hp >= PPP_MPPC_HIST || hp - start >= max)
+        /* 4.1: 0 + 7 bits, or 10 + 7 bits for the upper half */
+        c = get(&r, 8);
+        if (c < 0xc0) {
+            if (c >= 0x80) {
+                v = get(&r, 1);
+                if (v < 0)
+                    return -1;
+                c = 0x80 | (c << 1 & 0x7f) | v;
+            }
+            if (hp >= PPP_MPPC_HIST || hp - start >= max)
                 return -1;
-            d->hist[hp++] = (uint8_t)(high | (unsigned)v);
+            d->hist[hp++] = (uint8_t)c;
             continue;
         }
+        r.at -= 6;
         /* 4.2.1: 110 + 13 bits, 1110 + 8, 1111 + 6 */
         v = get(&r, 1);
         if (v == 0) {
