@@ -29,6 +29,7 @@ stock as before.
 | HT801 | V2.x | not yet known | DVF9918 (expected) | 1 | 1 × Si3217x (expected) | **Expected, untested** |
 | HT801 | V3.0A | `9610003630A` | DVF99 (chip marked DVF99185) | 1 | 1 × Si3226x (Si32260, dual-channel; port 1 its channel 0) | **Confirmed by its owner** (issue #75, v0.17.3-rc1: calls to 1-800-BBS-DIAL and a BBS; Winbond W25Q128JV flash, KSZ8081 PHY) |
 | HT813 | not yet known | `9610006311A` | DVF99 (measured) | 1 (and 1 FXO) | 1 × Si3217x rev C (measured) | **Runs v90d from flash, bring-up** (loader, network on the WAN and LAN ports, web, the FXS port answers a modem; the FXO is a dial-out modem over TCP, Phone > Modem (FXO); see below; issue #47, PRs #57–#60 by marrold) |
+| HT813 | V1.1E | `9610006311E` | DVF99 (expected, as the `9610006311A`) | 1 (and 1 FXO) | 1 × Si3217x (expected) | **Starts v90d and serves its web page, by its owner** (issue #139, their own build with this part number added). The phone jack, the LINE jack and calls are untested |
 | HT802V2 | V2.0A | `9610009420A` | Rockchip RK3308H | 2 | Si32283 ProSLIC | **Rockchip; under investigation** |
 | Obihai OBi200 | 1.4 | (none) | Marvell FFxAV (88E7251 family), ARM926 | 1 | 1 × Si3226x (channel 0 wired) | **Tested** |
 | Obihai OBi202 | not yet seen | (none) | the same platform (expected) | 2 | 1 × Si3226x, both channels (expected) | **Not yet: needs work** |
