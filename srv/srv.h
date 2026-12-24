@@ -280,6 +280,12 @@ size_t  srv_data_end_text(const v90m_data_end *e, char *buf, size_t n);
 /* who began a retrain or renegotiation (a V90M_CAUSE_*), as the log says
  * it after "a retrain": " begun by ..." or "" for a cause it does not know */
 const char *srv_retrain_whose(int cause);
+/* What a decision's log line adds to its figures: the rate it asks for,
+ * ours to send under a rule that caps our transmitter (", tx to 28800"),
+ * else the one to receive (", rx to 19200"), and how much of an unreadable
+ * B1 was wrong (libv90modem 0.10.1: ", B1 48% wrong"). "" and 0 with
+ * neither; otherwise the length, cut to fit n. */
+size_t      srv_decision_text(const v90m_decision *r, char *buf, size_t n);
 /* A stop's modulation on either side of it, where its name says more than
  * the call's (ST_MOD_NONE otherwise): V.32terbo at 16800 or 19200 on a
  * V.32bis call, and a V.32 modem's (dce's conn V90M_CONN_V32) V.32, the

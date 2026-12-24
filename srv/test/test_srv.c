@@ -3279,6 +3279,33 @@ static void test_tun_mss(void)
     hang_up();
 }
 
+/* what a decision's log line adds: the rate asked for, under the name of
+ * the direction it holds, and (libv90modem 0.10.1) an unreadable B1's share
+ * of wrong bits */
+static void test_decision_text(void)
+{
+    v90m_decision r;
+    char b[48];
+    memset(&r, 0, sizeof r);
+    r.rule = V90M_RULE_UP_STEP;
+    CHECK_EQ_I((int)srv_decision_text(&r, b, sizeof b), 0); CHECK(strcmp(b, "") == 0);
+    r.rx_bps_to = 19200;
+    srv_decision_text(&r, b, sizeof b); CHECK(strcmp(b, ", rx to 19200") == 0);
+    r.rule = V90M_RULE_PRECODE_CAP; r.rx_bps_to = 28800;            /* our transmit ceiling */
+    CHECK(strcmp(v90m_rule_name(r.rule), "precode_cap") == 0);
+    CHECK_EQ_I((int)srv_decision_text(&r, b, sizeof b), 13); CHECK(strcmp(b, ", tx to 28800") == 0);
+    r.rule = V90M_RULE_HST_CAP; r.rx_bps_to = 14400;                /* the same */
+    srv_decision_text(&r, b, sizeof b); CHECK(strcmp(b, ", tx to 14400") == 0);
+    r.rule = V90M_RULE_UP_STEP; r.rx_bps_to = 0;
+    r.evid = V90M_EVID_B1_BAD;                                      /* not counted: nothing said */
+    CHECK_EQ_I((int)srv_decision_text(&r, b, sizeof b), 0);
+    r.evid = V90M_EVID_B1_BAD | (48u << 16);
+    srv_decision_text(&r, b, sizeof b); CHECK(strcmp(b, ", B1 48% wrong") == 0);
+    r.rx_bps_to = 31200;
+    srv_decision_text(&r, b, sizeof b); CHECK(strcmp(b, ", rx to 31200, B1 48% wrong") == 0);
+    CHECK_EQ_I((int)srv_decision_text(&r, b, 6), 5); CHECK(strcmp(b, ", rx ") == 0);
+}
+
 static void test_retrain_whose(void)
 {
     CHECK(strcmp(srv_retrain_whose(V90M_CAUSE_FAR), " begun by the caller") == 0);
@@ -4445,6 +4472,7 @@ int main(void)
     test_k56_text();
     test_qc_text();
     test_retrain_whose();
+    test_decision_text();
     test_tun_mss();
     test_mtu_note();
     test_data_end_text();
