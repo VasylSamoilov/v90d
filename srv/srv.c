@@ -231,6 +231,20 @@ const char *srv_retrain_whose(int cause)
     }
 }
 
+size_t srv_decision_text(const v90m_decision *r, char *buf, size_t n)
+{
+    char to[32] = "", b1[24] = "";
+    int wrong = V90M_EVID_B1_WRONG(r->evid);
+    int l;
+    if (r->rx_bps_to)       /* two rules put our transmit ceiling there */
+        snprintf(to, sizeof to, ", %s to %d",
+                 r->rule == V90M_RULE_HST_CAP || r->rule == V90M_RULE_PRECODE_CAP ? "tx" : "rx", r->rx_bps_to);
+    if (wrong) snprintf(b1, sizeof b1, ", B1 %d%% wrong", wrong);
+    if (!n) return 0;
+    l = snprintf(buf, n, "%s%s", to, b1);
+    return l < 0 ? 0 : (size_t)l < n ? (size_t)l : n - 1;
+}
+
 void srv_stop_mods(int modulation, int conn, const dce_stop_t *k, st_mod_t *before, st_mod_t *after)
 {
     st_mod_t fam = conn == V90M_CONN_V32 ? ST_MOD_V32 : ST_MOD_V32BIS;

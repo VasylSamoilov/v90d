@@ -202,7 +202,10 @@ Three rules hold between them: `terbo = on` needs `v32bis` in
 `modulations`, `k56_v1 = on` is refused with `k56_v2_only = on` (it would do
 nothing), and `max_upstream` may not be under 2400 with `x2` or `k56` on.
 Each thing the modem decides about the line (a slip mended, a rate
-raised, a retrain) is a `decision` line in the System Log.
+raised, a retrain) is a `decision` line in the System Log. "rx to" or "tx
+to" in it is the rate asked for, to receive or to send; "B1 48% wrong" is
+how much of the caller's first data after a start or rate change came wrong
+(V.34 and V.90's upload).
 
 `[radius]`: with `enabled = on` every PPP login (PAP, CHAP-MD5, MS-CHAP v1
 and v2) is put to the RADIUS server first, as an Access-Request over UDP

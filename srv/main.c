@@ -825,11 +825,11 @@ static void log_decisions(int port)
         d->dec_lost = 0;
     }
     while (dce_take_decision(d, &r)) {
-        char to[32] = "";
+        char to[48];
         /* (0.8.14) the modulation named exactly, if the library filled it */
         v90m_conn m = r.size >= offsetof(v90m_decision, conn) + sizeof r.conn ? r.conn : r.modulation;
         if (S[port].rec_now) diagcap_note_decision(&rec, &r);      /* the start-up recording's, while it runs */
-        if (r.rx_bps_to) snprintf(to, sizeof to, ", rx to %d", r.rx_bps_to);
+        srv_decision_text(&r, to, sizeof to);
         modem_event(port, r.shadow ? CFG_LOG_DEBUG : CFG_LOG_INFO,
               "%s  decision %lu%s at %lu.%03lu s: %s -> %s, %s %d/%d bit/s%s, "
               "snr %s avg %s margin %s step %s level %s dB, evid 0x%04x, echo_move %d",
