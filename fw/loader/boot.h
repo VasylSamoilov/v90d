@@ -107,6 +107,7 @@ struct ld_board { const char *part, *model; };
                         { "9610003730A", "ht802" },  /* HT802 V3.0A: issue #115, untried */ \
                         { "9610003715B", "ht802" },  /* HT802 V1.5B: issue #131, confirmed by its owner */ \
                         { "9610006311A", "ht813" },  /* HT813: the bench unit, label 961-00063-11A004, factory text read on it; runs v90d from flash, still under the untried rule */ \
+                        { "9610006311E", "ht813" },  /* HT813 V1.1E: issue #139, starts v90d on its owner's unit, no call tried; under the untried rule */ \
                         { "9610003630A", "ht801" } } /* HT801 V3.0A: issue #75, confirmed by its owner on v0.17.3-rc1 (calls through its port); still under the untried rule */
 /* how many at the head of LD_BOARDS a unit has run: on the others a start
  * is confirmed only once the network has been heard (fw/rcS) */

@@ -450,6 +450,7 @@ output.
 | HT801 V1.1A | `9610003611A` | 1 | runs v90d from flash; no dial-up call yet |
 | HT801 V3.0A | `9610003630A` | 1 | **Confirmed by its owner** (issue #75) |
 | HT813 | `9610006311A` | 1 (and an FXO dial-out line) | runs v90d from flash; bring-up |
+| HT813 V1.1E | `9610006311E` | 1 (and an FXO dial-out line) | starts v90d (issue #139); phone jack, LINE jack and calls untested |
 | Obihai OBi200 (hardware 1.4) | (none) | 1 | **Tested** |
 
 The loader starts v90d only on a part number it knows. On any other board it

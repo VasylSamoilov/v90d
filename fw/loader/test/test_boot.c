@@ -238,6 +238,10 @@ static void test_other_hardware(void)
     fresh(); install(0, 50000, 7); memcpy(S.mem + LD_BOARD_OFF, "9610006311A", 12);
     S.id[0] = 0xEF; S.id[1] = 0x40; S.id[2] = 0x18; S.need_qe = 1; S.sr2 = 0; keep();
     ld_run(&E, &R); CHECK_EQ_I(R.action, LD_BOOT); CHECK_EQ_I(R.size, 50000);
+    /* the HT813 V1.1E (issue #139), simulated on the same flash */
+    fresh(); install(0, 50000, 7); memcpy(S.mem + LD_BOARD_OFF, "9610006311E", 12);
+    S.id[0] = 0xEF; S.id[1] = 0x40; S.id[2] = 0x18; S.need_qe = 1; S.sr2 = 0; keep();
+    ld_run(&E, &R); CHECK_EQ_I(R.action, LD_BOOT); CHECK_EQ_I(R.size, 50000);
     /* a Winbond W25Q128FV flash (issue #4's HT802 V1.6A, board 9610003716A):
      * the loader must set the quad-enable bit and enter QPI itself, then boot */
     fresh(); install(0, 50000, 7); memcpy(S.mem + LD_BOARD_OFF, "9610003716A", 12);
