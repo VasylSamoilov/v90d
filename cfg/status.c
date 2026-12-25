@@ -88,30 +88,6 @@ const st_call_t *status_call(const status_t *s, unsigned i)
 
 /* ---- pieces --------------------------------------------------------------- */
 
-/* UTC date and time of t (seconds since 1970) with the given separators.
- * Day count to civil date by the era method: shift the epoch to 1 March
- * 0000 so that leap days fall at the end of a 400-year cycle. */
-static void put_time(sbuf_t *b, uint32_t t, char sep, const char *tail)
-{
-    uint32_t days = t / 86400u, sod = t % 86400u;
-    uint32_t z = days + 719468u;
-    uint32_t era = z / 146097u;
-    uint32_t doe = z - era * 146097u;                                   /* 0..146096 */
-    uint32_t yoe = (doe - doe / 1460u + doe / 36524u - doe / 146096u) / 365u;
-    uint32_t doy = doe - (365u * yoe + yoe / 4u - yoe / 100u);          /* from 1 March */
-    uint32_t mp = (5u * doy + 2u) / 153u;
-    uint32_t d = doy - (153u * mp + 2u) / 5u + 1u;
-    uint32_t m = mp < 10u ? mp + 3u : mp - 9u;
-    uint32_t y = yoe + era * 400u + (m <= 2u ? 1u : 0u);
-
-    sb_pad(b, y, 4); sb_putc(b, '-'); sb_pad(b, m, 2); sb_putc(b, '-'); sb_pad(b, d, 2);
-    sb_putc(b, sep);
-    sb_pad(b, sod / 3600u, 2); sb_putc(b, ':');
-    sb_pad(b, sod / 60u % 60u, 2); sb_putc(b, ':');
-    sb_pad(b, sod % 60u, 2);
-    sb_puts(b, tail);
-}
-
 /* H:MM:SS */
 static void put_hms(sbuf_t *b, uint32_t sec, int pad_hours)
 {
@@ -273,7 +249,7 @@ int status_render_json(const status_t *s, char *buf, size_t cap)
         j_num(&b, "number", c->number, ",");
         j_key(&b, "log"); sb_puts(&b, c->neg.valid ? "true," : "false,");
         j_key(&b, "start");
-        if (c->start_time) { sb_putc(&b, '"'); put_time(&b, c->start_time, 'T', "Z\","); }
+        if (c->start_time) { sb_putc(&b, '"'); sb_time(&b, c->start_time, 'T', "Z\","); }
         else sb_puts(&b, "null,");
         j_num(&b, "start_unix", c->start_time, ",");
         j_num(&b, "duration_s", c->duration_s, ",");
@@ -384,7 +360,7 @@ static void length_text(sbuf_t *b, uint32_t sec)
 static void put_call(sbuf_t *b, const st_call_t *c, int port)
 {
     sb_puts(b, "<tr><td>");
-    if (c->start_time) put_time(b, c->start_time, ' ', ""); else sb_putc(b, '-');
+    if (c->start_time) sb_time(b, c->start_time, ' ', ""); else sb_putc(b, '-');
     sb_puts(b, "</td><td>"); put_port(b, port);
     sb_puts(b, "</td><td title=\"Dialed: ");
     if (c->dialed[0]) sb_html(b, c->dialed, sizeof c->dialed, 0); else sb_putc(b, '-');
@@ -863,7 +839,7 @@ static void call_log_text(sbuf_t *b, const st_call_t *c, int port)
     if (port == STATUS_PORT_FXO) sb_puts(b, "Dial-out modem (FXO)");
     else { sb_puts(b, "Port "); sb_u64(b, (uint64_t)port); }
     sb_puts(b, ", call "); sb_u64(b, c->number);
-    if (c->start_time) { sb_puts(b, ", "); put_time(b, c->start_time, ' ', " UTC"); }
+    if (c->start_time) { sb_puts(b, ", "); sb_time(b, c->start_time, ' ', " UTC"); }
     sb_puts(b, "\nDialed: ");
     if (c->dialed[0]) {             /* digits from outside: printable ASCII only */
         for (i = 0; i < sizeof c->dialed && c->dialed[i]; i++)

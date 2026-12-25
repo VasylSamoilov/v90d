@@ -240,6 +240,27 @@ seconds. The number is fixed. Netstalgia answers the same number the same
 way. The marker is within about 5 ms of its time: the box works in 10 ms
 blocks.
 
+## Fax
+
+Set a **fax number** on Status > Fax and a fax machine that dials it, on
+either port, is answered by the box: Group 3, black and white, V.27ter, V.29
+and V.17 up to 14400 bit/s, coded in MH, MR or MMR, with or without error
+correction (ECM). Super G3 (V.34) is not offered. An empty number, the
+default, means no faxes, and the number is not taken without an
+administrator password of your own.
+
+The page shows a call as it goes and draws the page coming in, line by line,
+and lists what was received: view, PNG, PDF, TIFF, delete. The PNG and the PDF
+are made in the browser; without a script there is the TIFF.
+
+Faxes are kept in memory only, 3 MB where the box can spare it (some 25 to
+60 dense pages, many more ordinary ones): a restart loses them. When room is
+needed, the oldest fax that was downloaded goes first. One that nobody has
+downloaded is never dropped: with no room left the box confirms no further
+page, so the sending machine reports it as not sent, and the next caller
+hears busy tone. A firmware update waits until they are downloaded or
+deleted. A fax call is never recorded or reported to the diagnostics server.
+
 ## Numbers to services
 
 A number can also connect a caller straight to one service on the internet,

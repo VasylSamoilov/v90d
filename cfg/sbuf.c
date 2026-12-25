@@ -73,6 +73,29 @@ void sb_ip(sbuf_t *s, uint32_t a)
     }
 }
 
+/* Day count to civil date by the era method: shift the epoch to 1 March
+ * 0000 so that leap days fall at the end of a 400-year cycle. */
+void sb_time(sbuf_t *b, uint32_t t, char sep, const char *tail)
+{
+    uint32_t days = t / 86400u, sod = t % 86400u;
+    uint32_t z = days + 719468u;
+    uint32_t era = z / 146097u;
+    uint32_t doe = z - era * 146097u;                                   /* 0..146096 */
+    uint32_t yoe = (doe - doe / 1460u + doe / 36524u - doe / 146096u) / 365u;
+    uint32_t doy = doe - (365u * yoe + yoe / 4u - yoe / 100u);          /* from 1 March */
+    uint32_t mp = (5u * doy + 2u) / 153u;
+    uint32_t d = doy - (153u * mp + 2u) / 5u + 1u;
+    uint32_t m = mp < 10u ? mp + 3u : mp - 9u;
+    uint32_t y = yoe + era * 400u + (m <= 2u ? 1u : 0u);
+
+    sb_pad(b, y, 4); sb_putc(b, '-'); sb_pad(b, m, 2); sb_putc(b, '-'); sb_pad(b, d, 2);
+    sb_putc(b, sep);
+    sb_pad(b, sod / 3600u, 2); sb_putc(b, ':');
+    sb_pad(b, sod / 60u % 60u, 2); sb_putc(b, ':');
+    sb_pad(b, sod % 60u, 2);
+    sb_puts(b, tail);
+}
+
 void sb_html(sbuf_t *s, const char *z, size_t max, int raw8)
 {
     size_t i;

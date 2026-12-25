@@ -191,7 +191,7 @@ static void test_idle(void)
         }
         /* The header, navigation, help and port links all stay local. */
 
-        CHECK_EQ_I(n_links, 25);
+        CHECK_EQ_I(n_links, 26);
     }
     CHECK(has(html, "<meta http-equiv=\"refresh\" content=\"5\">"));
     /* the look: the router's frame, the line in a box with its state in
@@ -200,7 +200,7 @@ static void test_idle(void)
     CHECK(has(html, "<nav class=\"tb\"><a class=\"sel\" href=\"/\">Status</a><a href=\"/line\">Phone Lines</a>"
                     "<a href=\"/modem\">Modem</a><a href=\"/users\">Users</a><a href=\"/services\">Services</a>"
                     "<a href=\"/network\">Administration</a></nav>"));
-    CHECK(has(html, "href=\"/\">Lines</a><a href=\"/calls\">Call Log</a><a href=\"/syslog\">System Log</a>"));
+    CHECK(has(html, "href=\"/\">Lines</a><a href=\"/calls\">Call Log</a><a href=\"/fax\">Fax</a><a href=\"/syslog\">System Log</a>"));
 
     CHECK(has(html, "<title>V.9x-OS status</title>"));
     CHECK(has(html, "<div class=name>" PAGE_LOGO "<div><strong>V.9x-OS</strong><small>Dial-up Access Server &middot; v90d</small></div>"));

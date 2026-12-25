@@ -997,6 +997,73 @@ static void test_radius_page(void)
 
     /* Consent is independent of the recorder and cannot expose a token. */
 
+/* the Fax page (/fax, under Status) */
+static size_t fax_cap;
+static size_t fax_list(char *buf, size_t cap)
+{
+    static const char t[] = "<section id=faxes>two faxes</section>\n";
+    fax_cap = cap;
+    memcpy(buf, t, sizeof t - 1);
+    return sizeof t - 1;
+}
+static size_t fax_full(char *buf, size_t cap) { memset(buf, 'x', cap); return cap; }
+static void test_fax_page(void)
+{
+    cfg_t c, out;
+    const char *list, *form;
+    int n;
+
+    base(&c);
+    strcpy(c.admin_password, "own");
+    CHECK_EQ_I(settings_page_of("/fax", 4), SETTINGS_FAX);
+    CHECK(strcmp(settings_page_path(SETTINGS_FAX), "/fax") == 0);
+    n = settings_render_page(&c, SETTINGS_FAX, 0, NULL, html, sizeof html);
+    CHECK(n > 0 && n == (int)strlen(html));
+    CHECK(has(html, "<h1>Fax</h1>"));
+    CHECK(has(html, "aria-current=page href=\"/fax\">Fax</a>"));
+    CHECK(has(html, "name=\"fax_number\" size=\"16\" maxlength=\"15\" value=\"\">"));
+    CHECK(has(html, "name=\"fax_id\" size=\"22\" maxlength=\"20\" value=\"\">"));
+    CHECK(has(html, "<option value=\"14400\" selected>") && has(html, "<option value=\"2400\">"));
+    CHECK(submit(html, body, sizeof body) > 0);
+    CHECK_EQ_I(apply(&c, body, &out), SETTINGS_OK);
+    CHECK(memcmp(&c, &out, sizeof c) == 0);
+
+    /* the received faxes stand before the form, and never crowd it out */
+    settings_set_fax(fax_list);
+    CHECK(settings_render_page(&c, SETTINGS_FAX, 0, NULL, html, sizeof html) > 0);
+    list = strstr(html, "two faxes"); form = strstr(html, "<form method=\"post\" action=\"/fax\">");
+    CHECK(list && form && list < form);
+    CHECK(fax_cap > 24000);
+    settings_set_fax(fax_full);
+    strcpy(c.fax_number, "123456789012345"); strcpy(c.fax_id, "+123 456 789 012 345");
+    CHECK(settings_render_page(&c, SETTINGS_FAX, 0, "a message", html, sizeof html) > 0);
+    CHECK(has(html, "value=\"123456789012345\">") && has(html, "</html>"));
+    settings_set_fax(NULL);
+    CHECK(settings_render_page(&c, SETTINGS_LINE, 0, NULL, html, sizeof html) > 0);
+    CHECK(!has(html, "fax_number"));
+
+    base(&c);
+    strcpy(c.admin_password, "own");
+    CHECK_EQ_I(apply(&c, "fax_number=329&fax_id=%2B1+555+329&fax_speed=9600", &out), SETTINGS_OK);
+    CHECK(!strcmp(out.fax_number, "329") && !strcmp(out.fax_id, "+1 555 329"));
+    CHECK_EQ_I(out.fax_max, 9600);
+    c = out;
+    CHECK_EQ_I(apply(&c, "fax_number=+330+", &out), SETTINGS_OK);     /* blanks around it */
+    CHECK(!strcmp(out.fax_number, "330"));
+    CHECK_EQ_I(apply(&c, "fax_number=", &out), SETTINGS_OK);
+    CHECK(!out.fax_number[0] && !strcmp(out.fax_id, "+1 555 329"));
+    CHECK_EQ_I(apply(&c, "fax_number=12", &out), SETTINGS_INVALID);
+    CHECK(has(err, "[fax] number: 3 to 15 digits, or empty"));
+    CHECK_EQ_I(apply(&c, "fax_number=1234567890123456", &out), SETTINGS_INVALID);
+    CHECK_EQ_I(apply(&c, "fax_id=123456789012345678901", &out), SETTINGS_INVALID);
+    CHECK_EQ_I(apply(&c, "fax_id=box", &out), SETTINGS_INVALID);
+    CHECK_EQ_I(apply(&c, "fax_speed=12000", &out), SETTINGS_INVALID);
+    CHECK_EQ_I(apply(&c, "fax_speed=fast", &out), SETTINGS_INVALID);
+    c.admin_password[0] = 0;
+    CHECK_EQ_I(apply(&c, "fax_number=329", &out), SETTINGS_INVALID);
+    CHECK(has(err, "administrator password"));
+}
+
 static void test_diag_settings(void)
 {
     static char ref[SETTINGS_HTML_MAX];
@@ -2228,6 +2295,7 @@ int main(void)
     test_dialout_page();
     test_numbers_page_fits();
     test_radius_page();
+    test_fax_page();
     test_diag_settings();
     test_consoles_page();
     test_dcnow_profile();

@@ -1,0 +1,27 @@
+/* The daemon's side of the received faxes: the memory for the store
+ * (faxstore.h) and for one fax machine a port (faxcall.h), and what the web
+ * server shows of them (httpd_on_fax, settings_set_fax).
+ *
+ * The memory is mapped when a fax number is set, and given back when there
+ * is none and no fax is left. Daemon and tests. */
+#ifndef V90D_SRV_FAXSVC_H
+#define V90D_SRV_FAXSVC_H
+#include <stddef.h>
+#include <stdint.h>
+#include "httpd.h"
+
+/* With every line free, in each block: the memory as [fax] number wants it.
+ * available() says how many KiB the box has to spare; asked only when the
+ * memory is needed, and after a refusal not again for 30 s. */
+void   faxsvc_apply(const cfg_t *c, unsigned long (*available)(void));
+/* in each block: a step of the store's row counting */
+void   faxsvc_step(void);
+/* faxes that nobody has downloaded, those still coming included */
+int    faxsvc_unfetched(void);
+/* the memory is needed for a firmware image: every fax is dropped. Only with
+ * the lines free */
+void   faxsvc_release(void);
+
+extern const httpd_fax_t faxsvc_http;
+size_t faxsvc_list(char *buf, size_t cap);      /* settings_set_fax */
+#endif

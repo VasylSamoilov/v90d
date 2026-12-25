@@ -139,6 +139,9 @@ daemon's decision.
 | radius | `timeout` | seconds to wait for an answer, 1..10 | `3` |
 | radius | `tries` | times a request is sent, 1..5 | `2` |
 | radius | `require_message_authenticator` | `on`, `off`: drop an answer without a Message-Authenticator (RFC 3579), the defence against BlastRADIUS (CVE-2024-3596); off only for an old server that cannot send one | `on` |
+| fax | `number` | the number that receives faxes, 3 to 15 digits, on either line; empty: no faxes; needs an `admin_password` other than the default | empty |
+| fax | `id` | what the sending machine is told: up to 20 digits, `+` and blanks; empty: the fax number | empty |
+| fax | `max_speed` | `14400`, `9600`, `4800`, `2400`: the fastest rate offered, bit/s | `14400` |
 | diag | `full_call` | Record continuous audio from answer through disconnect on lines with `startup_recording` enabled. Requires a non-default administrator password and `automatic` off. | `off` |
 | diag | `automatic` | Send future recorded failures to Netstalgia when all lines are idle. Applies to all ports. | `off` |
 | diag | `upload_url` | Manual report destination: `https://HOST[:PORT][/PATH]` (a DNS name; https only, the certificate checked against ISRG Root X1 and X2), at most 160 octets of printable ASCII without blanks, quotes, backslashes or `#`, or `""` for the built-in Netstalgia destination | empty |

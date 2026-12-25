@@ -33,6 +33,8 @@ void sb_hex2(sbuf_t *s, unsigned v);
 void sb_fix1(sbuf_t *s, int32_t tenths);
 /* IPv4 address in host byte order as a dotted quad */
 void sb_ip(sbuf_t *s, uint32_t a);
+/* UTC date and time of t (seconds since 1970): 2026-01-31, sep, 23:59:59, tail */
+void sb_time(sbuf_t *s, uint32_t t, char sep, const char *tail);
 /* Text from outside for an HTML page, element content or a quoted
  * attribute value: at most max octets of z, stopping at NUL. The five
  * special characters become entities, control octets and DEL \xHH. Octets
