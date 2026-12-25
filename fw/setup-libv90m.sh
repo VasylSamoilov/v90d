@@ -31,5 +31,11 @@ if [ ! -f "$top/libv90modem/include/v90modem.h" ] || [ "$(cat "$top/libv90modem/
     rm -rf "$top/libv90modem" "$top/libv90modem-$LIBV90M_VER"
     tar -C "$top" -xzf "$fw/dl/libv90modem-$LIBV90M_VER.tar.gz"
     mv "$top/libv90modem-$LIBV90M_VER" "$top/libv90modem"
+    # changes to the modem that its pinned release does not have yet
+    for p in "$fw"/patches/libv90modem-*.patch; do
+        [ -f "$p" ] || continue
+        echo "applying $(basename "$p")"
+        patch -d "$top/libv90modem" -p1 < "$p"
+    done
     echo "$LIBV90M_VER" > "$top/libv90modem/.v90m-version"
 fi

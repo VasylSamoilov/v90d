@@ -1,0 +1,54 @@
+# The HT802 firmware from a test branch (test-*), for trying on a box. The
+# file is an artifact of the run (v90d-ht802fw); nothing is released.
+name: test build
+
+on:
+  push:
+    branches: ['test-*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  firmware:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build time is the commit's time
+        run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+
+      - name: Host packages
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq build-essential bc bison flex libssl-dev libelf-dev \
+            cpio xz-utils bzip2 lz4 python3 curl squashfs-tools patch
+
+      - name: Downloads (cached by their pins)
+        uses: actions/cache@v4
+        with:
+          path: |
+            fw/dl
+            toolchain/*.tar.bz2
+          key: dl-${{ hashFiles('fw/setup.sh') }}
+
+      - name: Set up (toolchain, Linux, busybox, OpenVPN, libv90modem)
+        run: sh fw/setup.sh
+
+      - name: Host tests
+        run: make check-host
+
+      - name: HT802 image
+        run: |
+          make -C fw release DVF9919=1
+          cp fw/build/release/v90d-ht802fw.bin .
+          sha256sum v90d-ht802fw.bin | tee SHA256SUMS
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: v90d-ht802fw
+          path: |
+            v90d-ht802fw.bin
+            SHA256SUMS
