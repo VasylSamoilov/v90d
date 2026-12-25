@@ -190,7 +190,9 @@ int main(int argc, char **argv)
         run_ms(500); calling = 0; hook = 0; run_ms(1500);
         CHECK(get("/fax.json") > 0 && has("\"calls\":[]") && has("[[0,1728,8031,3850,600,0,2,"));
         CHECK(get("/fax") > 0 && has("+1 555 0199") && has("Complete"));
-        CHECK(get("/calls") > 0 && has("Fax"));
+        snprintf(path, sizeof path, "<a href=\"/fax/log?id=%d\" data-pop>", ecm + 1);
+        CHECK(get("/calls") > 0 && has("Fax") && has(path));
+        CHECK(get("/") > 0 && has(path));
         snprintf(path, sizeof path, "/fax/tiff?id=%d", ecm + 1);
         CHECK(get(path) > 20000 && (b = strstr(resp, "\r\n\r\n")) != NULL && !memcmp(b + 4, "II*", 4));
         run_ms(100);

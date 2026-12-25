@@ -341,6 +341,7 @@ typedef struct {
                                called, so the CM was ours and the JM the far
                                end's, and down is what came from the far end */
     int      login;         /* how its PPP login went: ST_LOGIN_* */
+    uint32_t fax;           /* the received fax it left (GET /fax/log?id=), 0 = none */
     st_neg_t neg;
     st_report_t report;
 } st_call_t;
@@ -439,6 +440,9 @@ void status_side(const status_t *port1, const status_t *port2);
 /* the model the header and the lamps name ("HT802"), NULL = none; kept as
  * a pointer */
 void status_model(const char *model);
+/* says whether a received fax is still kept: its call then links to its log.
+ * NULL, the default: no such links. */
+void status_faxes(int (*kept)(uint32_t id));
 /* The page of the last calls: the newest STATUS_HISTORY finished calls of
  * both ports in one table, newest first (by the time they began; port 1
  * first when two began in the same second), each with the port it came in

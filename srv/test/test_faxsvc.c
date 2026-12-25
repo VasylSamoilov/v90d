@@ -307,10 +307,12 @@ int main(void)
     faxsvc_apply(&c, available);
     CHECK(S[0].fax != NULL);
     for (i = 0; i < FAX_FAXES; i++) CHECK(put(1, "<<<<<<<<<<<<<<<<<<<<", i < FAX_FAXES - 1 ? 8 : 8, 9, V90MFAX_PAGE_REJECTED));
-    CHECK(json() > 0 && has("]}\n") && has("\"id\":32,") && has("\"id\":1,"));
+    CHECK(json() > 0 && has("]}\n") && has("\"id\":37,") && has("\"id\":6,"));
+    /* the numbers go on from the store before, whose last fax was 5 */
+    CHECK(faxsvc_kept(6) && faxsvc_kept(37) && !faxsvc_kept(5) && !faxsvc_kept(38));
     printf("  the largest JSON: %d of %d octets\n", (int)strlen(buf), HTTPD_BODY_MAX);
     n = list(sizeof buf - 6000);
-    CHECK(has("id=1>") && has("</section>"));
+    CHECK(has("id=6>") && has("</section>"));
     printf("  the longest list: %d of %d octets\n", (int)n, HTTPD_BODY_MAX - 6000);
     /* less room: whole rows only, and how many are missing */
     CHECK(list(5000) > 0 && has("</section>") && has("more"));

@@ -131,6 +131,7 @@ int faxcall_begin(faxcall_t *c, const char *id, int max_rate, int tx_level, uint
     c->blocks = 0;
     c->time = time;
     c->f = NULL;
+    c->kept = 0;
     memset(c->tx, 0, sizeof c->tx);
     return 0;
 }
@@ -165,6 +166,7 @@ static void finish(faxcall_t *c, int why)
         c->f->rec = l->rec;
         fax_end(c->store, c->f, c->blocks / (8000 / FAXCALL_BLOCK), (v90mfax_end)why);
         kept = c->f->state == FAX_KEPT;
+        if (kept) c->kept = c->f->id;
         c->f = NULL;
     }
     if (c->totals) faxlog_count(c->totals, l, kept);

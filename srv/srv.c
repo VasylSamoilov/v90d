@@ -1483,7 +1483,7 @@ static void episode_end(srv_t *s)
         h.duration_s = s->call_s;
         h.modulation = srv_mod_of(d->conn);
         h.down_bps = (uint32_t)d->bitrate; h.up_bps = (uint32_t)d->rx_bitrate;
-        if (s->fax_call) { h.modulation = ST_MOD_FAX; h.up_bps = (uint32_t)s->fax->st.bitrate; }
+        if (s->fax_call) { h.modulation = ST_MOD_FAX; h.up_bps = (uint32_t)s->fax->st.bitrate; h.fax = s->fax->kept; }
         switch (s->tel.end) {
         case TEL_END_DROP:  h.tel_result = ST_TEL_DROPPED; h.end = ST_END_LOCAL; break;
         case TEL_END_LIMIT: h.tel_result = ST_TEL_SESSION_LIMIT; h.end = ST_END_LOCAL; break;

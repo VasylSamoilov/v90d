@@ -27,5 +27,6 @@ int    faxsvc_unfetched(void);
 void   faxsvc_release(void);
 
 extern const httpd_fax_t faxsvc_http;
+int    faxsvc_kept(uint32_t id);                /* status_faxes */
 size_t faxsvc_list(char *buf, size_t cap);      /* settings_set_fax */
 #endif

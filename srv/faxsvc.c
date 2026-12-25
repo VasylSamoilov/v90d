@@ -18,6 +18,7 @@ typedef struct {
 } mem_t;
 static mem_t *m;                        /* NULL: no faxes */
 static size_t m_size, store_size;
+static uint32_t last_id;     /* numbers go on in the next store: the calls of earlier faxes are still listed */
 static int    retry, wanted;
 static fax_totals_t totals;             /* they outlive the memory */
 static uint32_t clock_ms;               /* of the last block */
@@ -29,7 +30,7 @@ static void give_back(void)
     int i;
     if (m) faxpost_stop(&m->store);
     for (i = 0; i < n_ports; i++) srv_set_fax(&S[i], NULL);
-    if (m) (void)munmap(m, m_size);
+    if (m) { last_id = m->store.last_id; (void)munmap(m, m_size); }
     m = NULL;
     m_size = store_size = 0;
 }
@@ -58,6 +59,7 @@ void faxsvc_apply(const cfg_t *c, unsigned long (*available)(void))
     m = (mem_t *)(void *)p;
     m_size = head + store_size;
     fax_init(&m->store, p + head, store_size, (v90mfax_dec_t *)(void *)(p + up(sizeof(mem_t))));
+    m->store.last_id = last_id;
     for (i = 0; i < n_ports; i++) {
         faxcall_init(&m->call[i], &m->store, p + up(sizeof(mem_t)) + dec + (size_t)i * one, i + 1);
         m->call[i].totals = &totals;
@@ -198,6 +200,8 @@ static int act(void *ctx, uint32_t id, int what)
     fax_flag(&m->store, id, FAX_FETCHED);
     return 0;
 }
+
+int faxsvc_kept(uint32_t id) { return m && fax_by_id(&m->store, id) != NULL; }
 
 static int log_(void *ctx, uint32_t id, char *buf, size_t cap)
 {

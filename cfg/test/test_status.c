@@ -919,6 +919,29 @@ static void test_history(void)
     CHECK_EQ_I(status_render_calls(both, html, 2000), -1);
 }
 
+/* a fax call links to its fax's log, for as long as that fax is kept */
+static uint32_t kept_fax;
+static int is_kept(uint32_t id) { return id == kept_fax; }
+static void test_fax_link(void)
+{
+    static const char link[] = "<a href=\"/fax/log?id=7\" data-pop>";
+    static status_t p1;
+    const status_t *one[STATUS_PORTS] = { &p1, NULL, NULL };
+    st_call_t c;
+    memset(&c, 0, sizeof c); memset(&p1, 0, sizeof p1);
+    c.start_time = 1; c.modulation = ST_MOD_FAX; c.up_bps = 9600; c.tel_result = ST_TEL_ANSWERED; c.end = ST_END_CALLER_HANGUP;
+    c.fax = 7;
+    status_add_call(&p1, &c);
+    CHECK(status_render_calls(one, html, sizeof html) > 0 && !has(html, "/fax/log"));
+    status_faxes(is_kept); kept_fax = 7;
+    CHECK(status_render_calls(one, html, sizeof html) > 0 && has(html, link));
+    CHECK(status_render_html(&p1, html, sizeof html) > 0 && has(html, link) && has(html, "00:00:01</a>"));
+    kept_fax = 8;
+    CHECK(status_render_calls(one, html, sizeof html) > 0 && !has(html, "/fax/log"));
+    CHECK(status_render_html(&p1, html, sizeof html) > 0 && !has(html, "/fax/log"));
+    status_faxes(NULL);
+}
+
 /* a call whose log is as full as it can be */
 static void worst_report(st_report_t *r);
 static void full_log(st_call_t *c)
@@ -1891,6 +1914,7 @@ int main(void)
     test_enums();
     test_escaping();
     test_calls();
+    test_fax_link();
     test_bounds();
     T_REPORT("test_status");
 }

@@ -30,6 +30,7 @@ typedef struct {
     int         page;           /* the one to look at now, from 1; 0: none yet */
     uint32_t    view;           /* another number when that page begins anew, or another one does */
     uint32_t    octets;         /* what there is of it */
+    uint32_t    kept;           /* the number of the fax the last call left in the store, 0: none */
     fax_t       last;           /* this call or the last one, also when it left no page: what faxlog_text
                                    shows of it. id 0; ->time, ->port, ->rec from its beginning on */
     faxlog_t    log;

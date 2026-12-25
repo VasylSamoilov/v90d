@@ -337,8 +337,20 @@ static void put_port(sbuf_t *b, int port)
     if (port == STATUS_PORT_FXO) sb_puts(b, "FXO"); else sb_u64(b, (uint64_t)port);
 }
 
+static int (*fax_kept)(uint32_t id);
+void status_faxes(int (*f)(uint32_t id)) { fax_kept = f; }
+
+static int has_log(const st_call_t *c)
+{
+    return c->neg.valid || (c->fax && fax_kept && fax_kept(c->fax));
+}
+
 static void log_link(sbuf_t *b, const st_call_t *c, int port)
 {
+    if (!c->neg.valid) {
+        sb_puts(b, "<a href=\"/fax/log?id="); sb_u64(b, c->fax); sb_puts(b, "\" data-pop>");
+        return;
+    }
     sb_puts(b, "<a href=\"/calls/log?port="); sb_u64(b, (uint64_t)port);
     sb_puts(b, "&amp;call="); sb_u64(b, c->number); sb_puts(b, "\" data-pop>");
 }
@@ -371,7 +383,7 @@ static void put_call(sbuf_t *b, const st_call_t *c, int port)
     sb_puts(b, "</td><td>"); length_text(b, c->duration_s);
     sb_puts(b, "</td><td>"); outcome(b, c);
     sb_puts(b, "</td><td></td><td>");
-    if (c->neg.valid) { log_link(b, c, port); sb_puts(b, "Log</a>"); }
+    if (has_log(c)) { log_link(b, c, port); sb_puts(b, "Log</a>"); }
     else sb_putc(b, '-');
     sb_puts(b, "</td></tr>\n");
 }
@@ -1097,19 +1109,20 @@ static void recent(sbuf_t *b, const status_t *const *ports, const status_t *s)
                "<tr><th>Time (UTC)</th><th>Line</th><th>Mode</th><th>Rx / Tx (bit/s)</th><th>Length</th><th>Ended</th></tr>\n");
     for (rows = 0; rows < RECENT_CALLS && (at[0] < have[0] || at[1] < have[1]); rows++) {
         const st_call_t *c;
-        int k;
+        int k, log;
         if (at[0] >= have[0]) k = 1;
         else if (at[1] >= have[1]) k = 0;
         else k = status_call(p[1], at[1])->start_time > status_call(p[0], at[0])->start_time;
         c = status_call(p[k], at[k]++);
         sb_puts(b, "<tr><td>");
-        if (c->neg.valid) log_link(b, c, k + 1);
+        log = has_log(c);
+        if (log) log_link(b, c, k + 1);
         if (c->start_time) {
             uint32_t sod = c->start_time % 86400u;
             sb_pad(b, sod / 3600u, 2); sb_putc(b, ':'); sb_pad(b, sod / 60u % 60u, 2);
             sb_putc(b, ':'); sb_pad(b, sod % 60u, 2);
         } else sb_putc(b, '-');
-        if (c->neg.valid) sb_puts(b, "</a>");
+        if (log) sb_puts(b, "</a>");
         sb_puts(b, "</td><td>"); sb_u64(b, (uint64_t)(k + 1));
         sb_puts(b, "</td><td>"); sb_puts(b, status_mod_name(c->modulation, c->down_bps));
         sb_puts(b, "</td><td>");

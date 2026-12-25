@@ -1376,6 +1376,7 @@ int main(int argc, char **argv)
     }
     httpd_on_fax(&H, &faxsvc_http);
     settings_set_fax(faxsvc_list);
+    status_faxes(faxsvc_kept);
     {
         static const httpd_fw_t fw = { V90D_VERSION " (built " __DATE__ ")", fw_text, fw_take, fw_install, NULL };
         httpd_on_firmware(&H, &fw);

@@ -309,7 +309,7 @@ static void rates(int ecm)
         CHECK_EQ_I(views, 2);
         if (ecm) CHECK(ahead > 1000); else CHECK_EQ_I(ahead, 0);
         h = status_call(&S.status, 0);
-        CHECK(h && h->modulation == ST_MOD_FAX && h->up_bps == (uint32_t)m[i].want && h->end == ST_END_CALLER_HANGUP);
+        CHECK(h && h->modulation == ST_MOD_FAX && h->up_bps == (uint32_t)m[i].want && h->end == ST_END_CALLER_HANGUP && h->fax == f->id);
         CHECK(h && h->tel_result == ST_TEL_ANSWERED && !h->neg.valid && !strcmp(h->dialed, FAXNUM) && h->duration_s > 5);
         printf("  %-20s %5d bit/s, %s, %s: %s\n", m[i].name, f->bitrate, coding == 0 ? "MH" : coding == 1 ? "MR" : "MMR",
                ecm ? "error correction" : "none", t_fails == before ? "2 pages" : "FAILED");
@@ -443,7 +443,7 @@ static void endings(void)
     read_log(&totals.none); CHECK(says("no number given") && says("before anything was heard") && how_many("sent      DIS") > 3);
     faxlog_line(&totals.none, 0, text, 200); CHECK(!strncmp(text, "fax from a sender without a number: 0 pages confirmed, ", 55));
     faxlog_line(&totals.none, 1, text, 200); CHECK(!strncmp(text, "fax: ended before anything was heard", 36));
-    CHECK(!fax_nth(&store, 0)); CHECK_EQ_I(status_call(&S.status, 0)->end, ST_END_TRAIN_FAILED);
+    CHECK(!fax_nth(&store, 0)); CHECK_EQ_I(status_call(&S.status, 0)->end, ST_END_TRAIN_FAILED); CHECK_EQ_I(status_call(&S.status, 0)->fax, 0);
     /* the line still takes a modem's call */
     dial("5551234");
     for (i = 0; i < 40000L * 8 && S.tel.state != TEL_ANSWERED; i++) step(0);
