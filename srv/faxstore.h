@@ -46,6 +46,7 @@ enum { FAX_FREE = 0, FAX_RECEIVING, FAX_KEPT };
 #define FAX_VIEWED  1u
 #define FAX_FETCHED 2u          /* downloaded or posted: may be dropped for room */
 #define FAX_POSTED  4u
+#define FAX_CUT     8u          /* the store had no room for the page after the last one */
 typedef struct {
     uint32_t id;                /* from 1, never used twice */
     uint32_t time;              /* UTC seconds, 0: the clock was not set */

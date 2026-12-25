@@ -8,7 +8,7 @@
  *   # comment            a line whose first non-blank character is # or ;
  *   [section]            opens a section: network, ppp, modem, modem2, line,
  *                        line2, status, log, system, services, dialout,
- *                        radius, diag
+ *                        radius, diag, fax
  *   key = value          sets a key of the open section
  *
  * Blanks around section names, keys and values are ignored. There are no
@@ -292,6 +292,19 @@
  *                             quotes or backslashes; redacted in a dump as
  *                             the admin password is
  *
+ *   [fax]
+ *   Faxes received on a number of their own, on either port, and kept in
+ *   memory until the box restarts (srv/faxstore.h). The section is written
+ *   only when one of its keys is not the default.
+ *   number = ""               3..15 digits as dialled; empty: no faxes. Not
+ *                             a port's number nor the beginning of one, nor
+ *                             a number of [services]. Needs an administrator
+ *                             password of the owner's own
+ *   id = ""                   what the sending machine shows as our number:
+ *                             up to 20 digits, + and blanks; empty: number
+ *   max_speed = 14400         2400 | 4800 | 9600 | 14400: the fastest rate
+ *                             offered, bit/s
+ *
  * Numbers are plain decimal without leading zeros. Addresses are dotted
  * quads without leading zeros.
  *
@@ -315,6 +328,7 @@
 #define CFG_SVC_HOST_MAX 63
 #define CFG_SVC_NAME_MAX 47
 #define CFG_RADIUS_PORT 1812   /* [radius] port's default */
+#define CFG_FAX_ID_MAX 20      /* [fax] id: T.30's field has 20 characters */
 #define CFG_DIAG_URL_MAX 160   /* [diag] upload_url's longest */
 #define CFG_DIAG_HEADER_MAX 40 /* [diag] token_header's longest */
 #define CFG_DIAG_HEADER_DEFAULT "X-Capture-Token"  /* [diag] token_header's default */
@@ -594,9 +608,17 @@ typedef struct {
     char       diag_url[CFG_DIAG_URL_MAX + 1];     /* manual destination, "" = Netstalgia */
     char       diag_header[CFG_DIAG_HEADER_MAX + 1];    /* the header the token goes in */
     char       diag_token[CFG_SECRET_MAX + 1];     /* the box's token for it, "" = none (nothing sent) */
+    /* [fax] */
+    char       fax_number[CFG_SVC_NUMBER_MAX + 1];  /* "" = no faxes */
+    char       fax_id[CFG_FAX_ID_MAX + 1];          /* "" = fax_number */
+    int        fax_max;         /* the fastest rate offered, bit/s: one of cfg_fax_speeds */
     /* port 2; the [modem] and [line] fields above and ppp_peer are port 1 */
     cfg_port_t port2;
 } cfg_t;
+
+/* what [fax] max_speed can be */
+#define CFG_FAX_SPEEDS 4
+extern const int cfg_fax_speeds[CFG_FAX_SPEEDS];
 
 /* Live can still be dialled with *68 when the default is remote. */
 static inline int cfg_dc_live(const cfg_t *c)

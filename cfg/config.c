@@ -14,13 +14,14 @@
 
 #define MSG_MAX 128     /* message without the "file:line: " prefix */
 
-enum { S_NETWORK, S_PPP, S_MODEM, S_LINE, S_STATUS, S_LOG, S_MODEM2, S_LINE2, S_SYSTEM, S_SERVICES, S_DIALOUT, S_RADIUS, S_DIAG, S_COUNT };
-static const char *const sec_names[S_COUNT] = { "network", "ppp", "modem", "line", "status", "log", "modem2", "line2", "system", "services", "dialout", "radius", "diag" };
+enum { S_NETWORK, S_PPP, S_MODEM, S_LINE, S_STATUS, S_LOG, S_MODEM2, S_LINE2, S_SYSTEM, S_SERVICES, S_DIALOUT, S_RADIUS, S_DIAG, S_FAX, S_COUNT };
+static const char *const sec_names[S_COUNT] = { "network", "ppp", "modem", "line", "status", "log", "modem2", "line2", "system", "services", "dialout", "radius", "diag", "fax" };
 
 /* value names; the index is the stored value */
 const char *const cfg_n_lan[2]   = { "static", "dhcp" };
 const char *const cfg_n_onoff[2] = { "off", "on" };
 const char *const cfg_n_auth[3]  = { "none", "pap", "chap" };
+const int cfg_fax_speeds[CFG_FAX_SPEEDS] = { 2400, 4800, 9600, 14400 };
 static const char *const n_law[]    = { "ulaw", "alaw" };
 const char *const cfg_n_tones[2] = { "us", "eu" };
 const char *const cfg_dc_servers[CFG_DC_COUNT] = { "live", "dcnet", "other" };
@@ -140,6 +141,10 @@ const cfg_key_t cfg_keys[] = {
     OWN(S_DIAG, "token_header"),
     OWN(S_DIAG, "upload_token"),
 
+    OWN(S_FAX, "number"),
+    OWN(S_FAX, "id"),
+    KEY(S_FAX, "max_speed", T_INT | C_OWN, fax_max, 0, 0),
+
     ONOFF(S_SYSTEM, "update_check", update_check),
     OWN(S_NETWORK, "archive"),                  /* read and set aside: see cfg_parse */
     OWN(S_PPP, "encryption"),                   /* gone in 0.14: read and set aside */
@@ -253,6 +258,7 @@ void cfg_default(cfg_t *c)
     c->radius_tries  = 2;
     c->radius_require_ma = 1;          /* BlastRADIUS: only an old server needs it off */
     snprintf(c->diag_header, sizeof c->diag_header, "%s", CFG_DIAG_HEADER_DEFAULT);
+    c->fax_max       = 14400;
     c->dc.port = CFG_DC_PORT;
     port_take(&c->port2, c);            /* the same modem and line settings */
     c->port2.ppp_peer = 0x0A404003u;    /* 10.64.64.3 */
@@ -776,6 +782,33 @@ static int check_own(const cfg_t *c, int k, int o, char *msg)
         if (!diag_word_ok(c->diag_token))
             return kerr(msg, K_DIAG_TOKEN, "printable ASCII without blanks, quotes or backslashes only");
         return 0;
+    case K_FAX_NUMBER: {
+        const char *z = c->fax_number;
+        size_t n = strnlen(z, sizeof c->fax_number);
+        if (!n) return 0;
+        if (n < CFG_SVC_NUMBER_MIN || n > CFG_SVC_NUMBER_MAX || !all_digits(z, n))
+            return kerr(msg, k, "3 to 15 digits, or empty");
+        if (cfg_svc_number_taken(z))
+            return kerr(msg, k, "%s is a number the box answers itself (the BBS numbers, the time service)", z);
+        for (i = 0; i < 2; i++) {
+            const char *port = i ? c->port2.line_number : c->line_number;
+            if (port[0] && cfg_svc_number_begins(port, z))
+                return kerr(msg, k, "%s is the number of port %d, or begins it", z, i + 1);
+        }
+        for (i = 0; i < c->n_services; i++)
+            if (cfg_svc_number_match(c->services[i].number, z))
+                return kerr(msg, k, "%s is listed under [services]", z);
+        if (!c->admin_password[0] || !strcmp(c->admin_password, "admin"))
+            return kerr(msg, k, "set a non-default administrator password to protect received faxes");
+        return 0;
+    }
+    case K_FAX_ID:
+        if (!memchr(c->fax_id, '\0', sizeof c->fax_id) || c->fax_id[strspn(c->fax_id, "0123456789+ ")])
+            return kerr(msg, k, "digits, + and blanks only");
+        return 0;
+    case K_FAX_MAX:
+        for (i = 0; i < CFG_FAX_SPEEDS; i++) if (c->fax_max == cfg_fax_speeds[i]) return 0;
+        return kerr(msg, k, "%d is not one of: 2400, 4800, 9600, 14400", c->fax_max);
     default:        /* ppp_peer2 (with port 2, in validate), realm and tunnel_secret (with lns) */
         return 0;
     }
@@ -886,7 +919,7 @@ static int validate(const cfg_t *c, char *msg, int *k1, int *k2)
     }
     *k2 = -1;
 
-    if (check_keys(c, K_DIAG_FULL, K_DIAG_TOKEN, 0, msg, k1)) return -1;
+    if (check_keys(c, K_DIAG_FULL, K_FAX_MAX, 0, msg, k1)) return -1;
 
     /* port 2 */
     {
@@ -1109,7 +1142,7 @@ static int set_password(char *field, int k, const char *what, const char *v, cha
     return 0;
 }
 
-/* one word of [diag] (the URL, the token's header) into field[max + 1];
+/* one word of [diag] or [fax] (a URL, a header, a number) into field[max + 1];
  * what it may hold is checked with the rest (validate) */
 static int set_diag_word(char *field, size_t max, int k, const char *what, const char *v, char *msg)
 {
@@ -1276,6 +1309,8 @@ static int set_own(cfg_t *c, pctx_t *px, int k, int mk, int line, const char *v,
     case K_DIAG_URL:  return set_diag_word(c->diag_url, CFG_DIAG_URL_MAX, mk, "URL", v, msg);
     case K_DIAG_HDR:  return set_diag_word(c->diag_header, CFG_DIAG_HEADER_MAX, mk, "header name", v, msg);
     case K_DIAG_TOKEN: return set_password(c->diag_token, mk, "token", v, msg);
+    case K_FAX_NUMBER: return set_diag_word(c->fax_number, CFG_SVC_NUMBER_MAX, mk, "number", v, msg);
+    case K_FAX_ID:    return set_diag_word(c->fax_id, CFG_FAX_ID_MAX, mk, "identification", v, msg);
     default:          return -1;
     }
 }
@@ -1680,6 +1715,17 @@ int cfg_write(const cfg_t *c, int with_secrets, char *buf, size_t cap)
     else
         sb_puts(&s, "<redacted>");
     sb_putc(&s, '\n');
+
+    if (c->fax_number[0] || c->fax_id[0] || c->fax_max != 14400) {
+        sb_puts(&s, "\n[fax]\n");
+        w_key(&s, K_FAX_NUMBER);
+        w_quoted(&s, c->fax_number, sizeof c->fax_number);
+        sb_putc(&s, '\n');
+        w_key(&s, K_FAX_ID);
+        w_quoted(&s, c->fax_id, sizeof c->fax_id);
+        sb_putc(&s, '\n');
+        w_value(&s, c, K_FAX_MAX, 0);
+    }
     return sb_end(&s);
 }
 

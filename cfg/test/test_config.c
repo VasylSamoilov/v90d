@@ -811,6 +811,8 @@ static void worst(cfg_t *c)
     memset(c->tunnel_secret, 0xfd, CFG_SECRET_MAX);
     c->lns = IP(223, 255, 255, 254);
     memset(c->realm, 'a', CFG_NAME_MAX);
+    memset(c->fax_number, '6', CFG_SVC_NUMBER_MAX);
+    memset(c->fax_id, '7', CFG_FAX_ID_MAX);
     for (i = 0; i < CFG_PROFILES; i++) {
         memset(c->profiles[i].name, 'a'+i, 20);
         c->profiles[i].mods = 60; c->profiles[i].rings = 10;
@@ -1631,10 +1633,58 @@ static void test_diag(void)
     CHECK_EQ_I(cfg_validate(&c, err, sizeof err), CFG_ERR);
 }
 
+/* [fax]: off without a number, written only when something is set, and the
+ * number is no other's */
+static void test_fax(void)
+{
+    static char text[CFG_TEXT_MAX];
+    cfg_t c, d;
+    size_t i;
+#define FAX_PW "[status]\nadmin_password = test\n"
+    static const struct { const char *text; const char *what; } wrong[] = {
+        { "[fax]\nnumber = 5550100\n", "t.conf:2: [fax] number: set a non-default administrator password" },
+        { "[status]\nadmin_password = admin\n[fax]\nnumber = 5550100\n", "t.conf:4: [fax] number: set a non-default administrator password" },
+        { FAX_PW "[fax]\nnumber = 55\n", "t.conf:4: [fax] number: 3 to 15 digits, or empty" },
+        { FAX_PW "[fax]\nnumber = 1234567890123456\n", "t.conf:4: [fax] number: number is longer than 15 octets" },
+        { FAX_PW "[fax]\nnumber = *550100\n", "t.conf:4: [fax] number: 3 to 15 digits, or empty" },
+        { FAX_PW "[fax]\nnumber = 8002273425\n", "t.conf:4: [fax] number: 8002273425 is a number the box answers itself" },
+        { FAX_PW "[line]\nnumber = 5550100\n[fax]\nnumber = 5550100\n", "t.conf:6: [fax] number: 5550100 is the number of port 1, or begins it" },
+        { FAX_PW "[line2]\nnumber = 5550100\n[fax]\nnumber = 5550\n", "t.conf:6: [fax] number: 5550 is the number of port 2, or begins it" },
+        { FAX_PW "[services]\nservice = 5550100 a.example:23 raw A\n[fax]\nnumber = 5550100\n", "t.conf:6: [fax] number: 5550100 is listed under [services]" },
+        { "[fax]\nid = \"555-0100\"\n", "t.conf:2: [fax] id: digits, + and blanks only" },
+        { "[fax]\nid = \"123456789012345678901\"\n", "t.conf:2: [fax] id: identification is longer than 20 octets" },
+        { "[fax]\nmax_speed = 28800\n", "t.conf:2: [fax] max_speed: 28800 is not one of: 2400, 4800, 9600, 14400" },
+        { "[fax]\nmax_speed = 7200\n", "t.conf:2: [fax] max_speed: 7200 is not one of" },
+        { "[fax]\necm = on\n", "t.conf:2: unknown key 'ecm' in [fax]" },
+    };
+    cfg_default(&c);
+    CHECK(c.fax_number[0] == 0 && c.fax_id[0] == 0); CHECK_EQ_I(c.fax_max, 14400);
+    CHECK(cfg_write(&c, 1, text, sizeof text) > 0); CHECK(strstr(text, "[fax]") == NULL);
+    for (i = 0; i < sizeof wrong / sizeof wrong[0]; i++) {
+        CHECK_EQ_I(parse(&c, wrong[i].text), CFG_ERR);
+        if (strncmp(err, wrong[i].what, strlen(wrong[i].what))) printf("    case %u: got \"%s\"\n", (unsigned)i, err);
+        CHECK(strncmp(err, wrong[i].what, strlen(wrong[i].what)) == 0);
+    }
+    CHECK_EQ_I(parse(&c, FAX_PW "[fax]\nnumber = 5550100\nid = \"+1 555 0100\"\nmax_speed = 4800\n"), CFG_OK);
+    if (err[0]) printf("  unexpected: %s\n", err);
+    CHECK_EQ_S(c.fax_number, "5550100"); CHECK_EQ_S(c.fax_id, "+1 555 0100"); CHECK_EQ_I(c.fax_max, 4800);
+    CHECK(cfg_write(&c, 1, text, sizeof text) > 0);
+    CHECK(strstr(text, "\n[fax]\nnumber = \"5550100\"\nid = \"+1 555 0100\"\nmax_speed = 4800\n") != NULL);
+    CHECK_EQ_I(parse(&d, text), CFG_OK);
+    CHECK(memcmp(&c, &d, sizeof c) == 0);
+    /* turned off again with its other settings kept */
+    c.fax_number[0] = 0; memset(c.fax_number, 0, sizeof c.fax_number);
+    CHECK(cfg_write(&c, 1, text, sizeof text) > 0);
+    CHECK_EQ_I(parse(&d, text), CFG_OK);
+    CHECK(memcmp(&c, &d, sizeof c) == 0);
+#undef FAX_PW
+}
+
 int main(void)
 {
     test_defaults();
     test_diag();
+    test_fax();
     test_radius();
     test_dialout();
     test_exact_modes();

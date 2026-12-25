@@ -363,9 +363,9 @@ static void test_enums(void)
 {
     static const char *const lines[] = { "idle", "ringing", "negotiating", "connected", "hanging up" };
     static const char *const mods[] = { "none", "v90", "v34", "v32bis", "v22bis", "v22", "v21", "v92", "bell103", "bell212a",
-                                        "x2", "k56flex", "v23", "hst", "vfc", "v32terbo", "v32" };
+                                        "x2", "k56flex", "v23", "hst", "vfc", "v32terbo", "v32", "fax" };
     static const char *const modh[] = { "none", "V.90", "V.34", "V.32bis", "V.22bis", "V.22", "V.21", "V.92", "Bell 103", "Bell 212A",
-                                        "x2", "K56flex", "V.23", "HST", "V.FC", "V.32terbo", "V.32" };
+                                        "x2", "K56flex", "V.23", "HST", "V.FC", "V.32terbo", "V.32", "Fax" };
     static const char *const v42s[] = { "off", "detect", "lapm", "async", "mnp" };
     static const char *const ppps[] = { "dead", "establish", "authenticate", "network", "running", "terminate" };
     status_t s;
@@ -385,7 +385,7 @@ static void test_enums(void)
     }
     CHECK_EQ_I(ST_MOD_V21, 6); CHECK_EQ_I(ST_MOD_V92, 7); CHECK_EQ_I(ST_MOD_BELL103, 8); CHECK_EQ_I(ST_MOD_BELL212A, 9);      /* appended: the old values stay */
     CHECK_EQ_I(ST_MOD_HST, 13); CHECK_EQ_I(ST_MOD_VFC, 14); CHECK_EQ_I(ST_MOD_V32TERBO, 15);
-    CHECK_EQ_I(ST_MOD_V32, 16); CHECK_EQ_I(ST_MOD_COUNT, 17);     /* (libv90modem 0.8.14) */
+    CHECK_EQ_I(ST_MOD_V32, 16); CHECK_EQ_I(ST_MOD_FAX, 17); CHECK_EQ_I(ST_MOD_COUNT, 18);
     for (i = 0; i < ST_MOD_COUNT; i++) {
         st_call_t call;
         status_init(&s); s.modulation = (st_mod_t)i;

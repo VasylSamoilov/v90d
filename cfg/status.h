@@ -44,10 +44,11 @@ typedef enum {
     ST_MOD_VFC,         /* appended: V.FC (Rockwell's V.Fast Class, experimental) */
     ST_MOD_V32TERBO,    /* appended: V.32terbo, V.32bis with 16800 and 19200 (offered as
                          * a modulation of its own; libv90modem 0.8.14 names a call on it) */
-    ST_MOD_V32          /* appended (libv90modem 0.8.14): V.32, a caller whose rate signal
+    ST_MOD_V32,         /* appended (libv90modem 0.8.14): V.32, a caller whose rate signal
                          * is V.32's (4800, 9600). Never offered: V.32bis answers it */
+    ST_MOD_FAX          /* appended: a fax call (srv/faxcall.h), V.27ter, V.29 or V.17 */
 } st_mod_t;
-#define ST_MOD_COUNT (ST_MOD_V32 + 1)
+#define ST_MOD_COUNT (ST_MOD_FAX + 1)
 
 typedef enum {
     ST_V42_OFF = 0,     /* no error control */

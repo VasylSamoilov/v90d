@@ -32,6 +32,7 @@
 #include "callspec.h"
 #include "diagcap.h"
 #include "linerep.h"
+#include "faxcall.h"
 
 typedef void (*srv_ip_fn)(void *ctx, const uint8_t *pkt, size_t len);
 typedef void (*srv_raw_fn)(void *ctx, const uint8_t *oct, size_t n);
@@ -110,6 +111,8 @@ typedef struct srv {
     uint32_t   neg_offered;     /* what the call's modem offered (st_neg_t); 0 = no modem ran */
     callspec_t spec;            /* the call's start-up picture (callspec.h, 128 kB) */
     int        spec_last;       /* the newest call in the history has it (srv_spec) */
+    faxcall_t *fax;             /* the port's fax machine (srv_set_fax), NULL = none */
+    int        fax_call;        /* the call in progress, or the last one, is its: s->dce has no part in it */
     diagcap_t *rec;             /* the start-up recorder (srv_set_recorder), NULL = none */
     int        rec_now;         /* this call's start-up is being recorded */
     int        rec_call;        /* the recorder's recording is this port's current or last call */
@@ -173,6 +176,12 @@ void    srv_set_max_tx_code(srv_t *s, int code);
  * default): none. Taking it away stops a recording of this port's under
  * way and drops it. */
 void    srv_set_recorder(srv_t *s, diagcap_t *r);
+/* The fax number ([fax] number) answers, on a port of any service but
+ * saturn and webtv, while f (faxcall_init) is set; NULL, the default: no
+ * faxes. With less than FAX_ROOM in the store the caller hears busy tone.
+ * Change it only while no fax is being received (f->running). Such a call
+ * is not in_call: no modem, no srv_link(), no recording and no log. */
+void    srv_set_fax(srv_t *s, faxcall_t *f);
 /* 1 when the recorder holds a whole recording of this port's last call, the
  * call over (from its end until another call begins one) */
 int     srv_recording_done(const srv_t *s);
