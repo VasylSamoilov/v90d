@@ -1003,12 +1003,12 @@ static void hangup_done(httpd_t *h, httpd_conn_t *c, uint32_t now)
 
 static const char *const FAX_ID[] = { "id" };
 
-/* the body of a post to /fax/done or /fax/delete is complete in tx[] */
+/* the body of a post to /fax/done, /fax/delete or /fax/post is complete in tx[] */
 static void fax_done(httpd_t *h, httpd_conn_t *c, int what, uint32_t now)
 {
     uint32_t id;
     if (!num_query(c->tx, c->body_want, FAX_ID, 1, &id)) respond_text(h, c, 400, NULL, NULL, 0, now);
-    else if (!h->fax.act || h->fax.act(h->fax.ctx, id, what)) respond_text(h, c, 409, NULL, "That fax is gone, or still coming.", 0, now);
+    else if (!h->fax.act || h->fax.act(h->fax.ctx, id, what)) respond_text(h, c, 409, NULL, "That fax is gone, or in use just now.", 0, now);
     else respond_text(h, c, 303, "Location: /fax\r\n", NULL, 0, now);
 }
 
@@ -1082,7 +1082,7 @@ static void post_done(httpd_t *h, httpd_conn_t *c, uint32_t now)
     if (c->post_login == 2) { vpn_done(h, c, now); return; }
     if (c->post_login == 3) { hangup_done(h, c, now); return; }
     if (c->post_login == 4) { dcnow_post(h, c, now); return; }
-    if (c->post_login >= 5) { fax_done(h, c, c->post_login == 5 ? HTTPD_FAX_DONE : HTTPD_FAX_DELETE, now); return; }
+    if (c->post_login >= 5) { fax_done(h, c, c->post_login - 4, now); return; }
     {
         /* the port is the page's: a post to a port-2 page says port=2, any
          * other page's does not (settings_apply reads it from the body) */
@@ -1230,13 +1230,13 @@ static int fax_request(httpd_t *h, httpd_conn_t *c, size_t n, int method, const 
                        const char *query, size_t qlen, uint32_t now)
 {
     static const char *const page[] = { "id", "page", "from" }, *const live[] = { "port", "view", "from" };
-    static const char *const paths[] = { ".json", "/data", "/live", "/tiff", "/done", "/delete" };
+    static const char *const paths[] = { ".json", "/data", "/live", "/tiff", "/done", "/delete", "/post" };
     char *body = c->tx + HTTPD_HDR_RESERVE;
     uint32_t v[3];
     int k, a, head_only = method == M_HEAD;
 
-    for (k = 0; k < 6; k++) if (strlen(paths[k]) == wlen && memcmp(paths[k], what, wlen) == 0) break;
-    if (k == 6 || !h->fax.json) return 0;
+    for (k = 0; k < 7; k++) if (strlen(paths[k]) == wlen && memcmp(paths[k], what, wlen) == 0) break;
+    if (k == 7 || !h->fax.json) return 0;
     if (k >= 4) {
         if (method != M_POST) respond_text(h, c, 405, "Allow: POST\r\n", NULL, head_only, now);
         else if (admin_door(h, c, n, method, now)) take_body(h, c, n, FAX_BODY_MAX, k + 1, now);

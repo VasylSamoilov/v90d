@@ -16,6 +16,10 @@
 void   faxsvc_apply(const cfg_t *c, unsigned long (*available)(void));
 /* in each block: a step of the store's row counting */
 void   faxsvc_step(void);
+/* in each block: the faxes sent on ([fax] post_url), see faxpost.h */
+void   faxsvc_send(const cfg_t *c, uint32_t now_ms, int lines_free);
+/* what is being sent is stopped: at the end of the daemon */
+void   faxsvc_stop(void);
 /* faxes that nobody has downloaded, those still coming included */
 int    faxsvc_unfetched(void);
 /* the memory is needed for a firmware image: every fax is dropped. Only with

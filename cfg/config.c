@@ -144,6 +144,9 @@ const cfg_key_t cfg_keys[] = {
     OWN(S_FAX, "number"),
     OWN(S_FAX, "id"),
     KEY(S_FAX, "max_speed", T_INT | C_OWN, fax_max, 0, 0),
+    OWN(S_FAX, "post_url"),
+    OWN(S_FAX, "post_user"),
+    OWN(S_FAX, "post_secret"),
 
     ONOFF(S_SYSTEM, "update_check", update_check),
     OWN(S_NETWORK, "archive"),                  /* read and set aside: see cfg_parse */
@@ -562,11 +565,20 @@ static int diag_word_ok(const char *z)
 
 int cfg_diag_url_parts(const char *u, char *host, size_t hcap, unsigned *port, const char **path)
 {
+    return cfg_url_parts(u, host, hcap, port, path) == CFG_URL_HTTPS ? 0 : -1;
+}
+
+int cfg_url_parts(const char *u, char *host, size_t hcap, unsigned *port, const char **path)
+{
+    static const struct { char name[9]; unsigned port; } kind[] = { { "https://", 443 }, { "http://", 80 }, { "ftp://", 21 } };
+    int k;
     const char *h, *e, *p;
     size_t n, i;
-    unsigned long v = 443;
-    if (strncmp(u, "https://", 8)) return -1;
-    h = u + 8;
+    unsigned long v;
+    for (k = 0; k < 3 && strncmp(u, kind[k].name, strlen(kind[k].name)); k++) ;
+    if (k == 3) return -1;
+    v = kind[k].port;
+    h = u + strlen(kind[k].name);
     for (e = h; *e && *e != ':' && *e != '/'; e++)
         if (!((*e >= 'a' && *e <= 'z') || (*e >= 'A' && *e <= 'Z') || (*e >= '0' && *e <= '9') || *e == '.' || *e == '-'))
             return -1;
@@ -587,7 +599,7 @@ int cfg_diag_url_parts(const char *u, char *host, size_t hcap, unsigned *port, c
     host[n] = '\0';
     *port = (unsigned)v;
     *path = *p ? p : "/";
-    return 0;
+    return k;
 }
 
 int cfg_diag_header_ok(const char *h)
@@ -602,6 +614,14 @@ int cfg_diag_header_ok(const char *h)
     for (i = 0; i < sizeof own / sizeof own[0]; i++)
         if (!strcasecmp(h, own[i])) return 0;
     return 1;
+}
+
+/* z[0..n) holds a string of printable ASCII, blanks among it */
+static int printable(const char *z, size_t n)
+{
+    size_t i;
+    for (i = 0; i < n && z[i]; i++) if (z[i] < ' ' || z[i] > '~') return 0;
+    return i < n;
 }
 
 /* the checks of their own (C_OWN, and the keys of type T_OWN that have
@@ -809,6 +829,22 @@ static int check_own(const cfg_t *c, int k, int o, char *msg)
     case K_FAX_MAX:
         for (i = 0; i < CFG_FAX_SPEEDS; i++) if (c->fax_max == cfg_fax_speeds[i]) return 0;
         return kerr(msg, k, "%d is not one of: 2400, 4800, 9600, 14400", c->fax_max);
+    case K_FAX_URL: {
+        char host[CFG_DIAG_URL_MAX + 1];
+        unsigned port;
+        const char *path;
+        if (!memchr(c->fax_post_url, '\0', sizeof c->fax_post_url) ||
+            (c->fax_post_url[0] && cfg_url_parts(c->fax_post_url, host, sizeof host, &port, &path) < 0))
+            return kerr(msg, k, "not https://, http:// or ftp:// with HOST[:PORT][/PATH]");
+        return 0;
+    }
+    case K_FAX_USER:
+        if (!printable(c->fax_post_user, sizeof c->fax_post_user) || strchr(c->fax_post_user, ':'))
+            return kerr(msg, k, "printable ASCII without a colon only");
+        return 0;
+    case K_FAX_SECRET:
+        if (!printable(c->fax_post_secret, sizeof c->fax_post_secret)) return kerr(msg, k, "printable ASCII only");
+        return 0;
     default:        /* ppp_peer2 (with port 2, in validate), realm and tunnel_secret (with lns) */
         return 0;
     }
@@ -919,7 +955,7 @@ static int validate(const cfg_t *c, char *msg, int *k1, int *k2)
     }
     *k2 = -1;
 
-    if (check_keys(c, K_DIAG_FULL, K_FAX_MAX, 0, msg, k1)) return -1;
+    if (check_keys(c, K_DIAG_FULL, K_FAX_SECRET, 0, msg, k1)) return -1;
 
     /* port 2 */
     {
@@ -1311,6 +1347,9 @@ static int set_own(cfg_t *c, pctx_t *px, int k, int mk, int line, const char *v,
     case K_DIAG_TOKEN: return set_password(c->diag_token, mk, "token", v, msg);
     case K_FAX_NUMBER: return set_diag_word(c->fax_number, CFG_SVC_NUMBER_MAX, mk, "number", v, msg);
     case K_FAX_ID:    return set_diag_word(c->fax_id, CFG_FAX_ID_MAX, mk, "identification", v, msg);
+    case K_FAX_URL:   return set_diag_word(c->fax_post_url, CFG_DIAG_URL_MAX, mk, "URL", v, msg);
+    case K_FAX_USER:  return set_password(c->fax_post_user, mk, "name", v, msg);
+    case K_FAX_SECRET: return set_password(c->fax_post_secret, mk, "password", v, msg);
     default:          return -1;
     }
 }
@@ -1716,7 +1755,7 @@ int cfg_write(const cfg_t *c, int with_secrets, char *buf, size_t cap)
         sb_puts(&s, "<redacted>");
     sb_putc(&s, '\n');
 
-    if (c->fax_number[0] || c->fax_id[0] || c->fax_max != 14400) {
+    if (c->fax_number[0] || c->fax_id[0] || c->fax_max != 14400 || c->fax_post_url[0] || c->fax_post_user[0] || c->fax_post_secret[0]) {
         sb_puts(&s, "\n[fax]\n");
         w_key(&s, K_FAX_NUMBER);
         w_quoted(&s, c->fax_number, sizeof c->fax_number);
@@ -1725,6 +1764,18 @@ int cfg_write(const cfg_t *c, int with_secrets, char *buf, size_t cap)
         w_quoted(&s, c->fax_id, sizeof c->fax_id);
         sb_putc(&s, '\n');
         w_value(&s, c, K_FAX_MAX, 0);
+        if (c->fax_post_url[0] || c->fax_post_user[0] || c->fax_post_secret[0]) {
+            w_key(&s, K_FAX_URL);
+            w_quoted(&s, c->fax_post_url, sizeof c->fax_post_url);
+            sb_putc(&s, '\n');
+            w_key(&s, K_FAX_USER);
+            w_quoted(&s, c->fax_post_user, sizeof c->fax_post_user);
+            sb_putc(&s, '\n');
+            w_key(&s, K_FAX_SECRET);
+            if (with_secrets || !c->fax_post_secret[0]) w_quoted(&s, c->fax_post_secret, sizeof c->fax_post_secret);
+            else sb_puts(&s, "<redacted>");
+            sb_putc(&s, '\n');
+        }
     }
     return sb_end(&s);
 }

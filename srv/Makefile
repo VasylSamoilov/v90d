@@ -55,7 +55,7 @@ $(OBJ_ARM)/_/%.o: ../%.c $(HDRS)
 	@mkdir -p $(@D)
 	$(ARM_CC) $(CFLAGS) $(INC) -c -o $@ $<
 
-DAEMON_SRC := main.c wideband.c ../fw/drv/rxband.c job.c faxsvc.c dcnowsvc.c logout.c diagjson.c diagsvc.c radius.c radsvc.c webtv.c satlink.c bbslink.c lfile.c termsvc.c dialsvc.c acts.c actsvc.c l2tp.c dnsrelay.c ra6.c xlat.c clat.c update.c netsvc.c tun.c nat.c ../cfg/httpd.c ../cfg/settings.c ../cfg/firmware.c ../cfg/vpn.c ../cfg/dcprof.c $(CORE_SRC) $(TERM_SRC)
+DAEMON_SRC := main.c wideband.c ../fw/drv/rxband.c job.c faxsvc.c faxpost.c dcnowsvc.c logout.c diagjson.c diagsvc.c radius.c radsvc.c webtv.c satlink.c bbslink.c lfile.c termsvc.c dialsvc.c acts.c actsvc.c l2tp.c dnsrelay.c ra6.c xlat.c clat.c update.c netsvc.c tun.c nat.c ../cfg/httpd.c ../cfg/settings.c ../cfg/firmware.c ../cfg/vpn.c ../cfg/dcprof.c $(CORE_SRC) $(TERM_SRC)
 # the firmware's version, shown on the pages: one place, fw/VERSION
 VERSION := $(shell cat ../fw/VERSION 2>/dev/null || echo dev)
 DAEMON_DEF := -DV90D_VERSION='"$(VERSION)"'
@@ -216,10 +216,11 @@ test-ns: $(BUILD)/v90d-nstest $(BUILD)/ns_call test-ns-nat test-ns-upnp test-ns-
 	@rm -f $(BUILD)/ns_flash.bin
 	@$(MAKE) -s test-ns-pppd
 
-test: $(BUILD)/test_l2tp $(BUILD)/test_reports $(BUILD)/test_srv $(BUILD)/test_tickwork $(BUILD)/test_rig $(BUILD)/test_orig $(BUILD)/test_dialout $(BUILD)/test_rfc2217 $(BUILD)/test_update $(BUILD)/test_acts $(BUILD)/test_dnsrelay $(BUILD)/test_ra6 $(BUILD)/test_xlat $(BUILD)/test_webtv $(BUILD)/test_wideband $(BUILD)/test_radius $(BUILD)/test_radsvc $(DIAGSVC_TEST) $(BUILD)/test_logout $(BUILD)/test_job $(BUILD)/test_dcnowsvc $(BUILD)/test_tun $(BUILD)/test_nat $(BUILD)/test_dialsvc $(BUILD)/test_lfile $(BUILD)/test_netsvc $(BUILD)/test_satlink $(BUILD)/test_faxstore $(BUILD)/test_faxsvc $(BUILD)/test_fax
+test: $(BUILD)/test_l2tp $(BUILD)/test_reports $(BUILD)/test_srv $(BUILD)/test_tickwork $(BUILD)/test_rig $(BUILD)/test_orig $(BUILD)/test_dialout $(BUILD)/test_rfc2217 $(BUILD)/test_update $(BUILD)/test_acts $(BUILD)/test_dnsrelay $(BUILD)/test_ra6 $(BUILD)/test_xlat $(BUILD)/test_webtv $(BUILD)/test_wideband $(BUILD)/test_radius $(BUILD)/test_radsvc $(DIAGSVC_TEST) $(BUILD)/test_logout $(BUILD)/test_job $(BUILD)/test_dcnowsvc $(BUILD)/test_tun $(BUILD)/test_nat $(BUILD)/test_dialsvc $(BUILD)/test_lfile $(BUILD)/test_netsvc $(BUILD)/test_satlink $(BUILD)/test_faxstore $(BUILD)/test_faxsvc $(BUILD)/test_faxpost $(BUILD)/test_fax
 	./$(BUILD)/test_l2tp
 	./$(BUILD)/test_faxstore
 	./$(BUILD)/test_faxsvc
+	./$(BUILD)/test_faxpost
 	./$(BUILD)/test_fax
 	./$(BUILD)/test_reports
 	./$(BUILD)/test_srv
@@ -371,7 +372,7 @@ $(BUILD)/arm_test_xlat: test/test_xlat.c xlat.c xlat.h bbsdial.c bbsdial.h | $(B
 # test_reports has flags of its own (the daemon's includes, its version,
 # sections): its objects are in a directory of their own, compiled with them.
 OBJ_REP   := $(BUILD)/obj-reports
-REP_SRC   := test/test_reports.c job.c logout.c srv.c faxstore.c faxcall.c faxsvc.c linerep.c diagjson.c diagcap.c diagsvc.c callspec.c dcnowsvc.c ../cfg/httpd.c ../cfg/dcprof.c $(CFG_SRC) ../dce/dce.c
+REP_SRC   := test/test_reports.c job.c logout.c srv.c faxstore.c faxcall.c faxsvc.c faxpost.c linerep.c diagjson.c diagcap.c diagsvc.c callspec.c dcnowsvc.c ../cfg/httpd.c ../cfg/dcprof.c $(CFG_SRC) ../dce/dce.c
 REP_OBJ   := $(call src2obj,$(OBJ_REP),$(REP_SRC))
 REP_FLAGS := $(CFLAGS) $(DAEMON_INC) -I$(BUILD)/synthetic -I$(BUILD) $(DAEMON_DEF) -ffunction-sections -fdata-sections
 REP_DEPS  := main.c logout.h $(HDRS) $(BUILD)/build_epoch.h $(PAGE_GZ) $(BUILD)/synthetic/diagtoken.h
@@ -431,13 +432,19 @@ $(BUILD)/test_faxstore: test/test_faxstore.c faxstore.c $(LIBV90M_DEV) $(HDRS) |
 	$(CC) $(CFLAGS) $(INC) -o $@ test/test_faxstore.c faxstore.c $(LIBV90M_DEV) $(LDLIBS)
 $(BUILD)/arm_test_faxstore: test/test_faxstore.c faxstore.c $(LIBV90M_DEV_ARM) $(HDRS) | $(BUILD)
 	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_faxstore.c faxstore.c $(LIBV90M_DEV_ARM) $(LDLIBS)
+# faxes sent on, the test itself standing for the programs (on the host only:
+# under qemu a program cannot start itself again)
+FAXPOST_SRC := faxpost.c faxstore.c job.c $(CFG_SRC)
+$(BUILD)/test_faxpost: test/test_faxpost.c $(FAXPOST_SRC) $(LIBV90M_DEV) $(HDRS)
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) $(INC) -o $@ test/test_faxpost.c $(FAXPOST_SRC) $(LIBV90M_DEV) $(LDLIBS)
 # the fax page's side of the daemon
-$(BUILD)/test_faxsvc: test/test_faxsvc.c faxsvc.c $(CORE_OBJ) $(SIM_OBJ) $(HDRS)
+$(BUILD)/test_faxsvc: test/test_faxsvc.c faxsvc.c faxpost.c job.c $(CORE_OBJ) $(SIM_OBJ) $(HDRS)
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) $(INC) -o $@ test/test_faxsvc.c faxsvc.c $(CORE_OBJ) $(SIM_OBJ) $(LDLIBS)
-$(BUILD)/arm_test_faxsvc: test/test_faxsvc.c faxsvc.c $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(HDRS)
+	$(CC) $(CFLAGS) $(INC) -o $@ test/test_faxsvc.c faxsvc.c faxpost.c job.c $(CORE_OBJ) $(SIM_OBJ) $(LDLIBS)
+$(BUILD)/arm_test_faxsvc: test/test_faxsvc.c faxsvc.c faxpost.c job.c $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(HDRS)
 	@mkdir -p $(BUILD)
-	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_faxsvc.c faxsvc.c $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(LDLIBS)
+	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_faxsvc.c faxsvc.c faxpost.c job.c $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(LDLIBS)
 # whole fax calls through the server
 $(BUILD)/test_fax: test/test_fax.c $(CORE_OBJ) $(SIM_OBJ) $(HDRS)
 	@mkdir -p $(BUILD)

@@ -364,7 +364,7 @@
     "}" \
     ".pop .faxpage,.faxpage{display:block;box-sizing:border-box;width:100%;height:auto;max-height:none;background:white;border:1px solid var(--edge)}" \
     ".pop.fax{overflow-x:hidden}.faxlive{max-height:75vh;overflow:auto;padding:0 12px 12px}#faxes progress{display:block;width:calc(100% - 24px);margin:10px 12px}" \
-    "#faxes td form{display:inline;margin-left:6px}" \
+    "#faxes td form{display:inline;margin-left:6px}#faxes td:nth-child(4){white-space:normal}" \
     "body.c .shell .menu a.sel:hover:not(.nested){color:var(--ink)}" \
     ".c h2 a:hover{color:white}" \
     ".c .rail>section h2{background:#ffcf73;color:#302816}"
@@ -1119,7 +1119,7 @@ void page_rail(sbuf_t *b, const char *help);
     "  if(fresh){sec.parentNode.replaceChild(fresh,sec);sec=fresh;}\n" \
     "  var b=sec.querySelectorAll('[data-fax]'),f=sec.querySelectorAll('form'),i;\n" \
     "  for(i=0;i<b.length;i++){b[i].hidden=false;b[i].onclick=function(){from=this;view(+this.getAttribute('data-fax'));};}\n" \
-    "  for(i=0;i<f.length;i++)f[i].onsubmit=function(){return window.confirm('Delete this fax? It is kept nowhere else on the box.');};\n" \
+    "  for(i=0;i<f.length;i++)f[i].onsubmit=function(e){return !!(e.submitter&&e.submitter.formAction.slice(-5)==='/post')||window.confirm('Delete this fax? It is kept nowhere else on the box.');};\n" \
     " }\n" \
     " function reload(){\n" \
     "  var r=new XMLHttpRequest();\n" \

@@ -2163,7 +2163,7 @@ static void test_recording(void)
 #define FX_PAGE (HTTPD_BODY_MAX + 1000)
 static uint8_t fx_file[3 * HTTPD_TX_MAX];
 static size_t  fx_len;
-static int     fx_did[3], fx_refuse;
+static int     fx_did[4], fx_refuse;
 static int fx_json(void *ctx, char *buf, size_t cap) { (void)ctx; return snprintf(buf, cap, "{\"seq\":7}"); }
 static int fx_live(void *ctx, int port, uint32_t view, uint32_t from, uint8_t *buf, size_t cap)
 {
@@ -2309,6 +2309,12 @@ static void test_fax(void)
     CHECK_EQ_I(post_to("/fax/delete", here, "id=5"), 303);
     CHECK(strstr(resp, "\r\nLocation: /fax\r\n") != NULL);
     CHECK_EQ_I(fx_did[HTTPD_FAX_DELETE], 1);
+    CHECK_EQ_I(code_of("GET /fax/post?id=5 HTTP/1.0\r\n\r\n"), 405);
+    CHECK_EQ_I(post_to("/fax/post", "Origin: http://evil.example\r\nHost: 192.168.1.2\r\n", "id=5"), 403);
+    CHECK_EQ_I(fx_did[HTTPD_FAX_POST], 0);
+    CHECK_EQ_I(post_to("/fax/post", here, "id=5"), 303);
+    CHECK_EQ_I(fx_did[HTTPD_FAX_POST], 1);
+    CHECK_EQ_I(fx_did[HTTPD_FAX_DELETE], 1);
     CHECK_EQ_I(post_to("/fax/done", here, "id=5"), 303);
     CHECK_EQ_I(fx_did[HTTPD_FAX_DONE], 2);
     fx_refuse = 1;                      /* it is still coming, or gone */
@@ -2326,6 +2332,8 @@ static void test_fax(void)
     CHECK_EQ_I(code_of("GET /fax/live?port=2&view=7&from=0 HTTP/1.0\r\n\r\n"), 401);
     CHECK_EQ_I(code_of("GET /fax/tiff?id=5 HTTP/1.0\r\n\r\n"), 401);
     CHECK_EQ_I(post_to("/fax/delete", here, "id=5"), 401);
+    CHECK_EQ_I(post_to("/fax/post", here, "id=5"), 401);
+    CHECK_EQ_I(fx_did[HTTPD_FAX_POST], 1);
     CHECK_EQ_I(fx_did[HTTPD_FAX_DELETE], 1);
     snprintf(req, sizeof req, "GET /fax/data?id=5&page=1&from=0 HTTP/1.0\r\n%s\r\n", basic("admin", "pw"));
     CHECK_EQ_I(code_of(req), 200);

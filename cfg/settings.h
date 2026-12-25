@@ -54,6 +54,9 @@
  *   fax_number        3..15 digits, empty = no faxes
  *   fax_id            up to 20 digits, + and blanks, empty = the fax number
  *   fax_speed         one of cfg_fax_speeds
+ *   fax_post_url, fax_post_user   as [fax] post_url and post_user; without a
+ *                     URL the password goes too
+ *   fax_post_secret   never shown; empty: kept while the URL stays the same
  *
  * The service rows: when any s field is posted, the table is made anew
  * from the rows, a row that is not posted keeping what it had and a row

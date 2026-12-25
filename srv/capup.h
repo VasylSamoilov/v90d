@@ -2,6 +2,7 @@
  * daemon's sender (diagsvc.c) shares with it.
  *
  *   v90capup [-D] HOST PORT
+ *   v90capup -p HOST PORT        plain HTTP: no TLS, nothing is checked
  *
  * (the daemon's own file run with argv[0] "v90capup": main.c hands it to
  * capup_main, so the box carries no second copy of the C library)

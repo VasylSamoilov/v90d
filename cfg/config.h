@@ -304,6 +304,16 @@
  *                             up to 20 digits, + and blanks; empty: number
  *   max_speed = 14400         2400 | 4800 | 9600 | 14400: the fastest rate
  *                             offered, bit/s
+ *   post_url = ""             where each fax is sent as a TIFF file (srv/
+ *                             faxpost.h); empty: nowhere. https://, http://
+ *                             or ftp://HOST[:PORT][/PATH], up to 160
+ *                             characters. Of ftp the PATH is the folder,
+ *                             from where the login lands
+ *   post_user = ""            the login there, without a colon; for ftp
+ *                             empty is anonymous
+ *   post_secret = ""          its password; with http and https and no
+ *                             post_user a bearer token. Both up to 64
+ *                             printable ASCII characters. Redacted in a dump
  *
  * Numbers are plain decimal without leading zeros. Addresses are dotted
  * quads without leading zeros.
@@ -339,7 +349,7 @@
                                   for file names up to 60 characters */
 /* cfg_write output never exceeds these (including the NUL) */
 #define CFG_TEXT_MAX          15360  /* with secrets */
-#define CFG_TEXT_REDACTED_MAX 10240  /* secrets redacted */
+#define CFG_TEXT_REDACTED_MAX 10496  /* secrets redacted */
 
 /* return values */
 #define CFG_OK        0
@@ -612,6 +622,9 @@ typedef struct {
     char       fax_number[CFG_SVC_NUMBER_MAX + 1];  /* "" = no faxes */
     char       fax_id[CFG_FAX_ID_MAX + 1];          /* "" = fax_number */
     int        fax_max;         /* the fastest rate offered, bit/s: one of cfg_fax_speeds */
+    char       fax_post_url[CFG_DIAG_URL_MAX + 1];  /* where faxes are sent; "" = nowhere */
+    char       fax_post_user[CFG_SECRET_MAX + 1];
+    char       fax_post_secret[CFG_SECRET_MAX + 1];
     /* port 2; the [modem] and [line] fields above and ppp_peer are port 1 */
     cfg_port_t port2;
 } cfg_t;
@@ -710,6 +723,9 @@ const char *cfg_webtv_name(int server);
  * none). 0, or -1 when u is not a URL upload_url takes (an empty one
  * included). */
 int cfg_diag_url_parts(const char *u, char *host, size_t hcap, unsigned *port, const char **path);
+/* the same for [fax] post_url: which of them u is, or -1 */
+enum { CFG_URL_HTTPS, CFG_URL_HTTP, CFG_URL_FTP };
+int cfg_url_parts(const char *u, char *host, size_t hcap, unsigned *port, const char **path);
 /* 1 if h is a [diag] token_header value */
 int cfg_diag_header_ok(const char *h);
 

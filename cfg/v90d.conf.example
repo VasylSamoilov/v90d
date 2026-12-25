@@ -173,3 +173,12 @@ number = ""
 id = ""
 # the fastest rate offered: 14400 (default), 9600, 4800 or 2400 bit/s
 max_speed = 14400
+# where each fax is sent as a TIFF file; empty (default): nowhere. One of
+#   ftp://HOST[:PORT]/FOLDER   the folder must exist. Not encrypted
+#   https://HOST[:PORT]/PATH   an HTML form's POST, the file as "fax"; the
+#                              server needs a Let's Encrypt certificate
+#   http://HOST[:PORT]/PATH    the same, not encrypted
+post_url = ""
+# the login; http and https without a user: post_secret is a bearer token
+post_user = ""
+post_secret = ""

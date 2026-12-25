@@ -40,8 +40,8 @@
  *   POST /hangup      body port=N&call=M, a line's Hang up button: sets
  *                     hangup_call (the checks of /restart and of a form;
  *                     409 when that call is not the line's or cannot be ended)
- *   GET /fax.json, /fax/data, /fax/live, /fax/tiff, POST /fax/done, /fax/delete
- *                     the received faxes: see httpd_on_fax()
+ *   GET /fax.json, /fax/data, /fax/live, /fax/tiff, POST /fax/done, /fax/delete,
+ *   /fax/post         the received faxes: see httpd_on_fax()
  *   GET, POST /dreamcast/now   the box's Dreamcast Now profile: see
  *                     httpd_on_dcnow()
  *
@@ -173,7 +173,7 @@ typedef struct {
     int      post_firmware;      /* return to Firmware after saving the daily check */
     int      post_page;          /* ... or the settings page (settings.h) it came from */
     int      post_login;         /* the body being collected is a login form (1), a VPN profile (2), a Hang up (3)
-                                    or the Dreamcast Now profile (4), a fax downloaded (5) or deleted (6) */
+                                    or the Dreamcast Now profile (4), a fax downloaded (5), deleted (6) or sent on again (7) */
     int      dcnow;              /* held for the Dreamcast Now profile: its page (1), that after a save (2), a save (3) */
     int      dcnow_theme;        /* the look that request asked for (page_theme) */
     char     rx[HTTPD_REQ_MAX];
@@ -222,7 +222,7 @@ typedef struct {
 
 /* The received faxes (httpd_on_fax; the daemon's is srv/faxsvc.h). id is a
  * fax's own number, never used twice. */
-enum { HTTPD_FAX_DONE = 1, HTTPD_FAX_DELETE = 2 };
+enum { HTTPD_FAX_DONE = 1, HTTPD_FAX_DELETE = 2, HTTPD_FAX_POST = 3 };
 typedef struct {
     /* the calls in progress and the store, as JSON: the length, or -1 */
     int    (*json)(void *ctx, char *buf, size_t cap);
@@ -237,7 +237,8 @@ typedef struct {
     /* The fax as a TIFF file: its octets from `from` on, how many; with buf
      * NULL the file's length. 0: there is none. */
     size_t (*tiff)(void *ctx, uint32_t id, size_t from, uint8_t *buf, size_t cap);
-    /* HTTPD_FAX_DONE: it was downloaded; HTTPD_FAX_DELETE. -1: not there, or
+    /* HTTPD_FAX_DONE: it was downloaded; HTTPD_FAX_DELETE; HTTPD_FAX_POST:
+     * sent to [fax] post_url again. -1: not there, or
      * still coming */
     int    (*act)(void *ctx, uint32_t id, int what);
     void   *ctx;
@@ -371,7 +372,7 @@ void httpd_on_dcnow(httpd_t *h, const httpd_dcnow_t *d);
  *       what is not sure to be kept yet; 404 when the page began anew
  *   GET /fax/tiff?id=N                the fax as a file; once all of it has
  *       gone out, it counts as downloaded (HTTPD_FAX_DONE)
- *   POST /fax/done, /fax/delete       body id=N, the checks of every form:
+ *   POST /fax/done, /fax/delete, /fax/post  body id=N, the checks of every form:
  *       303 to /fax, or 409
  * The page itself, /fax, is one of the settings pages. */
 void httpd_on_fax(httpd_t *h, const httpd_fax_t *f);

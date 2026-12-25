@@ -813,6 +813,8 @@ static void worst(cfg_t *c)
     memset(c->realm, 'a', CFG_NAME_MAX);
     memset(c->fax_number, '6', CFG_SVC_NUMBER_MAX);
     memset(c->fax_id, '7', CFG_FAX_ID_MAX);
+    memset(c->fax_post_url, 'u', CFG_DIAG_URL_MAX); memcpy(c->fax_post_url, "ftp://", 6); c->fax_post_url[30] = '/';
+    memset(c->fax_post_user, '"', CFG_SECRET_MAX); memset(c->fax_post_secret, '"', CFG_SECRET_MAX);
     for (i = 0; i < CFG_PROFILES; i++) {
         memset(c->profiles[i].name, 'a'+i, 20);
         c->profiles[i].mods = 60; c->profiles[i].rings = 10;
@@ -1655,6 +1657,13 @@ static void test_fax(void)
         { "[fax]\nid = \"123456789012345678901\"\n", "t.conf:2: [fax] id: identification is longer than 20 octets" },
         { "[fax]\nmax_speed = 28800\n", "t.conf:2: [fax] max_speed: 28800 is not one of: 2400, 4800, 9600, 14400" },
         { "[fax]\nmax_speed = 7200\n", "t.conf:2: [fax] max_speed: 7200 is not one of" },
+        { "[fax]\npost_url = gopher://a.example/\n", "t.conf:2: [fax] post_url: not https://, http:// or ftp:// with HOST[:PORT][/PATH]" },
+        { "[fax]\npost_url = ftp://-u/\n", "t.conf:2: [fax] post_url: not https://" },
+        { "[fax]\npost_url = ftp://a.example:0/\n", "t.conf:2: [fax] post_url: not https://" },
+        { "[fax]\npost_url = \"ftp://a.example/a\\x0d\\x0aDELE\"\n", "t.conf:2: [fax] post_url: not https://" },
+        { "[fax]\npost_user = \"a\\x0a\"\n", "t.conf:2: [fax] post_user: printable ASCII without a colon only" },
+        { "[fax]\npost_user = a:b\n", "t.conf:2: [fax] post_user: printable ASCII without a colon only" },
+        { "[fax]\npost_secret = \"a\\x0d\\x0ab\"\n", "t.conf:2: [fax] post_secret: printable ASCII only" },
         { "[fax]\necm = on\n", "t.conf:2: unknown key 'ecm' in [fax]" },
     };
     cfg_default(&c);
@@ -1673,6 +1682,18 @@ static void test_fax(void)
     CHECK_EQ_I(parse(&d, text), CFG_OK);
     CHECK(memcmp(&c, &d, sizeof c) == 0);
     /* turned off again with its other settings kept */
+    CHECK(strstr(text, "post_") == NULL);
+    { cfg_t d; char host[CFG_DIAG_URL_MAX + 1]; const char *path; unsigned port;
+      CHECK_EQ_I(parse(&d, "[fax]\npost_url = ftp://nas.example/in/fax\npost_user = \"box one\"\npost_secret = \"p \\\"w\"\n"), CFG_OK);
+      CHECK_EQ_S(d.fax_post_url, "ftp://nas.example/in/fax"); CHECK_EQ_S(d.fax_post_user, "box one"); CHECK_EQ_S(d.fax_post_secret, "p \"w");
+      CHECK(cfg_write(&d, 1, text, sizeof text) > 0);
+      CHECK(strstr(text, "post_url = \"ftp://nas.example/in/fax\"\npost_user = \"box one\"\npost_secret = \"p \\\"w\"\n") != NULL);
+      CHECK(cfg_write(&d, 0, text, sizeof text) > 0); CHECK(strstr(text, "post_secret = <redacted>\n") != NULL && !strstr(text, "p \\\"w"));
+      CHECK_EQ_I(cfg_url_parts(d.fax_post_url, host, sizeof host, &port, &path), CFG_URL_FTP);
+      CHECK_EQ_S(host, "nas.example"); CHECK_EQ_I(port, 21); CHECK_EQ_S(path, "/in/fax");
+      CHECK_EQ_I(cfg_url_parts("http://10.0.0.2:8080", host, sizeof host, &port, &path), CFG_URL_HTTP); CHECK_EQ_I(port, 8080); CHECK_EQ_S(path, "/");
+      CHECK_EQ_I(cfg_url_parts("https://a.b/c", host, sizeof host, &port, &path), CFG_URL_HTTPS); CHECK_EQ_I(port, 443);
+      CHECK_EQ_I(cfg_diag_url_parts("http://a.b/c", host, sizeof host, &port, &path), -1); }
     c.fax_number[0] = 0; memset(c.fax_number, 0, sizeof c.fax_number);
     CHECK(cfg_write(&c, 1, text, sizeof text) > 0);
     CHECK_EQ_I(parse(&d, text), CFG_OK);

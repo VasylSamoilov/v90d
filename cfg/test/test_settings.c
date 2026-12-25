@@ -1059,6 +1059,21 @@ static void test_fax_page(void)
     CHECK_EQ_I(apply(&c, "fax_id=box", &out), SETTINGS_INVALID);
     CHECK_EQ_I(apply(&c, "fax_speed=12000", &out), SETTINGS_INVALID);
     CHECK_EQ_I(apply(&c, "fax_speed=fast", &out), SETTINGS_INVALID);
+    /* where faxes are sent: the password is never shown, kept while the
+     * address stays and is dropped with it */
+    CHECK_EQ_I(apply(&c, "fax_post_url=+ftp%3A%2F%2Fnas.example%2Fin+&fax_post_user=box&fax_post_secret=hush%22", &out), SETTINGS_OK);
+    CHECK(!strcmp(out.fax_post_url, "ftp://nas.example/in") && !strcmp(out.fax_post_user, "box") && !strcmp(out.fax_post_secret, "hush\""));
+    c = out;
+    CHECK(settings_render_page(&c, SETTINGS_FAX, 0, NULL, html, sizeof html) > 0);
+    CHECK(has(html, "value=\"ftp://nas.example/in\"") && has(html, "value=\"box\"") && !has(html, "hush"));
+    CHECK(has(html, "not encrypted"));
+    CHECK(submit(html, body, sizeof body) > 0);
+    CHECK_EQ_I(apply(&c, body, &out), SETTINGS_OK); CHECK(memcmp(&c, &out, sizeof c) == 0);
+    CHECK_EQ_I(apply(&c, "fax_post_url=ftp%3A%2F%2Felse.example%2Fin&fax_post_user=box&fax_post_secret=", &out), SETTINGS_OK);
+    CHECK(!out.fax_post_secret[0]);
+    CHECK_EQ_I(apply(&c, "fax_post_url=&fax_post_secret=new", &out), SETTINGS_OK);
+    CHECK(!out.fax_post_url[0] && !out.fax_post_secret[0]);
+    CHECK_EQ_I(apply(&c, "fax_post_url=nas", &out), SETTINGS_INVALID);
     c.admin_password[0] = 0;
     CHECK_EQ_I(apply(&c, "fax_number=329", &out), SETTINGS_INVALID);
     CHECK(has(err, "administrator password"));

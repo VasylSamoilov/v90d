@@ -261,6 +261,19 @@ page, so the sending machine reports it as not sent, and the next caller
 hears busy tone. A firmware update waits until they are downloaded or
 deleted. A fax call is never recorded or reported to the diagnostics server.
 
+**Send to** passes each fax on as a TIFF file to one server of yours, off by
+default: `ftp://nas/faxes`, `https://server/path` or `http://server/path`,
+with a user name and password. It is sent when both lines are free, stops when
+one is picked up, and is tried again until the server has it; the list says
+Waiting, Sending, Sent, or Failed with the reason. A fax that was sent counts
+as downloaded. With ftp and http neither the fax nor the password is
+encrypted, so keep those to your own network. With https the server's
+certificate must come from Let's Encrypt. An FTP file is written under its
+final name, so an upload that was cut short stays there as a part of a fax
+until the next try overwrites it. The web server gets a form's POST
+(multipart/form-data) with the fields time, line, from, pages, speed, ecm,
+result and the file as fax; any 2xx answer means it was taken.
+
 ## Numbers to services
 
 A number can also connect a caller straight to one service on the internet,

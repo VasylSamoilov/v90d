@@ -113,6 +113,21 @@ int main(void)
     CHECK_EQ_I(faxsvc_unfetched(), 1);
     CHECK(list(sizeof buf) > 0 && has("Downloaded"));
 
+    /* sent on: nothing is said of it without an address; what failed can be sent again */
+    CHECK(!has("Waiting") && !has("Send again"));
+    CHECK_EQ_I(faxsvc_http.act(NULL, a, HTTPD_FAX_POST), -1);
+    strcpy(c.fax_post_url, "ftp://127.0.0.1:1/in");
+    faxsvc_send(&c, 1000, 0);
+    CHECK(list(sizeof buf) > 0 && has("Waiting to be sent") && !has("Send again"));
+    fax_flag(S[0].fax->store, a, FAX_FAILED);
+    CHECK(list(sizeof buf) > 0 && has("<small>Failed</small>") && has("formaction=/fax/post>Send again<"));
+    CHECK_EQ_I(faxsvc_http.act(NULL, a, HTTPD_FAX_POST), 0);
+    CHECK(list(sizeof buf) > 0 && !has("Send again"));
+    fax_flag(S[0].fax->store, a, FAX_FAILED | FAX_POSTED);
+    c.fax_post_url[0] = 0;
+    faxsvc_send(&c, 1010, 0);
+    CHECK(list(sizeof buf) > 0 && has("<small>Sent</small>") && !has("Send again"));
+
     /* one that is still coming can be looked at, not deleted */
     open = put(1, "", 1, 100, V90MFAX_RUNNING);
     CHECK(open && faxsvc_http.data(NULL, open, 1, 0, got, sizeof got, &end) == 100);

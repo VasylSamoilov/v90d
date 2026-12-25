@@ -1123,6 +1123,7 @@ static void block_services(uint32_t now_ms, int *blocks, uint32_t *listen_addr, 
             rec_apply();
         }
         faxsvc_step();
+        faxsvc_send(&live, now_ms, free_ && fw_job.pid <= 0 && !fw_restarting);
         /* the v90line boards write the filter here; it is quietly idle where
          * that driver is absent (the OBi, told over its socket from main) */
         for (i = 0; i < n_ports; i++) wideband_poll(i, CFG_ON(&S[i].cfg, CFG_OPT_WIDE_BAND), free_, now_ms);
@@ -1496,6 +1497,7 @@ int main(int argc, char **argv)
     radsvc_stop();
     l2tp_stop();
     diagsvc_stop();
+    faxsvc_stop();
     netsvc_stop();
     bbslink_stop();
     update_stop();

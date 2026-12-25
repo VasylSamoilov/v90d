@@ -4,6 +4,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include "daemon.h"
+#include "faxpost.h"
 #include "faxsvc.h"
 #include "sbuf.h"
 
@@ -18,12 +19,14 @@ typedef struct {
 static mem_t *m;                        /* NULL: no faxes */
 static size_t m_size, store_size;
 static int    retry, wanted;
+static uint32_t clock_ms;               /* of the last block */
 
 static size_t up(size_t n) { return (n + 15u) & ~(size_t)15u; }
 
 static void give_back(void)
 {
     int i;
+    if (m) faxpost_stop(&m->store);
     for (i = 0; i < n_ports; i++) srv_set_fax(&S[i], NULL);
     if (m) (void)munmap(m, m_size);
     m = NULL;
@@ -62,6 +65,12 @@ void faxsvc_apply(const cfg_t *c, unsigned long (*available)(void))
 }
 
 void faxsvc_step(void) { if (m) fax_count_step(&m->store); }
+void faxsvc_send(const cfg_t *c, uint32_t now_ms, int lines_free)
+{
+    clock_ms = now_ms;
+    faxpost_poll(c, m ? &m->store : NULL, now_ms, lines_free);
+}
+void faxsvc_stop(void) { faxpost_stop(m ? &m->store : NULL); }
 int  faxsvc_unfetched(void) { return m ? fax_unfetched(&m->store) : 0; }
 void faxsvc_release(void) { give_back(); retry = 0; }
 
@@ -174,6 +183,7 @@ static int act(void *ctx, uint32_t id, int what)
     const fax_t *f = m ? fax_by_id(&m->store, id) : NULL;
     (void)ctx;
     if (!f || f->state != FAX_KEPT) return -1;
+    if (what == HTTPD_FAX_POST) return faxpost_again(&m->store, id);
     if (what == HTTPD_FAX_DELETE) return fax_delete(&m->store, id);
     fax_flag(&m->store, id, FAX_FETCHED);
     return 0;
@@ -198,6 +208,7 @@ static const char *result(const fax_t *f)
 
 static void row(sbuf_t *b, const fax_t *f)
 {
+    char sent[200];
     sb_puts(b, "<tr><td>");
     if (f->time) sb_time(b, f->time, ' ', ""); else sb_puts(b, "Time not known");
     sb_puts(b, "<small>Line "); sb_u64(b, f->port); sb_puts(b, "</small></td><td>");
@@ -208,13 +219,16 @@ static void row(sbuf_t *b, const fax_t *f)
         sb_puts(b, "<small>"); sb_u64(b, f->bitrate);
         sb_puts(b, f->ecm ? " bit/s, error correction</small>" : " bit/s</small>");
     }
-    if (f->flags & FAX_FETCHED) sb_puts(b, "<small>Downloaded</small>");
+    if ((f->flags & (FAX_FETCHED | FAX_POSTED)) == FAX_FETCHED) sb_puts(b, "<small>Downloaded</small>");
+    if (faxpost_state(f, clock_ms, sent, sizeof sent)[0]) { sb_puts(b, "<small>"); sb_html(b, sent, sizeof sent, 0); sb_puts(b, "</small>"); }
     sb_puts(b, "</td><td><button type=button data-fax="); sb_u64(b, f->id);
     sb_puts(b, " hidden>View</button>");
     if (f->state == FAX_KEPT) {
         sb_puts(b, " <a href=/fax/tiff?id="); sb_u64(b, f->id);
         sb_puts(b, ">TIFF</a><form method=post action=/fax/delete><input type=hidden name=id value="); sb_u64(b, f->id);
-        sb_puts(b, "><button>Delete</button></form>");
+        sb_puts(b, "><button>Delete</button>");
+        if (f->flags & FAX_FAILED) sb_puts(b, " <button formaction=/fax/post>Send again</button>");
+        sb_puts(b, "</form>");
     }
     sb_puts(b, "</td></tr>\n");
 }
