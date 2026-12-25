@@ -4,6 +4,7 @@
 #include "test.h"
 #include "page.h"
 #include "status.h"
+#include "report.h"
 
 #define IP(a, b, c, d) (((uint32_t)(a) << 24) | ((uint32_t)(b) << 16) | ((uint32_t)(c) << 8) | (uint32_t)(d))
 
@@ -996,6 +997,7 @@ static void worst_report(st_report_t *r)
     r->last.tone_x10[3] = -30000;
     r->id_len = ST_REMOTE_ID_MAX + 1;
     memset(r->id, 0x80, sizeof r->id);
+    memcpy(r->id, "HTS:", 4);
 }
 
 static void test_report(void)
@@ -1076,6 +1078,44 @@ static void test_report(void)
     CHECK(status_render_call_log(one, 1, 1, 0, html, sizeof html) > 0);
     CHECK(has(html, "\n  Remote ID: <b>\"&\\<0x07>\n"));
     CHECK(status_render_call_log(one, 1, 1, 1, json, sizeof json) > 0 && json_ok(json) && !has(json, "<b>"));
+
+    /* who made the modem: every listed ID, and none for anything else */
+    {
+        static const char *const known[][2] = {
+            { "HST", "U.S. Robotics" }, { "USR", "U.S. Robotics" }, { "USR:ID_SDL", "U.S. Robotics" },
+            { "USR:ID_SDL (ver. 400 / 0000)", "U.S. Robotics" }, { "ZyXEL", "ZyXEL U-1496" }, { "Ztest", "ZyXEL U-1496" },
+            { "Flash", "ZyXEL V.34" }, { "IDC", "IDC 2814 or later" }, { "CODEX", "Motorola Codex" }, { "GVC", "GVC" },
+            { "SOFTART", "TaiNet or GVC" }, { "TELiNDUS", "Telindus Aster 4" }, { "DIGICOM", "Digicom or UMC" },
+            { "OMR", "Omron V.32bis" }, { "CIS", "Aiwa V.34" }, { "ANALYTIC-TS", "AnCom ST" }, { "HTS", "HT-Systems" },
+            { "HTS:A2CnIn4D01:7E43", "HT-Systems" } };
+        static const char *const other[] = { "HS", "HSTX", "HST ", "hst", "USR2", "USR:", "USR:ID", "USR:ID_SDLX", "Flash2", "Flash ",
+            "FLASH", "GVC 28800", "HTSX", "HTS-1", "ZyXEL:1", "00", "IDC2814", "x", "(ZyXEL)" };
+        char want[96];
+        size_t i;
+        for (i = 0; i < sizeof known / sizeof known[0]; i++) {
+            fill(&s); fill_report(&s.report);
+            s.report.id_len = (int)strlen(known[i][0]); memcpy(s.report.id, known[i][0], strlen(known[i][0]));
+            CHECK(report_id_name(&s.report) && !strcmp(report_id_name(&s.report), known[i][1]));
+            CHECK(status_render_connect(&s, 1, html, sizeof html) > 0);
+            snprintf(want, sizeof want, "\n  Remote ID: %s (%s)\n", known[i][0], known[i][1]); CHECK(has(html, want));
+            CHECK(status_render_json(&s, json, sizeof json) > 0 && json_ok(json));
+            snprintf(want, sizeof want, "\"remote_id\":\"%s\",\"remote_id_name\":\"%s\"", known[i][0], known[i][1]); CHECK(has(json, want));
+        }
+        for (i = 0; i < sizeof other / sizeof other[0]; i++) {
+            s.report.id_len = (int)strlen(other[i]); memcpy(s.report.id, other[i], strlen(other[i]));
+            CHECK(!report_id_name(&s.report));
+            CHECK(status_render_connect(&s, 1, html, sizeof html) > 0);
+            snprintf(want, sizeof want, "\n  Remote ID: %s\n", other[i]); CHECK(has(html, want));
+            CHECK(status_render_json(&s, json, sizeof json) > 0 && json_ok(json) && !has(json, "remote_id_name"));
+        }
+        /* a known beginning, then octets that are not text or are markup */
+        memcpy(s.report.id, "HST\0", 4); s.report.id_len = 4; CHECK(!report_id_name(&s.report));
+        memcpy(s.report.id, "\x80\xff\n", 3); s.report.id_len = 3; CHECK(!report_id_name(&s.report));
+        memcpy(s.report.id, "HTS:<i>\n", 8); s.report.id_len = 8;
+        CHECK(status_render_html(&s, html, sizeof html) > 0 && !has(html, "<i>\n") && !has(html, "HTS:<i>"));
+        CHECK(has(html, "<span id=v-id>HTS:&lt;i&gt;&lt;0x0a&gt; (HT-Systems)</span>"));
+        CHECK(status_render_live(&s, 0, json, sizeof json) > 0 && json_ok(json) && !has(json, "<i>"));
+    }
 
     /* the longest report still fits every renderer */
     worst(&s); s.line = ST_LINE_CONNECTED; worst_report(&s.report);

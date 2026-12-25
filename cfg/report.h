@@ -29,11 +29,13 @@ extern const char *const report_key[RC_COUNT];
 extern const char *const report_label[RC_COUNT];
 /* a cell's text, and what stands beside it (min and max); plain ASCII, not
  * escaped. "" when there is nothing to show. */
-#define REPORT_CELL_MAX 400
+#define REPORT_CELL_MAX 440
 void report_cell(const status_t *s, int cell, char *buf, size_t cap);
 void report_cell_range(const status_t *s, int cell, char *buf, size_t cap);
 /* the far end's ID: printable ASCII as it is, any other octet as <0xNN> */
 void report_id(sbuf_t *b, const st_report_t *r);
+/* who made the modem that sends this ID; NULL when that is not known */
+const char *report_id_name(const st_report_t *r);
 /* a tone's level below the strongest one's, 0.1 dB, 0 or less;
  * ST_NO_FIGURE when it was not measured */
 int  report_tone(const st_snap_t *p, int tone);

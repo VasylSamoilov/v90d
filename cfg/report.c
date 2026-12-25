@@ -33,6 +33,50 @@ int report_tone(const st_snap_t *p, int tone)
     return HAVE(p->tone_x10[tone]) ? p->tone_x10[tone] - top : ST_NO_FIGURE;
 }
 
+/* Manufacturer IDs whose sender is known, and who made it. The source is one
+ * third-party modem manual (README.md, "The line report"), so a name says who
+ * made the modem and at most its family. With `more` set, any text may follow
+ * the tag. */
+static const struct { const char *tag, *name; int more; } known_id[] = {
+    { "HST",          "U.S. Robotics",         0 },
+    { "USR",          "U.S. Robotics",         0 },
+    { "USR:ID_SDL",   "U.S. Robotics",         0 },
+    { "USR:ID_SDL ",  "U.S. Robotics",         1 },
+    { "ZyXEL",        "ZyXEL U-1496",          0 },
+    { "Ztest",        "ZyXEL U-1496",          0 },
+    { "Flash",        "ZyXEL V.34",            0 },
+    { "IDC",          "IDC 2814 or later",     0 },
+    { "CODEX",        "Motorola Codex",        0 },
+    { "GVC",          "GVC",                   0 },
+    { "SOFTART",      "TaiNet or GVC",         0 },
+    { "TELiNDUS",     "Telindus Aster 4",      0 },
+    { "DIGICOM",      "Digicom or UMC",        0 },
+    { "OMR",          "Omron V.32bis",         0 },
+    { "CIS",          "Aiwa V.34",             0 },
+    { "ANALYTIC-TS",  "AnCom ST",              0 },
+    { "HTS",          "HT-Systems",            0 },
+    { "HTS:",         "HT-Systems",            1 },
+};
+
+const char *report_id_name(const st_report_t *r)
+{
+    size_t i, k;
+    for (i = 0; i < sizeof known_id / sizeof known_id[0]; i++) {
+        k = strlen(known_id[i].tag);
+        if (((size_t)r->id_len == k || (known_id[i].more && (size_t)r->id_len > k)) && !memcmp(r->id, known_id[i].tag, k))
+            return known_id[i].name;
+    }
+    return NULL;
+}
+
+/* the ID, and in brackets who made the modem when that is known */
+static void id_text(sbuf_t *b, const st_report_t *r)
+{
+    const char *name = report_id_name(r);
+    report_id(b, r);
+    if (name) { sb_puts(b, " ("); sb_puts(b, name); sb_putc(b, ')'); }
+}
+
 void report_id(sbuf_t *b, const st_report_t *r)
 {
     int i, n = r->id_len < ST_REMOTE_ID_MAX ? r->id_len : ST_REMOTE_ID_MAX;
@@ -132,7 +176,7 @@ void report_connect_text(sbuf_t *b, const st_report_t *r)
     }
     if (HAVE(p->near_x10) || HAVE(p->far_x10)) { sb_puts(b, "\n  Echo loss: "); echo_text(b, p); }
     response_text(b, "\n  Response (dB):", p);
-    if (r->id_len > 0) { sb_puts(b, "\n  Remote ID: "); report_id(b, r); }
+    if (r->id_len > 0) { sb_puts(b, "\n  Remote ID: "); id_text(b, r); }
 }
 
 static void range_text(sbuf_t *b, const char *title, const st_range_t *v, const char *unit)
@@ -344,9 +388,11 @@ void report_json(sbuf_t *b, const st_report_t *r, int id)
     }
     if (id && r->id_len > 0) {
         char t[ST_REMOTE_ID_MAX * 6 + 8];
+        const char *name = report_id_name(r);
         sbuf_t c;
         sb_init(&c, t, sizeof t); report_id(&c, r); (void)sb_end(&c);
         key(b, "remote_id"); text_json(b, t); sb_putc(b, ',');
+        if (name) { key(b, "remote_id_name"); text_json(b, name); sb_putc(b, ','); }
     }
     shut(b, "}");
 }
@@ -379,7 +425,7 @@ void report_cell(const status_t *s, int cell, char *buf, size_t cap)
     case RC_BLOCKERR: if (v && has_blocks(r)) block_errors_text(&b, r); break;
     case RC_RETRAINS: retrains_text(&b, r); break;
     case RC_SHIFTS: shifts_text(&b, r); break;
-    case RC_ID: if (v && r->id_len > 0) report_id(&b, r); break;
+    case RC_ID: if (v && r->id_len > 0) id_text(&b, r); break;
     default: break;
     }
     if (sb_end(&b) < 0 && cap) buf[0] = 0;

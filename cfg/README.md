@@ -810,6 +810,17 @@ have gets no line.
 - *Remote ID* is the manufacturer ID that the caller's modem put into its
   V.42 XID frame, if any. It is whatever that modem sent: printable ASCII is
   shown as it is, any other octet as `<0xNN>`, and at most 64 octets are kept.
+  When the ID is a known one, who made the modem stands behind it in
+  brackets, as in `Remote ID: Flash (ZyXEL V.34)`; any other ID stands alone.
+  The table (`known_id` in `report.c`) comes from one third-party manual, the
+  documentation of the ID_SDL 4.03 Courier firmware, appendix 1, and "HST"
+  from U.S. Robotics' own firmware. It therefore names the maker and at most
+  the family, not the model. An ID must be equal to the listed one; only
+  after `USR:ID_SDL ` and `HTS:` may other text follow. Open: the manual also
+  lists `00` and `00'MIC'00`, whose octets it does not make clear, so they
+  are left out; nor does it say whether the quotation marks it prints around
+  parts of the longer USR and HTS forms are sent, and an ID with them has no
+  name here.
 - *Level* and *SNR* at the end are taken once a second while data moves. The
   first second after a start, a retrain or a change of speed is left out, and
   so are the second before a stop and the last three seconds of the call,
@@ -853,7 +864,8 @@ after such a request; with no page open nothing is computed.
 `status.json` has the report of the call in progress as `report` (`null`
 without one), and `/calls/log.json` that of the logged call: `connect` and
 `last` (the two moments), the ranges `level_dbm0` and `snr_db`, the counts,
-and `remote_id`. The start-up recording's JSON has it without `remote_id`.
+and `remote_id`, with `remote_id_name` for a known one. The start-up
+recording's JSON has it without both.
 
 An answered V.FC call's text ends with its start-up as our receiver saw
 it (libv90modem's `v90m_get_vfc_start`): the start-up's error ("none" for
