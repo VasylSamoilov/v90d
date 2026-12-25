@@ -19,6 +19,7 @@ typedef struct {
 static mem_t *m;                        /* NULL: no faxes */
 static size_t m_size, store_size;
 static int    retry, wanted;
+static fax_totals_t totals;             /* they outlive the memory */
 static uint32_t clock_ms;               /* of the last block */
 
 static size_t up(size_t n) { return (n + 15u) & ~(size_t)15u; }
@@ -59,6 +60,7 @@ void faxsvc_apply(const cfg_t *c, unsigned long (*available)(void))
     fax_init(&m->store, p + head, store_size, (v90mfax_dec_t *)(void *)(p + up(sizeof(mem_t))));
     for (i = 0; i < n_ports; i++) {
         faxcall_init(&m->call[i], &m->store, p + up(sizeof(mem_t)) + dec + (size_t)i * one, i + 1);
+        m->call[i].totals = &totals;
         srv_set_fax(&S[i], &m->call[i]);
     }
     logf_(CFG_LOG_INFO, "fax: %s answers on every line; %u KB for the pages", c->fax_number, (unsigned)(store_size / 1024));
@@ -106,6 +108,7 @@ static int json(void *ctx, char *buf, size_t cap)
     sb_puts(&b, ",\"calls\":[");
     for (i = 0; m && i < n_ports; i++) {
         const faxcall_t *c = &m->call[i];
+        const fax_speed_t *v;
         v90mfax_page p; uint32_t octets; int at;
         if (!c->running) continue;
         if (any++) sb_putc(&b, ',');
@@ -113,7 +116,14 @@ static int json(void *ctx, char *buf, size_t cap)
         num(&b, "phase", c->st.reserved[V90MFAX_ST_PHASE]);
         num(&b, "rate", c->st.bitrate);
         num(&b, "ecm", c->st.ecm);
+        v = faxlog_speed(&c->last.rec);
+        if (v && v->rate == c->st.bitrate) num(&b, "mod", v->mod);
         num(&b, "snr10", c->st.snr_db10);
+        if (c->st.rx_level > 0) num(&b, "dbm0", faxlog_dbm0(c->st.rx_level));
+        num(&b, "rows", c->st.reserved[V90MFAX_ST_ROWS]);
+        num(&b, "badrows", c->st.reserved[V90MFAX_ST_BAD_ROWS]);
+        num(&b, "trains", c->last.rec.trains);
+        num(&b, "failed", c->last.rec.failed);
         num(&b, "frames", c->st.reserved[V90MFAX_ST_FRAMES]);
         num(&b, "bad", c->st.reserved[V90MFAX_ST_BAD_FRAMES]);
         num(&b, "s", (long)(c->blocks / (8000 / FAXCALL_BLOCK)));
@@ -121,9 +131,9 @@ static int json(void *ctx, char *buf, size_t cap)
         /* the page coming in: coding, pixels across, pixels a metre across and down */
         num(&b, "page", at = faxcall_live(c, &p, &octets));
         if (at) {
-            const int32_t v[4] = { p.coding, p.width, p.xres, p.yres };
+            const int32_t form[4] = { p.coding, p.width, p.xres, p.yres };
             sb_puts(&b, ",\"form\":");
-            for (k = 0; k < 4; k++) { sb_putc(&b, k ? ',' : '['); sb_i32(&b, v[k]); }
+            for (k = 0; k < 4; k++) { sb_putc(&b, k ? ',' : '['); sb_i32(&b, form[k]); }
             sb_putc(&b, ']');
         }
         sb_puts(&b, ",\"from\":"); text(&b, c->st.far_id);
@@ -189,21 +199,42 @@ static int act(void *ctx, uint32_t id, int what)
     return 0;
 }
 
-const httpd_fax_t faxsvc_http = { json, data, live, tiff, act, NULL };
-
-static const char *result(const fax_t *f)
+static int log_(void *ctx, uint32_t id, char *buf, size_t cap)
 {
-    if (f->state == FAX_RECEIVING) return "Receiving";
-    if (f->flags & FAX_CUT) return "No room for the next page";
-    switch (f->end) {
-    case V90MFAX_DONE:           return "Complete";
-    case V90MFAX_PAGE_LOST:      return "A page is missing";
-    case V90MFAX_FAR_DISCONNECT: return "The sender hung up early";
-    case V90MFAX_LOST:           return "The line was lost";
-    case V90MFAX_STOPPED:        return "Ended here";
-    case V90MFAX_NO_REPLY:       return "The sender stopped answering";
-    default:                     return "Not complete";
+    fax_t *f = m && id ? fax_by_id(&m->store, id) : NULL, now;
+    int i;
+    (void)ctx;
+    if (!id && totals.none.state != FAX_FREE) return faxlog_text(NULL, &totals.none, buf, cap);
+    if (!f) return -1;
+    /* the record of a fax that is still coming is the call's */
+    for (i = 0; f->state == FAX_RECEIVING && i < n_ports; i++) {
+        const faxcall_t *c = &m->call[i];
+        if (!c->running || c->f != f) continue;
+        now = *f;
+        now.rec = c->last.rec;
+        return faxlog_text(&m->store, &now, buf, cap);
     }
+    return faxlog_text(&m->store, f, buf, cap);
+}
+
+const httpd_fax_t faxsvc_http = { json, data, live, tiff, act, log_, NULL };
+
+/* the calls since the start, and how those that were not complete ended */
+static void put_totals(sbuf_t *b)
+{
+    unsigned i, any = 0;
+    if (!totals.calls) return;
+    sb_puts(b, "<p>Since the start: "); sb_u64(b, totals.calls); sb_puts(b, totals.calls > 1 ? " calls, " : " call, ");
+    sb_u64(b, totals.faxes); sb_puts(b, totals.faxes == 1 ? " fax, " : " faxes, ");
+    sb_u64(b, totals.pages); sb_puts(b, totals.pages == 1 ? " page confirmed" : " pages confirmed");
+    for (i = 0; i <= sizeof totals.end / sizeof totals.end[0]; i++) {
+        uint32_t n = i ? totals.end[i - 1] : totals.full;
+        if (!n || (i && i - 1 == V90MFAX_DONE)) continue;
+        sb_puts(b, any++ ? ", " : "<br>Not complete: "); sb_u64(b, n);
+        sb_puts(b, " x "); sb_puts(b, i ? faxlog_end((int)i - 1) : "No room for the next page");
+    }
+    if (totals.none.state != FAX_FREE) sb_puts(b, "<br><a data-pop href=\"/fax/log?id=0\">Log of the last call without a page</a>");
+    sb_puts(b, "</p>\n");
 }
 
 static void row(sbuf_t *b, const fax_t *f)
@@ -214,15 +245,18 @@ static void row(sbuf_t *b, const fax_t *f)
     sb_puts(b, "<small>Line "); sb_u64(b, f->port); sb_puts(b, "</small></td><td>");
     if (f->from[0]) sb_html(b, f->from, sizeof f->from, 0); else sb_putc(b, '-');
     sb_puts(b, "</td><td>"); sb_u64(b, f->n_pages);
-    sb_puts(b, "</td><td>"); sb_puts(b, result(f));
+    sb_puts(b, "</td><td>"); sb_puts(b, faxlog_result(f));
     if (f->state == FAX_KEPT) {
-        sb_puts(b, "<small>"); sb_u64(b, f->bitrate);
+        const fax_speed_t *v = faxlog_speed(&f->rec);
+        sb_puts(b, "<small>");
+        if (v) { sb_puts(b, faxlog_mod(v->mod)); sb_putc(b, ' '); }
+        sb_u64(b, f->bitrate);
         sb_puts(b, f->ecm ? " bit/s, error correction</small>" : " bit/s</small>");
     }
     if ((f->flags & (FAX_FETCHED | FAX_POSTED)) == FAX_FETCHED) sb_puts(b, "<small>Downloaded</small>");
     if (faxpost_state(f, clock_ms, sent, sizeof sent)[0]) { sb_puts(b, "<small>"); sb_html(b, sent, sizeof sent, 0); sb_puts(b, "</small>"); }
     sb_puts(b, "</td><td><button type=button data-fax="); sb_u64(b, f->id);
-    sb_puts(b, " hidden>View</button>");
+    sb_puts(b, " hidden>View</button> <a data-pop href=\"/fax/log?id="); sb_u64(b, f->id); sb_puts(b, "\">Log</a>");
     if (f->state == FAX_KEPT) {
         sb_puts(b, " <a href=/fax/tiff?id="); sb_u64(b, f->id);
         sb_puts(b, ">TIFF</a><form method=post action=/fax/delete><input type=hidden name=id value="); sb_u64(b, f->id);
@@ -239,7 +273,7 @@ size_t faxsvc_list(char *buf, size_t cap)
     sbuf_t b;
     const fax_t *f;
     int i, left = 0;
-    if (cap < 700) return 0;            /* the head and the tail */
+    if (cap < 2000) return 0;           /* the head, the totals and the tail */
     sb_init(&b, buf, cap - sizeof tail);
     sb_puts(&b, "<section id=faxes data-seq="); sb_u64(&b, m ? m->store.seq & 0x7fffffffu : 0);
     sb_puts(&b, "><h2>Received Faxes<span class=state>");
@@ -254,6 +288,7 @@ size_t faxsvc_list(char *buf, size_t cap)
     }
     sb_puts(&b, "<progress max="); sb_u64(&b, store_size); sb_puts(&b, " value="); sb_u64(&b, fax_used(&m->store));
     sb_puts(&b, "></progress>\n");
+    put_totals(&b);
     if (!fax_nth(&m->store, 0)) {
         sb_puts(&b, "<p>No faxes.</p></section>\n");
         return b.len;

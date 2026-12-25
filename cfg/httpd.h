@@ -40,7 +40,7 @@
  *   POST /hangup      body port=N&call=M, a line's Hang up button: sets
  *                     hangup_call (the checks of /restart and of a form;
  *                     409 when that call is not the line's or cannot be ended)
- *   GET /fax.json, /fax/data, /fax/live, /fax/tiff, POST /fax/done, /fax/delete,
+ *   GET /fax.json, /fax/data, /fax/live, /fax/tiff, /fax/log, POST /fax/done, /fax/delete,
  *   /fax/post         the received faxes: see httpd_on_fax()
  *   GET, POST /dreamcast/now   the box's Dreamcast Now profile: see
  *                     httpd_on_dcnow()
@@ -241,6 +241,9 @@ typedef struct {
      * sent to [fax] post_url again. -1: not there, or
      * still coming */
     int    (*act)(void *ctx, uint32_t id, int what);
+    /* the log of a fax, plain ASCII, or with id 0 of the last call that left
+     * none: the length, or -1 when there is none */
+    int    (*log)(void *ctx, uint32_t id, char *buf, size_t cap);
     void   *ctx;
 } httpd_fax_t;
 
@@ -372,6 +375,8 @@ void httpd_on_dcnow(httpd_t *h, const httpd_dcnow_t *d);
  *       what is not sure to be kept yet; 404 when the page began anew
  *   GET /fax/tiff?id=N                the fax as a file; once all of it has
  *       gone out, it counts as downloaded (HTTPD_FAX_DONE)
+ *   GET /fax/log?id=N                 how that call went, as text; N 0: the
+ *       last call that left no fax
  *   POST /fax/done, /fax/delete, /fax/post  body id=N, the checks of every form:
  *       303 to /fax, or 409
  * The page itself, /fax, is one of the settings pages. */

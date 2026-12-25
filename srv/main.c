@@ -936,9 +936,12 @@ static void log_last_call(int port)
           (unsigned)h->down_bps, (unsigned)h->up_bps, (unsigned)h->duration_s);
     if (S[port].fax_call && h->modulation == ST_MOD_FAX) {
         /* no modem ran: s->dce is an earlier call's */
-        const v90mfax_status *f = &S[port].fax->st;
-        logf_(CFG_LOG_INFO, "%s  fax: %d pages confirmed%s, end %d, SNR %d.%d dB", who, f->pages,
-              f->ecm ? " with error correction" : "", f->ended, f->snr_db10 / 10, f->snr_db10 > 0 ? f->snr_db10 % 10 : 0);
+        char say[400];
+        int i;
+        for (i = 0; i < 2; i++) {
+            faxlog_line(&S[port].fax->last, i, say, sizeof say);
+            if (say[0]) logf_(CFG_LOG_INFO, "%s  %s", who, say);
+        }
         return;
     }
     modem_event(port, CFG_LOG_INFO, "call ended: %s, %u/%u bit/s, duration %u s",

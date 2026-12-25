@@ -12,7 +12,7 @@
 #define V90D_FAXCALL_H
 #include <stddef.h>
 #include <stdint.h>
-#include "faxstore.h"
+#include "faxlog.h"
 
 #define FAXCALL_BLOCK 80
 #define FAXCALL_MAX_S 3600      /* the longest call, seconds */
@@ -30,6 +30,12 @@ typedef struct {
     int         page;           /* the one to look at now, from 1; 0: none yet */
     uint32_t    view;           /* another number when that page begins anew, or another one does */
     uint32_t    octets;         /* what there is of it */
+    fax_t       last;           /* this call or the last one, also when it left no page: what faxlog_text
+                                   shows of it. id 0; ->time, ->port, ->rec from its beginning on */
+    faxlog_t    log;
+    int         closing;        /* a page is over, and not answered yet */
+    uint8_t     again;          /* fax_how_t's, of the page under way */
+    fax_totals_t *totals;       /* the owner's, or NULL */
     int         n;
     int16_t     rx[FAXCALL_BLOCK], tx[FAXCALL_BLOCK];
 } faxcall_t;

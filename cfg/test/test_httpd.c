@@ -2202,9 +2202,15 @@ static int fx_act(void *ctx, uint32_t id, int what)
     return 0;
 }
 
+static int fx_log(void *ctx, uint32_t id, char *buf, size_t cap)
+{
+    (void)ctx;
+    return id == 5 || id == 0 ? snprintf(buf, cap, "Fax %u\n", (unsigned)id) : -1;
+}
+
 static void test_fax(void)
 {
-    static const httpd_fax_t fx = { fx_json, fx_data, fx_live, fx_tiff, fx_act, NULL };
+    static const httpd_fax_t fx = { fx_json, fx_data, fx_live, fx_tiff, fx_act, fx_log, NULL };
     const char *here = "Host: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n";
     char req[300];
     resp_t r;
@@ -2298,7 +2304,17 @@ static void test_fax(void)
     }
     CHECK_EQ_I(fx_did[HTTPD_FAX_DONE], 1);
 
-    /* the two posts, with the checks of every form */
+    /* how the call went; 0 is the last one that left no fax */
+    len = exchange("GET /fax/log?id=5 HTTP/1.0\r\n\r\n", resp, sizeof resp);
+    CHECK(parse_resp(resp, len, &r) && r.code == 200 && r.body_len == 6 && !memcmp(r.body, "Fax 5\n", 6));
+    CHECK(strstr(resp, "\r\nContent-Type: text/plain") != NULL);
+    CHECK_EQ_I(code_of("GET /fax/log?id=0 HTTP/1.0\r\n\r\n"), 200);
+    CHECK_EQ_I(code_of("GET /fax/log?id=6 HTTP/1.0\r\n\r\n"), 404);
+    CHECK_EQ_I(code_of("GET /fax/log HTTP/1.0\r\n\r\n"), 400);
+    CHECK_EQ_I(code_of("GET /fax/log?id=5 HTTP/1.0\r\nHost: box.example\r\n\r\n"), 403);
+    CHECK_EQ_I(post_to("/fax/log", here, "id=5"), 405);
+
+    /* the posts, with the checks of every form */
     CHECK_EQ_I(code_of("GET /fax/delete?id=5 HTTP/1.0\r\n\r\n"), 405);
     CHECK_EQ_I(post_to("/fax/delete", "Origin: http://evil.example\r\nHost: 192.168.1.2\r\n", "id=5"), 403);
     CHECK_EQ_I(post_to("/fax/delete", "Host: box.example\r\nOrigin: http://box.example\r\n", "id=5"), 403);

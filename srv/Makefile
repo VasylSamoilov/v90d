@@ -21,7 +21,7 @@ PPP_SRC := $(addprefix ../ppp/,ppp_md5.c ppp_crypto.c ppp_hdlc.c ppp_fsm.c ppp_d
 CFG_SRC := ../cfg/config.c ../cfg/status.c ../cfg/report.c ../cfg/rating.c ../cfg/sbuf.c ../cfg/pagetop.c
 # everything portable that goes into the daemon
 # (the modem and V.42: libv90modem)
-CORE_SRC := srv.c faxstore.c faxcall.c linerep.c diagcap.c dialout.c callspec.c rfc2217.c console.c dclist.c dcnow.c upnp.c saturn.c stun.c bbs.c svc.c bbssig.c ed25519.c telnet.c bbsdial.c line.c ../tel/tel.c ../dce/dce.c $(PPP_SRC) $(CFG_SRC)
+CORE_SRC := srv.c faxstore.c faxcall.c faxlog.c linerep.c diagcap.c dialout.c callspec.c rfc2217.c console.c dclist.c dcnow.c upnp.c saturn.c stun.c bbs.c svc.c bbssig.c ed25519.c telnet.c bbsdial.c line.c ../tel/tel.c ../dce/dce.c $(PPP_SRC) $(CFG_SRC)
 # test side: the calling DCE and PPP client; the simulated line and caller
 # are in the library's dev archive (linked last, after the sources)
 SIM_SRC := ../dce/test/caller.c ../ppp/test/pppc.c $(LIBV90M_DEV)
@@ -61,8 +61,8 @@ VERSION := $(shell cat ../fw/VERSION 2>/dev/null || echo dev)
 DAEMON_DEF := -DV90D_VERSION='"$(VERSION)"'
 NS_IN := test/ns_call.c tun.c $(filter-out $(call src2obj,$(OBJ),srv.c linerep.c dialout.c ../tel/tel.c ../dce/dce.c),$(CORE_OBJ)) $(SIM_OBJ)
 
-RIG_IN := ../rig/pppcall.c $(filter-out $(call src2obj,$(OBJ),srv.c linerep.c svc.c dialout.c ../tel/tel.c $(CFG_SRC)),$(CORE_OBJ)) $(SIM_OBJ)
-RIG_IN_ARM := ../rig/pppcall.c $(filter-out $(call src2obj,$(OBJ_ARM),srv.c linerep.c svc.c dialout.c ../tel/tel.c $(CFG_SRC)),$(CORE_OBJ_ARM)) $(SIM_OBJ_ARM)
+RIG_IN := ../rig/pppcall.c $(filter-out $(call src2obj,$(OBJ),srv.c faxcall.c faxlog.c linerep.c svc.c dialout.c ../tel/tel.c $(CFG_SRC)),$(CORE_OBJ)) $(SIM_OBJ)
+RIG_IN_ARM := ../rig/pppcall.c $(filter-out $(call src2obj,$(OBJ_ARM),srv.c faxcall.c faxlog.c linerep.c svc.c dialout.c ../tel/tel.c $(CFG_SRC)),$(CORE_OBJ_ARM)) $(SIM_OBJ_ARM)
 $(BUILD)/test_rig: test/test_rig.c $(RIG_IN) $(HDRS) ../rig/pppcall.h
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(INC) -I../rig -o $@ test/test_rig.c $(RIG_IN) $(LDLIBS)
@@ -373,7 +373,7 @@ $(BUILD)/arm_test_xlat: test/test_xlat.c xlat.c xlat.h bbsdial.c bbsdial.h | $(B
 # test_reports has flags of its own (the daemon's includes, its version,
 # sections): its objects are in a directory of their own, compiled with them.
 OBJ_REP   := $(BUILD)/obj-reports
-REP_SRC   := test/test_reports.c job.c logout.c srv.c faxstore.c faxcall.c faxsvc.c faxpost.c linerep.c diagjson.c diagcap.c diagsvc.c callspec.c dcnowsvc.c ../cfg/httpd.c ../cfg/dcprof.c $(CFG_SRC) ../dce/dce.c
+REP_SRC   := test/test_reports.c job.c logout.c srv.c faxstore.c faxcall.c faxlog.c faxsvc.c faxpost.c linerep.c diagjson.c diagcap.c diagsvc.c callspec.c dcnowsvc.c ../cfg/httpd.c ../cfg/dcprof.c $(CFG_SRC) ../dce/dce.c
 REP_OBJ   := $(call src2obj,$(OBJ_REP),$(REP_SRC))
 REP_FLAGS := $(CFLAGS) $(DAEMON_INC) -I$(BUILD)/synthetic -I$(BUILD) $(DAEMON_DEF) -ffunction-sections -fdata-sections
 REP_DEPS  := main.c logout.h $(HDRS) $(BUILD)/build_epoch.h $(PAGE_GZ) $(BUILD)/synthetic/diagtoken.h

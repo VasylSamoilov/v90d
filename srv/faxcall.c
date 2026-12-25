@@ -19,9 +19,12 @@ static void no_room(faxcall_t *c)
 static void page_begin(void *user, const v90mfax_page *p)
 {
     faxcall_t *c = user;
+    int same = p->reserved[V90MFAX_PAGE_AGAIN];
+    uint8_t before = c->again & 0x7F;
     if (c->lost) return;
+    c->again = same == V90MFAX_NEXT_PAGE ? 0 : (uint8_t)((before < 0x7F ? before + 1 : before) | (same == V90MFAX_MAYBE_SAME ? FAX_AGAIN_MAYBE : 0));
     if (!c->f && !(c->f = fax_begin(c->store, c->port, c->time))) { no_room(c); return; }
-    if (p->reserved[V90MFAX_PAGE_AGAIN] == V90MFAX_SAME_PAGE) fax_page_drop(c->store, c->f);
+    if (same == V90MFAX_SAME_PAGE) fax_page_drop(c->store, c->f);
     if (fax_page_begin(c->store, c->f, p)) no_room(c);
 }
 
@@ -39,7 +42,26 @@ static void page_end(void *user, int good, long rows, long bad)
 {
     faxcall_t *c = user;
     if (c->lost) v90mfax_stop(c->fax);
-    else fax_page_end(c->store, c->f, good, rows, bad);
+    else { fax_page_end(c->store, c->f, good, rows, bad); c->closing = 1; }
+}
+
+/* how the page came, once our answer to it is known or none will be */
+static void page_how(faxcall_t *c, int answer)
+{
+    fax_page_t *p = c->f ? fax_last_page(c->store, c->f) : NULL;
+    if (p && !c->lost) {
+        faxlog_page(&c->log, &p->how);
+        p->how.answer = (uint8_t)answer;
+        p->how.again = c->again;
+    }
+    c->closing = 0;
+}
+
+static void on_event(void *user, const v90mfax_event *e)
+{
+    faxcall_t *c = user;
+    faxlog_event(&c->log, &c->last.rec, e);
+    if (c->closing && e->type == V90MFAX_EV_FRAME && e->tx && faxlog_is_answer(e->fcf)) page_how(c, e->fcf & 0x7F);
 }
 
 /* what there is to look at: the store's page (or NULL) and, when more than 0
@@ -93,7 +115,13 @@ int faxcall_begin(faxcall_t *c, const char *id, int max_rate, int tx_level, uint
     memcpy(cfg.id, id, n); cfg.id[n] = 0;
     cfg.user = c;
     cfg.page_begin = page_begin; cfg.write = page_write; cfg.page_end = page_end;
-    if (v90mfax_init(c->fax, &cfg)) return -1;
+    if (v90mfax_init(c->fax, &cfg) || v90mfax_on_event(c->fax, on_event)) return -1;
+    memset(&c->last, 0, sizeof c->last);
+    c->last.state = FAX_RECEIVING;
+    c->last.port = (uint8_t)c->port; c->last.time = time;
+    c->last.first = c->last.last = FAX_NONE;
+    faxlog_begin(&c->log, &c->last.rec);
+    c->closing = 0; c->again = 0;
     memset(&c->st, 0, sizeof c->st);
     c->st.size = sizeof c->st;
     c->st.ended = V90MFAX_RUNNING;
@@ -110,18 +138,37 @@ int faxcall_begin(faxcall_t *c, const char *id, int max_rate, int tx_level, uint
 static void finish(faxcall_t *c, int why)
 {
     size_t i;
+    int kept = 0;
+    fax_t *l = &c->last;
+    const fax_page_t *page = c->f ? fax_last_page(c->store, c->f) : NULL;
     c->running = 0;
     c->st.ended = why;
-    if (!c->f) return;
-    c->f->bitrate = (uint16_t)c->st.bitrate;
-    c->f->ecm = c->st.ecm != 0;
+    faxlog_cut(&c->log, c->blocks * (FAXCALL_BLOCK / 8));
+    if (c->closing || (page && page->state == FAX_PAGE_OPEN)) page_how(c, 0);
+    l->state = FAX_KEPT;
+    l->end = (uint8_t)why;
+    l->seconds = (uint16_t)(c->blocks / (8000 / FAXCALL_BLOCK));
+    l->bitrate = (uint16_t)c->st.bitrate;
+    l->ecm = c->st.ecm != 0;
+    l->good = (uint8_t)c->st.pages;
     /* the number came over the line: printable ASCII only */
-    for (i = 0; i + 1 < sizeof c->f->from && c->st.far_id[i]; i++)
-        c->f->from[i] = c->st.far_id[i] >= 0x20 && c->st.far_id[i] < 0x7f ? c->st.far_id[i] : '?';
-    c->f->from[i] = 0;
-    if (c->lost) c->f->flags |= FAX_CUT;
-    fax_end(c->store, c->f, c->blocks / (8000 / FAXCALL_BLOCK), (v90mfax_end)why);
-    c->f = NULL;
+    for (i = 0; i + 1 < sizeof l->from && c->st.far_id[i]; i++)
+        l->from[i] = c->st.far_id[i] >= 0x20 && c->st.far_id[i] < 0x7f ? c->st.far_id[i] : '?';
+    l->from[i] = 0;
+    if (c->lost) l->flags |= FAX_CUT;
+    if (c->f) {
+        c->f->bitrate = l->bitrate;
+        c->f->ecm = l->ecm;
+        c->f->good = l->good;
+        memcpy(c->f->from, l->from, sizeof l->from);
+        c->f->flags |= l->flags;
+        c->f->rec = l->rec;
+        fax_end(c->store, c->f, c->blocks / (8000 / FAXCALL_BLOCK), (v90mfax_end)why);
+        kept = c->f->state == FAX_KEPT;
+        c->f = NULL;
+    }
+    if (c->totals) faxlog_count(c->totals, l, kept);
+    c->store->seq++;
 }
 
 int faxcall_tick(faxcall_t *c, int16_t rx, int16_t *tx)
@@ -137,6 +184,7 @@ int faxcall_tick(faxcall_t *c, int16_t rx, int16_t *tx)
     if (c->st.ended == V90MFAX_RUNNING) {
         v90mfax_page p; uint32_t octets;
         int page = faxcall_live(c, &p, &octets);
+        c->last.rec.phase = (uint8_t)c->st.reserved[V90MFAX_ST_PHASE];
         if (page != c->page || octets < c->octets) c->view++;
         c->page = page; c->octets = octets;
         return 1;
@@ -152,5 +200,7 @@ void faxcall_stop(faxcall_t *c)
 
 void faxcall_gone(faxcall_t *c)
 {
-    if (c->running) finish(c, V90MFAX_LOST);
+    if (!c->running) return;
+    c->last.rec.cut = 1;
+    finish(c, V90MFAX_LOST);
 }

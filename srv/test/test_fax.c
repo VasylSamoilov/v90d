@@ -21,6 +21,7 @@ static srv_t S;
 static faxstore_t store;
 static uint8_t mem[FAX_STORE_MAX];
 static faxcall_t fc;
+static fax_totals_t totals;
 static v90mfax_dec_t *dec;
 static channel_t CH;
 static int hook;
@@ -77,13 +78,14 @@ static int read_page(void *u, uint8_t *b, int max)
     memcpy(b, tx.q + tx.qp, (size_t)max); tx.qp += max;
     return max;
 }
+static const char *sender_id = "+1 555 0199";
 static void sender(unsigned rates, int ecm, int coding, int pages)
 {
     v90mfax_cfg c;
     v90mfax_cfg_default(&c);
     c.calling = 1; c.rates = rates; c.ecm = ecm;
     c.codings = 1u << V90MFAX_MH | 1u << V90MFAX_MR | (ecm ? 1u << V90MFAX_MMR : 0);
-    strcpy(c.id, "+1 555 0199");
+    strcpy(c.id, sender_id);
     c.next_page = next_page; c.peek_page = peek_page; c.read = read_page; c.rewind = rewind_page;
     v90mfax_enc_destroy(tx.enc); memset(&tx, 0, sizeof tx);
     tx.pages = pages; tx.coding = coding; tx.yres = 7700;
@@ -105,12 +107,19 @@ static int noise(int peak) { rnd = rnd * 1664525u + 1013904223u; return (int)(rn
 static struct { size_t n; uint8_t b[FAX_STORE_MAX]; } seen_of[4];      /* by page */
 static long ahead;                  /* the most octets seen that the store did not have yet */
 static int  views, live_wrong;
+static int  told;                   /* during page 1: 1 SNR, 2 level, 4 rows, 8 frames */
 static void look(void)
 {
     static uint32_t view; static int at_page;
     v90mfax_page p; uint32_t len; size_t k; int n = faxcall_live(&fc, &p, &len);
     const fax_page_t *q = n && fc.f ? fax_page(&store, fc.f, n) : NULL;
     if (!n) return;
+    if (fc.st.reserved[V90MFAX_ST_PHASE] == V90MFAX_PH_PAGE && n == 1) {
+        if (fc.st.snr_db10 > 0) told |= 1;
+        if (fc.st.rx_level > 0) told |= 2;
+        if (fc.st.reserved[V90MFAX_ST_ROWS] > 0) told |= 4;
+        if (fc.st.reserved[V90MFAX_ST_FRAMES] > 0) told |= 8;
+    }
     if (n > 3 || p.width != 1728 || p.coding != tx.coding || p.yres != tx.yres) { live_wrong++; return; }
     if (fc.view != view || !views) { views++; view = fc.view; seen_of[n].n = 0; }
     else if (n != at_page) live_wrong++;
@@ -159,12 +168,13 @@ static void setup(cfg_t *c)
     cc.echo_gain = 0.15; cc.echo_delay = 21; cc.full_scale = 32124.0; cc.seed = 3;
     channel_init(&CH, &cc);
     hook = calling = 0; s_tx = 0xFF; c_tx = 0; now = 0; hurt_trains = trains = 0; hurt_page = 0;
-    memset(seen_of, 0, sizeof seen_of); ahead = 0; views = live_wrong = 0;
+    memset(seen_of, 0, sizeof seen_of); ahead = 0; views = live_wrong = told = 0;
     cfg_default(c);
     strcpy(c->line_number, "5551234"); strcpy(c->fax_number, FAXNUM); strcpy(c->admin_password, "x");
     if (!fmem) { fmem = malloc(v90mfax_size()); dec = malloc(v90mfax_dec_size()); }
     fax_init(&store, mem, sizeof mem, dec);
     faxcall_init(&fc, &store, fmem, 1);
+    memset(&totals, 0, sizeof totals); fc.totals = &totals;
     srv_init(&S, c, 41, NULL, NULL);
     srv_set_fax(&S, &fc);
     srv_set_clock(&S, 1800000000u);
@@ -223,6 +233,23 @@ static int sent_ok(void)
     return st.pages;
 }
 
+/* the log of a fax, or of the last call */
+static char text[40000];
+static int show_logs;                   /* they are printed */
+static int says(const char *z) { return strstr(text, z) != NULL; }
+static void read_log(const fax_t *f)
+{
+    text[0] = 0;
+    CHECK(faxlog_text(&store, f, text, sizeof text) > 0);
+    if (show_logs) puts(text);
+}
+static int how_many(const char *z)
+{
+    const char *p = text; int n = 0;
+    while ((p = strstr(p, z)) != NULL) { n++; p++; }
+    return n;
+}
+
 /* ---- the tests ---- */
 static void rates(int ecm)
 {
@@ -256,6 +283,29 @@ static void rates(int ecm)
             CHECK_EQ_I(p->coding, coding); CHECK_EQ_I(p->yres, 7700);
             check_page(f, k, k - 1, ROWS); check_seen(f, k, k);
         }
+        /* the record: a failed training each for the hurt ones, and a step down after it */
+        {
+            const fax_rec_t *r = &f->rec; char z[80];
+            CHECK_EQ_I(r->failed, m[i].hurt); CHECK_EQ_I(r->trains, m[i].hurt + 1); CHECK_EQ_I(r->retrains, 0);
+            CHECK(r->n_speeds >= 1 && r->n_speeds <= m[i].hurt + 1 && faxlog_speed(r)->rate == m[i].want);
+            for (k = 1; k < r->n_speeds; k++) CHECK(r->speed[k].why == FAX_WHY_TRAINING && r->speed[k].rate < r->speed[k-1].rate);
+            CHECK(!r->crps && !r->late && !r->repeats && r->min_snr10 > 200 && r->min_level > 100 && r->dcn && f->good == 2);
+            for (k = 1; k <= 2; k++) {
+                const fax_page_t *p = fax_page(&store, f, k); const fax_how_t *h = &p->how;
+                long ms = (long)p->octets * 8000 / m[i].want;
+                CHECK(h->rate == m[i].want && h->answer == 0x31 && !h->again && h->snr10 > 200 && h->level > 100);
+                CHECK((long)h->ms > ms - 100 && (long)h->ms < ms * 5 / 4 + 1500);
+                CHECK(ecm ? h->blocks == 1 && !h->pprs && !h->frames && !h->eors && !h->ctcs : !h->blocks);
+            }
+            read_log(f);
+            CHECK(says("From (TSI): +1 555 0199\n") && says("Result: Complete after") && !says("Cause:") && !says("Offered by the sender"));
+            CHECK(says("CED tone") && says("sent      DIS") && says("received  TSI") && says("sent      CFR") && says("received  DCN"));
+            CHECK_EQ_I(how_many("sent      FTT"), m[i].hurt); CHECK_EQ_I(how_many(": the training failed\n"), r->n_speeds - 1);
+            CHECK_EQ_I(how_many("answer MCF"), 2);
+            snprintf(z, sizeof z, "Chosen by the sender (DCS): %s %d bit/s; %s", faxlog_mod(faxlog_speed(r)->mod), m[i].want, ecm ? "error correction, frames of" : "no error correction");
+            CHECK(says(z));
+        }
+        CHECK_EQ_I(told, ecm ? 1 | 2 | 8 : 1 | 2 | 4);
         CHECK_EQ_I(views, 2);
         if (ecm) CHECK(ahead > 1000); else CHECK_EQ_I(ahead, 0);
         h = status_call(&S.status, 0);
@@ -279,6 +329,15 @@ static void refused(int ecm)
     if (!f) return;
     for (i = 1; i <= f->n_pages; i++) { const fax_page_t *p = fax_page(&store, f, i); n++; if (p->state == FAX_PAGE_GOOD) { good++; check_page(f, i, 0, ROWS); } }
     CHECK_EQ_I(good, 1); check_seen(f, n, n);
+    read_log(f);
+    if (ecm) {
+        const fax_how_t *h = &fax_page(&store, f, 1)->how;
+        CHECK(h->pprs >= 1 && h->frames >= 1 && h->blocks == 1 && h->answer == 0x31 && says("frames asked for again") && says("PPR: frames asked for again, "));
+        CHECK_EQ_I(f->rec.retrains, 0);
+    } else {
+        CHECK(f->rec.retrains >= 1 && how_many("sent      RTN") == 1 && says("after the first page 1\n"));
+        CHECK(fax_page(&store, f, n)->how.answer == 0x31 && (fax_page(&store, f, n)->how.again & 0x7F) == 1 && says("sent again 1 time"));
+    }
     if (!ecm) CHECK(views > 1);
     CHECK_EQ_I(sent_ok(), 1);
     if (ecm) CHECK_EQ_I(n, 1); else CHECK(tx.resent >= 1);
@@ -359,6 +418,12 @@ static void endings(void)
     CHECK(f && f->state == FAX_KEPT && f->end == V90MFAX_LOST && f->n_pages == 2);
     if (f) { CHECK_EQ_I(fax_page(&store, f, 1)->state, FAX_PAGE_GOOD); CHECK_EQ_I(fax_page(&store, f, 2)->state, FAX_PAGE_REFUSED); }
     CHECK_EQ_I(status_call(&S.status, 0)->end, ST_END_CALLER_HANGUP);
+    if (f) {
+        const fax_how_t *h = &fax_page(&store, f, 2)->how;
+        CHECK(f->rec.cut && h->answer == 0 && h->ms > 1000);
+        read_log(f); CHECK(says("Cause: the line was hung up, within a page or just after its signal (phase C)\n") && says("Pages: 2, 1 confirmed") && says("answer none"));
+    }
+    CHECK(totals.calls == 1 && totals.faxes == 1 && totals.pages == 1 && totals.end[V90MFAX_LOST] == 1 && totals.none.state == FAX_FREE);
     /* hung up from the page */
     sender(V90MFAX_V27TER, 0, V90MFAX_MH, 3);
     dial(FAXNUM);
@@ -374,6 +439,10 @@ static void endings(void)
     setup(&c); dial(FAXNUM);
     for (i = 0; i < 120L * FS && !(i > 30L * FS && S.tel.state != TEL_ANSWERED); i++) step(0);
     CHECK(S.tel.state == TEL_ENDED); hang_up();
+    CHECK(totals.calls == 1 && !totals.faxes && totals.none.state == FAX_KEPT && totals.none.end == fc.st.ended);
+    read_log(&totals.none); CHECK(says("no number given") && says("before anything was heard") && how_many("sent      DIS") > 3);
+    faxlog_line(&totals.none, 0, text, 200); CHECK(!strncmp(text, "fax from a sender without a number: 0 pages confirmed, ", 55));
+    faxlog_line(&totals.none, 1, text, 200); CHECK(!strncmp(text, "fax: ended before anything was heard", 36));
     CHECK(!fax_nth(&store, 0)); CHECK_EQ_I(status_call(&S.status, 0)->end, ST_END_TRAIN_FAILED);
     /* the line still takes a modem's call */
     dial("5551234");
@@ -383,14 +452,32 @@ static void endings(void)
     CHECK(status_call(&S.status, 0)->neg.valid); CHECK(status_call(&S.status, 0)->modulation == ST_MOD_NONE);
 }
 
-/* argument: one part of the test alone, 1 to 4 */
+/* a sending machine without a number */
+static void nameless(void)
+{
+    cfg_t c; const fax_t *f; char z[200];
+    setup(&c); sender_id = ""; sender(V90MFAX_V27TER | V90MFAX_V29, 0, V90MFAX_MH, 1);
+    CHECK_EQ_I(call(FAXNUM, 240), 0); hang_up();
+    sender_id = "+1 555 0199";
+    f = fax_nth(&store, 0);
+    CHECK(f && f->end == V90MFAX_DONE && !f->from[0]);
+    if (!f) return;
+    read_log(f); CHECK(says("From (TSI): no number given\n") && !says("TSI: "));
+    faxlog_line(f, 0, z, sizeof z);
+    CHECK(!strncmp(z, "fax from a sender without a number: 1 page confirmed, Complete; V.29 9600 bit/s, SNR ", 85));
+    faxlog_line(f, 1, z, sizeof z); CHECK(!z[0]);
+}
+
+/* argument: one part of the test alone, 1 to 5; a second one: the logs are printed */
 int main(int argc, char **argv)
 {
     int one = argc > 1 ? atoi(argv[1]) : 0;
+    show_logs = argc > 2;
     if (!one || one == 1) rates(0);
     if (!one || one == 2) rates(1);
     if (!one || one == 3) { refused(0); refused(1); full(0); full(1); }
     if (!one || one == 4) endings();
+    if (!one || one == 5) nameless();
     printf("  the longest call: %ld ms\n", max_ms);
     v90mfax_destroy(snd); v90mfax_enc_destroy(tx.enc); free(dec); free(fc.fax);
     T_REPORT("test_fax");

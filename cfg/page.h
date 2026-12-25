@@ -445,7 +445,8 @@ void page_rail(sbuf_t *b, const char *help);
  *   it, the graph of the report and spectrum of the same reply, as in the
  *   live graph's window. Copy and Close are under all; Copy
  *   copies the text alone from any tab (the text's panel, when not
- *   shown, is put off the screen, so that it can still be selected);
+ *   shown, is put off the screen, so that it can still be selected). The log
+ *   of a fax (/fax/log) is shown alone, without tabs;
  * - a link marked data-form (the Dreamcast Now profile's Edit profile)
  *   opens a window of the same kind with the form of the page it leads to
  *   (its form id=dcp), Close and Esc, Tab round inside; Save posts it
@@ -716,7 +717,7 @@ void page_rail(sbuf_t *b, const char *help);
     " var r=new XMLHttpRequest(),mine=++ask;\n" \
     " r.onreadystatechange=function(){\n" \
     "  if(r.readyState!==4||mine!==ask)return;\n" \
-    "  if(r.status===200&&/^text\\/plain/.test(r.getResponseHeader('Content-Type')||''))show(r.responseText,a.href.indexOf('/live')<0?a.href.split('?')[1]:'',a.className==='thumb');\n" \
+    "  if(r.status===200&&/^text\\/plain/.test(r.getResponseHeader('Content-Type')||''))show(r.responseText,a.pathname!=='/fax/log'&&a.href.indexOf('/live')<0?a.href.split('?')[1]:'',a.className==='thumb');\n" \
     "  else window.location.href=a.href;\n" \
     " };\n" \
     " r.open('GET',a.href,true);r.send();\n" \
@@ -1170,7 +1171,7 @@ void page_rail(sbuf_t *b, const char *help);
     "    if(dialog!==pop)return;\n" \
     "    if(!whole&&k)return v.more(got);\n" \
     "    var e=v.dec.end(),b=make('button','','Save as PNG',head);\n" \
-    "    if(e.bad)head.firstChild.data+=', '+e.bad+' damaged rows';\n" \
+    "    if(e.bad)head.firstChild.data+=', '+e.bad+' damaged row'+(e.bad>1?'s':'');\n" \
     "    pop.stops.push(b);b.onclick=function(){v.plain().toBlob(function(o){save('fax-'+id+'-'+n+'.png',o);if(f.pages.length===1&&f.state===2)fetched(id);});};\n" \
     "    if(e.rows)all.push({w:g[1],h:e.rows,k:g[0],x:g[2],y:g[3],o:v.dec.octets()});\n" \
     "    page(n+1);\n" \
@@ -1188,8 +1189,8 @@ void page_rail(sbuf_t *b, const char *help);
     "   }\n" \
     "   n=c.page;\n" \
     "   l.text.textContent=['Starting','Agreeing on how to send','Testing the line','Receiving page '+n,'Between pages'][n||c.phase!==3?c.phase:0]+\n" \
-    "    (c.rate?', '+c.rate+' bit/s':'')+(c.ecm?', error correction':'')+(c.from?', from '+c.from:'')+(c.snr10>0?', SNR '+(c.snr10/10).toFixed(1)+' dB':'')+\n" \
-    "    (c.frames?', '+c.frames+' frames'+(c.bad?' and '+c.bad+' damaged':''):'')+', '+c.s+' s';\n" \
+    "    (c.rate?', '+({1:'V.27ter ',2:'V.29 ',4:'V.17 '}[c.mod]||'')+c.rate+' bit/s':'')+(c.ecm?', error correction':'')+(c.from?', from '+c.from:'')+(c.dbm0?', level '+c.dbm0+' dBm0':'')+(c.snr10>0?', SNR '+(c.snr10/10).toFixed(1)+' dB':'')+\n" \
+    "    (c.frames?', '+c.frames+' frames'+(c.bad?' and '+c.bad+' damaged':''):'')+(c.rows?', '+c.rows+' rows'+(c.badrows?' and '+c.badrows+' damaged':''):'')+(c.trains?', trainings '+c.trains+(c.failed?', '+c.failed+' failed':''):'')+', '+c.s+' s';\n" \
     "   if(n){\n" \
     "    if(l.id!==c.view){l.id=c.view;l.pic.textContent='';l.view=faxview(l.pic,'/fax/live?port='+c.port+'&view='+c.view,c.form);}\n" \
     "    l.view.more(function(){});\n" \

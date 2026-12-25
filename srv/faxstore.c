@@ -115,6 +115,7 @@ int fax_page_begin(faxstore_t *s, fax_t *f, const v90mfax_page *p)
             if (q->state != FAX_PAGE_FREE) continue;
             q->state = FAX_PAGE_OPEN;
             q->rows = -1;
+            q->how.snr10 = -1;
             q->first = q->last = q->next = FAX_NONE;
             q->width = (uint16_t)p->width; q->xres = (uint16_t)p->xres; q->yres = (uint16_t)p->yres;
             q->coding = (uint8_t)p->coding;
@@ -210,6 +211,11 @@ const fax_page_t *fax_page(const faxstore_t *s, const fax_t *f, int n)
     if (n < 1) return NULL;
     for (p = f->first; p != FAX_NONE && --n; p = s->page[p].next) { }
     return p == FAX_NONE ? NULL : &s->page[p];
+}
+
+fax_page_t *fax_last_page(faxstore_t *s, const fax_t *f)
+{
+    return f->last == FAX_NONE ? NULL : &s->page[f->last];
 }
 
 int fax_delete(faxstore_t *s, uint32_t id)

@@ -7,6 +7,7 @@
 #include "test.h"
 #include "daemon.h"
 #include "faxsvc.h"
+#include "faxlog.h"
 
 srv_t S[PORTS];
 int   n_ports = 2;
@@ -51,6 +52,134 @@ static uint32_t put(int port, const char *from, int n, size_t octets, v90mfax_en
     f->bitrate = 9600;
     if (why != V90MFAX_RUNNING) fax_end(s, f, 61, why);
     return f->id;
+}
+
+/* ---- the record of a call and its log, from events ---- */
+static fax_rec_t R;
+static int ev_rate = 9600;
+static faxlog_t L;
+static void ev(int type, int ours, int fcf, const void *fif, int n, int value, unsigned long ms)
+{
+    v90mfax_event e;
+    memset(&e, 0, sizeof e);
+    e.size = sizeof e; e.type = type; e.tx = ours; e.fcf = fcf; e.fif = fif; e.fif_len = n; e.value = value; e.ms = ms;
+    e.snr_db10 = e.rx_level = -1; e.bitrate = ev_rate; e.modulation = V90MFAX_V29;
+    faxlog_event(&L, &R, &e);
+}
+static int plain(void)
+{
+    const char *z;
+    for (z = buf; *z; z++) if ((*z < 0x20 && *z != '\n') || *z > 0x7e) return 0;
+    return 1;
+}
+static void records(void)
+{
+    static fax_t f;
+    static const uint8_t dis[4] = { 0x00, 0xCE, 0xB9, 0x01 }, nss[3] = { 0xAD, 0x00, 0x80 }, nul[1] = { 0 };
+    uint8_t id[20], all[256];
+    char one[200];
+    fax_how_t how;
+    int i;
+    for (i = 0; i < 256; i++) all[i] = (uint8_t)i;
+    memset(&f, 0, sizeof f); f.state = FAX_KEPT; f.end = V90MFAX_LOST; f.first = f.last = FAX_NONE; f.port = 1;
+
+    for (i = 0; i <= V90MFAX_PAGE_LOST; i++) CHECK(faxlog_end(i) && faxlog_end(i)[0]);
+    /* nothing was heard */
+    faxlog_begin(&L, &R); f.rec = R;
+    CHECK(faxlog_text(NULL, &f, buf, sizeof buf) > 0 && has("no number given") && has("before anything was heard"));
+    CHECK(has("Chosen by the sender (DCS): not received") && has("none was tried") && !has("Offered by the sender"));
+    CHECK_EQ_I(faxlog_text(NULL, &f, buf, 8191), -1);
+
+    /* our own DIS comes back: the sender did not offer it. A DTC is its offer */
+    ev(V90MFAX_EV_FRAME, 1, 0x01, dis, 4, 0, 100);
+    ev(V90MFAX_EV_FRAME, 0, 0x01, dis, 4, 0, 300); f.rec = R;
+    CHECK(faxlog_text(NULL, &f, buf, sizeof buf) > 0 && !has("Offered by the sender") && has("perhaps our own"));
+    ev(V90MFAX_EV_FRAME, 0, 0x81, dis, 4, 0, 400); f.rec = R;
+    CHECK(faxlog_text(NULL, &f, buf, sizeof buf) > 0 && has("Offered by the sender (DTC): V.27ter, V.29"));
+
+    /* numbers of any octets, the last one first; a country code's bits turned round */
+    faxlog_begin(&L, &R);
+    memset(id, ' ', sizeof id); memcpy(id, "\"\n>b<\x80\x00" "1", 8);
+    ev(V90MFAX_EV_FRAME, 0, 0x42, id, 20, 0, 1000);
+    ev(V90MFAX_EV_FRAME, 0, 0xC3, "21", 2, 0, 1100);
+    ev(V90MFAX_EV_FRAME, 0, 0x45, all, 256, 0, 1200);
+    ev(V90MFAX_EV_FRAME, 0, 0x44, nss, 3, 0, 1300); f.rec = R;
+    CHECK(faxlog_text(NULL, &f, buf, sizeof buf) > 0 && plain());
+    CHECK(has("From (TSI): 1<0x00><0x80><b><0x0a>\"\n"));
+    CHECK(has("Subaddress (SUB): 12\n") && has("hexadecimal: b5 00 01\n"));
+    faxlog_line(&f, 0, one, sizeof one);
+    CHECK(strstr(one, "fax from 1<0x00>") == one && !strchr(one, '\n') && !strchr(one, '\x80'));
+    faxlog_line(&f, 1, one, 20); CHECK(strlen(one) < 20);
+
+    /* every code there is, with fields of every length */
+    faxlog_begin(&L, &R);
+    for (i = 0; i < 4 * 256; i++) ev(V90MFAX_EV_FRAME, i & 256, i & 255, i % 3 ? all : NULL, i % 3 ? i % 257 : 0, i, (unsigned long)i * 100u);
+    f.rec = R;
+    CHECK(faxlog_text(NULL, &f, buf, sizeof buf) > 0 && plain() && has("  ... 960 not kept\n") && has("  102.3  "));
+    CHECK(has("  3.9  ") && !has("  4.0  ") && !has("  99.9  ") && has("  100.0  "));
+    {   /* in the order of time */
+        const char *z = strstr(buf, "\nTimeline"); double at, was = -1; int k = 0;
+        for (z = z ? strchr(z + 1, '\n') : NULL; z && z[1]; z = strchr(z + 1, '\n'))
+            if (sscanf(z + 1, "%lf  %*[sr]e", &at) == 1) { CHECK(at > was); was = at; k++; }
+        CHECK_EQ_I(k, FAX_EVENTS);
+    }
+
+    /* why the speed changed: FTT, then the sender by itself, RTN, CTC */
+    faxlog_begin(&L, &R);
+    {
+        static const struct { int ours, fcf, why; } s[5] = { { 1, 0x21, 0 }, { 1, 0x22, FAX_WHY_TRAINING }, { 1, 0x21, FAX_WHY_SENDER }, { 1, 0x32, FAX_WHY_ERRORS }, { 0, 0x48, FAX_WHY_ERRORS } };
+        for (i = 0; i < 5; i++) { ev(V90MFAX_EV_FRAME, s[i].ours, s[i].fcf, NULL, 0, 0, 1); ev_rate -= 1000; ev(V90MFAX_EV_TCF, 0, 0, NULL, 0, 1500, 2); CHECK_EQ_I(R.speed[i].why, s[i].why); }
+        CHECK(R.n_speeds == 5 && R.trains == 5 && R.failed == 1);
+        ev_rate = 9600;
+    }
+
+    /* blocks: PPS, PPR, the frames again, a PPS whose MCF was lost, EOR */
+    faxlog_begin(&L, &R);
+    ev(V90MFAX_EV_FRAME, 0, 0x7D, nul, 1, 0, 1); ev(V90MFAX_EV_FRAME, 1, 0x3D, NULL, 0, 17, 2);
+    ev(V90MFAX_EV_FRAME, 0, 0x7D, nul, 1, 0, 3); ev(V90MFAX_EV_FRAME, 1, 0x31, NULL, 0, 0, 4);
+    ev(V90MFAX_EV_FRAME, 0, 0x7D, nul, 1, 0, 5); ev(V90MFAX_EV_REPEAT, 0, 0x7D, NULL, 0, 0, 5); ev(V90MFAX_EV_FRAME, 1, 0x31, NULL, 0, 0, 6);
+    ev(V90MFAX_EV_FRAME, 0, 0x48, NULL, 0, 0, 7);
+    ev(V90MFAX_EV_FRAME, 0, 0x7D, nul, 1, 0, 8); ev(V90MFAX_EV_FRAME, 1, 0x3D, NULL, 0, 3, 9);
+    ev(V90MFAX_EV_FRAME, 0, 0x73, nul, 1, 0, 10); ev(V90MFAX_EV_FRAME, 1, 0x38, NULL, 0, 0, 11);
+    faxlog_page(&L, &how);
+    CHECK_EQ_I(how.blocks, 2); CHECK_EQ_I(how.pprs, 2); CHECK_EQ_I(how.frames, 20); CHECK_EQ_I(how.ctcs, 1); CHECK_EQ_I(how.eors, 1);
+    CHECK_EQ_I(R.repeats, 1);
+    faxlog_page(&L, &how); CHECK(!how.blocks && !how.frames && how.snr10 == -1);
+
+    /* more changes of rate than are kept */
+    for (i = 0; i < 40; i++) {
+        v90mfax_event e; memset(&e, 0, sizeof e); e.size = sizeof e; e.type = V90MFAX_EV_TCF; e.modulation = V90MFAX_V29; e.bitrate = i & 1 ? 7200 : 9600; e.ms = 1000; e.snr_db10 = -1;
+        faxlog_event(&L, &R, &e);
+    }
+    f.rec = R;
+    CHECK(R.n_speeds == 40 && faxlog_text(NULL, &f, buf, sizeof buf) > 0 && has("  ... 32 not kept\n"));
+    CHECK(!strcmp(faxlog_mod(99), "?") && faxlog_dbm0(15770) == 0 && faxlog_dbm0(1577) == -20 && faxlog_dbm0(0) == -70);
+
+    /* the largest one there can be: 100 pages, all of the worst */
+    {
+        faxstore_t *s = S[0].fax->store;
+        fax_t *g; uint32_t k = put(1, "x", FAX_CALL_PAGES, 9, V90MFAX_PAGE_REJECTED);
+        int n, a;
+        CHECK(k != 0);
+        if (!(g = fax_by_id(s, k))) return;
+        faxlog_begin(&L, &R);
+        for (i = 0; i < 90; i++) ev(V90MFAX_EV_FRAME, 1, 0x3D, all, 256, 65535, 4000000000ul);
+        for (i = 0x42; i < 0x46; i++) { memset(id, 0x80, 20); ev(V90MFAX_EV_FRAME, 0, i, id, 20, 0, 4000000000ul); }
+        for (i = 0; i < FAX_PAGES; i++) memset(&s->page[i].how, 0xFF, sizeof s->page[i].how);
+        g->rec = R;
+        n = faxsvc_http.log(NULL, k, buf, sizeof buf);
+        CHECK(n > 0 && plain() && has("Page 1:") && has("Timeline"));
+        printf("  the longest log: %d of %d octets\n", n, HTTPD_BODY_MAX);
+        /* less room: whole pages, how many are missing, and all of the timeline */
+        for (a = 8192; a < n + 6000 && a < HTTPD_BODY_MAX; a += 97) {
+            memset(buf, 1, sizeof buf);
+            n = faxsvc_http.log(NULL, k, buf, (size_t)a);
+            CHECK(n > 0 && n < a && buf[a] == 1 && has("Timeline") && plain() && buf[n - 1] == '\n');
+        }
+        CHECK(faxsvc_http.log(NULL, k, buf, 8192) > 0 && has(" more\n"));
+        for (i = 0; i < FAX_PAGES; i++) memset(&s->page[i].how, 0, sizeof s->page[i].how);
+        CHECK_EQ_I(faxsvc_http.act(NULL, k, HTTPD_FAX_DELETE), 0);
+    }
 }
 
 int main(void)
@@ -150,7 +279,19 @@ int main(void)
     CHECK_EQ_I(fax_write(S[1].fax->store, S[1].fax->f, (const uint8_t *)"coded", 5), 0);
     CHECK(json() > 0 && has("\"page\":1,\"form\":[1,1728,8031,7700],\"from\":\"1?2?\"}"));
     CHECK_EQ_I(faxsvc_http.live(NULL, 2, S[1].fax->view, 1, got, sizeof got), 4); CHECK(!memcmp(got, "oded", 4));
+    CHECK(faxsvc_http.log(NULL, S[1].fax->f->id, buf, sizeof buf) > 0 && has("Result: Receiving\n") && has("answer not yet") && !has("SNR 0"));
+    CHECK(json() > 0 && has("\"rows\":0") && has("\"trains\":0"));
     { uint32_t id = S[1].fax->f->id; faxcall_gone(S[1].fax); CHECK_EQ_I(faxsvc_http.act(NULL, id, HTTPD_FAX_DELETE), 0); }
+
+    records();
+    /* the totals, and a call that left no page */
+    CHECK_EQ_I(faxsvc_http.log(NULL, 0, buf, sizeof buf), -1); CHECK_EQ_I(faxsvc_http.log(NULL, 999, buf, sizeof buf), -1);
+    CHECK_EQ_I(faxcall_begin(S[0].fax, "1", 14400, 1000, 1767225599u), 0);
+    n = (size_t)S[0].fax->store->seq;
+    faxcall_gone(S[0].fax);
+    CHECK(S[0].fax->store->seq != n);   /* the page asks for the list again */
+    CHECK(list(sizeof buf) > 0 && has("2 calls, 1 fax, 0 pages confirmed<br>Not complete: 2 x The line was lost") && has("href=\"/fax/log?id=0\"") && has("data-pop href=\"/fax/log?id=1\""));
+    CHECK(faxsvc_http.log(NULL, 0, buf, sizeof buf) > 0 && has("Fax, line 1, 2025-12-31 23:59:59 UTC\n") && has("the line was hung up"));
 
     /* no number any more: the faxes stay until they are deleted */
     c.fax_number[0] = 0;

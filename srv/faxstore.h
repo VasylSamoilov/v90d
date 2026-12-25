@@ -31,6 +31,20 @@
 #define FAX_ROOM        (128u * 1024u)          /* a call is taken with at least this much */
 #define FAX_NONE        0xFFFFu
 
+/* How a page came (faxlog.h fills it in) */
+typedef struct {
+    uint32_t ms;                /* of the page's signals */
+    uint16_t rate;              /* the last one's, bit/s */
+    uint16_t level;             /* RMS, 16-bit units; 0 not known */
+    int16_t  snr10;             /* 0.1 dB, -1 not known */
+    uint16_t frames;            /* asked for again, with error correction */
+    uint8_t  mod;               /* V90MFAX_V*, the last signal's */
+    uint8_t  answer;            /* our answer to it, T.30's code; 0 none was sent */
+    uint8_t  again;             /* times the page was sent before; FAX_AGAIN_MAYBE */
+    uint8_t  blocks, pprs, ctcs, eors;
+} fax_how_t;
+#define FAX_AGAIN_MAYBE 0x80u   /* this may be the page before once more */
+
 enum { FAX_PAGE_FREE = 0, FAX_PAGE_OPEN, FAX_PAGE_GOOD, FAX_PAGE_REFUSED /* not confirmed to the sender */ };
 typedef struct {
     uint32_t octets;
@@ -40,7 +54,45 @@ typedef struct {
     uint16_t width, xres, yres; /* pixels; pixels a metre */
     uint8_t  coding;            /* V90MFAX_MH, _MR, _MMR */
     uint8_t  state;             /* FAX_PAGE_* */
+    fax_how_t how;
 } fax_page_t;
+
+/* What was heard and said in a call (faxlog.h). All of the sending machine's
+ * octets are as they came: any value */
+#define FAX_SPEEDS  8
+#define FAX_EVENTS  64          /* the first FAX_EV_HEAD and the last ones of a call */
+#define FAX_EV_HEAD 40
+#define FAX_FIF     16
+typedef struct { uint8_t n, s[20]; } fax_ident_t;       /* a number, its first digit first */
+typedef struct { uint8_t n, s[FAX_FIF]; } fax_fif_t;    /* an information field; n is its length, s its beginning */
+typedef struct {
+    uint32_t ms;
+    uint8_t  what;              /* V90MFAX_EV_*, with 0x80 ours */
+    uint8_t  fcf;
+    uint16_t value;             /* of a tone Hz, a DCS or page bit/s (0: not trained on), a TCF ms, a PPR frames,
+                                   a PPS the command in it */
+} fax_event_t;
+enum { FAX_WHY_SENDER = 0, FAX_WHY_TRAINING, FAX_WHY_ERRORS };
+typedef struct { uint32_t ms; uint16_t rate; uint8_t mod, why; } fax_speed_t;
+typedef struct {
+    fax_ident_t tsi, sub, sid;
+    fax_fif_t   nss, dis, dcs, dtc;     /* dis: ours; dcs: the last one */
+    fax_speed_t speed[FAX_SPEEDS];      /* the last one takes the last place when there were more */
+    uint16_t    n_speeds;
+    uint16_t    trains, failed, retrains;       /* retrains: after the first page signal */
+    uint16_t    repeats, crps, late, damaged;
+    int16_t     min_snr10;      /* over the page signals, -1 not known */
+    uint16_t    min_level;      /* the same, RMS in 16-bit units, 0 not known */
+    uint8_t     phase;          /* the last V90MFAX_PH_* */
+    uint8_t     signals;        /* page signals came, 1 at most */
+    uint8_t     waiting;        /* CFR was the last thing said */
+    uint8_t     open;           /* a page signal came, and no command after it yet */
+    uint8_t     heard;          /* any frame of the sender's */
+    uint8_t     dcn;            /* it ended the call with DCN */
+    uint8_t     cut;            /* the line was hung up before the end */
+    uint32_t    n_events;       /* in all */
+    fax_event_t ev[FAX_EVENTS];
+} fax_rec_t;
 
 enum { FAX_FREE = 0, FAX_RECEIVING, FAX_KEPT };
 #define FAX_VIEWED  1u
@@ -60,7 +112,9 @@ typedef struct {
     uint8_t  port;              /* from 1 */
     uint8_t  ecm;
     uint8_t  end;               /* v90mfax_end */
+    uint8_t  good;              /* pages confirmed */
     char     from[21];          /* the sender's number as it gave it, "" none */
+    fax_rec_t rec;
 } fax_t;
 
 typedef struct {
@@ -109,6 +163,7 @@ const fax_t *fax_nth(const faxstore_t *s, int n);
 fax_t  *fax_by_id(faxstore_t *s, uint32_t id);
 /* page n of a fax, from 1; NULL: not there */
 const fax_page_t *fax_page(const faxstore_t *s, const fax_t *f, int n);
+fax_page_t *fax_last_page(faxstore_t *s, const fax_t *f);
 int     fax_delete(faxstore_t *s, uint32_t id);         /* -1: not there, or still coming */
 void    fax_flag(faxstore_t *s, uint32_t id, unsigned flags);
 /* octets of a page from `from` on, at most cap; how many */

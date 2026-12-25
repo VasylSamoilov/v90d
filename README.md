@@ -253,6 +253,15 @@ The page shows a call as it goes and draws the page coming in, line by line,
 and lists what was received: view, PNG, PDF, TIFF, delete. The PNG and the PDF
 are made in the browser; without a script there is the TIFF.
 
+**Log** tells how a fax came, as text to copy: the sender's number and
+subaddress, what the box offered and what the sender chose, each speed and
+why it changed, the trainings and repeats, every page with its size, bad rows,
+time, level, signal to noise ratio and our answer, and the signals of the call
+with their times. A sending machine does not tell what else it can do, so the
+log cannot either. Above the list are the calls, faxes and pages since the box
+started, how the calls that failed ended, and the log of the last one that
+left no page.
+
 Faxes are kept in memory only, 3 MB where the box can spare it (some 25 to
 60 dense pages, many more ordinary ones): a restart loses them. When room is
 needed, the oldest fax that was downloaded goes first. One that nobody has
