@@ -998,71 +998,87 @@ void page_rail(sbuf_t *b, const char *help);
     " r.open('GET',window.location.pathname,true);r.send();\n" \
     "}\n" \
     /* T.4 and T.6 pages (w pixels across; coding 0 MH, 1 MR, 2 MMR) decoded as
-     * their octets come: row(change positions from white on, number, damaged).
+     * their octets come, with the same result as libv90mfax's decoder:
+     * row(change positions from white on, number, damaged). A damaged row is
+     * the last good one again, and two-dimensional rows after it are damaged
+     * too, until a one-dimensional one; MMR ends at its first damaged row.
+     * end() gives a last row that was cut off.
+     * state: 0 a run, 1 a mode, 2 the tag after EOL, 3 before EOL, 4 the end;
+     * have: 1 something of this row, 2 it is damaged; last: the length of the
+     * last code word, whose final zeros may belong to an EOL.
      * T: the code words of white, then black runs, 104 each (0 to 63, 64 to
      * 2560 in steps of 64): a hexadecimal digit of length, two of value */ \
     "function faxdec(w,coding,row){\n" \
     " var T='83560740740840b40c40e40f51351450750860860363463562a62b72770c70871770370472872b71372471880280381a81b81281381481581681782882982a82b82c82d80480580a80b85285385485582482585885985a85b84a84b832833" \
     "83451b5126177378368378648658688679cc9cd9d29d39d49d59d69d79d89d99da9db99899999a61899bb08b0cb0dc12c13c14c15c16c17c1cc1dc1ec1fa37302203202303403402503605604704705707804807918a17a18a08b67b68b6cb37b28b17b18" \
     "ccaccbcccccdc68c69c6ac6bcd2cd3cd4cd5cd6cd7c6cc6dcdacdbc54c55c56c57c64c65c52c53c24c37c38c27c28c58c59c2bc2cc5ac66c67a0fcc8cc9c5bc33c34c35d6cd6dd4ad4bd4cd4dd72d73d74d75d76d77d52d53d54d55d5ad5bd64d65b08b0cb0dc12c13c14c15c16c17c1cc1dc1ec1f',\n" \
-    "  code=[{},{}],buf=[],nb=0,p=0,ref=[w,w],rows=0,bad=0,ended=false,two=coding>1,synced=coding>1,cur,i,k,x;\n" \
+    "  code=[{},{}],buf=[],nb=0,p=0,ref=[w,w,w],cur=[],rows=0,bad=0,ended=false,state=0,lost=coding===1,have=0,zeros=0,last=0,eols=0,a=0,c=0,b=0,runs=0,i,k,x;\n" \
     " for(k=0;k<2;k++)for(i=0;i<104;i++){x=T.substr((k*104+i)*3,3);code[k][parseInt(x.charAt(0),16)*8192+parseInt(x.substr(1),16)]=i<64?i:(i-63)*64;}\n" \
-    " function bit(){if(p>=nb)throw 1;var b=buf[p>>3]>>(p&7)&1;p++;return b;}\n" \
-    " function run(c){\n" \
-    "  for(var sum=0,v,n,r;;sum+=r){\n" \
-    "   for(v=n=0,r=undefined;r===undefined;){v=v*2+bit();if(++n>13)throw 2;r=code[c][n*8192+v];}\n" \
-    "   if(r<64)return sum+r;\n" \
+    " function bit(q){return q<nb?buf[q>>3]>>(q&7)&1:0;}\n" \
+    " function take(n){last=n;p+=n;}\n" \
+    " function start(two){state=two?1:0;a=two?-1:0;c=b=runs=have=last=0;cur=[];}\n" \
+    " function give(e){\n" \
+    "  rows++;\n" \
+    "  if(e){bad++;lost=true;}else{cur.push(w,w,w);ref=cur;cur=[];lost=false;}\n" \
+    "  row(ref,rows-1,e?1:0);\n" \
+    " }\n" \
+    " function change(){c^=1;if(a<w)if(cur.length&&cur[cur.length-1]===a)cur.pop();else cur.push(a);}\n" \
+    " function find(f){while(ref[f]<=a)f+=2;return f;}\n" \
+    " function leave(h){\n" \
+    "  have=h;zeros=0;state=3;\n" \
+    "  if(coding<2||!h)return 1;\n" \
+    "  give(h>1);if(h>1)state=4;else start(1);\n" \
+    "  return 1;\n" \
+    " }\n" \
+    " function step(){\n" \
+    "  var n=nb-p,z=0,v=0,r;\n" \
+    "  if(state===3){\n" \
+    "   while(p<nb){\n" \
+    "    if(!bit(p++)){zeros++;continue;}\n" \
+    "    if(coding>1){if(zeros<11)leave(2);else if(++eols>1){ended=true;state=4;}zeros=0;return 1;}\n" \
+    "    if(zeros<11){have=2;for(z=p-2-zeros;last-->0&&!bit(z--);)zeros++;}\n" \
+    "    last=0;\n" \
+    "    if(zeros<11){zeros=0;continue;}\n" \
+    "    if(have===1||have&&(rows||eols)){give(have>1);eols=0;}\n" \
+    "    if(++eols>5){ended=true;state=4;}else if(coding){have=0;state=2;}else start(0);\n" \
+    "    return 1;\n" \
+    "   }\n" \
+    "   return 0;\n" \
     "  }\n" \
-    " }\n" \
-    " function mode(){\n" \
-    "  var z=0;while(!bit())if(++z>6)throw 3;\n" \
-    "  if(!z)return 0;\n" \
-    "  if(z===1)return bit()?1:-1;\n" \
-    "  if(z===2)return 9;\n" \
-    "  if(z===3)return 8;\n" \
-    "  if(z>5)throw 2;\n" \
-    "  return (z-2)*(bit()?1:-1);\n" \
-    " }\n" \
-    " function line(){\n" \
-    "  var a=0,c=0,out=[],b,j,m,q,first=true;\n" \
-    "  if(!two)while(a<w){a+=run(c);if(a>w)throw 2;out.push(a);c^=1;}\n" \
-    "  else while(a<w){\n" \
-    "   for(j=c;ref[j]!==undefined&&(first?ref[j]<0:ref[j]<=a)&&ref[j]<w;)j+=2;\n" \
-    "   b=ref[j]===undefined?w:ref[j];m=mode();\n" \
-    "   if(m===8){q=ref[j+1];a=q===undefined?w:q;first=false;continue;}\n" \
-    "   if(m===9){a+=run(c);out.push(a);a+=run(c^1);out.push(a);if(a>w)throw 2;first=false;continue;}\n" \
-    "   if(out.length&&b+m<out[out.length-1]||b+m>w||b+m<0)throw 2;\n" \
-    "   a=b+m;out.push(a);c^=1;first=false;\n" \
+    "  if(state===2){if(!n)return 0;start(!bit(p++));return 1;}\n" \
+    "  while(z<8&&!bit(p+z))z++;\n" \
+    "  if(state&&lost)return z>7&&n<8?0:leave(z>7?0:2);\n" \
+    "  if(z>7-state)return n<8-state?0:leave(have?2:0);\n" \
+    "  if(!state){\n" \
+    "   for(z=0;r===undefined&&z<13;)v=v*2+bit(p+z++),r=code[c][z*8192+v];\n" \
+    "   if(n<z)return 0;\n" \
+    "   have=1;if(r===undefined)return leave(2);\n" \
+    "   take(z);a+=r;\n" \
+    "   if(a>w)return leave(2);\n" \
+    "   if(r>63)return 1;\n" \
+    "   change();\n" \
+    "   if(runs){if(--runs)return 1;state=1;if(a<w)b=find(b);}\n" \
+    "   return a===w?leave(1):1;\n" \
     "  }\n" \
-    "  return out;\n" \
+    "  if(n<(z&&z!==2&&z!==3?z+2:z+1))return 0;\n" \
+    "  have=1;\n" \
+    "  if(z===2){take(3);if(a<0)a=0;runs=2;state=0;return 1;}\n" \
+    "  if(z===3){take(4);a=ref[b+1];if(a>=w)return leave(2);b=find(b+2);return 1;}\n" \
+    "  if(z===6)return leave(2);\n" \
+    "  v=ref[b];\n" \
+    "  if(z){r=z>1?z-2:1;v+=bit(p+z+1)?r:-r;take(z+2);}else take(1);\n" \
+    "  if(v<=a||v>w)return leave(2);\n" \
+    "  a=v;change();\n" \
+    "  if(a===w)return leave(1);\n" \
+    "  b=find(b?b-1:1);\n" \
+    "  return 1;\n" \
     " }\n" \
-    " function eol(){\n" \
-    "  var z=0,clean=true;\n" \
-    "  for(;;){if(bit()){if(z>=11)break;clean=false;z=0;}else z++;}\n" \
-    "  if(coding===1)two=!bit();\n" \
-    "  return clean;\n" \
-    " }\n" \
-    " function next(){\n" \
-    "  var at=p,keep=two,e=0;\n" \
-    "  try{\n" \
-    "   if(coding<2){\n" \
-    "    if(!synced){eol();synced=true;at=p;keep=two;}\n" \
-    "    try{cur=line();}catch(x){if(x===1)throw x;e=1;cur=ref;}\n" \
-    "    if(!cur.length||e)p=at;\n" \
-    "    var s=p,clean=eol();\n" \
-    "    if(e&&clean&&s===at){ended=true;return false;}\n" \
-    "    if(e||!clean){bad++;e=1;}\n" \
-    "   }else cur=line();\n" \
-    "  }catch(x){\n" \
-    "   if(x===1){p=at;two=keep;return false;}\n" \
-    "   ended=true;if(x!==3)bad++;return false;\n" \
-    "  }\n" \
-    "  ref=cur.slice();ref.push(w,w);\n" \
-    "  row(cur,rows++,e);\n" \
-    "  return true;\n" \
-    " }\n" \
-    " return {put:function(u){for(var i=0;i<u.length;i++)buf.push(u[i]);nb=buf.length*8;while(!ended&&next());},\n" \
-    "  end:function(){return {rows:rows,bad:bad,ended:ended};},octets:function(){return buf;}};\n" \
+    " start(coding>1);\n" \
+    " return {put:function(u){for(var i=0;i<u.length;i++)buf.push(u[i]);nb=buf.length*8;while(state<4&&step());},\n" \
+    "  end:function(){\n" \
+    "   if(state<2){while(!have&&p<nb)have=bit(p++);if(have)give(1);}else if(state===3&&have)give(have>1);\n" \
+    "   state=4;return {rows:rows,bad:bad,ended:ended};\n" \
+    "  },octets:function(){return buf;}};\n" \
     "}\n" \
     /* a PDF of the coded octets as they came, the bits of each turned round */ \
     "function faxpdf(pages){\n" \
@@ -1099,13 +1115,18 @@ void page_rail(sbuf_t *b, const char *help);
     "  for(j=0;j<rep;j++)for(q=i=0;i<=r.length;i++){k=i<r.length?r[i]:w;v=i&1?0:255;for(;q<k;q++){a[o++]=v;a[o++]=a[o++]=bad?v>>1:v;a[o++]=255;}}\n" \
     "  x.putImageData(im,0,y*rep);seen=(y+1)*rep;\n" \
     " });\n" \
-    " return {canvas:c,dec:dec,more:function(done){\n" \
+    /* the tint of damaged rows leaves red as it is */ \
+    " function plain(){\n" \
+    "  var o=d.createElement('canvas'),g,m,a,i;o.width=w;o.height=c.height;g=o.getContext('2d');\n" \
+    "  m=x.getImageData(0,0,w,c.height);a=m.data;for(i=0;i<a.length;i+=4)a[i+1]=a[i+2]=a[i];g.putImageData(m,0,0);return o;\n" \
+    " }\n" \
+    " return {plain:plain,dec:dec,more:function(done){\n" \
     "  if(busy||whole)return;busy=true;\n" \
     "  var r=new XMLHttpRequest();\n" \
     "  r.onloadend=function(){\n" \
     "   busy=false;if(r.status!==200)return done(false);\n" \
     "   var u=new Uint8Array(r.response);at+=u.length;dec.put(u);whole=r.getResponseHeader('X-Fax-End')==='1';\n" \
-    "   if(whole&&seen)size(seen);\n" \
+    "   if(whole)dec.end();if(whole&&seen)size(seen);\n" \
     "   done(whole,u.length);\n" \
     "  };\n" \
     "  r.open('GET',url+'&from='+at,true);r.responseType='arraybuffer';r.send();\n" \
@@ -1150,7 +1171,7 @@ void page_rail(sbuf_t *b, const char *help);
     "    if(!whole&&k)return v.more(got);\n" \
     "    var e=v.dec.end(),b=make('button','','Save as PNG',head);\n" \
     "    if(e.bad)head.firstChild.data+=', '+e.bad+' damaged rows';\n" \
-    "    pop.stops.push(b);b.onclick=function(){v.canvas.toBlob(function(o){save('fax-'+id+'-'+n+'.png',o);if(f.pages.length===1&&f.state===2)fetched(id);});};\n" \
+    "    pop.stops.push(b);b.onclick=function(){v.plain().toBlob(function(o){save('fax-'+id+'-'+n+'.png',o);if(f.pages.length===1&&f.state===2)fetched(id);});};\n" \
     "    if(e.rows)all.push({w:g[1],h:e.rows,k:g[0],x:g[2],y:g[3],o:v.dec.octets()});\n" \
     "    page(n+1);\n" \
     "   });\n" \

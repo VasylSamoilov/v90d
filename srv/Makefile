@@ -216,11 +216,12 @@ test-ns: $(BUILD)/v90d-nstest $(BUILD)/ns_call test-ns-nat test-ns-upnp test-ns-
 	@rm -f $(BUILD)/ns_flash.bin
 	@$(MAKE) -s test-ns-pppd
 
-test: $(BUILD)/test_l2tp $(BUILD)/test_reports $(BUILD)/test_srv $(BUILD)/test_tickwork $(BUILD)/test_rig $(BUILD)/test_orig $(BUILD)/test_dialout $(BUILD)/test_rfc2217 $(BUILD)/test_update $(BUILD)/test_acts $(BUILD)/test_dnsrelay $(BUILD)/test_ra6 $(BUILD)/test_xlat $(BUILD)/test_webtv $(BUILD)/test_wideband $(BUILD)/test_radius $(BUILD)/test_radsvc $(DIAGSVC_TEST) $(BUILD)/test_logout $(BUILD)/test_job $(BUILD)/test_dcnowsvc $(BUILD)/test_tun $(BUILD)/test_nat $(BUILD)/test_dialsvc $(BUILD)/test_lfile $(BUILD)/test_netsvc $(BUILD)/test_satlink $(BUILD)/test_faxstore $(BUILD)/test_faxsvc $(BUILD)/test_faxpost $(BUILD)/test_fax
+test: $(BUILD)/test_l2tp $(BUILD)/test_reports $(BUILD)/test_srv $(BUILD)/test_tickwork $(BUILD)/test_rig $(BUILD)/test_orig $(BUILD)/test_dialout $(BUILD)/test_rfc2217 $(BUILD)/test_update $(BUILD)/test_acts $(BUILD)/test_dnsrelay $(BUILD)/test_ra6 $(BUILD)/test_xlat $(BUILD)/test_webtv $(BUILD)/test_wideband $(BUILD)/test_radius $(BUILD)/test_radsvc $(DIAGSVC_TEST) $(BUILD)/test_logout $(BUILD)/test_job $(BUILD)/test_dcnowsvc $(BUILD)/test_tun $(BUILD)/test_nat $(BUILD)/test_dialsvc $(BUILD)/test_lfile $(BUILD)/test_netsvc $(BUILD)/test_satlink $(BUILD)/test_faxstore $(BUILD)/test_faxsvc $(BUILD)/test_faxpost $(BUILD)/test_faxdec $(BUILD)/test_fax
 	./$(BUILD)/test_l2tp
 	./$(BUILD)/test_faxstore
 	./$(BUILD)/test_faxsvc
 	./$(BUILD)/test_faxpost
+	./$(BUILD)/test_faxdec $(BUILD)
 	./$(BUILD)/test_fax
 	./$(BUILD)/test_reports
 	./$(BUILD)/test_srv
@@ -432,6 +433,9 @@ $(BUILD)/test_faxstore: test/test_faxstore.c faxstore.c $(LIBV90M_DEV) $(HDRS) |
 	$(CC) $(CFLAGS) $(INC) -o $@ test/test_faxstore.c faxstore.c $(LIBV90M_DEV) $(LDLIBS)
 $(BUILD)/arm_test_faxstore: test/test_faxstore.c faxstore.c $(LIBV90M_DEV_ARM) $(HDRS) | $(BUILD)
 	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_faxstore.c faxstore.c $(LIBV90M_DEV_ARM) $(LDLIBS)
+# the fax page's script against the library, with node (on the host only)
+$(BUILD)/test_faxdec: test/test_faxdec.c ../cfg/page.h ../test/test.h $(LIBV90M_DEV) | $(BUILD)
+	$(CC) $(CFLAGS) $(INC) -o $@ test/test_faxdec.c $(LIBV90M_DEV) $(LDLIBS)
 # faxes sent on, the test itself standing for the programs (on the host only:
 # under qemu a program cannot start itself again)
 FAXPOST_SRC := faxpost.c faxstore.c job.c $(CFG_SRC)
