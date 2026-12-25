@@ -822,14 +822,21 @@ void page_rail(sbuf_t *b, const char *help);
     " if(window.DataView&&window.XMLHttpRequest)thumbs();\n" \
     "}\n" \
     "function plot(c,j,o){\n" \
-    " var g=c.getContext&&c.getContext('2d'),W=c.width,H=c.height,L=34,R=W-8,T=9,B=H-20,i,ref,named=o&&W>700&&j.resp,rx=hex(j.rx),tx=o&&hex(j.tx);\n" \
+    " var g=c.getContext&&c.getContext('2d'),W=c.width,H=c.height,L=34,R=W-8,T=9,B=H-20,i,ref,named=o&&W>700&&j.resp,rx=hex(j.rx),tx=o&&hex(j.tx),lo,hi;\n" \
     " if(!g)return;\n" \
     " function X(f){return L+(R-L)*f/4000;}\n" \
     " function Y(v){return T+(B-T)*Math.min(40,Math.max(0,-v))/40;}\n" \
-    " function most(a){return Math.max.apply(null,a);}\n" \
+    " function most(a){return Math.max.apply(null,a.filter(function(){return true;}));}\n" \
+    " function at(a){\n" \
+    "  for(var q=[],k=0,b,s,n;k<25;k++)if(!j.resp||j.resp[k]!==null){\n" \
+    "   for(b=s=n=0;b<64;b++)if(Math.abs(62.5*b+15.6-150*k-150)<75){s+=Math.pow(10,a[b]/20);n++;}\n" \
+    "   q[k]=20*Math.log(s/n)/Math.LN10;\n" \
+    "  }\n" \
+    "  return q;\n" \
+    " }\n" \
     " function curve(a,top,color,width,dash){\n" \
     "  g.beginPath();g.strokeStyle=color;g.lineWidth=width;g.setLineDash(dash);\n" \
-    "  for(i=1;i<64;i++)g.lineTo(X(62.5*i+15.6),Y((a[i]-top)/2));\n" \
+    "  a.forEach(function(v,i){g.lineTo(X(150*i+150),Y((v-top)/2));});\n" \
     "  g.stroke();g.setLineDash([]);\n" \
     " }\n" \
     " g.fillStyle='#10161b';g.fillRect(0,0,W,H);g.font=(o?13:11)+'px Arial,sans-serif';g.fillStyle='#b9c7d0';\n" \
@@ -846,12 +853,14 @@ void page_rail(sbuf_t *b, const char *help);
     "  if(o){\n" \
     "   if(j.lo){o.lo=hex(j.lo);o.hi=hex(j.hi);}\n" \
     "   for(i=0;i<64;i++){o.lo[i]=Math.min(o.lo[i],rx[i]);o.hi[i]=Math.max(o.hi[i],rx[i]);}\n" \
-    "   g.beginPath();g.fillStyle='#2b5a70';ref=most(o.hi);\n" \
-    "   for(i=1;i<64;i++)g.lineTo(X(62.5*i+15.6),Y((o.hi[i]-ref)/2));\n" \
-    "   for(i=63;i>0;i--)g.lineTo(X(62.5*i+15.6),Y((o.lo[i]-ref)/2));\n" \
+    "   lo=at(o.lo);hi=at(o.hi);ref=most(hi);\n" \
+    "   g.beginPath();g.fillStyle='#2b5a70';\n" \
+    "   hi.forEach(function(v,i){g.lineTo(X(150*i+150),Y((v-ref)/2));});\n" \
+    "   for(i=24;i>=0;i--)if(lo[i]!==undefined)g.lineTo(X(150*i+150),Y((lo[i]-ref)/2));\n" \
     "   g.fill();\n" \
-    "  }else ref=most(rx);\n" \
-    "  if(tx)curve(tx,most(tx),'#9aa9b3',1.5,[5,4]);\n" \
+    "  }\n" \
+    "  rx=at(rx);if(!o)ref=most(rx);\n" \
+    "  if(tx){tx=at(tx);curve(tx,most(tx),'#9aa9b3',1.5,[5,4]);}\n" \
     "  curve(rx,ref,'#6cc5ea',o?2:1.5,[]);\n" \
     " }\n" \
     " if(j.resp){\n" \
@@ -873,7 +882,7 @@ void page_rail(sbuf_t *b, const char *help);
     " if(r)k.push(['ffb43a','Line response, last measured']);\n" \
     " if(u)k.push(['9aa9b3','Sent signal, last']);\n" \
     " legend(s,k);\n" \
-    " make('small','','Decibels below the strongest point of each curve, by frequency.',s);\n" \
+    " make('small','','Decibels below the strongest point of each curve, at the measured frequencies. The signals are averaged over 150 Hz.',s);\n" \
     " if(!r)return;\n" \
     " t=make('table','snr','',make('div','scroll','',s));h=t.insertRow(-1);v=t.insertRow(-1);\n" \
     " make('th','','Hz',h);make('th','','dB',v);\n" \
