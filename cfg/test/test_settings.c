@@ -787,7 +787,7 @@ static void test_modem_switches(void)
                          "&retrain_clean=on&v92_rate_up=on&click_reneg=on", &out), SETTINGS_OK);
     CHECK_EQ_I(out.opts, CFG_OPT(CFG_OPT_UP_SLIP) | CFG_OPT(CFG_OPT_V32_SLIP) | CFG_OPT(CFG_OPT_V90_SLIP)
                          | CFG_OPT(CFG_OPT_RETRAIN_CLEAN) | CFG_OPT(CFG_OPT_V92_RATE_UP) | CFG_OPT(CFG_OPT_CLICK_RENEG)
-                         | CFG_OPT(CFG_OPT_VFC_WEBTV) | CFG_OPT(CFG_OPT_STARTUP_REC));
+                         | CFG_OPT(CFG_OPT_VFC_WEBTV) | CFG_OPT(CFG_OPT_WIDE_BAND) | CFG_OPT(CFG_OPT_STARTUP_REC));
     /* the WebTV adaptations: on by default, off from the page */
     CHECK_EQ_I(apply(&c, "vfc_webtv=off", &out), SETTINGS_OK);
     CHECK_EQ_I(out.opts, CFG_OPT_DEFAULTS & ~CFG_OPT(CFG_OPT_VFC_WEBTV));

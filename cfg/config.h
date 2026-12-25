@@ -154,6 +154,9 @@
  *                             before, 3 s later, and V.23 still last. Not
  *                             with v23_half or v23_caller_fwd, nor with
  *                             bell103 on and v21 off: V.23 stays last.
+ *   wide_band [on]            the daemon's: the line chip's band filter for
+ *                             what the box receives ends at 3800 Hz, not at 3400 Hz
+ *                             (srv/wideband.h)
  *   startup_recording [on]    the daemon's, not the modem's: each call's
  *                             start-up as the modem heard and sent it, kept
  *                             in memory from our answer until error control
@@ -341,7 +344,7 @@
  * [modem2]) in this order, one bit each of cfg_t.opts: bit CFG_OPT_x is
  * the key cfg_opt_key(CFG_OPT_x). Each is libv90modem's own modulation
  * or option of that name (v90modem.h), for the port's calls, except the
- * last, startup_recording, which is the daemon's own. */
+ * last two, wide_band and startup_recording, which are the daemon's own. */
 enum {
     CFG_OPT_VFC,            /* vfc: V.FC, both roles (experimental) */
     CFG_OPT_TERBO,          /* terbo: V.32terbo with V.32bis, both roles (experimental) */
@@ -373,6 +376,8 @@ enum {
                                up to libv90modem 0.8.11 (V90M_OPT_V92_UP_LC) */
     CFG_OPT_V23_EARLY,      /* v23_early: answering a caller without V.8, V.23 tried 8 s into
                                V.22bis's wait, not last (V90M_OPT_V23_EARLY, libv90modem 0.8.14) */
+    CFG_OPT_WIDE_BAND,      /* wide_band: not the library's: the line chip's receive filter ends at
+                               3800 Hz, not at 3400 Hz (srv/wideband.h) */
     CFG_OPT_STARTUP_REC,    /* startup_recording: not the library's: each call's start-up recorded
                                in memory for diagnosis, until error control comes up (or to the
                                connect without it) or 40 s, and
@@ -382,7 +387,7 @@ enum {
 #define CFG_OPT(i)         (1u << (i))
 #define CFG_OPT_ALL        (CFG_OPT(CFG_OPT_COUNT) - 1u)
 #define CFG_OPT_DEFAULTS   (CFG_OPT(CFG_OPT_ECHO_SEARCH) | CFG_OPT(CFG_OPT_QC) | CFG_OPT(CFG_OPT_V34_3429) \
-                            | CFG_OPT(CFG_OPT_VFC_WEBTV) | CFG_OPT(CFG_OPT_STARTUP_REC))
+                            | CFG_OPT(CFG_OPT_VFC_WEBTV) | CFG_OPT(CFG_OPT_WIDE_BAND) | CFG_OPT(CFG_OPT_STARTUP_REC))
 /* is switch i of a cfg_t (or cfg_port_t) on */
 #define CFG_ON(c, i)       ((int)(((c)->opts >> (i)) & 1u))
 /* the key of switch i ("vfc", ...); NULL outside 0..CFG_OPT_COUNT-1 */

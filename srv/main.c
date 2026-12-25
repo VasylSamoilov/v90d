@@ -91,6 +91,7 @@
 #include "diagjson.h"
 #include "diagsvc.h"
 #include "capup.h"
+#include "wideband.h"
 #include "logout.h"
 #include "settings.h"
 
@@ -1042,6 +1043,7 @@ static void block_services(uint32_t now_ms, int *blocks, uint32_t *listen_addr, 
          * and the last recording sent, only with every line free */
         int free_ = all_onhook();
         if (free_) rec_apply();
+        for (i = 0; i < n_ports; i++) wideband_poll(i, CFG_ON(&S[i].cfg, CFG_OPT_WIDE_BAND), free_, now_ms);
         diagsvc_poll(now_ms, free_, rec.seq);
         status_diag(rec_ports, diagsvc_result());
     }
