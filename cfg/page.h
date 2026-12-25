@@ -302,7 +302,7 @@
     ".pop{margin:auto}" \
     ".pop textarea{margin:0 14px;width:calc(100% - 28px);height:48vh;background:var(--pale);color:var(--ink);border:1px solid var(--edge);font:12px/1.8 monospace;padding:12px}" \
     ".pop .bottom{margin:0}" \
-    ".pop .tabs a[aria-selected=true]{background:#0c4c66;color:white;border-color:var(--gold)}" \
+    ".pop .tabs a[aria-selected=true]{background:#0c4c66!important;color:white;border-color:var(--gold)!important}" \
     ".sendnote{padding:9px 14px;overflow-wrap:anywhere}" \
     ".thumb{width:fit-content}" \
     ".thumb canvas{pointer-events:none}" \
@@ -822,7 +822,7 @@ void page_rail(sbuf_t *b, const char *help);
     " if(window.DataView&&window.XMLHttpRequest)thumbs();\n" \
     "}\n" \
     "function plot(c,j,o){\n" \
-    " var g=c.getContext&&c.getContext('2d'),W=c.width,H=c.height,L=34,R=W-8,T=9,B=H-20,i,ref,rx=hex(j.rx),tx=o&&hex(j.tx);\n" \
+    " var g=c.getContext&&c.getContext('2d'),W=c.width,H=c.height,L=34,R=W-8,T=9,B=H-20,i,ref,named=o&&W>700&&j.resp,rx=hex(j.rx),tx=o&&hex(j.tx);\n" \
     " if(!g)return;\n" \
     " function X(f){return L+(R-L)*f/4000;}\n" \
     " function Y(v){return T+(B-T)*Math.min(40,Math.max(0,-v))/40;}\n" \
@@ -835,8 +835,12 @@ void page_rail(sbuf_t *b, const char *help);
     " g.fillStyle='#10161b';g.fillRect(0,0,W,H);g.font=(o?13:11)+'px Arial,sans-serif';g.fillStyle='#b9c7d0';\n" \
     " for(i=0;i<=4;i++){\n" \
     "  g.textAlign='right';g.fillText(-10*i,L-5,Y(-10*i)+4);\n" \
-    "  g.textAlign=i===4?'right':'center';g.fillText(1000*i+(i===4?' Hz':''),X(1000*i),H-6);\n" \
+    "  g.textAlign=i===4?'right':'center';if(!named||i%4===0)g.fillText(named&&i?'Hz':1000*i+(i===4?' Hz':''),X(1000*i),H-6);\n" \
     "  g.fillRect(L,Math.round(Y(-10*i)),R-L,.3);\n" \
+    " }\n" \
+    " if(j.resp){\n" \
+    "  g.textAlign='center';if(named)g.font='10px Arial,sans-serif';\n" \
+    "  for(i=0;i<25;i++)if(j.resp[i]!==null){g.fillRect(Math.round(X(150*i+150)),T,.4,B-T+4);if(named)g.fillText(150*i+150,X(150*i+150),H-6);}\n" \
     " }\n" \
     " if(rx){\n" \
     "  if(o){\n" \
@@ -854,7 +858,7 @@ void page_rail(sbuf_t *b, const char *help);
     "  g.beginPath();g.strokeStyle=g.fillStyle='#ffb43a';g.lineWidth=2;\n" \
     "  for(i=0;i<25;i++)if(j.resp[i]!==null)g.lineTo(X(150*i+150),Y(j.resp[i]/10));\n" \
     "  g.stroke();\n" \
-    "  for(i=0;i<25;i++)if(j.resp[i]!==null)g.fillRect(X(150*i+150)-2,Y(j.resp[i]/10)-2,4,4);\n" \
+    "  for(i=0;i<25;i++)if(j.resp[i]!==null)g.fillRect(X(150*i+150)-3,Y(j.resp[i]/10)-3,6,6);\n" \
     " }\n" \
     "}\n" \
     "function legend(p,k){\n" \
