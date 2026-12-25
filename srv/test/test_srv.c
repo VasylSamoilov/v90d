@@ -2907,6 +2907,10 @@ static void test_line_report(void)
     CHECK_EQ_I(r->protocol, ST_V42_LAPM); CHECK_EQ_I(r->block_tx, 128); CHECK_EQ_I(r->id_len, 0);
     CHECK_EQ_I(S.status.live.have_rx, 0);                       /* no page: nothing measured */
     CHECK_EQ_I((int)(r->shift_far[0] + r->shift_far[1] + r->shift_far[2] + r->shift_ours[0] + r->shift_ours[1] + r->shift_ours[2]), 0);
+    /* a clean simulated line is good in what the call has */
+    CHECK_EQ_I(S.status.rating[RT_LINE], RATE_GOOD); CHECK_EQ_I(S.status.rating[RT_SNR], RATE_GOOD);
+    CHECK_EQ_I(S.status.rating[RT_RESP], RATE_GOOD); CHECK_EQ_I(S.status.rating[RT_LEVEL], RATE_GOOD);
+    CHECK_EQ_I(S.status.rating[RT_DOWN], RATE_GOOD); CHECK_EQ_I(S.linerep.down_max, 56000);
 
     /* a page asks: the levels come, and stop some seconds after its last request */
     srv_live(&S, 1);
@@ -2958,6 +2962,17 @@ static void test_line_report(void)
     CHECK_EQ_I((int)r->shift_ours[ST_SHIFT_SAME], 0); CHECK_EQ_I((int)r->shift_unfinished, 0);
     exchange(10);
     run_ms(1000);
+    /* two retrains and three shifts down */
+    CHECK_EQ_I(S.status.rating[RT_RETRAINS], RATE_POOR); CHECK_EQ_I(S.status.rating[RT_SHIFTS], RATE_POOR);
+    CHECK_EQ_I(S.status.rating[RT_LINE], RATE_POOR); CHECK_EQ_I(rating_worst(S.status.rating), RT_RETRAINS);
+    {
+        /* a report that begins now has the two retrains before its first data: shown, not rated */
+        static linerep_t l; static status_t st; static st_report_t rep;
+        int i;
+        linerep_start(&l, &rep, &st, -12, 56000);
+        for (i = 0; i < 15; i++) linerep_second(&l, &rep, &st, &S.dce, &S.ds, -100, ST_MOD_V90);
+        CHECK_EQ_I((int)(rep.retrain_ours + rep.retrain_far), 2); CHECK_EQ_I(st.rating[RT_RETRAINS], RATE_GOOD);
+    }
 
     /* the caller's signal goes: the report keeps the figures of the data */
     before = r->level;
@@ -2966,7 +2981,7 @@ static void test_line_report(void)
     CHECK(h != NULL && h->report.valid);
     CHECK_EQ_I(h->report.level.min, before.min); CHECK_EQ_I(h->report.level.max, before.max);
     CHECK_EQ_I((int)h->report.retrain_ours, 1); CHECK_EQ_I((int)h->report.shift_far[ST_SHIFT_DOWN], 2);
-    CHECK(!S.status.report.valid && !S.status.live.have_rx);
+    CHECK(!S.status.report.valid && !S.status.live.have_rx && S.status.rating[RT_LINE] == RATE_NONE);
     CHECK(status_render_call_log(one, 1, 1, 0, text, sizeof text) > 0);
     CHECK(strstr(text, "\n  Speed shifts: 2 requested (1 up, 1 down, 0 same speed); 4 granted (1 up, 2 down, 1 same speed)\n") != NULL);
     CHECK(strstr(text, "\n  Retrains: 1 requested, 1 granted\n") != NULL);

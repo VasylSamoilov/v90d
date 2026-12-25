@@ -2,6 +2,7 @@
 #include <stddef.h>
 #include <string.h>
 #include "linerep.h"
+#include "report.h"
 
 typedef char linerep_same[(ST_TONES == V90M_PROBE_TONES && ST_BANDS == V90M_SPEC_BANDS
     && ST_NO_FIGURE == V90M_NA && (int)ST_SHIFT_KINDS == (int)DCE_SHIFT_KINDS) ? 1 : -1];
@@ -31,12 +32,14 @@ static void no_snap(st_snap_t *p)
     for (i = 0; i < ST_TONES; i++) p->tone_x10[i] = ST_NO_FIGURE;
 }
 
-void linerep_start(linerep_t *l, st_report_t *r, st_live_t *v, int tx_level)
+void linerep_start(linerep_t *l, st_report_t *r, status_t *s, int tx_level, int down_max)
 {
     int i;
     memset(l, 0, sizeof *l);
     memset(r, 0, sizeof *r);
-    memset(v, 0, sizeof *v);
+    memset(&s->live, 0, sizeof s->live);
+    rating_start(&l->rater, s->rating);
+    l->down_max = down_max > 0 ? (uint32_t)down_max : UINT32_MAX;
     no_snap(&r->first); no_snap(&r->last);
     for (i = 0; i < ST_TONES; i++) r->tone_snr_x10[i] = ST_NO_FIGURE;
     r->tx_level = tx_level;
@@ -144,15 +147,34 @@ void linerep_ask(linerep_t *l, int tx)
     l->live_tx = tx;
 }
 
-void linerep_second(linerep_t *l, st_report_t *r, st_live_t *v, const dce_t *d, const dce_status_t *ds, int level_x10)
+/* the ratings from the report as it now stands */
+static void rate(linerep_t *l, const st_report_t *r, uint8_t *rating, st_mod_t modulation)
+{
+    const st_snap_t *p = &r->last;
+    rating_in_t v;
+    if (!r->valid) return;
+    v.modulation = modulation;
+    v.down_bps = p->down_bps; v.up_bps = p->up_bps; v.down_max = l->down_max;
+    v.steady = r->steady;
+    v.level_x10 = p->level_x10; v.snr_x10 = p->snr_x10; v.near_x10 = p->near_x10; v.far_x10 = p->far_x10;
+    v.loss_x10 = report_tone(p, TONE_3000); v.rtd_ms = p->rtd_ms;
+    v.blocks = r->blocks_tx + r->blocks_rx; v.blocks_bad = r->blocks_again + r->blocks_dropped;
+    v.retrains = r->retrain_ours + r->retrain_far - l->startup_retrains;
+    v.shifts_down = r->shift_ours[ST_SHIFT_DOWN] + r->shift_far[ST_SHIFT_DOWN];
+    rating_second(&l->rater, rating, &v);
+}
+
+void linerep_second(linerep_t *l, st_report_t *r, status_t *s, const dce_t *d, const dce_status_t *ds, int level_x10,
+                    st_mod_t modulation)
 {
     uint32_t ms = d->modem ? dce_moving_ms(d) : 0;
     int up = ds->state == DCE_NEGOTIATING || ds->state == DCE_ONLINE;
     r->steady = 0;
-    levels(l, v, up && ms > 0);
+    levels(l, &s->live, up && ms > 0);
     if (!up) return;
     counts(r, d, ds);
-    if (!ms) return;
+    if (!ms) { rate(l, r, s->rating, modulation); return; }
+    if (!r->valid) l->startup_retrains = r->retrain_ours + r->retrain_far;
     r->valid = 1;
     snapshot(r, d, ds);
     widen(&r->down_min, &r->down_max, r->last.down_bps);
@@ -173,13 +195,15 @@ void linerep_second(linerep_t *l, st_report_t *r, st_live_t *v, const dce_t *d, 
         r->first = r->last;
         r->complete = r->steady && ds->state == DCE_ONLINE;
     }
+    rate(l, r, s->rating, modulation);
 }
 
-void linerep_end(linerep_t *l, st_report_t *r, st_live_t *v, const dce_t *d, const dce_status_t *ds)
+void linerep_end(linerep_t *l, st_report_t *r, status_t *s, const dce_t *d, const dce_status_t *ds)
 {
     v90m_levels_stop(&l->rx); v90m_levels_stop(&l->tx);
     l->live_s = l->held = 0;
-    memset(v, 0, sizeof *v);
+    memset(&s->live, 0, sizeof s->live);
+    rating_start(&l->rater, s->rating);
     r->steady = 0;
     if (r->valid) counts(r, d, ds);
 }

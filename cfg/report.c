@@ -4,11 +4,11 @@
 
 #define HAVE(v) ((v) != ST_NO_FIGURE)
 
-const char *const report_key[RC_COUNT] = { "down", "up", "rtd", "level", "snr", "txl", "echo", "blocks", "berr",
+const char *const report_key[RC_COUNT] = { "down", "up", "rtd", "level", "snr", "txl", "echo", "resp", "blocks", "berr",
                                            "retr", "shift", "id" };
 const char *const report_label[RC_COUNT] = { "Downstream", "Upstream", "Round-trip delay", "Receive level", "Receive SNR",
-                                             "Transmit level", "Echo loss", "Blocks", "Block errors", "Retrains",
-                                             "Speed shifts", "Remote ID" };
+                                             "Transmit level", "Echo loss", "Line response", "Blocks", "Block errors",
+                                             "Retrains", "Speed shifts", "Remote ID" };
 
 static void pair(sbuf_t *b, uint32_t x, uint32_t y) { sb_u64(b, x); sb_putc(b, '/'); sb_u64(b, y); }
 
@@ -421,6 +421,10 @@ void report_cell(const status_t *s, int cell, char *buf, size_t cap)
     case RC_SNR: sb_fix1(&b, s->snr_x10); sb_puts(&b, " dB"); break;
     case RC_TXLEVEL: if (v) { sb_i32(&b, r->tx_level); sb_puts(&b, " dBm0 (setting)"); } break;
     case RC_ECHO: if (v) echo_text(&b, p); break;
+    case RC_RESP:
+        if (!v || !HAVE(report_tone(p, TONE_3000)) || !HAVE(report_tone(p, TONE_3300))) break;
+        fix(&b, "3000 Hz ", report_tone(p, TONE_3000), " dB, "); fix(&b, "3300 Hz ", report_tone(p, TONE_3300), " dB");
+        break;
     case RC_BLOCKS: if (v && has_blocks(r)) blocks_text(&b, r); break;
     case RC_BLOCKERR: if (v && has_blocks(r)) block_errors_text(&b, r); break;
     case RC_RETRAINS: retrains_text(&b, r); break;

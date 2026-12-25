@@ -1190,7 +1190,7 @@ static void call_init(srv_t *s, const dce_cfg_t *d)
         s->rec->automatic = !s->rec->full_limit && c->diag_auto;
     }
     dce_get_status(&s->dce, &s->ds);
-    linerep_start(&s->linerep, &s->report, &s->status.live, c->tx_level);
+    linerep_start(&s->linerep, &s->report, &s->status, c->tx_level, c->max_down);
     s->in_call = 1; s->hangup_sent = 0;
 }
 
@@ -1200,7 +1200,7 @@ void srv_live(srv_t *s, int tx) { if (s->in_call) linerep_ask(&s->linerep, tx); 
 static void call_over(srv_t *s)
 {
     dce_get_status(&s->dce, &s->ds);
-    linerep_end(&s->linerep, &s->report, &s->status.live, &s->dce, &s->ds);
+    linerep_end(&s->linerep, &s->report, &s->status, &s->dce, &s->ds);
     heavy_release(s);
     callspec_end(&s->spec);
     s->in_call = 0;
@@ -1563,8 +1563,9 @@ uint8_t srv_tick_lin(srv_t *s, int offhook, int16_t lin)
         if (s->clock) s->clock++;
         if (s->in_call) {
             s->call_s++; dce_get_status(&s->dce, &s->ds);
-            linerep_second(&s->linerep, &s->report, &s->status.live, &s->dce, &s->ds,
-                           s->rx_pow_last > 0 ? db10(s->rx_pow_last, (int64_t)RMS_0DBM0 * RMS_0DBM0) : ST_NO_FIGURE);
+            linerep_second(&s->linerep, &s->report, &s->status, &s->dce, &s->ds,
+                           s->rx_pow_last > 0 ? db10(s->rx_pow_last, (int64_t)RMS_0DBM0 * RMS_0DBM0) : ST_NO_FIGURE,
+                           srv_mod_of(s->ds.conn));
             /* A PPP caller has SRV_LOGIN_MAX_S from the answer to be logged
              * in and have its network up, once: renegotiating LCP or
              * answering every request with a Nak does not hold a port. */

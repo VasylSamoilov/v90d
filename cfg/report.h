@@ -23,7 +23,7 @@ void report_json(sbuf_t *b, const st_report_t *r, int id);
 
 /* the changing cells of the Connection table, in the order of the page; the
  * key names the cell in the page and in the live reply */
-enum { RC_DOWN = 0, RC_UP, RC_RTD, RC_LEVEL, RC_SNR, RC_TXLEVEL, RC_ECHO, RC_BLOCKS, RC_BLOCKERR,
+enum { RC_DOWN = 0, RC_UP, RC_RTD, RC_LEVEL, RC_SNR, RC_TXLEVEL, RC_ECHO, RC_RESP, RC_BLOCKS, RC_BLOCKERR,
        RC_RETRAINS, RC_SHIFTS, RC_ID, RC_COUNT };
 extern const char *const report_key[RC_COUNT];
 extern const char *const report_label[RC_COUNT];
@@ -39,5 +39,7 @@ const char *report_id_name(const st_report_t *r);
 /* a tone's level below the strongest one's, 0.1 dB, 0 or less;
  * ST_NO_FIGURE when it was not measured */
 int  report_tone(const st_snap_t *p, int tone);
+#define TONE_3000 19            /* the tones at 3000 and 3300 Hz */
+#define TONE_3300 21
 
 #endif

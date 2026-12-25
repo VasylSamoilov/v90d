@@ -867,6 +867,57 @@ without one), and `/calls/log.json` that of the logged call: `connect` and
 and `remote_id`, with `remote_id_name` for a known one. The start-up
 recording's JSON has it without both.
 
+### The ratings
+
+On the status page a coloured dot stands after each value that is rated:
+green for good, amber for fair, red for poor. It is a button; a click, a tap
+or the keyboard opens a popup with the rating in words, what the value means,
+and the three limits with the one in force marked. The dot beside the state
+is the line's own rating. `status.json` has the ratings as `rating`: each
+rated value by its key, `line`, and `limit`, the value that holds the line
+down; a value that is not rated is absent. The live reply has them as `r`,
+and the limits of the SNR as `l`. The call log has no ratings.
+
+| Value | Key | Good | Fair | Poor | Source of the limits |
+|---|---|---|---|---|---|
+| Downstream, V.90, V.92, x2, K56flex | `down` | 40000 bit/s and up | less | - | simulation: 40000 is reached with noise at -65 dBm0, 37333 at -59, 34666 at -56 |
+| Round trip | `rtd` | up to 50 ms | to 300 | over | provisional |
+| Receive level | `level` | -9 to -25 dBm0 | to -35, or louder than -9 | under -35 | simulation with noise at -65 dBm0: V.34 has 28800 at -26, 21600 at -35 and does not start at -44. "Louder than -9" is provisional |
+| SNR, V.34 and the upstream of V.90, x2, K56flex | `snr` | 34 dB and up | from 25 | under 25 | simulation: 28800 needs 35 dB, 26400 33, 19200 26, 16800 23 |
+| SNR, V.22bis, V.22, Bell 212A | `snr` | 6 dB over the need | 3 to 6 | under 3 | need at 2400: 20 dB, simulation (no errors at 20.0, first at 19.1); at 1200: 13 dB, from theory (4 points instead of 16 need 7 dB less). The margins are provisional |
+| Echo loss | `echo` | near 12, far 30 dB and up | near 6, far 20 | below | near: simulation with a caller at -29 dBm0: no loss of speed at 15, up to two steps in V.90 at 12 and 9, no start at 3. Far: provisional |
+| Line response at 3000 Hz | `resp` | up to 5 dB down | to 8 | over 8 | simulation: at 5 dB 28800 or more upstream, at 8 dB 21600 to 26400, at 9 dB 16800 to 21600, at 12 dB 9600 to 12000 |
+| Blocks sent again or dropped | `blocks` | up to 1 % | to 5 % | over 5 % | provisional |
+| Retrains | `retr` | none | 1 in 10 minutes | more | provisional |
+| Speed shifts down | `shift` | none | 1 or 2 in 10 minutes | more | provisional |
+
+"Provisional" is a rule of thumb that no simulation or bad line has confirmed
+yet. The simulation is this library's modem answering its own caller; every
+recorded call so far is on a very good line, so those calls can show a limit
+to be too strict but not that it is right.
+
+- The line's rating is the worst of SNR, response, blocks, retrains, speed
+  shifts and downstream speed. Echo, level and round trip do not lower it:
+  the modem corrects for them.
+- Level, SNR and echo loss are averages over the last ten seconds of
+  undisturbed data, rated from five on; retrains and shifts are rated ten
+  seconds after data began, blocks from 100 blocks on. In a call shorter than
+  ten minutes the counts are held against the limit of ten minutes.
+- A rating changes once the new one has held for five seconds.
+- V.34 and the V.34 upstream of the PCM modulations take their speed from the
+  SNR, so its margin over the speed is always small and the SNR itself is
+  rated. V.22bis has a fixed speed, so there the margin counts.
+- The SNR is not rated in V.32 and V.32bis (the receiver gives none), HST
+  (the receiver's own error hides the margin at 14400), V.FC and V.92 (in
+  simulation the V.92 upstream has 48 dB or more, or does not start).
+- The downstream speed is not rated when the port's own setting allows less
+  than 40000 bit/s.
+- Above 3400 Hz every phone port filters, so that part of the response is
+  shown and never rated.
+- A shift to the same speed does not count, nor does a retrain before data
+  first moved, as when a V.92 start-up falls back to V.34. The Retrains row
+  and the log show the call's total, with those of the start-up.
+
 An answered V.FC call's text ends with its start-up as our receiver saw
 it (libv90modem's `v90m_get_vfc_start`): the start-up's error ("none" for
 a call that reached data mode, however it ended), the caller's switch, R,

@@ -5,6 +5,7 @@
 #include "page.h"
 #include "status.h"
 #include "report.h"
+#include "rating.h"
 
 #define IP(a, b, c, d) (((uint32_t)(a) << 24) | ((uint32_t)(b) << 16) | ((uint32_t)(c) << 8) | (uint32_t)(d))
 
@@ -326,8 +327,8 @@ static void test_values(void)
     CHECK(status_render_html(&s, html, sizeof html) > 0);
     CHECK(has(html, "<i class=led></i>Connected"));
     /* the line's box: its state in the title bar, then the call on it */
-    CHECK(has(html, "<th>State</th><td><i class=led></i>Connected"));
-    CHECK(has(html, "Downstream</th><td><span id=v-down>52000 bit/s</span></td>"));
+    CHECK(has(html, "<th>State</th><td>Connected<span class=dw hidden id=r-line "));
+    CHECK(has(html, "Downstream</th><td><span id=v-down>52000 bit/s</span><span class=dw "));
     CHECK(has(html, "<th>Error control</th><td>LAPM"));
     CHECK(has(html, "V.42bis (2048 codewords, max string 32 bytes)"));
     CHECK(has(html, "Peer name</th><td>alice"));
@@ -336,8 +337,8 @@ static void test_values(void)
     CHECK(has(html, "<td>V.90</td>"));
     CHECK(has(html, "<span id=v-up>31200 bit/s</span>"));
     CHECK(has(html, "<span id=v-rtd>12 ms</span>"));
-    CHECK(has(html, "<span id=v-level>-14.5 dBm0</span><span class=mm id=m-level></span>"));
-    CHECK(has(html, "<span id=v-snr>38.2 dB</span><span class=mm id=m-snr></span>"));
+    CHECK(has(html, "<span id=v-level>-14.5 dBm0</span>") && has(html, "<span class=mm id=m-level></span>"));
+    CHECK(has(html, "<span id=v-snr>38.2 dB</span>") && has(html, "<span class=mm id=m-snr></span>"));
     CHECK(has(html, "<td>LAPM</td>"));
     CHECK(has(html, "<td>alice</td>"));
     CHECK(has(html, "<td>10.64.64.2</td>"));
@@ -1042,7 +1043,7 @@ static void test_report(void)
     /* the page: now, least and greatest; the live reply says the same */
     s.rx_level_x10 = -103; s.snr_x10 = 390;
     CHECK(status_render_html(&s, html, sizeof html) > 0);
-    CHECK(has(html, "<span id=v-snr>39.0 dB</span><span class=mm id=m-snr>min 39.0, max 42.1</span>"));
+    CHECK(has(html, "<span id=v-snr>39.0 dB</span>") && has(html, "<span class=mm id=m-snr>min 39.0, max 42.1</span>"));
     CHECK(has(html, "<tr hidden><th>Remote ID</th>") && has(html, "data-call=2 data-live=1") && has(html, "<section id=spectrum hidden>"));
     s.live.have_rx = s.live.have_tx = 1; memset(s.live.rx, 0xa1, ST_BANDS); memset(s.live.tx, 0x0b, ST_BANDS);
     CHECK(status_render_live(&s, 0, json, sizeof json) > 0 && json_ok(json));
@@ -1055,6 +1056,26 @@ static void test_report(void)
     CHECK(!strncmp(html, "Port 2, call 2, in progress\n\nLink at connect\n", 45) && !has(html, "Link at the end"));
     s.report.complete = 0;
     CHECK_EQ_I(status_render_connect(&s, 2, html, sizeof html), STATUS_NO_CALL);
+
+    /* the ratings: in status.json, the live reply and the page's dots, not in the log */
+    CHECK(status_render_json(&s, json, sizeof json) > 0 && json_ok(json) && has(json, "\"rating\":{}"));
+    s.modulation = ST_MOD_V34;
+    s.rating[RT_LINE] = s.rating[RT_SNR] = RATE_FAIR; s.rating[RT_LEVEL] = RATE_GOOD; s.rating[RT_ECHO] = RATE_POOR;
+    CHECK(status_render_json(&s, json, sizeof json) > 0 && json_ok(json));
+    CHECK(has(json, "\"rating\":{\"line\":\"fair\",\"level\":\"good\",\"snr\":\"fair\",\"echo\":\"poor\",\"limit\":\"snr\"}"));
+    CHECK(status_render_live(&s, 0, json, sizeof json) > 0 && json_ok(json));
+    CHECK(has(json, "\"r\":{\"line\":\"fair\",") && has(json, "\"l\":\"34 dB and up|25 to 34 dB|under 25 dB\""));
+    CHECK(status_render_html(&s, html, sizeof html) > 0);
+    CHECK(has(html, "Connected<span class=dw hidden id=r-line data-l=\"Line\" data-t=\"Follows "));
+    CHECK(has(html, "</span><span class=dw hidden id=r-snr data-l=\"Receive SNR\" data-t=\"How far ") && has(html, "|34 dB and up|"));
+    CHECK(has(html, "<span id=v-resp>3000 Hz -0.6 dB, 3300 Hz -1.7 dB</span><span class=dw hidden id=r-resp"));
+    c.report = s.report; status_add_call(&s, &c);
+    CHECK(status_render_call_log(one, 1, 1, 0, html, sizeof html) > 0 && !has(html, "good") && !has(html, "fair") && !has(html, "poor"));
+    CHECK(status_render_call_log(one, 1, 1, 1, json, sizeof json) > 0 && !has(json, "rating") && !has(json, "\"good\""));
+    s.line = ST_LINE_IDLE; memset(s.rating, 0, sizeof s.rating); s.report.valid = 0;
+    CHECK(status_render_html(&s, html, sizeof html) > 0 && !has(html, "class=dw"));
+    CHECK(status_render_json(&s, json, sizeof json) > 0 && has(json, "\"rating\":null"));
+    s.line = ST_LINE_CONNECTED; s.report.valid = 1;
 
     /* a call with nothing but its rates has no line for the rest */
     fill_report(&s.report);
@@ -1118,7 +1139,7 @@ static void test_report(void)
     }
 
     /* the longest report still fits every renderer */
-    worst(&s); s.line = ST_LINE_CONNECTED; worst_report(&s.report);
+    worst(&s); s.line = ST_LINE_CONNECTED; worst_report(&s.report); memset(s.rating, RATE_GOOD, sizeof s.rating);
     memset(&s.live, 0xff, sizeof s.live);
     memset(s.peer_name, '\x80', sizeof s.peer_name);
     for (n = 0; n < STATUS_MAX_CALLS; n++) memset(s.calls[n].dialed, '<', sizeof s.calls[n].dialed);
@@ -1608,7 +1629,7 @@ static void test_call_log(void)
         CHECK(has(html, "<tr><th>Retraining</th><td>yes: data stopped</td></tr>\n"));
         pl.report.valid = 1; pl.report.retrain_ours = 2; pl.report.retrain_far = 1;
         CHECK(status_render_html(&pl, html, sizeof html) > 0);
-        CHECK(has(html, "<tr><th>Retrains</th><td><span id=v-retr>2 requested, 1 granted</span></td></tr>"));
+        CHECK(has(html, "<tr><th>Retrains</th><td><span id=v-retr>2 requested, 1 granted</span>"));
         {
             const status_t *two[2] = { &pl, &pl };
             CHECK(status_render_ports(two, 0, html, sizeof html) > 0);

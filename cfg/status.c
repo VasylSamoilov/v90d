@@ -3,6 +3,7 @@
 #include <string.h>
 #include "status.h"
 #include "report.h"
+#include "rating.h"
 #include "sbuf.h"
 #include "page.h"
 
@@ -188,6 +189,21 @@ static void j_ip(sbuf_t *b, const char *k, uint32_t a, const char *tail)
 
 static const char *const comp_json[] = { "none", "deflate", "mppc", "unknown", "mppe" };
 
+/* the ratings the call has, by the key of each value, and under "limit" the
+ * value that holds the line's rating down */
+static void ratings_json(sbuf_t *b, const status_t *s)
+{
+    int i, n = 0, w = rating_worst(s->rating);
+    sb_putc(b, '{');
+    for (i = 0; i < RT_COUNT; i++) {
+        if (s->rating[i] == RATE_NONE || s->rating[i] > RATE_POOR) continue;
+        if (n++) sb_putc(b, ',');
+        j_key(b, rating_key(i)); sb_putc(b, '"'); sb_puts(b, rating_name[s->rating[i]]); sb_putc(b, '"');
+    }
+    if (w >= 0) { sb_puts(b, ",\"limit\":\""); sb_puts(b, rating_key(w)); sb_putc(b, '"'); }
+    sb_putc(b, '}');
+}
+
 int status_render_json(const status_t *s, char *buf, size_t cap)
 {
     sbuf_t b;
@@ -247,6 +263,7 @@ int status_render_json(const status_t *s, char *buf, size_t cap)
     j_num(&b, "tx_errors", s->tx_errors, "},");
 
     j_key(&b, "report"); report_json(&b, &s->report, 1); sb_putc(&b, ',');
+    j_key(&b, "rating"); if (s->report.valid) ratings_json(&b, s); else sb_puts(&b, "null"); sb_putc(&b, ',');
     j_num(&b, "calls_total", s->calls_total, ",");
     j_key(&b, "calls"); sb_putc(&b, '[');
     for (i = 0; i < n; i++) {
@@ -1162,16 +1179,28 @@ void status_model(const char *model) { page_model = model; }
 int page_auto_reports, page_full_recording;
 static const char *diag_ports, *diag_upload;
 void status_diag(const char *ports, const char *upload) { diag_ports = ports; diag_upload = upload; }
+/* The place of a rating's dot, r-KEY. /ui.js fills it with the button and its
+ * popup from the label and the texts, and shows it once the value is rated. */
+static void dot(sbuf_t *b, const status_t *s, int which)
+{
+    if (s->line != ST_LINE_CONNECTED) return;
+    sb_puts(b, "<span class=dw hidden id=r-"); sb_puts(b, rating_key(which));
+    sb_puts(b, " data-l=\""); sb_puts(b, rating_label(which));
+    sb_puts(b, "\" data-t=\""); rating_text(b, which, s->modulation, s->up_bps); sb_puts(b, "\"></span>");
+}
+
 /* a row whose value /ui.js writes anew every second: the value in v-KEY, its
  * least and greatest in m-KEY; the row is hidden while there is no value */
 static void cell_row(sbuf_t *b, const status_t *s, int cell)
 {
     char t[REPORT_CELL_MAX];
+    int i;
     report_cell(s, cell, t, sizeof t);
     sb_puts(b, t[0] ? "<tr><th>" : "<tr hidden><th>"); sb_puts(b, report_label[cell]);
     sb_puts(b, "</th><td><span id=v-"); sb_puts(b, report_key[cell]); sb_putc(b, '>');
     sb_html(b, t, sizeof t, 0);
     sb_puts(b, "</span>");
+    for (i = RT_LINE + 1; i < RT_COUNT; i++) if (rating_key(i) == report_key[cell]) dot(b, s, i);
     if (cell == RC_LEVEL || cell == RC_SNR) {
         report_cell_range(s, cell, t, sizeof t);
         sb_puts(b, "<span class=mm id=m-"); sb_puts(b, report_key[cell]); sb_putc(b, '>');
@@ -1225,7 +1254,9 @@ int status_render_live(const status_t *s, int tx, char *buf, size_t cap)
         if (i > RC_LEVEL) sb_putc(&b, ',');
         j_key(&b, report_key[i]); json_text(&b, t, sizeof t);
     }
-    sb_putc(&b, '}');
+    /* the ratings; the SNR's limits, which follow the speed in V.22bis */
+    sb_puts(&b, "},\"r\":"); ratings_json(&b, s);
+    sb_puts(&b, ",\"l\":\""); rating_limits(&b, RT_SNR, s->modulation, s->up_bps); sb_putc(&b, '"');
     if (r->valid) {
         for (i = 0; i < ST_TONES && r->last.tone_x10[i] == ST_NO_FIGURE; i++) { }
         if (i < ST_TONES) {
@@ -1307,14 +1338,18 @@ static int render(const status_t *s, const status_t *const *ports, int sel, char
     sb_puts(&b, "</span></div><div class=\"two statusgrid\"><div><section><h2>");
     sb_puts(&b, sel ? "Line 2 &middot; Connection<a href=/line2>Line settings</a>" : "Line 1 &middot; Connection<a href=/line>Line settings</a>");
     sb_puts(&b, "</h2><table>");
-    h_open(&b, "State"); line_state(&b, s); h_close(&b);
+    h_open(&b, "State");
+    /* the rating's dot stands in the lamp's place */
+    if (s->line == ST_LINE_CONNECTED) { sb_puts(&b, "Connected"); dot(&b, s, RT_LINE); }
+    else line_state(&b, s);
+    h_close(&b);
     h_str(&b, "Modulation", name_of(mod_html, COUNT(mod_html), (long)s->modulation));
     h_open(&b, "Start-up step");
     if (s->step) step_text(&b, s); else sb_puts(&b, "none");
     h_close(&b);
     /* (libv90modem 0.8.15) a retrain under way, and this call's count */
     h_str(&b, "Retraining", s->retraining ? "yes: data stopped" : "no");
-    for (i = RC_DOWN; i <= RC_ECHO; i++) cell_row(&b, s, i);
+    for (i = RC_DOWN; i <= RC_RESP; i++) cell_row(&b, s, i);
     h_str(&b, "Error control", name_of(v42_html, COUNT(v42_html), (long)s->v42));
     h_open(&b, "Modem compression"); modem_comp(&b, &s->link); h_close(&b);
     h_num(&b, "Retransmits", s->link.retransmits, "");

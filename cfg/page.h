@@ -313,6 +313,10 @@
     ".mm{color:var(--mut);margin-left:10px;white-space:nowrap}.mm:empty{display:none}" \
     ".lgd{display:flex;flex-wrap:wrap;gap:4px 16px;margin:0;padding:7px 9px;font-size:11.5px}.lgd i{display:inline-block;width:14px;height:4px;margin-right:6px;vertical-align:middle}" \
     "#spectrum canvas{display:block;width:100%;height:auto;cursor:pointer}.snr{margin-top:9px}.snr td,.snr th{padding:5px 7px;text-align:right}.snr th,#v-level,#v-snr{white-space:nowrap}" \
+    ".dw{position:relative;display:inline-block}.c .db{padding:4px 7px;border:0;background:none;line-height:1;cursor:pointer}" \
+    ".dot{display:inline-block;width:10px;height:10px;border-radius:50%;vertical-align:middle;border:1px solid var(--mut)}.dot.good{background:#35af5a}.dot.fair{background:var(--gold)}.dot.poor{background:#d2401f}" \
+    ".tip{display:none;position:absolute;z-index:4;top:26px;width:280px;background:var(--paper);color:var(--ink);border:1px solid var(--edge);box-shadow:0 3px 12px #00142255;font-size:12px;font-weight:normal;white-space:normal}.open .tip,.tip>*{display:block}" \
+    ".tt{background:#345364;color:white;padding:7px 11px;font-size:13px}.tx{padding:9px 11px 0}.tx:empty{display:none}.lim{padding:5px 11px;border-top:1px solid var(--border)}.tx+.lim{margin-top:9px}.lim .dot{margin-right:8px}.lim b{display:inline-block;width:3.2em}.lim.cur{background:var(--pale);box-shadow:inset 4px 0 var(--gold)}" \
     "[hidden]{display:none!important}" \
     ".rail>section{grid-column:2;grid-row:1}" \
     ".rail>div{grid-column:1;grid-row:1}" \
@@ -449,12 +453,13 @@ void page_rail(sbuf_t *b, const char *help);
  *   or call is another, once no window is open and the focus is not in the
  *   line's details;
  * - during a call (data-live, the port) /live.json is read once a second
- *   while the page is visible: the cells v-KEY and m-KEY, and the graph
+ *   while the page is visible: the cells v-KEY and m-KEY, the ratings' dots
+ *   r-KEY, each a button that opens a popup with the limits, and the graph
  *   (id="spectrum"), whose Enlarge button opens it in a window with the sent
  *   signal, the range since the window was opened, and the table of tones. */
 #define PAGE_JS \
     "(function(){\n" \
-    "var d=document,pop=null,from=null,ask=0,graph=null,last=null,timer=0,box=d.getElementById('statusDetails');\n" \
+    "var d=document,pop=null,from=null,ask=0,graph=null,last=null,timer=0,rates=['good','fair','poor'],box=d.getElementById('statusDetails');\n" \
     "function add(e,b){\n" \
     " if(b.getAttribute('name')!=='add'||!b.getAttribute('data-tpl'))return;\n" \
     " var t=d.getElementById(b.getAttribute('data-tpl')),r=d.getElementById(b.getAttribute('data-rows'));\n" \
@@ -705,13 +710,16 @@ void page_rail(sbuf_t *b, const char *help);
     "}\n" \
     "if(d.addEventListener){\n" \
     " d.addEventListener('click',function(e){\n" \
-    "  var b=e.target;if(!b||!b.getAttribute)return;\n" \
+    "  var b=e.target,o,q;if(!b||!b.getAttribute)return;\n" \
+    "  q=b.closest&&b.closest('.dw');\n" \
+    "  if(!q||b.closest('.db')){o=shut();if(q&&o!==q)tip(q);}\n" \
+    "  if(q)return;\n" \
     "  if(b.parentNode.id==='spectrum'&&b.tagName==='CANVAS')b=b.parentNode.querySelector('button');\n" \
     "  if(b.className==='enlarge')big(b);\n" \
     "  else if(b.tagName==='A'){if(b.getAttribute('data-form')!==null)form(e,b);else open(e,b);}else if(b.type==='submit'&&b.form&&b.form.getAttribute('action')==='/hangup')sure(e,b);else add(e,b);\n" \
     " },false);\n" \
     " d.addEventListener('keydown',function(e){\n" \
-    "  if(e.keyCode===27)close();else if(e.keyCode===9&&pop)tab(e);\n" \
+    "  if(e.keyCode===27){if(!shut())close();}else if(e.keyCode===9&&pop)tab(e);\n" \
     " },false);\n" \
     "}\n" \
     "function panes(){\n" \
@@ -883,6 +891,37 @@ void page_rail(sbuf_t *b, const char *help);
     " if(e&&e.textContent!==text)e.textContent=text;\n" \
     " return e;\n" \
     "}\n" \
+    "function shut(){\n" \
+    " var o=d.querySelector('.dw.open');\n" \
+    " if(o){o.className='dw';o.firstChild.setAttribute('aria-expanded','false');}\n" \
+    " return o;\n" \
+    "}\n" \
+    "function tip(w){\n" \
+    " var t=w.lastChild,r;\n" \
+    " w.className='dw open';w.firstChild.setAttribute('aria-expanded','true');t.style.left='0';\n" \
+    " r=t.getBoundingClientRect();t.style.left=Math.max(8-r.left,Math.min(-90,d.documentElement.clientWidth-8-r.right))+'px';\n" \
+    "}\n" \
+    "function rate(j){\n" \
+    " [].forEach.call(d.querySelectorAll('.dw'),function(w){\n" \
+    "  var k=w.id.slice(2),n=j.r[k]||'',b=w.firstChild,t=w.lastChild,p=w.getAttribute('data-t').split('|'),q=[],s=w.getAttribute('data-l')+': '+n,i,x;\n" \
+    "  if(!b){\n" \
+    "   b=make('button','db','',w);b.type='button';b.setAttribute('aria-expanded','false');make('i','','',b);\n" \
+    "   t=make('span','tip','',w);t.setAttribute('role','note');make('b','tt','',t);make('span','tx',p[0],t);\n" \
+    "   if(k==='line')make('span','tx','',t).id='why';\n" \
+    "   for(i=1;i<4;i++)if(p[i]){x=make('span','lim','',t);make('i','dot '+rates[i-1],'',x);make('b','',rates[i-1].charAt(0).toUpperCase()+rates[i-1].slice(1),x);make('span','',p[i],x);}\n" \
+    "  }\n" \
+    "  if(k==='snr')p=(p[0]+'|'+j.l).split('|');\n" \
+    "  if(!n&&w.className!=='dw')shut();\n" \
+    "  w.hidden=!n;q=t.querySelectorAll('.lim');\n" \
+    "  for(i=0;i<q.length;i++){\n" \
+    "   x=rates[i]===n?'lim cur':'lim';if(q[i].className!==x)q[i].className=x;\n" \
+    "   if(q[i].lastChild.textContent!==p[i+1])q[i].lastChild.textContent=p[i+1];\n" \
+    "  }\n" \
+    "  if(t.firstChild.textContent===s)return;\n" \
+    "  t.firstChild.textContent=s;b.setAttribute('aria-label',s+', show limits');b.firstChild.className='dot '+n;\n" \
+    " });\n" \
+    " var w=j.r.limit&&d.getElementById('r-'+j.r.limit);put('why',w?'Held down now by: '+w.getAttribute('data-l')+'.':'');\n" \
+    "}\n" \
     "function live(){\n" \
     " var r=new XMLHttpRequest(),k,e,j=null;\n" \
     " if(d.hidden){setTimeout(live,1000);return;}\n" \
@@ -892,13 +931,13 @@ void page_rail(sbuf_t *b, const char *help);
     "   if(String(j.call)!==box.getAttribute('data-call')||j.line!==3){again(0);return;}\n" \
     "   for(k in j.v){e=put('v-'+k,j.v[k]);if(e)e.parentNode.parentNode.hidden=!j.v[k];}\n" \
     "   for(k in j.m)put('m-'+k,j.m[k]);\n" \
-    "   last=j;redraw();\n" \
+    "   rate(j);last=j;redraw();\n" \
     "  }\n" \
     "  setTimeout(live,j?1000:5000);\n" \
     " };\n" \
     " r.open('GET','/live.json?port='+box.getAttribute('data-live')+(graph?'&tx=1':''),true);r.timeout=8000;r.send();\n" \
     "}\n" \
-    "function busy(){return pop||(box&&box.contains(d.activeElement));}\n" \
+    "function busy(){return pop||d.querySelector('.dw.open')||(box&&box.contains(d.activeElement));}\n" \
     "function reread(){\n" \
     " var r=new XMLHttpRequest();\n" \
     " if(d.hidden){again();return;}\n" \

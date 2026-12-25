@@ -15,6 +15,7 @@
 #define V90D_LINEREP_H
 #include <stdint.h>
 #include "status.h"
+#include "rating.h"
 #include "dce.h"
 
 /* The modem gives up on a far signal that has gone after 2.5 s. */
@@ -27,15 +28,20 @@ typedef struct {
     int           held;
     int           live_s, live_tx;     /* seconds left to measure; the sent signal too */
     v90m_levels_t rx, tx;
+    uint32_t      down_max;            /* the port's highest speed towards the caller, bit/s */
+    uint32_t      startup_retrains;    /* before data first moved: not rated */
+    rater_t       rater;
 } linerep_t;
 
-/* a call begins; tx_level is the port's setting, dBm0 */
-void linerep_start(linerep_t *l, st_report_t *r, st_live_t *v, int tx_level);
+/* a call begins; tx_level (dBm0) and down_max (bit/s) are the port's
+ * settings. s is where the ratings and the live levels go. */
+void linerep_start(linerep_t *l, st_report_t *r, status_t *s, int tx_level, int down_max);
 /* a second of the call has passed: level_x10 is its received level in 0.1
- * dBm0, or ST_NO_FIGURE */
-void linerep_second(linerep_t *l, st_report_t *r, st_live_t *v, const dce_t *d, const dce_status_t *ds, int level_x10);
+ * dBm0, or ST_NO_FIGURE; modulation the call's */
+void linerep_second(linerep_t *l, st_report_t *r, status_t *s, const dce_t *d, const dce_status_t *ds, int level_x10,
+                    st_mod_t modulation);
 /* the call has ended: the counts as they stand now */
-void linerep_end(linerep_t *l, st_report_t *r, st_live_t *v, const dce_t *d, const dce_status_t *ds);
+void linerep_end(linerep_t *l, st_report_t *r, status_t *s, const dce_t *d, const dce_status_t *ds);
 /* a page asks for the levels, with tx for those of the sent signal as well */
 void linerep_ask(linerep_t *l, int tx);
 /* a sample of the call: received, and the codeword sent. The sent signal is

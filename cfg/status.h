@@ -374,6 +374,8 @@ typedef struct {
     uint32_t  retrains;
     st_report_t report;         /* of the call in progress; valid 0 without one */
     st_live_t live;             /* filled only while a page asks for it (srv_live) */
+#define ST_RATINGS 10
+    uint8_t   rating[ST_RATINGS];   /* the call's values, good, fair or poor (rating.h) */
     /* error control */
     st_link_t link;
     st_v42_t  v42;
