@@ -497,6 +497,7 @@ void page_rail(sbuf_t *b, const char *help);
     " var l=make('div','tabs','',w),tb=[make('a','','Log',l),make('a','','Start-up picture',l)],\n" \
     "  pn=[make('div','','',w),make('div','pic','',w)],i,\n" \
     "  t=make('textarea','','',pn[0]);t.readOnly=true;t.setAttribute('wrap','off');t.value=text;\n" \
+    " if(!q){tb[0].hidden=true;t.style.height='0';t.style.height='min(75vh,'+(t.scrollHeight+t.offsetHeight-t.clientHeight)+'px)';}\n" \
     " var p=make('p','bottom','',w),s=make('span','','',p),c=make('button','copy','Copy log',l),settings;\n" \
     " l.setAttribute('role','tablist');l.setAttribute('aria-label','Call log');\n" \
     " for(i=0;i<2;i++){\n" \
@@ -510,7 +511,7 @@ void page_rail(sbuf_t *b, const char *help);
     "  for(i=0;i<2;i++)tb[i].setAttribute('aria-selected',i===k?'true':'false');\n" \
     "  pn[0].className=k?'off':'';pn[0].setAttribute('aria-hidden',k?'true':'false');\n" \
     "  if(k)pn[1].removeAttribute('hidden');else pn[1].setAttribute('hidden','');\n" \
-    "  pop.at=k;c.hidden=!!k;pop.stops=q?[x,tb[0],tb[1]]:[x,tb[0]];if(!k)pop.stops.push(c);pop.stops.push(k?pn[1]:t);if(download&&!download.hidden)pop.stops.push(download);if(settings)pop.stops.push(settings);if(send&&!send.disabled)pop.stops.push(send);\n" \
+    "  pop.at=k;c.hidden=!!k;pop.stops=q?[x,tb[0],tb[1]]:[x];if(!k)pop.stops.push(c);pop.stops.push(k?pn[1]:t);if(download&&!download.hidden)pop.stops.push(download);if(settings)pop.stops.push(settings);if(send&&!send.disabled)pop.stops.push(send);\n" \
     " }\n" \
     " l.onkeydown=function(e){\n" \
     "  e=e||window.event;var k=e.keyCode,j=e.target===tb[1]?1:0;\n" \
@@ -898,8 +899,9 @@ void page_rail(sbuf_t *b, const char *help);
     "}\n" \
     "function tip(w){\n" \
     " var t=w.lastChild,r;\n" \
-    " w.className='dw open';w.firstChild.setAttribute('aria-expanded','true');t.style.left='0';\n" \
-    " r=t.getBoundingClientRect();t.style.left=Math.max(8-r.left,Math.min(-90,d.documentElement.clientWidth-8-r.right))+'px';\n" \
+    " w.className='dw open';w.firstChild.setAttribute('aria-expanded','true');t.style.left='0';t.style.top='';\n" \
+    " r=t.getBoundingClientRect();if(r.bottom>d.documentElement.clientHeight-8)t.style.top=(r.top>r.height+34?-r.height-2:26+Math.max(8-r.top,d.documentElement.clientHeight-8-r.bottom))+'px';\n" \
+    " t.style.left=Math.max(8-r.left,Math.min(-90,d.documentElement.clientWidth-8-r.right))+'px';\n" \
     "}\n" \
     "function rate(j){\n" \
     " [].forEach.call(d.querySelectorAll('.dw'),function(w){\n" \
@@ -942,7 +944,7 @@ void page_rail(sbuf_t *b, const char *help);
     " var r=new XMLHttpRequest();\n" \
     " if(d.hidden){again();return;}\n" \
     " r.onloadend=function(){\n" \
-    "  var n=r.status===200&&new DOMParser().parseFromString(r.responseText,'text/html'),b=n&&n.getElementById('statusDetails'),q='td,.sl span,.lights',i,x,y;\n" \
+    "  var n=r.status===200&&new DOMParser().parseFromString(r.responseText,'text/html'),b=n&&n.getElementById('statusDetails'),q='td,.sl span,.lights,.statusgrid h2 span',i,x,y;\n" \
     "  if(!r.status){again();return;}\n" \
     "  x=d.querySelectorAll(q);y=n?n.querySelectorAll(q):[];\n" \
     "  if(!b||x.length!==y.length||b.getAttribute('data-live')!==box.getAttribute('data-live')||b.getAttribute('data-call')!==box.getAttribute('data-call')){\n" \

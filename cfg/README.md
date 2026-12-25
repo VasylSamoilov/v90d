@@ -849,8 +849,7 @@ the spectrum of the received signal now, and over it the response of the
 line. The two are different things: the first moves with what the modem
 sends, the second is the line as last measured. Enlarge opens the graph with
 the sent signal, the lowest and highest of the received one since the window
-was opened (kept by the browser), and the figures of each tone. "Values at
-connect" opens the first block while the call is up (`/live.txt?port=N`).
+was opened (kept by the browser), and the figures of each tone. "Connect report" opens the first block while the call is up (`/live.txt?port=N`).
 
 The page's script asks for `/live.json?port=N` once a second while the page
 is visible, and changes the cells in place. The reply has `call` and `line`

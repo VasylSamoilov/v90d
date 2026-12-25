@@ -1336,7 +1336,10 @@ static int render(const status_t *s, const status_t *const *ports, int sel, char
     sb_puts(&b, "</div><span class=muted>"); line_state(&b, s);
     sb_puts(&b, " &middot; "); sb_puts(&b, service_name(s));
     sb_puts(&b, "</span></div><div class=\"two statusgrid\"><div><section><h2>");
-    sb_puts(&b, sel ? "Line 2 &middot; Connection<a href=/line2>Line settings</a>" : "Line 1 &middot; Connection<a href=/line>Line settings</a>");
+    sb_puts(&b, sel ? "Line 2 &middot; Connection<span>" : "Line 1 &middot; Connection<span>");
+    if (s->report.valid && s->report.complete)
+        sb_puts(&b, sel ? "<a href=\"/live.txt?port=2\" data-pop>Connect report</a> &nbsp;&middot;&nbsp; " : "<a href=\"/live.txt?port=1\" data-pop>Connect report</a> &nbsp;&middot;&nbsp; ");
+    sb_puts(&b, sel ? "<a href=/line2>Line settings</a></span>" : "<a href=/line>Line settings</a></span>");
     sb_puts(&b, "</h2><table>");
     h_open(&b, "State");
     /* the rating's dot stands in the lamp's place */
@@ -1354,9 +1357,6 @@ static int render(const status_t *s, const status_t *const *ports, int sel, char
     h_open(&b, "Modem compression"); modem_comp(&b, &s->link); h_close(&b);
     h_num(&b, "Retransmits", s->link.retransmits, "");
     for (i = RC_BLOCKS; i < RC_COUNT; i++) cell_row(&b, s, i);
-    if (s->report.valid && s->report.complete)
-        h_str(&b, "At connect", sel ? "<a href=\"/live.txt?port=2\" data-pop>Values at connect</a>"
-                                    : "<a href=\"/live.txt?port=1\" data-pop>Values at connect</a>");
     {
         const st_call_t *last = status_call(s, 0);
         h_open(&b, "Last connection");
