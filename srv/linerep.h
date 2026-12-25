@@ -1,0 +1,53 @@
+/* The line report of the call in progress (cfg/status.h, st_report_t), taken
+ * from its modem once a second, and the live levels of the page's graph.
+ *
+ * Least, average and greatest of the received level and of the SNR count the
+ * seconds in which data moved from their beginning to their end, but not the
+ * first second after a start, a retrain or a change of speed. The newest
+ * LINEREP_HOLD seconds wait: they count once data has gone on past them. When
+ * data comes back after a stop they count but for the last one, which may
+ * hold the silence that begins a retrain; when the call ends all of them are
+ * dropped, since they may hold the end of the caller's signal.
+ *
+ * The levels are measured only for LINEREP_LIVE_S seconds after a page asked
+ * for them, in data mode, and only the newest set is kept. */
+#ifndef V90D_LINEREP_H
+#define V90D_LINEREP_H
+#include <stdint.h>
+#include "status.h"
+#include "dce.h"
+
+/* The modem gives up on a far signal that has gone after 2.5 s. */
+#define LINEREP_HOLD   3
+#define LINEREP_LIVE_S 4
+#define LINEREP_WINDOWS 4      /* of 32 ms, a measurement of the levels */
+
+typedef struct {
+    struct { int16_t level, snr; } hold[LINEREP_HOLD];
+    int           held;
+    int           live_s, live_tx;     /* seconds left to measure; the sent signal too */
+    v90m_levels_t rx, tx;
+} linerep_t;
+
+/* a call begins; tx_level is the port's setting, dBm0 */
+void linerep_start(linerep_t *l, st_report_t *r, st_live_t *v, int tx_level);
+/* a second of the call has passed: level_x10 is its received level in 0.1
+ * dBm0, or ST_NO_FIGURE */
+void linerep_second(linerep_t *l, st_report_t *r, st_live_t *v, const dce_t *d, const dce_status_t *ds, int level_x10);
+/* the call has ended: the counts as they stand now */
+void linerep_end(linerep_t *l, st_report_t *r, st_live_t *v, const dce_t *d, const dce_status_t *ds);
+/* a page asks for the levels, with tx for those of the sent signal as well */
+void linerep_ask(linerep_t *l, int tx);
+/* a sample of the call: received, and the codeword sent. The sent signal is
+ * measured after the received one, so that at most one window ends in a
+ * sample. */
+static inline void linerep_sample(linerep_t *l, int16_t rx, uint8_t tx, int alaw)
+{
+    if (l->rx.left) v90m_levels_put(&l->rx, &rx, 1);
+    else if (l->tx.left) {
+        int16_t x = v90m_g711_decode(alaw, tx);
+        v90m_levels_put(&l->tx, &x, 1);
+    }
+}
+
+#endif

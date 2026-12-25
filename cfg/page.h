@@ -310,6 +310,9 @@
     ".log{max-height:70vh;overflow:auto}" \
     "summary{cursor:pointer;color:var(--link)}" \
     "details{margin-top:14px}" \
+    ".mm{color:var(--mut);margin-left:10px;white-space:nowrap}.mm:empty{display:none}" \
+    ".lgd{display:flex;flex-wrap:wrap;gap:4px 16px;margin:0;padding:7px 9px;font-size:11.5px}.lgd i{display:inline-block;width:14px;height:4px;margin-right:6px;vertical-align:middle}" \
+    "#spectrum canvas{display:block;width:100%;height:auto;cursor:pointer}.snr{margin-top:9px}.snr td,.snr th{padding:5px 7px;text-align:right}.snr th,#v-level,#v-snr{white-space:nowrap}" \
     "[hidden]{display:none!important}" \
     ".rail>section{grid-column:2;grid-row:1}" \
     ".rail>div{grid-column:1;grid-row:1}" \
@@ -411,7 +414,7 @@ void page_rail(sbuf_t *b, const char *help);
 #define PAGE_RAIL_END "</div></div>"
 
 /* The pages' one script, served at /ui.js (the policy allows script from
- * the box only, none inline). It does four things, and without it every
+ * the box only, none inline). It does six things, and without it every
  * page still works:
  * - an Add button that names a template (data-tpl) puts a copy of it into
  *   its table (data-rows), the IDX in its field names replaced by the next
@@ -440,10 +443,18 @@ void page_rail(sbuf_t *b, const char *help);
  *   why not) and Cancel closes it. When that page cannot be had (no such
  *   form in the answer: a login that has ended) the link is followed;
  * - the page of calls (id="calls") is read again every 15 s, but not while
- *   such a window is open (without script the page does it itself). */
+ *   such a window is open (without script the page does it itself);
+ * - the status page (id="statusDetails") is read every 5 s and its cells are
+ *   changed in place; the page itself is loaded again when a line's state
+ *   or call is another, once no window is open and the focus is not in the
+ *   line's details;
+ * - during a call (data-live, the port) /live.json is read once a second
+ *   while the page is visible: the cells v-KEY and m-KEY, and the graph
+ *   (id="spectrum"), whose Enlarge button opens it in a window with the sent
+ *   signal, the range since the window was opened, and the table of tones. */
 #define PAGE_JS \
     "(function(){\n" \
-    "var d=document,pop=null,from=null,ask=0;\n" \
+    "var d=document,pop=null,from=null,ask=0,graph=null,last=null,timer=0,box=d.getElementById('statusDetails');\n" \
     "function add(e,b){\n" \
     " if(b.getAttribute('name')!=='add'||!b.getAttribute('data-tpl'))return;\n" \
     " var t=d.getElementById(b.getAttribute('data-tpl')),r=d.getElementById(b.getAttribute('data-rows'));\n" \
@@ -467,7 +478,7 @@ void page_rail(sbuf_t *b, const char *help);
     " var x=d.createElement('input');x.type='button';x.value=text;to.appendChild(x);return x;\n" \
     "}\n" \
     "function close(){\n" \
-    " ask++;\n" \
+    " ask++;graph=null;\n" \
     " if(!pop)return;\n" \
     " d.body.removeChild(pop);pop=null;\n" \
     " if(from&&from.focus)from.focus();\n" \
@@ -494,12 +505,12 @@ void page_rail(sbuf_t *b, const char *help);
     "  for(i=0;i<2;i++)tb[i].setAttribute('aria-selected',i===k?'true':'false');\n" \
     "  pn[0].className=k?'off':'';pn[0].setAttribute('aria-hidden',k?'true':'false');\n" \
     "  if(k)pn[1].removeAttribute('hidden');else pn[1].setAttribute('hidden','');\n" \
-    "  pop.at=k;c.hidden=!!k;pop.stops=[x,tb[0],tb[1]];if(!k)pop.stops.push(c);pop.stops.push(k?pn[1]:t);if(download&&!download.hidden)pop.stops.push(download);if(settings)pop.stops.push(settings);if(send&&!send.disabled)pop.stops.push(send);\n" \
+    "  pop.at=k;c.hidden=!!k;pop.stops=q?[x,tb[0],tb[1]]:[x,tb[0]];if(!k)pop.stops.push(c);pop.stops.push(k?pn[1]:t);if(download&&!download.hidden)pop.stops.push(download);if(settings)pop.stops.push(settings);if(send&&!send.disabled)pop.stops.push(send);\n" \
     " }\n" \
     " l.onkeydown=function(e){\n" \
     "  e=e||window.event;var k=e.keyCode,j=e.target===tb[1]?1:0;\n" \
     "  if(k===13||k===32)pick(j);\n" \
-    "  else if(k===35||k===36||k===37||k===39){j=k===36?0:k===35?1:1-j;pick(j);tb[j].focus();}\n" \
+    "  else if(q&&(k===35||k===36||k===37||k===39)){j=k===36?0:k===35?1:1-j;pick(j);tb[j].focus();}\n" \
     "  else return;\n" \
     "  if(e.preventDefault)e.preventDefault();\n" \
     " };\n" \
@@ -544,6 +555,7 @@ void page_rail(sbuf_t *b, const char *help);
     " pick(picture?1:0);\n" \
     " pop.onclick=function(e){if((e||window.event).target===pop)close();};\n" \
     " x.focus();\n" \
+    " tb[1].hidden=!q;\n" \
     " if(q&&window.DataView)pic(pn[1],q,ask);\n" \
     " else pn[1].appendChild(d.createTextNode('The start-up picture could not be read'));\n" \
     "}\n" \
@@ -686,7 +698,7 @@ void page_rail(sbuf_t *b, const char *help);
     " var r=new XMLHttpRequest(),mine=++ask;\n" \
     " r.onreadystatechange=function(){\n" \
     "  if(r.readyState!==4||mine!==ask)return;\n" \
-    "  if(r.status===200&&/^text\\/plain/.test(r.getResponseHeader('Content-Type')||''))show(r.responseText,a.href.split('?')[1],a.className==='thumb');\n" \
+    "  if(r.status===200&&/^text\\/plain/.test(r.getResponseHeader('Content-Type')||''))show(r.responseText,a.href.indexOf('/live')<0?a.href.split('?')[1]:'',a.className==='thumb');\n" \
     "  else window.location.href=a.href;\n" \
     " };\n" \
     " r.open('GET',a.href,true);r.send();\n" \
@@ -694,7 +706,9 @@ void page_rail(sbuf_t *b, const char *help);
     "if(d.addEventListener){\n" \
     " d.addEventListener('click',function(e){\n" \
     "  var b=e.target;if(!b||!b.getAttribute)return;\n" \
-    "  if(b.tagName==='A'){if(b.getAttribute('data-form')!==null)form(e,b);else open(e,b);}else if(b.type==='submit'&&b.form&&b.form.getAttribute('action')==='/hangup')sure(e,b);else add(e,b);\n" \
+    "  if(b.parentNode.id==='spectrum'&&b.tagName==='CANVAS')b=b.parentNode.querySelector('button');\n" \
+    "  if(b.className==='enlarge')big(b);\n" \
+    "  else if(b.tagName==='A'){if(b.getAttribute('data-form')!==null)form(e,b);else open(e,b);}else if(b.type==='submit'&&b.form&&b.form.getAttribute('action')==='/hangup')sure(e,b);else add(e,b);\n" \
     " },false);\n" \
     " d.addEventListener('keydown',function(e){\n" \
     "  if(e.keyCode===27)close();else if(e.keyCode===9&&pop)tab(e);\n" \
@@ -796,13 +810,121 @@ void page_rail(sbuf_t *b, const char *help);
     " });\n" \
     " if(window.DataView&&window.XMLHttpRequest)thumbs();\n" \
     "}\n" \
-    "function again(){\n" \
-    " setTimeout(function(){\n" \
-    "  if(!d.getElementById('calls')&&!d.getElementById('statusDetails'))return;\n" \
-    "  if(pop)again();else window.location.reload();\n" \
-    " },d.getElementById('statusDetails')?5000:15000);\n" \
+    "function plot(c,j,o){\n" \
+    " var g=c.getContext&&c.getContext('2d'),W=c.width,H=c.height,L=34,R=W-8,T=9,B=H-20,i,ref,rx=hex(j.rx),tx=o&&hex(j.tx);\n" \
+    " if(!g)return;\n" \
+    " function X(f){return L+(R-L)*f/4000;}\n" \
+    " function Y(v){return T+(B-T)*Math.min(40,Math.max(0,-v))/40;}\n" \
+    " function most(a){return Math.max.apply(null,a);}\n" \
+    " function curve(a,top,color,width,dash){\n" \
+    "  g.beginPath();g.strokeStyle=color;g.lineWidth=width;g.setLineDash(dash);\n" \
+    "  for(i=1;i<64;i++)g.lineTo(X(62.5*i+15.6),Y((a[i]-top)/2));\n" \
+    "  g.stroke();g.setLineDash([]);\n" \
+    " }\n" \
+    " g.fillStyle='#10161b';g.fillRect(0,0,W,H);g.font=(o?13:11)+'px Arial,sans-serif';g.fillStyle='#b9c7d0';\n" \
+    " for(i=0;i<=4;i++){\n" \
+    "  g.textAlign='right';g.fillText(-10*i,L-5,Y(-10*i)+4);\n" \
+    "  g.textAlign=i===4?'right':'center';g.fillText(1000*i+(i===4?' Hz':''),X(1000*i),H-6);\n" \
+    "  g.fillRect(L,Math.round(Y(-10*i)),R-L,.3);\n" \
+    " }\n" \
+    " if(rx){\n" \
+    "  if(o){\n" \
+    "   for(i=0;i<64;i++){o.lo[i]=Math.min(o.lo[i],rx[i]);o.hi[i]=Math.max(o.hi[i],rx[i]);}\n" \
+    "   g.beginPath();g.fillStyle='#2b5a70';ref=most(o.hi);\n" \
+    "   for(i=1;i<64;i++)g.lineTo(X(62.5*i+15.6),Y((o.hi[i]-ref)/2));\n" \
+    "   for(i=63;i>0;i--)g.lineTo(X(62.5*i+15.6),Y((o.lo[i]-ref)/2));\n" \
+    "   g.fill();\n" \
+    "  }else ref=most(rx);\n" \
+    "  if(tx)curve(tx,most(tx),'#9aa9b3',1.5,[5,4]);\n" \
+    "  curve(rx,ref,'#6cc5ea',o?2:1.5,[]);\n" \
+    " }\n" \
+    " if(j.resp){\n" \
+    "  g.beginPath();g.strokeStyle=g.fillStyle='#ffb43a';g.lineWidth=2;\n" \
+    "  for(i=0;i<25;i++)if(j.resp[i]!==null)g.lineTo(X(150*i+150),Y(j.resp[i]/10));\n" \
+    "  g.stroke();\n" \
+    "  for(i=0;i<25;i++)if(j.resp[i]!==null)g.fillRect(X(150*i+150)-2,Y(j.resp[i]/10)-2,4,4);\n" \
+    " }\n" \
+    "}\n" \
+    "function hex(s){\n" \
+    " if(!s)return null;\n" \
+    " for(var a=[],i=0;i<64;i++)a[i]=parseInt(s.substr(2*i,2),16);\n" \
+    " return a;\n" \
+    "}\n" \
+    "function big(b){\n" \
+    " close();from=b;\n" \
+    " pop=make('div','ov','',d.body);\n" \
+    " var w=make('div','pop','',pop),h=make('h2','',b.parentNode.firstChild.data,w),x=make('button','','Close',h),p,i,t,o;\n" \
+    " w.setAttribute('role','dialog');w.setAttribute('aria-modal','true');w.setAttribute('aria-label','Spectrum');\n" \
+    " x.onclick=close;pop.onclick=function(e){if(e.target===pop)close();};\n" \
+    " p=make('div','pic','',w);o=graph={c:make('canvas','','',p),lo:[],hi:[]};\n" \
+    " o.c.width=window.innerWidth<700?460:900;o.c.height=o.c.width===460?280:360;for(i=0;i<64;i++){o.lo[i]=255;o.hi[i]=0;}\n" \
+    " t=make('p','lgd','',p);\n" \
+    " [['6cc5ea','Received signal now'],['2b5a70','Its lowest to highest since this window opened'],['ffb43a','Line response, last measured'],['9aa9b3','Sent signal']].forEach(function(k){\n" \
+    "  var s=make('span','','',t);make('i','','',s).style.background='#'+k[0];s.appendChild(d.createTextNode(k[1]));\n" \
+    " });\n" \
+    " make('small','','Decibels below the strongest point of each curve, by frequency. The moving curves are the signals of the modems. The orange curve is the line, measured with test tones in the start-up or the last retrain.',p);\n" \
+    " o.t=make('table','snr','',make('div','scroll','',p));\n" \
+    " pop.stops=[x];x.focus();if(last)redraw();\n" \
+    "}\n" \
+    "function redraw(){\n" \
+    " var s=d.getElementById('spectrum'),i,o=graph,j=last,rows,k;\n" \
+    " s.hidden=!j.resp&&!j.rx;if(!s.hidden)plot(s.querySelector('canvas'),j,null);\n" \
+    " if(!o)return;\n" \
+    " plot(o.c,j,o);\n" \
+    " k=j.resp?String(j.resp)+j.snr:'';if(k===o.k||!j.snr)return;\n" \
+    " o.k=k;o.t.innerHTML='';rows=['Hz','dB','SNR'].map(function(n){var r=o.t.insertRow(-1);make('th','',n,r);return r;});\n" \
+    " for(i=0;i<25;i++)if(j.resp[i]!==null){\n" \
+    "  make('th','',String(150*i+150),rows[0]);make('td','',(j.resp[i]/10).toFixed(1),rows[1]);\n" \
+    "  make('td','',j.snr[i]===null?'-':(j.snr[i]/10).toFixed(0),rows[2]);\n" \
+    " }\n" \
+    "}\n" \
+    "function put(id,text){\n" \
+    " var e=d.getElementById(id);\n" \
+    " if(e&&e.textContent!==text)e.textContent=text;\n" \
+    " return e;\n" \
+    "}\n" \
+    "function live(){\n" \
+    " var r=new XMLHttpRequest(),k,e,j=null;\n" \
+    " if(d.hidden){setTimeout(live,1000);return;}\n" \
+    " r.onloadend=function(){\n" \
+    "  if(r.status===200)try{j=JSON.parse(r.responseText);}catch(x){}\n" \
+    "  if(j){\n" \
+    "   if(String(j.call)!==box.getAttribute('data-call')||j.line!==3){again(0);return;}\n" \
+    "   for(k in j.v){e=put('v-'+k,j.v[k]);if(e)e.parentNode.parentNode.hidden=!j.v[k];}\n" \
+    "   for(k in j.m)put('m-'+k,j.m[k]);\n" \
+    "   last=j;redraw();\n" \
+    "  }\n" \
+    "  setTimeout(live,j?1000:5000);\n" \
+    " };\n" \
+    " r.open('GET','/live.json?port='+box.getAttribute('data-live')+(graph?'&tx=1':''),true);r.timeout=8000;r.send();\n" \
+    "}\n" \
+    "function busy(){return pop||(box&&box.contains(d.activeElement));}\n" \
+    "function reread(){\n" \
+    " var r=new XMLHttpRequest();\n" \
+    " if(d.hidden){again();return;}\n" \
+    " r.onloadend=function(){\n" \
+    "  var n=r.status===200&&new DOMParser().parseFromString(r.responseText,'text/html'),b=n&&n.getElementById('statusDetails'),q='td,.sl span,.lights',i,x,y;\n" \
+    "  if(!r.status){again();return;}\n" \
+    "  x=d.querySelectorAll(q);y=n?n.querySelectorAll(q):[];\n" \
+    "  if(!b||x.length!==y.length||b.getAttribute('data-live')!==box.getAttribute('data-live')||b.getAttribute('data-call')!==box.getAttribute('data-call')){\n" \
+    "   if(busy())again();else window.location.reload();\n" \
+    "   return;\n" \
+    "  }\n" \
+    "  for(i=0;i<x.length;i++)if(!x[i].querySelector('[id]')&&!x[i].contains(d.activeElement)&&x[i].innerHTML!==y[i].innerHTML)x[i].innerHTML=y[i].innerHTML;\n" \
+    "  again();\n" \
+    " };\n" \
+    " r.open('GET',window.location.pathname,true);r.send();\n" \
+    "}\n" \
+    "function again(ms){\n" \
+    " if(!box&&!d.getElementById('calls'))return;\n" \
+    " clearTimeout(timer);\n" \
+    " timer=setTimeout(function(){\n" \
+    "  if(box&&window.DOMParser&&window.XMLHttpRequest)reread();\n" \
+    "  else if(busy())again();else window.location.reload();\n" \
+    " },ms===0?0:box?5000:15000);\n" \
     "}\n" \
     "again();\n" \
+    "if(box&&box.getAttribute('data-live')&&window.XMLHttpRequest)live();\n" \
     "})();\n"
 
 #define PAGE_ALONE_END "</main></div><footer>" PAGE_NAME " &middot; v90d " V90D_VERSION "</footer></div></body></html>\n"

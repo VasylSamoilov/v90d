@@ -2,6 +2,7 @@
  * See status.h. Everything goes through the bounded builder in sbuf.h. */
 #include <string.h>
 #include "status.h"
+#include "report.h"
 #include "sbuf.h"
 #include "page.h"
 
@@ -221,7 +222,7 @@ int status_render_json(const status_t *s, char *buf, size_t cap)
     /* (libv90modem 0.8.15) a retrain under way, and this call's count */
     j_key(&b, "retraining"); sb_puts(&b, s->retraining ? "true," : "false,");
     j_num(&b, "retrains", s->retrains, ",");
-    j_str(&b, "v42", name_of(v42_json, COUNT(v42_json), (long)s->v42), ",");
+    j_str(&b, "v42",name_of(v42_json, COUNT(v42_json), (long)s->v42), ",");
     j_key(&b, "compression"); sb_puts(&b, s->compression ? "true," : "false,");
 
     j_key(&b, "ppp"); sb_putc(&b, '{');
@@ -245,6 +246,7 @@ int status_render_json(const status_t *s, char *buf, size_t cap)
     j_num(&b, "rx_errors", s->rx_errors, ",");
     j_num(&b, "tx_errors", s->tx_errors, "},");
 
+    j_key(&b, "report"); report_json(&b, &s->report, 1); sb_putc(&b, ',');
     j_num(&b, "calls_total", s->calls_total, ",");
     j_key(&b, "calls"); sb_putc(&b, '[');
     for (i = 0; i < n; i++) {
@@ -317,11 +319,6 @@ static void h_comp(sbuf_t *b, const char *label, int alg, uint64_t plain, uint64
         }
     }
     h_close(b);
-}
-
-static void h_fix(sbuf_t *b, const char *label, int32_t v, const char *unit)
-{
-    h_open(b, label); sb_fix1(b, v); sb_puts(b, unit); h_close(b);
 }
 
 static void h_ip(sbuf_t *b, const char *label, uint32_t a)
@@ -892,6 +889,8 @@ static void call_log_text(sbuf_t *b, const st_call_t *c, int port)
     sb_puts(b, "\nModem error: "); sb_puts(b, known(g->error));
     /* (libv90modem 0.8.15) retrains begun, either end's */
     sb_puts(b, "\nRetrains: "); sb_u64(b, g->retrains);
+    report_connect_text(b, &c->report);
+    report_end_text(b, &c->report);
     sb_puts(b, c->outgoing ? "\n\nTimeline (seconds after the modem started, once dialed, up to data mode"
                            : "\n\nTimeline (seconds after the answer, up to data mode");
     sb_puts(b, ks ? ", then the data's stops)\n" : ")\n");
@@ -933,6 +932,7 @@ static void call_log_json(sbuf_t *b, const st_call_t *c, int port, int private_)
     j_key(b, "outgoing"); sb_puts(b, c->outgoing ? "true," : "false,");
     j_num(b, "start_unix", c->start_time, ",");
     link_json(b, &g->link);
+    j_key(b, "report"); report_json(b, &c->report, !private_); sb_putc(b, ',');
     j_num(b, "duration_s", c->duration_s, ",");
     if (!private_) { j_key(b, "dialed"); json_text(b, c->dialed, sizeof c->dialed); sb_putc(b, ','); }
     j_str(b, "tel_result", name_of(tel_json, COUNT(tel_json), (long)c->tel_result), ",");
@@ -1162,6 +1162,95 @@ void status_model(const char *model) { page_model = model; }
 int page_auto_reports, page_full_recording;
 static const char *diag_ports, *diag_upload;
 void status_diag(const char *ports, const char *upload) { diag_ports = ports; diag_upload = upload; }
+/* a row whose value /ui.js writes anew every second: the value in v-KEY, its
+ * least and greatest in m-KEY; the row is hidden while there is no value */
+static void cell_row(sbuf_t *b, const status_t *s, int cell)
+{
+    char t[REPORT_CELL_MAX];
+    report_cell(s, cell, t, sizeof t);
+    sb_puts(b, t[0] ? "<tr><th>" : "<tr hidden><th>"); sb_puts(b, report_label[cell]);
+    sb_puts(b, "</th><td><span id=v-"); sb_puts(b, report_key[cell]); sb_putc(b, '>');
+    sb_html(b, t, sizeof t, 0);
+    sb_puts(b, "</span>");
+    if (cell == RC_LEVEL || cell == RC_SNR) {
+        report_cell_range(s, cell, t, sizeof t);
+        sb_puts(b, "<span class=mm id=m-"); sb_puts(b, report_key[cell]); sb_putc(b, '>');
+        sb_puts(b, t); sb_puts(b, "</span>");
+    }
+    h_close(b);
+}
+
+/* one set of levels as hexadecimal digits, two a band */
+static void levels_json(sbuf_t *b, const char *k, const uint8_t *lvl)
+{
+    int i;
+    sb_putc(b, ','); j_key(b, k); sb_putc(b, '"');
+    for (i = 0; i < ST_BANDS; i++) sb_hex2(b, lvl[i]);
+    sb_putc(b, '"');
+}
+
+/* one probing's figure for each tone, 0.1 dB; null for a tone without one */
+static void tones_json(sbuf_t *b, const char *k, const st_snap_t *p, const int16_t *snr)
+{
+    int i;
+    sb_putc(b, ','); j_key(b, k); sb_putc(b, '[');
+    for (i = 0; i < ST_TONES; i++) {
+        int v = snr ? snr[i] : report_tone(p, i);
+        if (i) sb_putc(b, ',');
+        if (v == ST_NO_FIGURE) sb_puts(b, "null"); else sb_i32(b, v);
+    }
+    sb_putc(b, ']');
+}
+
+int status_render_live(const status_t *s, int tx, char *buf, size_t cap)
+{
+    const st_report_t *r = &s->report;
+    char t[REPORT_CELL_MAX];
+    sbuf_t b;
+    int i;
+    sb_init(&b, buf, cap);
+    /* the call's number and the line's state: the page is read again when
+     * either is no longer the one it shows */
+    sb_puts(&b, "{\"call\":"); sb_u64(&b, (uint64_t)s->calls_total + 1u);
+    sb_puts(&b, ",\"line\":"); sb_i32(&b, (int32_t)s->line);
+    sb_puts(&b, ",\"v\":{");
+    for (i = 0; i < RC_COUNT; i++) {
+        report_cell(s, i, t, sizeof t);
+        if (i) sb_putc(&b, ',');
+        j_key(&b, report_key[i]); json_text(&b, t, sizeof t);
+    }
+    sb_puts(&b, "},\"m\":{");
+    for (i = RC_LEVEL; i <= RC_SNR; i++) {
+        report_cell_range(s, i, t, sizeof t);
+        if (i > RC_LEVEL) sb_putc(&b, ',');
+        j_key(&b, report_key[i]); json_text(&b, t, sizeof t);
+    }
+    sb_putc(&b, '}');
+    if (r->valid) {
+        for (i = 0; i < ST_TONES && r->last.tone_x10[i] == ST_NO_FIGURE; i++) { }
+        if (i < ST_TONES) {
+            tones_json(&b, "resp", &r->last, NULL);
+            if (tx) tones_json(&b, "snr", &r->last, r->tone_snr_x10);
+        }
+        if (s->live.have_rx) levels_json(&b, "rx", s->live.rx);
+        if (tx && s->live.have_tx) levels_json(&b, "tx", s->live.tx);
+    }
+    sb_puts(&b, "}\n");
+    return sb_end(&b);
+}
+
+int status_render_connect(const status_t *s, int port, char *buf, size_t cap)
+{
+    sbuf_t b;
+    if (!s->report.valid || !s->report.complete) return STATUS_NO_CALL;
+    sb_init(&b, buf, cap);
+    sb_puts(&b, "Port "); sb_u64(&b, (uint64_t)port); sb_puts(&b, ", call "); sb_u64(&b, (uint64_t)s->calls_total + 1u);
+    sb_puts(&b, ", in progress");
+    report_connect_text(&b, &s->report);
+    sb_putc(&b, '\n');
+    return sb_end(&b);
+}
+
 /* the page about line *s; ports: both lines of a two-port box, or NULL.
  * Laid out as a router's status page: each line in a box of its own with
  * its state in the title bar, the last calls of the box, the box itself
@@ -1170,6 +1259,7 @@ void status_diag(const char *ports, const char *upload) { diag_ports = ports; di
 static int render(const status_t *s, const status_t *const *ports, int sel, char *buf, size_t cap)
 {
     sbuf_t b;
+    int i;
 
     sb_init(&b, buf, cap);
     page_top(&b, "status", "<noscript><meta http-equiv=\"refresh\" content=\"5\"></noscript>\n", 0, NULL);
@@ -1207,7 +1297,9 @@ static int render(const status_t *s, const status_t *const *ports, int sel, char
     sb_puts(&b, page_auto_reports ? "On for failed calls" : "Off");
     sb_puts(&b, " &nbsp;&middot;&nbsp; <a href=/diagnostics>Diagnostics</a>"); h_close(&b);
     h_open(&b, "Last upload"); sb_html(&b, diag_upload ? diag_upload : "None", STATUS_DIAG_UPLOAD_MAX, 0); h_close(&b);
-    sb_puts(&b, "</table></section>" PAGE_RAIL_END "<div id=statusDetails><div class=head><div class=tabs>");
+    sb_puts(&b, "</table></section>" PAGE_RAIL_END "<div id=statusDetails data-call="); sb_u64(&b, (uint64_t)s->calls_total + 1u);
+    if (s->line == ST_LINE_CONNECTED) sb_puts(&b, sel ? " data-live=2" : " data-live=1");
+    sb_puts(&b, "><div class=head><div class=tabs>");
     if (ports)
         sb_puts(&b, sel ? "<a href=/#statusDetails>Line 1</a><a class=sel>Line 2</a>" : "<a class=sel>Line 1</a><a href=/port2#statusDetails>Line 2</a>");
     sb_puts(&b, "</div><span class=muted>"); line_state(&b, s);
@@ -1222,16 +1314,14 @@ static int render(const status_t *s, const status_t *const *ports, int sel, char
     h_close(&b);
     /* (libv90modem 0.8.15) a retrain under way, and this call's count */
     h_str(&b, "Retraining", s->retraining ? "yes: data stopped" : "no");
-    h_num(&b, "Retrains", s->retrains, "");
-    h_num(&b, "Downstream", s->down_bps, " bit/s");
-    h_num(&b, "Upstream", s->up_bps, " bit/s");
-    h_num(&b, "Round-trip delay", s->rtd_ms, " ms");
-    h_fix(&b, "Receive level", s->rx_level_x10, " dBm0");
-    h_fix(&b, "Receive SNR", s->snr_x10, " dB");
+    for (i = RC_DOWN; i <= RC_ECHO; i++) cell_row(&b, s, i);
     h_str(&b, "Error control", name_of(v42_html, COUNT(v42_html), (long)s->v42));
     h_open(&b, "Modem compression"); modem_comp(&b, &s->link); h_close(&b);
     h_num(&b, "Retransmits", s->link.retransmits, "");
-    h_num(&b, "Rate changes", s->link.rate_changes, "");
+    for (i = RC_BLOCKS; i < RC_COUNT; i++) cell_row(&b, s, i);
+    if (s->report.valid && s->report.complete)
+        h_str(&b, "At connect", sel ? "<a href=\"/live.txt?port=2\" data-pop>Values at connect</a>"
+                                    : "<a href=\"/live.txt?port=1\" data-pop>Values at connect</a>");
     {
         const st_call_t *last = status_call(s, 0);
         h_open(&b, "Last connection");
@@ -1248,7 +1338,16 @@ static int render(const status_t *s, const status_t *const *ports, int sel, char
         else sb_puts(&b, "&mdash;");
         h_close(&b);
     }
-    sb_puts(&b, "</table></section></div><div><section><h2>PPP<a href=/users>Users</a></h2>\n<table>\n");
+    sb_puts(&b, "</table></section>");
+    /* /ui.js draws it and shows it once the line has something to draw */
+    if (s->line == ST_LINE_CONNECTED) {
+        sb_puts(&b, "<section id=spectrum hidden><h2>"); sb_puts(&b, sel ? "Line 2" : "Line 1");
+        sb_puts(&b, " &middot; Spectrum<button type=button class=enlarge>Enlarge</button></h2>"
+                    "<canvas width=460 height=150 role=img aria-label=\"The received signal now and the line's response, by frequency\"></canvas>"
+                    "<p class=lgd><span><i style=\"background:#6cc5ea\"></i>Signal now</span>"
+                    "<span><i style=\"background:#ffb43a\"></i>Line response, last measured</span></p></section>");
+    }
+    sb_puts(&b, "</div><div><section><h2>PPP<a href=/users>Users</a></h2>\n<table>\n");
     h_str(&b, "Phase", name_of(ppp_names, COUNT(ppp_names), (long)s->ppp));
     h_open(&b, "Peer name"); sb_html(&b, s->peer_name, sizeof s->peer_name, 0); h_close(&b);
     h_ip(&b, "Peer address", s->peer_ip);

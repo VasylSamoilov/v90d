@@ -1,0 +1,185 @@
+/* The line report of the call in progress. See linerep.h. */
+#include <stddef.h>
+#include <string.h>
+#include "linerep.h"
+
+typedef char linerep_same[(ST_TONES == V90M_PROBE_TONES && ST_BANDS == V90M_SPEC_BANDS
+    && ST_NO_FIGURE == V90M_NA && (int)ST_SHIFT_KINDS == (int)DCE_SHIFT_KINDS) ? 1 : -1];
+
+static int16_t s16(int v) { return (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v); }
+
+static void no_coding(st_coding_t *c)
+{
+    c->carrier_x10 = ST_NO_FIGURE;
+    c->trellis = c->nonlinear = c->shaping = c->precoding = c->preemph = ST_NO_FIGURE;
+}
+
+static void coding(st_coding_t *o, const v90m_coding *c)
+{
+    o->carrier_x10 = c->carrier_hz10;
+    o->trellis = s16(c->trellis); o->nonlinear = s16(c->nonlinear); o->shaping = s16(c->shaping);
+    o->precoding = s16(c->precoding); o->preemph = s16(c->preemph);
+}
+
+static void no_snap(st_snap_t *p)
+{
+    int i;
+    memset(p, 0, sizeof *p);
+    no_coding(&p->down); no_coding(&p->up);
+    p->pwr_red = p->level_x10 = p->snr_x10 = p->rtd_ms = p->near_x10 = p->far_x10 = p->carrier_off_x100 = ST_NO_FIGURE;
+    p->clock_x10 = ST_NO_FIGURE;
+    for (i = 0; i < ST_TONES; i++) p->tone_x10[i] = ST_NO_FIGURE;
+}
+
+void linerep_start(linerep_t *l, st_report_t *r, st_live_t *v, int tx_level)
+{
+    int i;
+    memset(l, 0, sizeof *l);
+    memset(r, 0, sizeof *r);
+    memset(v, 0, sizeof *v);
+    no_snap(&r->first); no_snap(&r->last);
+    for (i = 0; i < ST_TONES; i++) r->tone_snr_x10[i] = ST_NO_FIGURE;
+    r->tx_level = tx_level;
+}
+
+static void count(st_range_t *v, int x)
+{
+    if (x == ST_NO_FIGURE) return;
+    if (!v->n || x < v->min) v->min = (int16_t)x;
+    if (!v->n || x > v->max) v->max = (int16_t)x;
+    v->sum += x;
+    v->n++;
+}
+
+/* the oldest n waiting seconds count */
+static void release(linerep_t *l, st_report_t *r, int n)
+{
+    int i;
+    for (i = 0; i < n; i++) { count(&r->level, l->hold[i].level); count(&r->snr, l->hold[i].snr); }
+    l->held -= n;
+    memmove(l->hold, l->hold + n, (size_t)l->held * sizeof l->hold[0]);
+}
+
+/* what the modem says of the link now, data moving */
+static void snapshot(st_report_t *r, const dce_t *d, const dce_status_t *ds)
+{
+    st_snap_t *p = &r->last;
+    v90m_status s;
+    v90m_line n;
+    int i;
+    p->down_bps = (uint32_t)ds->bitrate; p->up_bps = (uint32_t)ds->rx_bitrate;
+    p->rtd_ms = ds->rtd > 0 ? s16((ds->rtd + 4) / 8) : ST_NO_FIGURE;
+    if (v90m_get_status(d->modem, &s, sizeof s) >= 0) {
+        p->down_sym = s16(s.tx_sym_rate); p->up_sym = s16(s.rx_sym_rate);
+        p->near_x10 = s.echo.near_loss_db10 >= 0 ? s16(s.echo.near_loss_db10) : ST_NO_FIGURE;
+        p->far_x10 = s.echo.far_loss_db10 >= 0 ? s16(s.echo.far_loss_db10) : ST_NO_FIGURE;
+    }
+    if (v90m_get_line(d->modem, &n, sizeof n) >= 0) {
+        coding(&p->down, &n.tx); coding(&p->up, &n.rx);
+        p->pwr_red = s16(n.tx_pwr_red);
+        p->clock_x10 = n.clock_ppm10;
+        p->carrier_off_x100 = s16(n.carrier_hz100);
+        if (n.probed)
+            for (i = 0; i < ST_TONES; i++) { p->tone_x10[i] = n.probe_dbm10[i]; r->tone_snr_x10[i] = n.probe_snr10[i]; }
+    }
+}
+
+/* the counts, of a call in progress or ended */
+static void counts(st_report_t *r, const dce_t *d, const dce_status_t *ds)
+{
+    dce_shifts_t k;
+    v90m_ec_status v;
+    int i;
+    dce_get_shifts(d, &k);
+    for (i = 0; i < ST_SHIFT_KINDS; i++) { r->shift_ours[i] = k.ours[i]; r->shift_far[i] = k.far_[i]; }
+    r->shift_unfinished = k.unfinished;
+    r->retrain_ours = k.retrain_ours; r->retrain_far = k.retrain_far;
+    if (ds->ec_protocol == V90M_EC_PROTO_LAPM) r->protocol = ST_V42_LAPM;
+    else if (ds->ec_protocol == V90M_EC_PROTO_MNP) r->protocol = ST_V42_MNP;
+    else { r->protocol = ST_V42_OFF; return; }
+    v90m_ec_get_status(d->v42, &v);
+    r->block_tx = (uint16_t)v.n401_tx; r->block_rx = (uint16_t)v.n401_rx;
+    r->window_tx = (uint16_t)v.k_tx; r->window_rx = (uint16_t)v.k_rx;
+    r->blocks_tx = (uint32_t)v.tx_i; r->blocks_again = (uint32_t)v.tx_i_retx;
+    r->blocks_rx = (uint32_t)v.rx_i; r->blocks_dropped = (uint32_t)v.rx_i_dropped;
+    r->rej_tx = (uint32_t)v.tx_rej; r->rej_rx = (uint32_t)v.rx_rej; r->timeouts = (uint32_t)v.t401_expiries;
+    r->compressed = ds->agreed_alg != V90M_EC_COMP_NONE;
+    r->comp_in = (uint32_t)v.comp_in; r->comp_out = (uint32_t)v.comp_out;
+    r->decomp_in = (uint32_t)v.decomp_in; r->decomp_out = (uint32_t)v.decomp_out;
+    r->id_len = v90m_ec_get_remote_id(d->v42, r->id, sizeof r->id);
+    if (r->id_len < 0) r->id_len = 0;
+}
+
+static void widen(uint32_t *lo, uint32_t *hi, uint32_t v)
+{
+    if (!v) return;
+    if (!*lo || v < *lo) *lo = v;
+    if (v > *hi) *hi = v;
+}
+
+/* the finished measurements to the page's copy, and the next ones begun */
+static void levels(linerep_t *l, st_live_t *v, int moving)
+{
+    if (l->live_s > 0) l->live_s--;
+    if (!l->live_s || !moving) {
+        v90m_levels_stop(&l->rx); v90m_levels_stop(&l->tx);
+        l->rx.done = l->tx.done = 0;
+        v->have_rx = v->have_tx = 0;
+        return;
+    }
+    v->have_rx = l->rx.done; v->have_tx = l->live_tx && l->tx.done;
+    memcpy(v->rx, l->rx.lvl, sizeof v->rx);
+    memcpy(v->tx, l->tx.lvl, sizeof v->tx);
+    v90m_levels_start(&l->rx, LINEREP_WINDOWS);
+    if (l->live_tx) v90m_levels_start(&l->tx, LINEREP_WINDOWS);
+}
+
+void linerep_ask(linerep_t *l, int tx)
+{
+    if (!l->live_s) {
+        v90m_levels_start(&l->rx, LINEREP_WINDOWS);
+        if (tx) v90m_levels_start(&l->tx, LINEREP_WINDOWS);
+    }
+    l->live_s = LINEREP_LIVE_S;
+    l->live_tx = tx;
+}
+
+void linerep_second(linerep_t *l, st_report_t *r, st_live_t *v, const dce_t *d, const dce_status_t *ds, int level_x10)
+{
+    uint32_t ms = d->modem ? dce_moving_ms(d) : 0;
+    int up = ds->state == DCE_NEGOTIATING || ds->state == DCE_ONLINE;
+    r->steady = 0;
+    levels(l, v, up && ms > 0);
+    if (!up) return;
+    counts(r, d, ds);
+    if (!ms) return;
+    r->valid = 1;
+    snapshot(r, d, ds);
+    widen(&r->down_min, &r->down_max, r->last.down_bps);
+    widen(&r->up_min, &r->up_max, r->last.up_bps);
+    if (ms >= 2000) {
+        r->steady = 1;
+        r->last.level_x10 = s16(level_x10);
+        r->last.snr_x10 = ds->snr_db10 >= 0 ? s16(ds->snr_db10) : ST_NO_FIGURE;
+        if (l->held == LINEREP_HOLD) release(l, r, 1);
+        l->hold[l->held].level = r->last.level_x10;
+        l->hold[l->held].snr = r->last.snr_x10;
+        l->held++;
+    } else if (l->held) {
+        l->held--;
+        release(l, r, l->held);
+    }
+    if (!r->complete) {
+        r->first = r->last;
+        r->complete = r->steady && ds->state == DCE_ONLINE;
+    }
+}
+
+void linerep_end(linerep_t *l, st_report_t *r, st_live_t *v, const dce_t *d, const dce_status_t *ds)
+{
+    v90m_levels_stop(&l->rx); v90m_levels_stop(&l->tx);
+    l->live_s = l->held = 0;
+    memset(v, 0, sizeof *v);
+    r->steady = 0;
+    if (r->valid) counts(r, d, ds);
+}

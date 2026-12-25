@@ -772,6 +772,89 @@ the same as JSON (404 when the history no longer has the call, or it has no
 log). `M` is the call's `number` in the port's `status.json`, counted from 1
 since start-up, so it begins again after a restart.
 
+### The line report
+
+Between the header and the timeline, the log of a call that moved data has
+the values of its line in two blocks. Pairs of figures are towards the
+caller / from the caller. A value that the modulation or the call does not
+have gets no line.
+
+    Link at connect
+      Speed: 28800/33600 bit/s
+      Symbol rate 3429/3429, carrier 1959/1959 Hz
+      Sent signal: trellis 16 states, nonlinear on, shaping minimum
+      Level: received -10.3 dBm0, sent -9 dBm0 (setting)
+      SNR 39.7 dB, round trip 33 ms
+      Error control: LAPM, 128-byte blocks, window 15
+      Echo loss: near 14.0 dB, far 53.3 dB
+      Response (dB): 150-2850 Hz flat, 3000 -0.6, 3150 -1.0, 3300 -1.7,
+        3450 -3.0, 3600 -6.0, 3750 -11.3
+
+    Link at the end
+      Speed: 28800/33600, lowest 26400/33600, highest 31200/33600 bit/s
+      Level: min -10.4, average -10.3, max -10.2 dBm0
+      SNR: min 39.7, average 41.4, max 42.1 dB
+      Timing offset -3.0 ppm, carrier offset 0.1 Hz
+      Retrains: 0 requested, 0 granted
+      Speed shifts: 0 requested; 1 granted (0 up, 0 down, 1 same speed)
+      Blocks: 132 sent, 0 again; 268 received, 3 dropped
+      Block errors: REJ 1 sent, 0 received; 0 timeouts
+      Compression: sent 26884 -> 11646, received 27524 -> 26772 bytes
+
+- *At connect* is the first second of undisturbed data after error control
+  and PPP have begun, or the last seen when the call ended before that.
+- *Response* is the received level of the tones that a V.34 or V.90 start-up
+  sends to probe the line, against the strongest of them. Neighbouring tones
+  within 0.5 dB of it are one range, "flat". There are no tones at 900, 1200,
+  1800 and 2400 Hz. It covers the line and the codec from the caller to us.
+- *Remote ID* is the manufacturer ID that the caller's modem put into its
+  V.42 XID frame, if any. It is whatever that modem sent: printable ASCII is
+  shown as it is, any other octet as `<0xNN>`, and at most 64 octets are kept.
+- *Level* and *SNR* at the end are taken once a second while data moves. The
+  first second after a start, a retrain or a change of speed is left out, and
+  so are the second before a stop and the last three seconds of the call,
+  which can hold the end of the caller's signal. A call with less than four
+  such seconds has no such line.
+- *Requested* is what we began, *granted* what the caller began and we
+  followed. A *speed shift* is a stop of the data for a change of rate
+  without a retrain. It counts once, by the sum of the two rates before and
+  after it: higher is up, lower is down, equal is the same speed. A shift
+  that turns into a retrain is not a shift, nor is one that the call ends in;
+  of our own requests, those are counted as "not completed".
+- *Blocks* are LAPM I frames or MNP LT frames; *again* are those we sent a
+  second time, *dropped* those received that could not be used. *Timeouts*
+  are expiries of the acknowledgement timer (T401).
+- When a retrain changed the symbol rate, the coding, the round trip or the
+  response (by 0.5 dB or more), the end block has the new values too.
+
+The system log has one line at connect and one at the end:
+
+    port 1: connected: V.34 28800/33600 bit/s, sym 3429/3429, level -10.3 dBm0, SNR 39.7 dB, round trip 33 ms
+    port 1: line: level -10.4/-10.3/-10.2 dBm0, SNR 39.7/41.4/42.1 dB (min/avg/max), shifts 0 requested 1 granted, retrains 0/0
+
+The status page shows the values of a call in progress in its Connection
+table, with the lowest and highest level and SNR since connect, and a graph:
+the spectrum of the received signal now, and over it the response of the
+line. The two are different things: the first moves with what the modem
+sends, the second is the line as last measured. Enlarge opens the graph with
+the sent signal, the lowest and highest of the received one since the window
+was opened (kept by the browser), and the figures of each tone. "Values at
+connect" opens the first block while the call is up (`/live.txt?port=N`).
+
+The page's script asks for `/live.json?port=N` once a second while the page
+is visible, and changes the cells in place. The reply has `call` and `line`
+(the page is loaded again when either has changed), the texts of the cells
+(`v`, `m`), the response as `resp` (0.1 dB), and the levels of the received
+signal as `rx`: 64 bands of 62.5 Hz, two hexadecimal digits each, 2 (dBm0 +
+100). With `&tx=1` it has those of the sent signal (`tx`) and the SNR of
+each tone (`snr`, 0.1 dB). The levels are measured only for four seconds
+after such a request; with no page open nothing is computed.
+
+`status.json` has the report of the call in progress as `report` (`null`
+without one), and `/calls/log.json` that of the logged call: `connect` and
+`last` (the two moments), the ranges `level_dbm0` and `snr_db`, the counts,
+and `remote_id`. The start-up recording's JSON has it without `remote_id`.
+
 An answered V.FC call's text ends with its start-up as our receiver saw
 it (libv90modem's `v90m_get_vfc_start`): the start-up's error ("none" for
 a call that reached data mode, however it ended), the caller's switch, R,
@@ -1138,10 +1221,11 @@ included.
 |---|---|
 | `GET` or `HEAD` on `/`, `/calls`, `/status.json`, `/config` (query string ignored) | 200 |
 | `GET` or `HEAD` on `/calls/log`, `/calls/log.json` with `port=N&call=M` | 200, or 404 when there is no such log |
+| `GET` or `HEAD` on `/live.json`, `/live.txt` with `port=N` | 200, or 404 when there is no such line; `/live.txt` also 404 while no call has its values |
 | `GET` or `HEAD` on `/calls/spec` with `port=N&call=M` | 200 with the call's start-up picture, 404 when none is kept, 400 when the address names no call |
 | `GET` or `HEAD` on `/settings` | 200, or 401 (below) |
 | `POST` on `/settings` | 303, or one of the refusals below |
-| any view, an admin password is set, no session cookie and no `Authorization` header | 303 to `/login` for the pages, 401 for `/status.json`, `/calls/log.json`, `/calls/spec` and for posts |
+| any view, an admin password is set, no session cookie and no `Authorization` header | 303 to `/login` for the pages, 401 for `/status.json`, `/live.json`, `/calls/log.json`, `/calls/spec` and for posts |
 | `POST /login` with the user name `admin` and the admin password | 303 to `/` with the session cookie; wrong: 401 with the page again, then 429 (with `Retry-After`) for that client address, a second at first and twice as long after each further wrong login, up to a minute |
 | `GET /logout` from a page of the box (an `Origin` or `Referer` naming the host in `Host`, as the Logout link sends) | 303 to `/`, the session of that cookie is over |
 | `GET /logout` otherwise (another site's link, or no `Referer`) | 200, a page with a Log Out button that posts to `/logout`; the session goes on |

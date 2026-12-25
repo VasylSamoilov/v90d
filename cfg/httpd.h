@@ -17,6 +17,9 @@
  *                     the daemon keeps (srv/callspec.h), as
  *                     application/octet-stream: 400 without a port 1..3
  *                     and a call number, 404 when there is none
+ *   GET /live.json?port=N[&tx=1]  the values of line N's page as they are
+ *                     now, for its script once a second (status_render_live);
+ *                     /live.txt?port=N the values at connect of its call
  *   GET /ui.js        the pages' one script (page.h), the same for anyone;
  *                     /ui.css their style sheet; both gzipped (page_gz.h)
  *   GET, POST /settings   all of them on one page (no tab leads here)
@@ -255,6 +258,9 @@ typedef struct httpd {
     int             restart_asked;  /* POST /restart was accepted: the owner
                                     restarts the box when the answer is out
                                     (httpd_active() == 0) */
+    uint8_t         live_asked[2];  /* GET /live.json was answered for the port: 1, or 2
+                                       with the sent signal's levels; the owner
+                                       measures them (srv_live) and clears it */
     uint32_t        hangup_call[2]; /* POST /hangup was accepted: the number of the
                                     call to end on port 1 or 2 (calls_total + 1
                                     of its status), 0 for none; the owner ends

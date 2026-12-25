@@ -31,6 +31,7 @@
 #include "bbs.h"
 #include "callspec.h"
 #include "diagcap.h"
+#include "linerep.h"
 
 typedef void (*srv_ip_fn)(void *ctx, const uint8_t *pkt, size_t len);
 typedef void (*srv_raw_fn)(void *ctx, const uint8_t *oct, size_t n);
@@ -100,6 +101,8 @@ typedef struct srv {
     int        ppp_up_once;     /* this call's PPP has had its network up (the login deadline is over) */
     uint32_t   ppp_from_s;      /* call_s when its PPP began (after the terminal menu: later than 0) */
     dce_status_t ds;            /* scratch */
+    linerep_t  linerep;         /* the line report being taken, and the report */
+    st_report_t report;
 #ifdef V90M_HAS_V32_START
     struct { uint32_t sample; v90m_v32_start state; } v32_log[16];
     unsigned v32_count, v32_dropped;
@@ -347,6 +350,11 @@ uint32_t srv_login_pending(const srv_t *s);
 /* how the call in progress (or the last one) logged in, ST_LOGIN_*
  * (status.h), from its PPP's counters */
 int     srv_login_how(const srv_t *s);
+
+/* A page shows this port's call now: the levels of its signals are measured
+ * for the next LINEREP_LIVE_S seconds (status_t.live), with tx those of the
+ * sent signal too. Nothing without a call. */
+void    srv_live(srv_t *s, int tx);
 
 /* The start-up picture (callspec.h) of the newest call in s->status's
  * history: 1 and it in *p, or 0 when that call has none (it was not
