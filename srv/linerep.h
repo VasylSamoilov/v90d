@@ -9,8 +9,9 @@
  * hold the silence that begins a retrain; when the call ends all of them are
  * dropped, since they may hold the end of the caller's signal.
  *
- * The levels are measured only for LINEREP_LIVE_S seconds after a page asked
- * for them, in data mode, and only the newest set is kept. */
+ * The levels of both signals are measured once a second in data mode; the
+ * call keeps the newest set and the range of the received one, which wait and
+ * are dropped in the same way. */
 #ifndef V90D_LINEREP_H
 #define V90D_LINEREP_H
 #include <stdint.h>
@@ -20,13 +21,11 @@
 
 /* The modem gives up on a far signal that has gone after 2.5 s. */
 #define LINEREP_HOLD   3
-#define LINEREP_LIVE_S 4
 #define LINEREP_WINDOWS 4      /* of 32 ms, a measurement of the levels */
 
 typedef struct {
-    struct { int16_t level, snr; } hold[LINEREP_HOLD];
+    struct { int16_t level, snr; uint8_t have, rx[ST_BANDS], tx[ST_BANDS]; } hold[LINEREP_HOLD];
     int           held;
-    int           live_s, live_tx;     /* seconds left to measure; the sent signal too */
     v90m_levels_t rx, tx;
     uint32_t      down_max;            /* the port's highest speed towards the caller, bit/s */
     uint32_t      startup_retrains;    /* before data first moved: not rated */
@@ -42,8 +41,6 @@ void linerep_second(linerep_t *l, st_report_t *r, status_t *s, const dce_t *d, c
                     st_mod_t modulation);
 /* the call has ended: the counts as they stand now */
 void linerep_end(linerep_t *l, st_report_t *r, status_t *s, const dce_t *d, const dce_status_t *ds);
-/* a page asks for the levels, with tx for those of the sent signal as well */
-void linerep_ask(linerep_t *l, int tx);
 /* a sample of the call: received, and the codeword sent. The sent signal is
  * measured after the received one, so that at most one window ends in a
  * sample. */

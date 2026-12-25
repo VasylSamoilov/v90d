@@ -939,6 +939,15 @@ static void call_log_text(sbuf_t *b, const st_call_t *c, int port)
     if (g->vfc.valid) vfc_text(b, &g->vfc);
 }
 
+/* one set of levels as hexadecimal digits, two a band */
+static void levels_json(sbuf_t *b, const char *k, const uint8_t *lvl)
+{
+    int i;
+    sb_putc(b, ','); j_key(b, k); sb_putc(b, '"');
+    for (i = 0; i < ST_BANDS; i++) sb_hex2(b, lvl[i]);
+    sb_putc(b, '"');
+}
+
 static void call_log_json(sbuf_t *b, const st_call_t *c, int port, int private_)
 {
     const st_neg_t *g = &c->neg;
@@ -950,6 +959,12 @@ static void call_log_json(sbuf_t *b, const st_call_t *c, int port, int private_)
     j_num(b, "start_unix", c->start_time, ",");
     link_json(b, &g->link);
     j_key(b, "report"); report_json(b, &c->report, !private_); sb_putc(b, ',');
+    if (c->report.have_bands && !private_) {
+        j_key(b, "spectrum"); sb_puts(b, "{\"bands\":64");
+        levels_json(b, "rx", c->report.rx_last); levels_json(b, "rx_min", c->report.rx_lo);
+        levels_json(b, "rx_max", c->report.rx_hi); levels_json(b, "tx", c->report.tx_last);
+        sb_puts(b, "},");
+    }
     j_num(b, "duration_s", c->duration_s, ",");
     if (!private_) { j_key(b, "dialed"); json_text(b, c->dialed, sizeof c->dialed); sb_putc(b, ','); }
     j_str(b, "tel_result", name_of(tel_json, COUNT(tel_json), (long)c->tel_result), ",");
@@ -1207,15 +1222,6 @@ static void cell_row(sbuf_t *b, const status_t *s, int cell)
         sb_puts(b, t); sb_puts(b, "</span>");
     }
     h_close(b);
-}
-
-/* one set of levels as hexadecimal digits, two a band */
-static void levels_json(sbuf_t *b, const char *k, const uint8_t *lvl)
-{
-    int i;
-    sb_putc(b, ','); j_key(b, k); sb_putc(b, '"');
-    for (i = 0; i < ST_BANDS; i++) sb_hex2(b, lvl[i]);
-    sb_putc(b, '"');
 }
 
 /* one probing's figure for each tone, 0.1 dB; null for a tone without one */

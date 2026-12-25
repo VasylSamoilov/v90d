@@ -54,11 +54,26 @@ static void count(st_range_t *v, int x)
     v->n++;
 }
 
+static void bands(st_report_t *r, const uint8_t *rx, const uint8_t *tx)
+{
+    int i;
+    for (i = 0; i < ST_BANDS; i++) {
+        if (!r->have_bands || rx[i] < r->rx_lo[i]) r->rx_lo[i] = rx[i];
+        if (!r->have_bands || rx[i] > r->rx_hi[i]) r->rx_hi[i] = rx[i];
+    }
+    memcpy(r->rx_last, rx, sizeof r->rx_last);
+    memcpy(r->tx_last, tx, sizeof r->tx_last);
+    r->have_bands = 1;
+}
+
 /* the oldest n waiting seconds count */
 static void release(linerep_t *l, st_report_t *r, int n)
 {
     int i;
-    for (i = 0; i < n; i++) { count(&r->level, l->hold[i].level); count(&r->snr, l->hold[i].snr); }
+    for (i = 0; i < n; i++) {
+        count(&r->level, l->hold[i].level); count(&r->snr, l->hold[i].snr);
+        if (l->hold[i].have) bands(r, l->hold[i].rx, l->hold[i].tx);
+    }
     l->held -= n;
     memmove(l->hold, l->hold + n, (size_t)l->held * sizeof l->hold[0]);
 }
@@ -123,28 +138,16 @@ static void widen(uint32_t *lo, uint32_t *hi, uint32_t v)
 /* the finished measurements to the page's copy, and the next ones begun */
 static void levels(linerep_t *l, st_live_t *v, int moving)
 {
-    if (l->live_s > 0) l->live_s--;
-    if (!l->live_s || !moving) {
+    v->have_rx = moving && l->rx.done; v->have_tx = moving && l->tx.done;
+    if (!moving) {
         v90m_levels_stop(&l->rx); v90m_levels_stop(&l->tx);
         l->rx.done = l->tx.done = 0;
-        v->have_rx = v->have_tx = 0;
         return;
     }
-    v->have_rx = l->rx.done; v->have_tx = l->live_tx && l->tx.done;
     memcpy(v->rx, l->rx.lvl, sizeof v->rx);
     memcpy(v->tx, l->tx.lvl, sizeof v->tx);
     v90m_levels_start(&l->rx, LINEREP_WINDOWS);
-    if (l->live_tx) v90m_levels_start(&l->tx, LINEREP_WINDOWS);
-}
-
-void linerep_ask(linerep_t *l, int tx)
-{
-    if (!l->live_s) {
-        v90m_levels_start(&l->rx, LINEREP_WINDOWS);
-        if (tx) v90m_levels_start(&l->tx, LINEREP_WINDOWS);
-    }
-    l->live_s = LINEREP_LIVE_S;
-    l->live_tx = tx;
+    v90m_levels_start(&l->tx, LINEREP_WINDOWS);
 }
 
 /* the ratings from the report as it now stands */
@@ -186,6 +189,9 @@ void linerep_second(linerep_t *l, st_report_t *r, status_t *s, const dce_t *d, c
         if (l->held == LINEREP_HOLD) release(l, r, 1);
         l->hold[l->held].level = r->last.level_x10;
         l->hold[l->held].snr = r->last.snr_x10;
+        l->hold[l->held].have = s->live.have_rx && s->live.have_tx;
+        memcpy(l->hold[l->held].rx, s->live.rx, sizeof l->hold[0].rx);
+        memcpy(l->hold[l->held].tx, s->live.tx, sizeof l->hold[0].tx);
         l->held++;
     } else if (l->held) {
         l->held--;
@@ -201,7 +207,7 @@ void linerep_second(linerep_t *l, st_report_t *r, status_t *s, const dce_t *d, c
 void linerep_end(linerep_t *l, st_report_t *r, status_t *s, const dce_t *d, const dce_status_t *ds)
 {
     v90m_levels_stop(&l->rx); v90m_levels_stop(&l->tx);
-    l->live_s = l->held = 0;
+    l->held = 0;
     memset(&s->live, 0, sizeof s->live);
     rating_start(&l->rater, s->rating);
     r->steady = 0;

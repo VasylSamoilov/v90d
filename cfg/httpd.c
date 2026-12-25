@@ -379,7 +379,6 @@ static void respond(httpd_t *h, httpd_conn_t *c, int code, int view, int head_on
         const status_t *s = p == 0 ? h->status : p == 1 ? h->status2 : NULL;
         if (!s) { respond_text(h, c, 404, NULL, "No such line.", head_only, now); break; }
         if (view == V_LIVE) {
-            h->live_asked[p] = tx ? 2 : 1;
             finish(h, c, code, "application/json", NULL, status_render_live(s, tx, body, HTTPD_BODY_MAX), head_only, now);
             break;
         }

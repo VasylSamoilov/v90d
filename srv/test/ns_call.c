@@ -527,13 +527,14 @@ int main(int argc, char **argv)
     CHECK(http("GET /settings HTTP/1.0\r\n\r\n", resp, sizeof resp) > 0);
     CHECK(strstr(resp, "<select name=\"compression\">") != NULL);
 
-    /* the page's live values: the first request has the levels measured, and
-     * the next one gives them; the log has the call's line at connect */
+    /* the page's live values, with the levels of the received signal, and on
+     * request of the sent one; the log has the call's line at connect */
+    run_ms(3000);                                       /* the values at connect need seconds of data */
     CHECK(http("GET /live.json?port=1 HTTP/1.0\r\n\r\n", resp, sizeof resp) > 0);
-    CHECK(strstr(resp, "\"v\":{\"down\":\"") != NULL && strstr(resp, "\"resp\":[") != NULL && strstr(resp, "\"rx\":") == NULL);
-    run_ms(3000);
+    CHECK(strstr(resp, "\"v\":{\"down\":\"") != NULL && strstr(resp, "\"resp\":[") != NULL);
+    CHECK(strstr(resp, "\"rx\":\"") != NULL && strstr(resp, "\"tx\":") == NULL);
     CHECK(http("GET /live.json?port=1&tx=1 HTTP/1.0\r\n\r\n", resp, sizeof resp) > 0);
-    CHECK(strstr(resp, "\"rx\":\"") != NULL && strstr(resp, "\"snr\":[") != NULL);
+    CHECK(strstr(resp, "\"rx\":\"") != NULL && strstr(resp, "\"tx\":\"") != NULL && strstr(resp, "\"snr\":[") != NULL);
     CHECK(http("GET /live.json?port=2 HTTP/1.0\r\n\r\n", resp, sizeof resp) > 0 && strstr(resp, " 404 ") != NULL);
     CHECK(http("GET /live.txt?port=1 HTTP/1.0\r\n\r\n", resp, sizeof resp) > 0 && strstr(resp, "\n\nLink at connect\n  Speed: ") != NULL);
     CHECK(http("GET /log HTTP/1.0\r\n\r\n", resp, sizeof resp) > 0);

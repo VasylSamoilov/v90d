@@ -2905,20 +2905,16 @@ static void test_line_report(void)
     CHECK(r->first.level_x10 > -400 && r->first.level_x10 < 0 && r->first.snr_x10 > 200 && r->first.rtd_ms >= 0);
     CHECK(r->level.n >= 3 && r->level.min <= r->level.max && r->snr.n == r->level.n);
     CHECK_EQ_I(r->protocol, ST_V42_LAPM); CHECK_EQ_I(r->block_tx, 128); CHECK_EQ_I(r->id_len, 0);
-    CHECK_EQ_I(S.status.live.have_rx, 0);                       /* no page: nothing measured */
+    /* the levels of both signals, and what the call keeps of them */
+    CHECK(S.status.live.have_rx && S.status.live.have_tx);
+    CHECK(S.status.live.rx[30] > 60 && S.status.live.tx[30] > 60);
+    CHECK(r->have_bands && r->rx_last[30] > 60 && r->tx_last[30] > 60);
+    CHECK(r->rx_lo[30] <= r->rx_last[30] && r->rx_last[30] <= r->rx_hi[30]);
     CHECK_EQ_I((int)(r->shift_far[0] + r->shift_far[1] + r->shift_far[2] + r->shift_ours[0] + r->shift_ours[1] + r->shift_ours[2]), 0);
     /* a clean simulated line is good in what the call has */
     CHECK_EQ_I(S.status.rating[RT_LINE], RATE_GOOD); CHECK_EQ_I(S.status.rating[RT_SNR], RATE_GOOD);
     CHECK_EQ_I(S.status.rating[RT_RESP], RATE_GOOD); CHECK_EQ_I(S.status.rating[RT_LEVEL], RATE_GOOD);
     CHECK_EQ_I(S.status.rating[RT_DOWN], RATE_GOOD); CHECK_EQ_I(S.linerep.down_max, 56000);
-
-    /* a page asks: the levels come, and stop some seconds after its last request */
-    srv_live(&S, 1);
-    run_ms(2100);
-    CHECK(S.status.live.have_rx && S.status.live.have_tx);
-    CHECK(S.status.live.rx[30] > 60 && S.status.live.tx[30] > 60);
-    run_ms(6000);
-    CHECK(!S.status.live.have_rx && !S.status.live.have_tx && !S.linerep.live_s);
 
     /* the caller shifts down, then up, then to the same speed */
     before = r->snr;

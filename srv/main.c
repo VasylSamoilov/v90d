@@ -1102,8 +1102,6 @@ static void block_services(uint32_t now_ms, int *blocks, uint32_t *listen_addr, 
         status_diag(rec_ports, diagsvc_result());
     }
     if (fw_job.pid > 0 && *blocks == 50) (void)fw_busy();
-    for (i = 0; i < n_ports && i < 2; i++)
-        if (H.live_asked[i]) { srv_live(&S[i], H.live_asked[i] == 2); H.live_asked[i] = 0; }
     /* a line's Hang up button (POST /hangup): that port's call, if it is
      * still the one the page showed. The settings saved meanwhile are
      * written above once every line is on hook, as after any call. */

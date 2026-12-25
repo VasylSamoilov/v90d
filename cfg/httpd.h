@@ -258,9 +258,6 @@ typedef struct httpd {
     int             restart_asked;  /* POST /restart was accepted: the owner
                                     restarts the box when the answer is out
                                     (httpd_active() == 0) */
-    uint8_t         live_asked[2];  /* GET /live.json was answered for the port: 1, or 2
-                                       with the sent signal's levels; the owner
-                                       measures them (srv_live) and clears it */
     uint32_t        hangup_call[2]; /* POST /hangup was accepted: the number of the
                                     call to end on port 1 or 2 (calls_total + 1
                                     of its status), 0 for none; the owner ends

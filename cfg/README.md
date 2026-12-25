@@ -857,14 +857,21 @@ is visible, and changes the cells in place. The reply has `call` and `line`
 (`v`, `m`), the response as `resp` (0.1 dB), and the levels of the received
 signal as `rx`: 64 bands of 62.5 Hz, two hexadecimal digits each, 2 (dBm0 +
 100). With `&tx=1` it has those of the sent signal (`tx`) and the SNR of
-each tone (`snr`, 0.1 dB). The levels are measured only for four seconds
-after such a request; with no page open nothing is computed.
+each tone (`snr`, 0.1 dB). Both signals are measured once a second in the
+data mode of every call, whether or not a page is open.
 
 `status.json` has the report of the call in progress as `report` (`null`
 without one), and `/calls/log.json` that of the logged call: `connect` and
 `last` (the two moments), the ranges `level_dbm0` and `snr_db`, the counts,
 and `remote_id`, with `remote_id_name` for a known one. The start-up
 recording's JSON has it without both.
+
+`/calls/log.json` also has `spectrum`, for a call with at least four seconds
+of undisturbed data: `bands` (64), and as `rx` in the live reply `rx` and
+`tx`, the received and the sent signal in the last second that counted, and
+`rx_min` and `rx_max`, the lowest and highest of the received one in the
+call. The seconds that count are those of *Level* above. The start-up
+recording's JSON does not have it.
 
 ### The ratings
 
@@ -1047,6 +1054,13 @@ log is open, or without script by a `meta refresh`.
 The newest four pictures per port appear as thumbnails. Clicking one
 opens the enlarged Start-up picture tab. The Log link opens the text
 tab with Copy log. Use the arrow keys to switch tabs.
+
+The third tab, Line response, is there for a call whose report has the
+response or whose log has a spectrum. It draws both in one graph, as the
+status page does for a call in progress: the received signal of the last
+second that counted, its lowest to highest in the call, the sent signal,
+and the response with a mark at each measured frequency. The figures of the
+response stand in a table below the graph.
 
 Every call a modem ran for keeps a spectrogram of its first seconds, both ways: what
 we heard and what we sent, in 64 bands of 62.5 Hz (0 to 4000 Hz) 50 times a

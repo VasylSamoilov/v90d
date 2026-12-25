@@ -302,7 +302,7 @@
     ".pop{margin:auto}" \
     ".pop textarea{margin:0 14px;width:calc(100% - 28px);height:48vh;background:var(--pale);color:var(--ink);border:1px solid var(--edge);font:12px/1.8 monospace;padding:12px}" \
     ".pop .bottom{margin:0}" \
-    ".pop .tabs a[aria-selected=true]{background:#0c4c66;color:white}" \
+    ".pop .tabs a[aria-selected=true]{background:#0c4c66;color:white;border-color:var(--gold)}" \
     ".sendnote{padding:9px 14px;overflow-wrap:anywhere}" \
     ".thumb{width:fit-content}" \
     ".thumb canvas{pointer-events:none}" \
@@ -312,7 +312,7 @@
     "details{margin-top:14px}" \
     ".mm{color:var(--mut);margin-left:10px;white-space:nowrap}.mm:empty{display:none}" \
     ".lgd{display:flex;flex-wrap:wrap;gap:4px 16px;margin:0;padding:7px 9px;font-size:11.5px}.lgd i{display:inline-block;width:14px;height:4px;margin-right:6px;vertical-align:middle}" \
-    "#spectrum canvas{display:block;width:100%;height:auto;cursor:pointer}.snr{margin-top:9px}.snr td,.snr th{padding:5px 7px;text-align:right}.snr th,#v-level,#v-snr{white-space:nowrap}" \
+    "#spectrum canvas{display:block;width:100%;height:auto;cursor:pointer}.snr{margin-top:9px}.snr td,.snr th{padding:5px 7px;text-align:right;overflow-wrap:normal}.snr th,#v-level,#v-snr{white-space:nowrap}" \
     ".dw{position:relative;display:inline-block}.c .db{padding:4px 7px;border:0;background:none;line-height:1;cursor:pointer}" \
     ".dot{display:inline-block;width:10px;height:10px;border-radius:50%;vertical-align:middle;border:1px solid var(--mut)}.dot.good{background:#35af5a}.dot.fair{background:var(--gold)}.dot.poor{background:#d2401f}" \
     ".tip{display:none;position:absolute;z-index:4;top:26px;width:280px;background:var(--paper);color:var(--ink);border:1px solid var(--edge);box-shadow:0 3px 12px #00142255;font-size:12px;font-weight:normal;white-space:normal}.open .tip,.tip>*{display:block}" \
@@ -431,14 +431,16 @@ void page_rail(sbuf_t *b, const char *help);
  *   (or Esc pressed). Without the script, or when the text cannot be had (a
  *   login that has ended), the link is followed as any other. Copy is the
  *   old execCommand: the clipboard's newer interface needs https. The
- *   window has two tabs (role tab and tabpanel, Enter, Space and the arrow
+ *   window has three tabs (role tab and tabpanel, Enter, Space and the arrow
  *   keys): "Log", shown first, holds the text; "Start-up picture" the
  *   call's start-up picture, fetched when the window opens: /calls/spec
  *   with the link's query, drawn on a canvas the panel's height (the
  *   text's), with the events and outgoing of /calls/log.json as markers
- *   and strip names; or a line saying there is none (404, or nothing in
- *   it) or that it could not be read. Copy and Close are under both; Copy
- *   copies the text alone from either tab (the text's panel, when not
+ *   and strip names, or a line saying there is none (404, or nothing in
+ *   it) or that it could not be read; "Line response", for a call that has
+ *   it, the graph of the report and spectrum of the same reply, as in the
+ *   live graph's window. Copy and Close are under all; Copy
+ *   copies the text alone from any tab (the text's panel, when not
  *   shown, is put off the screen, so that it can still be selected);
  * - a link marked data-form (the Dreamcast Now profile's Edit profile)
  *   opens a window of the same kind with the form of the page it leads to
@@ -494,29 +496,29 @@ void page_rail(sbuf_t *b, const char *help);
     " var w=make('div','pop','',pop);w.setAttribute('role','dialog');w.setAttribute('aria-modal','true');\n" \
     " w.setAttribute('aria-label','Call log');\n" \
     " var title=make('h2','',text.split('\\n')[0].replace(/^Port /,'Line '),w),x=make('button','','Close',title);\n" \
-    " var l=make('div','tabs','',w),tb=[make('a','','Log',l),make('a','','Start-up picture',l)],\n" \
-    "  pn=[make('div','','',w),make('div','pic','',w)],i,\n" \
+    " var l=make('div','tabs','',w),tb=[make('a','','Log',l),make('a','','Start-up picture',l),make('a','','Line response',l)],\n" \
+    "  pn=[make('div','','',w),make('div','pic','',w),make('div','pic','',w)],i,\n" \
     "  t=make('textarea','','',pn[0]);t.readOnly=true;t.setAttribute('wrap','off');t.value=text;\n" \
     " if(!q){tb[0].hidden=true;t.style.height='0';t.style.height='min(75vh,'+(t.scrollHeight+t.offsetHeight-t.clientHeight)+'px)';}\n" \
     " var p=make('p','bottom','',w),s=make('span','','',p),c=make('button','copy','Copy log',l),settings;\n" \
     " l.setAttribute('role','tablist');l.setAttribute('aria-label','Call log');\n" \
-    " for(i=0;i<2;i++){\n" \
+    " for(i=0;i<3;i++){\n" \
     "  tb[i].id='ct'+i;tb[i].tabIndex=0;tb[i].setAttribute('role','tab');tb[i].setAttribute('aria-controls','cp'+i);\n" \
     "  pn[i].id='cp'+i;pn[i].setAttribute('role','tabpanel');pn[i].setAttribute('aria-labelledby','ct'+i);\n" \
     "  tb[i].onclick=go(i);\n" \
     " }\n" \
-    " pn[1].tabIndex=0;\n" \
+    " pn[1].tabIndex=pn[2].tabIndex=0;\n" \
     " function go(k){return function(e){e=e||window.event;if(e.preventDefault)e.preventDefault();pick(k);};}\n" \
     " function pick(k){\n" \
-    "  for(i=0;i<2;i++)tb[i].setAttribute('aria-selected',i===k?'true':'false');\n" \
+    "  for(i=0;i<3;i++)tb[i].setAttribute('aria-selected',i===k?'true':'false');\n" \
     "  pn[0].className=k?'off':'';pn[0].setAttribute('aria-hidden',k?'true':'false');\n" \
-    "  if(k)pn[1].removeAttribute('hidden');else pn[1].setAttribute('hidden','');\n" \
-    "  pop.at=k;c.hidden=!!k;pop.stops=q?[x,tb[0],tb[1]]:[x];if(!k)pop.stops.push(c);pop.stops.push(k?pn[1]:t);if(download&&!download.hidden)pop.stops.push(download);if(settings)pop.stops.push(settings);if(send&&!send.disabled)pop.stops.push(send);\n" \
+    "  pn[1].hidden=k!==1;pn[2].hidden=k!==2;\n" \
+    "  pop.at=k;c.hidden=!!k;pop.stops=q?[x,tb[0],tb[1]]:[x];if(!tb[2].hidden)pop.stops.push(tb[2]);if(!k)pop.stops.push(c);pop.stops.push(k?pn[k]:t);if(download&&!download.hidden)pop.stops.push(download);if(settings)pop.stops.push(settings);if(send&&!send.disabled)pop.stops.push(send);\n" \
     " }\n" \
     " l.onkeydown=function(e){\n" \
-    "  e=e||window.event;var k=e.keyCode,j=e.target===tb[1]?1:0;\n" \
+    "  e=e||window.event;var k=e.keyCode,j=Math.max(0,tb.indexOf(e.target)),n=tb[2].hidden?2:3;\n" \
     "  if(k===13||k===32)pick(j);\n" \
-    "  else if(q&&(k===35||k===36||k===37||k===39)){j=k===36?0:k===35?1:1-j;pick(j);tb[j].focus();}\n" \
+    "  else if(q&&(k===35||k===36||k===37||k===39)){j=k===36?0:k===35?n-1:(j+(k===39?1:n-1))%n;pick(j);tb[j].focus();}\n" \
     "  else return;\n" \
     "  if(e.preventDefault)e.preventDefault();\n" \
     " };\n" \
@@ -561,8 +563,8 @@ void page_rail(sbuf_t *b, const char *help);
     " pick(picture?1:0);\n" \
     " pop.onclick=function(e){if((e||window.event).target===pop)close();};\n" \
     " x.focus();\n" \
-    " tb[1].hidden=!q;\n" \
-    " if(q&&window.DataView)pic(pn[1],q,ask);\n" \
+    " tb[1].hidden=!q;tb[2].hidden=true;\n" \
+    " if(q&&window.DataView)pic(pn[1],q,ask,function(r,u){response(pn[2],r,u);tb[2].hidden=false;pick(pop.at);});\n" \
     " else pn[1].appendChild(d.createTextNode('The start-up picture could not be read'));\n" \
     "}\n" \
     "function draw(s,u,p,ev,out){\n" \
@@ -636,13 +638,13 @@ void page_rail(sbuf_t *b, const char *help);
     " }\n" \
     " next();\n" \
     "}\n" \
-    "function pic(s,q,me){\n" \
+    "function pic(s,q,me,got){\n" \
     " var f=new XMLHttpRequest(),j=new XMLHttpRequest(),n=0;\n" \
     " function done(){\n" \
     "  if(++n<2||me!==ask)return;\n" \
     "  var p=[],u=decode(f,p),i,e,ev=[],out=false;\n" \
     "  if(j.status===200)try{\n" \
-    "   e=JSON.parse(j.responseText);out=e.outgoing===true;e=e.events||[];\n" \
+    "   e=JSON.parse(j.responseText);out=e.outgoing===true;i=e.report&&e.report.last.response_db;if(i&&!i.some(function(v){return v!==null;}))i=null;if(i||e.spectrum)got(i,e.spectrum);e=e.events||[];\n" \
     "   for(i=0;i<e.length;i++)ev.push({at_ms:+e[i].at_ms,t:e[i].stage+(e[i].modulation!=='none'?' '+e[i].modulation:e[i].trying!=='none'?' '+e[i].trying:'')});\n" \
     "  }catch(x){ev=[];}\n" \
     "  if(u&&p[0].n+p[1].n){draw(s,u,p,ev,out);make('small','','Frequency in Hz. Time in seconds. Brighter colors indicate a stronger signal.',s);}\n" \
@@ -838,6 +840,7 @@ void page_rail(sbuf_t *b, const char *help);
     " }\n" \
     " if(rx){\n" \
     "  if(o){\n" \
+    "   if(j.lo){o.lo=hex(j.lo);o.hi=hex(j.hi);}\n" \
     "   for(i=0;i<64;i++){o.lo[i]=Math.min(o.lo[i],rx[i]);o.hi[i]=Math.max(o.hi[i],rx[i]);}\n" \
     "   g.beginPath();g.fillStyle='#2b5a70';ref=most(o.hi);\n" \
     "   for(i=1;i<64;i++)g.lineTo(X(62.5*i+15.6),Y((o.hi[i]-ref)/2));\n" \
@@ -854,6 +857,24 @@ void page_rail(sbuf_t *b, const char *help);
     "  for(i=0;i<25;i++)if(j.resp[i]!==null)g.fillRect(X(150*i+150)-2,Y(j.resp[i]/10)-2,4,4);\n" \
     " }\n" \
     "}\n" \
+    "function legend(p,k){\n" \
+    " var t=make('p','lgd','',p);\n" \
+    " k.forEach(function(k){var s=make('span','','',t);make('i','','',s).style.background='#'+k[0];s.appendChild(d.createTextNode(k[1]));});\n" \
+    "}\n" \
+    "function response(s,r,u){\n" \
+    " var c=make('canvas','','',s),n=window.innerWidth<700,t,h,v,i,k=[];\n" \
+    " c.width=n?460:900;c.height=n?280:360;c.setAttribute('role','img');c.setAttribute('aria-label','Line response and spectrum of the call');\n" \
+    " plot(c,{resp:r&&r.map(function(x){return x===null?null:x*10;}),rx:u&&u.rx,tx:u&&u.tx,lo:u&&u.rx_min,hi:u&&u.rx_max},{});\n" \
+    " if(u)k=[['6cc5ea','Received signal, last'],['2b5a70','Its lowest to highest in the call']];\n" \
+    " if(r)k.push(['ffb43a','Line response, last measured']);\n" \
+    " if(u)k.push(['9aa9b3','Sent signal, last']);\n" \
+    " legend(s,k);\n" \
+    " make('small','','Decibels below the strongest point of each curve, by frequency.',s);\n" \
+    " if(!r)return;\n" \
+    " t=make('table','snr','',make('div','scroll','',s));h=t.insertRow(-1);v=t.insertRow(-1);\n" \
+    " make('th','','Hz',h);make('th','','dB',v);\n" \
+    " for(i=0;i<25;i++)if(r[i]!==null){make('th','',String(150*i+150),h);make('td','',r[i].toFixed(1),v);}\n" \
+    "}\n" \
     "function hex(s){\n" \
     " if(!s)return null;\n" \
     " for(var a=[],i=0;i<64;i++)a[i]=parseInt(s.substr(2*i,2),16);\n" \
@@ -867,10 +888,7 @@ void page_rail(sbuf_t *b, const char *help);
     " x.onclick=close;pop.onclick=function(e){if(e.target===pop)close();};\n" \
     " p=make('div','pic','',w);o=graph={c:make('canvas','','',p),lo:[],hi:[]};\n" \
     " o.c.width=window.innerWidth<700?460:900;o.c.height=o.c.width===460?280:360;for(i=0;i<64;i++){o.lo[i]=255;o.hi[i]=0;}\n" \
-    " t=make('p','lgd','',p);\n" \
-    " [['6cc5ea','Received signal now'],['2b5a70','Its lowest to highest since this window opened'],['ffb43a','Line response, last measured'],['9aa9b3','Sent signal']].forEach(function(k){\n" \
-    "  var s=make('span','','',t);make('i','','',s).style.background='#'+k[0];s.appendChild(d.createTextNode(k[1]));\n" \
-    " });\n" \
+    " legend(p,[['6cc5ea','Received signal now'],['2b5a70','Its lowest to highest since this window opened'],['ffb43a','Line response, last measured'],['9aa9b3','Sent signal']]);\n" \
     " make('small','','Decibels below the strongest point of each curve, by frequency. The moving curves are the signals of the modems. The orange curve is the line, measured with test tones in the start-up or the last retrain.',p);\n" \
     " o.t=make('table','snr','',make('div','scroll','',p));\n" \
     " pop.stops=[x];x.focus();if(last)redraw();\n" \

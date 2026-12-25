@@ -351,10 +351,6 @@ uint32_t srv_login_pending(const srv_t *s);
  * (status.h), from its PPP's counters */
 int     srv_login_how(const srv_t *s);
 
-/* A page shows this port's call now: the levels of its signals are measured
- * for the next LINEREP_LIVE_S seconds (status_t.live), with tx those of the
- * sent signal too. Nothing without a call. */
-void    srv_live(srv_t *s, int tx);
 
 /* The start-up picture (callspec.h) of the newest call in s->status's
  * history: 1 and it in *p, or 0 when that call has none (it was not

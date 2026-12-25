@@ -1194,7 +1194,6 @@ static void call_init(srv_t *s, const dce_cfg_t *d)
     s->in_call = 1; s->hangup_sent = 0;
 }
 
-void srv_live(srv_t *s, int tx) { if (s->in_call) linerep_ask(&s->linerep, tx); }
 
 /* the call object has stopped, for whatever reason: what is kept of it */
 static void call_over(srv_t *s)
@@ -1549,7 +1548,7 @@ uint8_t srv_tick_lin(srv_t *s, int offhook, int16_t lin)
             refresh(s);
         }
         callspec_watch(&s->spec, s->dce.state);
-        if (s->linerep.live_s) linerep_sample(&s->linerep, lin, out, alaw);
+        linerep_sample(&s->linerep, lin, out, alaw);
     } else {
         out = tone ? v90m_g711_encode(alaw, tone) : silence(s);
         if (s->prep) prep_step(s);

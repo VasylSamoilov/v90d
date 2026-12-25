@@ -285,6 +285,9 @@ typedef struct {
 typedef struct { int16_t min, max; int32_t sum; uint32_t n; } st_range_t;
 enum { ST_SHIFT_UP = 0, ST_SHIFT_DOWN, ST_SHIFT_SAME, ST_SHIFT_KINDS };
 #define ST_REMOTE_ID_MAX 64     /* octets of it kept */
+/* a signal's levels (libv90modem's v90m_levels_t): 64 bands of 62.5 Hz from
+ * 0 Hz, each 2 (dBm0 + 100) */
+#define ST_BANDS 64
 typedef struct {
     int         valid;          /* 1: data has moved in this call */
     int         complete;       /* 1: first is complete */
@@ -309,12 +312,15 @@ typedef struct {
      * the octets as received, not to be trusted */
     int         id_len;
     uint8_t     id[ST_REMOTE_ID_MAX];
+    /* the spectrum in data mode, levels as in st_live_t: the received signal's
+     * least and greatest and its last, and the last of the sent one; the last
+     * seconds of a call are left out */
+    int         have_bands;
+    uint8_t     rx_lo[ST_BANDS], rx_hi[ST_BANDS], rx_last[ST_BANDS], tx_last[ST_BANDS];
 } st_report_t;
 /* the average of a value with n above 0, rounded */
 int status_average(const st_range_t *v);
-/* the levels of the signals now (libv90modem's v90m_levels_t): 64 bands of
- * 62.5 Hz from 0 Hz, each 2 (dBm0 + 100) */
-#define ST_BANDS 64
+/* the levels of the signals now, measured once a second in data mode */
 typedef struct { uint8_t have_rx, have_tx, rx[ST_BANDS], tx[ST_BANDS]; } st_live_t;
 
 typedef struct {
@@ -373,7 +379,7 @@ typedef struct {
     int       retraining;
     uint32_t  retrains;
     st_report_t report;         /* of the call in progress; valid 0 without one */
-    st_live_t live;             /* filled only while a page asks for it (srv_live) */
+    st_live_t live;             /* only in data mode */
 #define ST_RATINGS 10
     uint8_t   rating[ST_RATINGS];   /* the call's values, good, fair or poor (rating.h) */
     /* error control */
