@@ -1229,17 +1229,17 @@ static void dcnow_request(httpd_t *h, httpd_conn_t *c, size_t n, int method, con
 static int fax_request(httpd_t *h, httpd_conn_t *c, size_t n, int method, const char *what, size_t wlen,
                        const char *query, size_t qlen, uint32_t now)
 {
-    static const char *const page[] = { "id", "page", "from" };
-    static const char *const paths[] = { ".json", "/data", "/tiff", "/done", "/delete" };
+    static const char *const page[] = { "id", "page", "from" }, *const live[] = { "port", "view", "from" };
+    static const char *const paths[] = { ".json", "/data", "/live", "/tiff", "/done", "/delete" };
     char *body = c->tx + HTTPD_HDR_RESERVE;
     uint32_t v[3];
     int k, a, head_only = method == M_HEAD;
 
-    for (k = 0; k < 5; k++) if (strlen(paths[k]) == wlen && memcmp(paths[k], what, wlen) == 0) break;
-    if (k == 5 || !h->fax.json) return 0;
-    if (k >= 3) {
+    for (k = 0; k < 6; k++) if (strlen(paths[k]) == wlen && memcmp(paths[k], what, wlen) == 0) break;
+    if (k == 6 || !h->fax.json) return 0;
+    if (k >= 4) {
         if (method != M_POST) respond_text(h, c, 405, "Allow: POST\r\n", NULL, head_only, now);
-        else if (admin_door(h, c, n, method, now)) take_body(h, c, n, FAX_BODY_MAX, k + 2, now);
+        else if (admin_door(h, c, n, method, now)) take_body(h, c, n, FAX_BODY_MAX, k + 1, now);
         return 1;
     }
     if (method != M_GET && method != M_HEAD) { respond_text(h, c, 405, ALLOW_READ, NULL, 0, now); return 1; }
@@ -1249,12 +1249,16 @@ static int fax_request(httpd_t *h, httpd_conn_t *c, size_t n, int method, const 
     if (cross_site(h, c, c->rx, n, 0, now)) return 1;
     if (k == 0) {
         finish(h, c, 200, "application/json", NULL, h->fax.json(h->fax.ctx, body, HTTPD_BODY_MAX), head_only, now);
-    } else if (!num_query(query, qlen, k == 1 ? page : FAX_ID, k == 1 ? 3 : 1, v)) {
+    } else if (!num_query(query, qlen, k == 1 ? page : k == 2 ? live : FAX_ID, k < 3 ? 3 : 1, v)) {
         respond_text(h, c, 400, NULL, NULL, head_only, now);
     } else if (k == 1) {
         int end = 0, len = h->fax.data(h->fax.ctx, v[0], (int)v[1], v[2], (uint8_t *)body, HTTPD_BODY_MAX, &end);
         if (len < 0) respond_text(h, c, 404, NULL, NULL, head_only, now);
         else finish(h, c, 200, CT_BIN, end ? "X-Fax-End: 1\r\n" : "X-Fax-End: 0\r\n", len, head_only, now);
+    } else if (k == 2) {
+        int len = h->fax.live(h->fax.ctx, (int)v[0], v[1], v[2], (uint8_t *)body, HTTPD_BODY_MAX);
+        if (len < 0) respond_text(h, c, 404, NULL, NULL, head_only, now);
+        else finish(h, c, 200, CT_BIN, NULL, len, head_only, now);
     } else {
         char extra[80];
         size_t len = h->fax.tiff(h->fax.ctx, v[0], 0, NULL, 0);

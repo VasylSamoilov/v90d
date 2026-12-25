@@ -42,6 +42,45 @@ static void page_end(void *user, int good, long rows, long bad)
     else fax_page_end(c->store, c->f, good, rows, bad);
 }
 
+/* what there is to look at: the store's page (or NULL) and, when more than 0
+ * octets, the block being collected behind it. The page's number, 0: none */
+static int live(const faxcall_t *c, const fax_page_t **q, v90mfax_page *p, const uint8_t **block, size_t *n)
+{
+    int at = c->f ? c->f->n_pages : 0;
+    *q = at ? fax_page(c->store, c->f, at) : NULL;
+    *n = 0;
+    if (!c->running) return 0;
+    if (!c->lost && v90mfax_get_block(c->fax, p, block, n)) {
+        if (!*q || (*q)->state != FAX_PAGE_OPEN) { *q = NULL; at++; }
+        return at;
+    }
+    if (!*q) return 0;
+    memset(p, 0, sizeof *p);
+    p->width = (*q)->width; p->xres = (*q)->xres; p->yres = (*q)->yres; p->coding = (*q)->coding;
+    return at;
+}
+
+int faxcall_live(const faxcall_t *c, v90mfax_page *p, uint32_t *octets)
+{
+    const fax_page_t *q; const uint8_t *b; size_t n;
+    int at = live(c, &q, p, &b, &n);
+    *octets = (q ? q->octets : 0) + (uint32_t)n;
+    return at;
+}
+
+size_t faxcall_live_read(const faxcall_t *c, size_t from, uint8_t *out, size_t cap)
+{
+    const fax_page_t *q; const uint8_t *b; size_t n, k = 0, had; v90mfax_page p;
+    if (!live(c, &q, &p, &b, &n)) return 0;
+    had = q ? q->octets : 0;
+    if (from < had) { k = fax_read(c->store, q, (uint32_t)from, out, cap); from += k; }
+    if (from < had || from - had >= n) return k;
+    n -= from - had;
+    if (n > cap - k) n = cap - k;
+    memcpy(out + k, b + (from - had), n);
+    return k + n;
+}
+
 int faxcall_begin(faxcall_t *c, const char *id, int max_rate, int tx_level, uint32_t time)
 {
     v90mfax_cfg cfg;
@@ -59,7 +98,8 @@ int faxcall_begin(faxcall_t *c, const char *id, int max_rate, int tx_level, uint
     c->st.size = sizeof c->st;
     c->st.ended = V90MFAX_RUNNING;
     c->running = 1;
-    c->lost = c->n = 0;
+    c->lost = c->n = c->page = 0;
+    c->octets = 0;
     c->blocks = 0;
     c->time = time;
     c->f = NULL;
@@ -94,7 +134,13 @@ int faxcall_tick(faxcall_t *c, int16_t rx, int16_t *tx)
     v90mfax_run(c->fax, c->rx, c->tx, FAXCALL_BLOCK);
     v90mfax_get_status(c->fax, &c->st);
     if (++c->blocks == FAXCALL_MAX_S * (8000u / FAXCALL_BLOCK)) v90mfax_stop(c->fax);
-    if (c->st.ended == V90MFAX_RUNNING) return 1;
+    if (c->st.ended == V90MFAX_RUNNING) {
+        v90mfax_page p; uint32_t octets;
+        int page = faxcall_live(c, &p, &octets);
+        if (page != c->page || octets < c->octets) c->view++;
+        c->page = page; c->octets = octets;
+        return 1;
+    }
     finish(c, c->st.ended);
     return 0;
 }

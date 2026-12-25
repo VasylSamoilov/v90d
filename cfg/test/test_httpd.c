@@ -2165,6 +2165,14 @@ static uint8_t fx_file[3 * HTTPD_TX_MAX];
 static size_t  fx_len;
 static int     fx_did[3], fx_refuse;
 static int fx_json(void *ctx, char *buf, size_t cap) { (void)ctx; return snprintf(buf, cap, "{\"seq\":7}"); }
+static int fx_live(void *ctx, int port, uint32_t view, uint32_t from, uint8_t *buf, size_t cap)
+{
+    (void)ctx;
+    if (port != 2 || view != 7) return -1;
+    if (from >= 3 || !cap) return 0;
+    memcpy(buf, "abc" + from, 3 - from);
+    return (int)(3 - from);
+}
 static int fx_data(void *ctx, uint32_t id, int page, uint32_t from, uint8_t *buf, size_t cap, int *end)
 {
     size_t n = page == 1 ? FX_PAGE : 100;
@@ -2196,7 +2204,7 @@ static int fx_act(void *ctx, uint32_t id, int what)
 
 static void test_fax(void)
 {
-    static const httpd_fax_t fx = { fx_json, fx_data, fx_tiff, fx_act, NULL };
+    static const httpd_fax_t fx = { fx_json, fx_data, fx_live, fx_tiff, fx_act, NULL };
     const char *here = "Host: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n";
     char req[300];
     resp_t r;
@@ -2238,6 +2246,14 @@ static void test_fax(void)
     CHECK_EQ_I(code_of("GET /fax/data?id=5&page=1&from=-1 HTTP/1.0\r\n\r\n"), 400);
     CHECK_EQ_I(code_of("GET /fax/data?id=5&page=1&from=99999999999 HTTP/1.0\r\n\r\n"), 400);
     CHECK_EQ_I(code_of("GET /fax/data HTTP/1.0\r\n\r\n"), 400);
+    /* the page coming in */
+    len = exchange("GET /fax/live?port=2&view=7&from=1 HTTP/1.0\r\n\r\n", resp, sizeof resp);
+    CHECK(len > 2 && strstr(resp, " 200 ") && strstr(resp, "Content-Length: 2\r\n") && !memcmp(resp + len - 2, "bc", 2));
+    len = exchange("GET /fax/live?port=2&view=7&from=3 HTTP/1.0\r\n\r\n", resp, sizeof resp);
+    CHECK(len > 0 && strstr(resp, " 200 ") && strstr(resp, "Content-Length: 0\r\n"));
+    CHECK_EQ_I(code_of("GET /fax/live?port=2&view=8&from=0 HTTP/1.0\r\n\r\n"), 404);
+    CHECK_EQ_I(code_of("GET /fax/live?port=2&page=7&from=0 HTTP/1.0\r\n\r\n"), 400);
+    CHECK_EQ_I(code_of("GET /fax/live HTTP/1.0\r\n\r\n"), 400);
 
     /* the file: whole, and fetched only once all of it has gone out */
     len = exchange("HEAD /fax/tiff?id=5 HTTP/1.0\r\n\r\n", resp, sizeof resp);
@@ -2307,6 +2323,7 @@ static void test_fax(void)
     strcpy(C.admin_password, "pw");
     CHECK_EQ_I(code_of("GET /fax.json HTTP/1.0\r\n\r\n"), 401);
     CHECK_EQ_I(code_of("GET /fax/data?id=5&page=1&from=0 HTTP/1.0\r\n\r\n"), 401);
+    CHECK_EQ_I(code_of("GET /fax/live?port=2&view=7&from=0 HTTP/1.0\r\n\r\n"), 401);
     CHECK_EQ_I(code_of("GET /fax/tiff?id=5 HTTP/1.0\r\n\r\n"), 401);
     CHECK_EQ_I(post_to("/fax/delete", here, "id=5"), 401);
     CHECK_EQ_I(fx_did[HTTPD_FAX_DELETE], 1);

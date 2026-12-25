@@ -100,6 +100,34 @@ static long max_ms;
 static uint32_t rnd = 1;
 static int noise(int peak) { rnd = rnd * 1664525u + 1013904223u; return (int)(rnd >> 8) % (2 * peak + 1) - peak; }
 
+/* a browser on the Fax page: once a second it asks for what has come of the
+ * page since, and begins anew when the view is another one */
+static struct { size_t n; uint8_t b[FAX_STORE_MAX]; } seen_of[4];      /* by page */
+static long ahead;                  /* the most octets seen that the store did not have yet */
+static int  views, live_wrong;
+static void look(void)
+{
+    static uint32_t view; static int at_page;
+    v90mfax_page p; uint32_t len; size_t k; int n = faxcall_live(&fc, &p, &len);
+    const fax_page_t *q = n && fc.f ? fax_page(&store, fc.f, n) : NULL;
+    if (!n) return;
+    if (n > 3 || p.width != 1728 || p.coding != tx.coding || p.yres != tx.yres) { live_wrong++; return; }
+    if (fc.view != view || !views) { views++; view = fc.view; seen_of[n].n = 0; }
+    else if (n != at_page) live_wrong++;
+    at_page = n;
+    while ((k = faxcall_live_read(&fc, seen_of[n].n, seen_of[n].b + seen_of[n].n, 1000)) > 0) seen_of[n].n += k;
+    if (seen_of[n].n != len) live_wrong++;
+    if ((long)len - (q ? (long)q->octets : 0) > ahead) ahead = (long)len - (q ? (long)q->octets : 0);
+}
+/* what the browser had of page n is how the kept page begins, most of it */
+static void check_seen(const fax_t *f, int n, int kept)
+{
+    static uint8_t b[FAX_STORE_MAX];
+    size_t k = fax_read(&store, fax_page(&store, f, kept), 0, b, sizeof b);
+    CHECK_EQ_I(live_wrong, 0);
+    CHECK(seen_of[n].n > k / 2 && seen_of[n].n <= k && !memcmp(b, seen_of[n].b, seen_of[n].n));
+}
+
 static void step(double tone)
 {
     static int was;
@@ -114,6 +142,7 @@ static void step(double tone)
     if (bad) { int v = v90m_g711_decode(0, rx) + noise(9000); rx = v90m_g711_encode(0, (int16_t)(v > 32000 ? 32000 : v < -32000 ? -32000 : v)); }
     s_tx = srv_tick(&S, hook, rx);
     if (now % 80 == 0) fax_count_step(&store);
+    if (now % 8000 == 0) look();
     x = (int16_t)lround(crx);
     if (calling) { v90mfax_run(snd, &x, &y, 1); c_tx = y; } else c_tx = tone;
     now++;
@@ -130,6 +159,7 @@ static void setup(cfg_t *c)
     cc.echo_gain = 0.15; cc.echo_delay = 21; cc.full_scale = 32124.0; cc.seed = 3;
     channel_init(&CH, &cc);
     hook = calling = 0; s_tx = 0xFF; c_tx = 0; now = 0; hurt_trains = trains = 0; hurt_page = 0;
+    memset(seen_of, 0, sizeof seen_of); ahead = 0; views = live_wrong = 0;
     cfg_default(c);
     strcpy(c->line_number, "5551234"); strcpy(c->fax_number, FAXNUM); strcpy(c->admin_password, "x");
     if (!fmem) { fmem = malloc(v90mfax_size()); dec = malloc(v90mfax_dec_size()); }
@@ -224,8 +254,10 @@ static void rates(int ecm)
             const fax_page_t *p = fax_page(&store, f, k);
             CHECK_EQ_I(p->state, FAX_PAGE_GOOD); CHECK_EQ_I(p->rows, ROWS); CHECK_EQ_I(p->bad, 0);
             CHECK_EQ_I(p->coding, coding); CHECK_EQ_I(p->yres, 7700);
-            check_page(f, k, k - 1, ROWS);
+            check_page(f, k, k - 1, ROWS); check_seen(f, k, k);
         }
+        CHECK_EQ_I(views, 2);
+        if (ecm) CHECK(ahead > 1000); else CHECK_EQ_I(ahead, 0);
         h = status_call(&S.status, 0);
         CHECK(h && h->modulation == ST_MOD_FAX && h->up_bps == (uint32_t)m[i].want && h->end == ST_END_CALLER_HANGUP);
         CHECK(h && h->tel_result == ST_TEL_ANSWERED && !h->neg.valid && !strcmp(h->dialed, FAXNUM) && h->duration_s > 5);
@@ -246,7 +278,8 @@ static void refused(int ecm)
     CHECK(f != NULL);
     if (!f) return;
     for (i = 1; i <= f->n_pages; i++) { const fax_page_t *p = fax_page(&store, f, i); n++; if (p->state == FAX_PAGE_GOOD) { good++; check_page(f, i, 0, ROWS); } }
-    CHECK_EQ_I(good, 1);
+    CHECK_EQ_I(good, 1); check_seen(f, n, n);
+    if (!ecm) CHECK(views > 1);
     CHECK_EQ_I(sent_ok(), 1);
     if (ecm) CHECK_EQ_I(n, 1); else CHECK(tx.resent >= 1);
     printf("  a damaged page, %s: sent again %d times, %d kept, %d of them good, at %d bit/s\n", ecm ? "error correction" : "none", tx.resent, n, good, f->bitrate);

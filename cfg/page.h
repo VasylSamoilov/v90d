@@ -465,7 +465,7 @@ void page_rail(sbuf_t *b, const char *help);
  *   signal, the range since the window was opened, and the table of tones;
  * - the page of faxes (id="faxes") asks for /fax.json every 4 s, in a call
  *   every second. The page coming in is drawn on a canvas as its coded
- *   octets arrive (/fax/data, decoded here), and the list is read again when
+ *   octets arrive (/fax/live, decoded here), and the list is read again when
  *   data-seq is behind. View (data-fax) opens a window with every page of a
  *   fax drawn, and saves a page as PNG or the fax as PDF, both made here;
  *   without the script the TIFF link is what there is. */
@@ -1086,9 +1086,10 @@ void page_rail(sbuf_t *b, const char *help);
     " var a=make('a','','',d.body);a.href=URL.createObjectURL(blob);a.download=name;a.click();d.body.removeChild(a);\n" \
     " setTimeout(function(){URL.revokeObjectURL(a.href);},9999);\n" \
     "}\n" \
-    /* Page n of fax id on a canvas in box, g its entry in /fax.json. more()
+    /* A page on a canvas in box: its octets are at url, g is its coding,
+     * pixels across, pixels a metre across and down. more()
      * fetches what has come since, then calls done(whole page here). */ \
-    "function faxview(box,id,n,g){\n" \
+    "function faxview(box,url,g){\n" \
     " var c=make('canvas','faxpage','',box),x,im,w=g[1],h=600,seen=0,at=0,busy=false,whole=false,rep=Math.max(1,Math.round(g[2]/g[3])),dec;\n" \
     " function shape(){c.style.aspectRatio=w/g[2]+'/'+h/rep/g[3];}\n" \
     " function size(k){var o=make('canvas','','',d.createElement('div'));o.width=w;o.height=Math.max(1,seen);o.getContext('2d').drawImage(c,0,0);h=c.height=k;x.fillStyle='#fff';x.fillRect(0,0,w,h);x.drawImage(o,0,0);shape();}\n" \
@@ -1098,7 +1099,7 @@ void page_rail(sbuf_t *b, const char *help);
     "  for(j=0;j<rep;j++)for(q=i=0;i<=r.length;i++){k=i<r.length?r[i]:w;v=i&1?0:255;for(;q<k;q++){a[o++]=v;a[o++]=a[o++]=bad?v>>1:v;a[o++]=255;}}\n" \
     "  x.putImageData(im,0,y*rep);seen=(y+1)*rep;\n" \
     " });\n" \
-    " return {id:id,page:n,g:g,canvas:c,dec:dec,at:function(){return at;},more:function(done){\n" \
+    " return {canvas:c,dec:dec,more:function(done){\n" \
     "  if(busy||whole)return;busy=true;\n" \
     "  var r=new XMLHttpRequest();\n" \
     "  r.onloadend=function(){\n" \
@@ -1107,7 +1108,7 @@ void page_rail(sbuf_t *b, const char *help);
     "   if(whole&&seen)size(seen);\n" \
     "   done(whole,u.length);\n" \
     "  };\n" \
-    "  r.open('GET','/fax/data?id='+id+'&page='+n+'&from='+at,true);r.responseType='arraybuffer';r.send();\n" \
+    "  r.open('GET',url+'&from='+at,true);r.responseType='arraybuffer';r.send();\n" \
     " }};\n" \
     "}\n" \
     "function faxes(){\n" \
@@ -1143,7 +1144,7 @@ void page_rail(sbuf_t *b, const char *help);
     "    pdf.onclick=function(){save('fax-'+id+'.pdf',new Blob([faxpdf(all)],{type:'application/pdf'}));fetched(id);};\n" \
     "    return;\n" \
     "   }\n" \
-    "   var p=make('div','pic','',w),head=make('p','spread','Page '+n+' of '+f.pages.length+(g[6]===3?', not confirmed to the sender':''),p),v=faxview(p,id,n,g);\n" \
+    "   var p=make('div','pic','',w),head=make('p','spread','Page '+n+' of '+f.pages.length+(g[6]===3?', not confirmed to the sender':''),p),v=faxview(p,'/fax/data?id='+id+'&page='+n,g);\n" \
     "   v.more(function got(whole,k){\n" \
     "    if(dialog!==pop)return;\n" \
     "    if(!whole&&k)return v.more(got);\n" \
@@ -1157,19 +1158,19 @@ void page_rail(sbuf_t *b, const char *help);
     "  page(1);\n" \
     " }\n" \
     " function calls(){\n" \
-    "  var here={},i,c,l,f,n,k;\n" \
+    "  var here={},i,c,l,n,k;\n" \
     "  for(i=0;i<state.calls.length;i++){\n" \
     "   c=state.calls[i];here[c.port]=1;l=lines[c.port];\n" \
     "   if(!l){\n" \
     "    l=lines[c.port]={box:d.createElement('section')};sec.parentNode.insertBefore(l.box,sec);\n" \
     "    make('h2','','Line '+c.port+': receiving a fax',l.box);l.text=make('p','','',l.box);l.text.setAttribute('role','status');l.pic=make('div','faxlive','',l.box);\n" \
     "   }\n" \
-    "   f=c.id&&fax(c.id);n=f?f.pages.length:0;\n" \
+    "   n=c.page;\n" \
     "   l.text.textContent=['Starting','Agreeing on how to send','Testing the line','Receiving page '+n,'Between pages'][n||c.phase!==3?c.phase:0]+\n" \
     "    (c.rate?', '+c.rate+' bit/s':'')+(c.ecm?', error correction':'')+(c.from?', from '+c.from:'')+(c.snr10>0?', SNR '+(c.snr10/10).toFixed(1)+' dB':'')+\n" \
     "    (c.frames?', '+c.frames+' frames'+(c.bad?' and '+c.bad+' damaged':''):'')+', '+c.s+' s';\n" \
     "   if(n){\n" \
-    "    if(!l.view||l.view.id!==c.id||l.view.page!==n||l.view.at()>f.pages[n-1][7]){l.pic.textContent='';l.view=faxview(l.pic,c.id,n,f.pages[n-1]);}\n" \
+    "    if(l.id!==c.view){l.id=c.view;l.pic.textContent='';l.view=faxview(l.pic,'/fax/live?port='+c.port+'&view='+c.view,c.form);}\n" \
     "    l.view.more(function(){});\n" \
     "   }\n" \
     "  }\n" \

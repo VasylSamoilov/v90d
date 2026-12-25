@@ -124,8 +124,18 @@ int main(void)
 
     /* a call that is taken shows before its first page does */
     CHECK_EQ_I(faxcall_begin(S[1].fax, "329", 14400, 1000, 0), 0);
-    CHECK(json() > 0 && has("\"calls\":[{\"port\":2,\"id\":0,"));
-    faxcall_gone(S[1].fax);
+    CHECK(json() > 0 && has("\"calls\":[{\"port\":2,") && has("\"page\":0"));
+    CHECK_EQ_I(faxsvc_http.live(NULL, 1, S[1].fax->view, 0, got, sizeof got), -1);
+    CHECK_EQ_I(faxsvc_http.live(NULL, 2, S[1].fax->view + 1, 0, got, sizeof got), -1);
+    CHECK_EQ_I(faxsvc_http.live(NULL, 3, S[1].fax->view, 0, got, sizeof got), -1);
+    CHECK_EQ_I(faxsvc_http.live(NULL, 2, S[1].fax->view, 0, got, sizeof got), 0);
+    strcpy(S[1].fax->st.far_id, "1\n2\x80");
+    S[1].fax->f = fax_begin(S[1].fax->store, 2, 1);
+    { v90mfax_page p; memset(&p, 0, sizeof p); p.width = 1728; p.xres = 8031; p.yres = 7700; p.coding = V90MFAX_MR; CHECK_EQ_I(fax_page_begin(S[1].fax->store, S[1].fax->f, &p), 0); }
+    CHECK_EQ_I(fax_write(S[1].fax->store, S[1].fax->f, (const uint8_t *)"coded", 5), 0);
+    CHECK(json() > 0 && has("\"page\":1,\"form\":[1,1728,8031,7700],\"from\":\"1?2?\"}"));
+    CHECK_EQ_I(faxsvc_http.live(NULL, 2, S[1].fax->view, 1, got, sizeof got), 4); CHECK(!memcmp(got, "oded", 4));
+    { uint32_t id = S[1].fax->f->id; faxcall_gone(S[1].fax); CHECK_EQ_I(faxsvc_http.act(NULL, id, HTTPD_FAX_DELETE), 0); }
 
     /* no number any more: the faxes stay until they are deleted */
     c.fax_number[0] = 0;

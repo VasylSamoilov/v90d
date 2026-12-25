@@ -40,7 +40,7 @@
  *   POST /hangup      body port=N&call=M, a line's Hang up button: sets
  *                     hangup_call (the checks of /restart and of a form;
  *                     409 when that call is not the line's or cannot be ended)
- *   GET /fax.json, /fax/data, /fax/tiff, POST /fax/done, /fax/delete
+ *   GET /fax.json, /fax/data, /fax/live, /fax/tiff, POST /fax/done, /fax/delete
  *                     the received faxes: see httpd_on_fax()
  *   GET, POST /dreamcast/now   the box's Dreamcast Now profile: see
  *                     httpd_on_dcnow()
@@ -230,6 +230,10 @@ typedef struct {
      * more are there yet, -1 when there is no such page. *end: these were
      * the last of a page that is complete. */
     int    (*data)(void *ctx, uint32_t id, int page, uint32_t from, uint8_t *buf, size_t cap, int *end);
+    /* The page coming in on a port (from 1), octets from `from` on, at most
+     * cap: how many; -1 when there is none or its view (/fax.json) is
+     * another one by now */
+    int    (*live)(void *ctx, int port, uint32_t view, uint32_t from, uint8_t *buf, size_t cap);
     /* The fax as a TIFF file: its octets from `from` on, how many; with buf
      * NULL the file's length. 0: there is none. */
     size_t (*tiff)(void *ctx, uint32_t id, size_t from, uint8_t *buf, size_t cap);
@@ -363,6 +367,8 @@ void httpd_on_dcnow(httpd_t *h, const httpd_dcnow_t *d);
  *   GET /fax.json                     the calls in progress and the store
  *   GET /fax/data?id=N&page=P&from=F  a page's coded octets from F on, as many
  *       as an answer holds; X-Fax-End: 1 when the page is complete with them
+ *   GET /fax/live?port=P&view=V&from=F  the same of the page coming in, with
+ *       what is not sure to be kept yet; 404 when the page began anew
  *   GET /fax/tiff?id=N                the fax as a file; once all of it has
  *       gone out, it counts as downloaded (HTTPD_FAX_DONE)
  *   POST /fax/done, /fax/delete       body id=N, the checks of every form:

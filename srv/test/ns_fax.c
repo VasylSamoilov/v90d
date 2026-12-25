@@ -8,6 +8,7 @@
 #include <fcntl.h>
 #include <math.h>
 #include <signal.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <arpa/inet.h>
@@ -132,7 +133,7 @@ static int has(const char *z) { return strstr(resp, z) != NULL; }
 
 int main(int argc, char **argv)
 {
-    char conf[300], err[CFG_ERR_MAX]; const char *b; cfg_t c; v90mfax_cfg fc; int sv[2], s, i, st, live = 0; pid_t pid; struct ifreq ifr; struct rlimit lim;
+    char conf[300], path[60], err[CFG_ERR_MAX]; const char *b; cfg_t c; v90mfax_cfg fc; int sv[2], s, i, n, st, ecm, live = 0; pid_t pid; struct ifreq ifr; struct rlimit lim;
     if (argc < 3) return 2;
     setvbuf(stdout, NULL, _IOLBF, 0);
     s = socket(AF_INET, SOCK_DGRAM, 0);
@@ -165,34 +166,39 @@ int main(int argc, char **argv)
     CHECK(get("/fax") > 0 && has(" 200 ") && has("No faxes") && has("value=\"329\""));
     CHECK(get("/fax.json") > 0 && has("\"on\":1") && has("\"calls\":[]"));
 
-    v90mfax_cfg_default(&fc);
-    fc.calling = 1; fc.ecm = 0; fc.rates = V90MFAX_V27TER | V90MFAX_V29; fc.codings = 1u << V90MFAX_MH;
-    fc.next_page = next_page; fc.read = read_page; fc.rewind = rewind_page;
-    strcpy(fc.id, "+1 555 0199");
-    snd = v90mfax_create(&fc, NULL);
-    CHECK(snd != NULL);
-    hook = 1; run_ms(500); dial("329"); run_ms(5300);
-    calling = 1;
-    for (i = 0; i < 12000 && v90mfax_ended(snd) == V90MFAX_RUNNING && !dead; i++) {
-        block(0, 0);
-        /* some of the page is there before all of it is */
-        if (!live && i % 100 == 0 && get("/fax/data?id=1&page=1&from=0") > 0 && has("X-Fax-End: 0")) {
-            live = 1;
-            CHECK(get("/fax.json") > 0 && has("\"rate\":9600") && has("+1 555 0199") && has("\"state\":1"));
+    for (ecm = 0; ecm < 2; ecm++) {
+        v90mfax_cfg_default(&fc);
+        fc.calling = 1; fc.ecm = ecm; fc.rates = V90MFAX_V27TER | V90MFAX_V29; fc.codings = 1u << V90MFAX_MH;
+        fc.next_page = next_page; fc.read = read_page; fc.rewind = rewind_page;
+        strcpy(fc.id, "+1 555 0199");
+        v90mfax_destroy(snd); snd = v90mfax_create(&fc, NULL); begun = live = 0;
+        CHECK(snd != NULL);
+        hook = 1; run_ms(500); dial("329"); run_ms(5300);
+        calling = 1;
+        for (i = 0; i < 12000 && v90mfax_ended(snd) == V90MFAX_RUNNING && !dead; i++) {
+            block(0, 0);
+            /* some of the page is there before all of it is */
+            if (live || i % 100 || get("/fax.json") <= 0 || (b = strstr(resp, "\"view\":")) == NULL || !has("\"page\":1,\"form\":[0,1728,8031,3850]")) continue;
+            CHECK(has("\"rate\":9600") && has("+1 555 0199") && has(ecm ? "\"ecm\":1" : "\"ecm\":0"));
+            snprintf(path, sizeof path, "/fax/live?port=1&view=%ld&from=0", strtol(b + 7, NULL, 10));
+            n = get(path); b = strstr(resp, "\r\n\r\n");
+            live = has(" 200 ") && b && n - (b + 4 - resp) > 500;
             CHECK(get("/status.json") > 0 && has("\"modulation\":\"fax\""));
         }
+        CHECK(live && !dead);
+        CHECK_EQ_I(v90mfax_ended(snd), V90MFAX_DONE);
+        run_ms(500); calling = 0; hook = 0; run_ms(1500);
+        CHECK(get("/fax.json") > 0 && has("\"calls\":[]") && has("[[0,1728,8031,3850,600,0,2,"));
+        CHECK(get("/fax") > 0 && has("+1 555 0199") && has("Complete"));
+        CHECK(get("/calls") > 0 && has("Fax"));
+        snprintf(path, sizeof path, "/fax/tiff?id=%d", ecm + 1);
+        CHECK(get(path) > 20000 && (b = strstr(resp, "\r\n\r\n")) != NULL && !memcmp(b + 4, "II*", 4));
+        run_ms(100);
+        CHECK(get("/fax.json") > 0 && has("\"flags\":2"));
+        snprintf(path, sizeof path, "id=%d", ecm + 1);
+        CHECK(post("/fax/delete", path) > 0 && has(" 303 "));
+        CHECK(get("/fax.json") > 0 && has("\"faxes\":[]"));
     }
-    CHECK(live && !dead);
-    CHECK_EQ_I(v90mfax_ended(snd), V90MFAX_DONE);
-    run_ms(500); calling = 0; hook = 0; run_ms(1500);
-    CHECK(get("/fax.json") > 0 && has("\"calls\":[]") && has("[[0,1728,8031,3850,600,0,2,"));
-    CHECK(get("/fax") > 0 && has("+1 555 0199") && has("Complete"));
-    CHECK(get("/calls") > 0 && has("Fax"));
-    CHECK(get("/fax/tiff?id=1") > 20000 && (b = strstr(resp, "\r\n\r\n")) != NULL && !memcmp(b + 4, "II*", 4));
-    run_ms(100);
-    CHECK(get("/fax.json") > 0 && has("\"flags\":2"));
-    CHECK(post("/fax/delete", "id=1") > 0 && has(" 303 "));
-    CHECK(get("/fax.json") > 0 && has("\"faxes\":[]"));
 
     kill(pid, SIGTERM);
     for (i = 0; i < 400 && !dead; i++) block(0, 0);

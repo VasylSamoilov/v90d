@@ -27,6 +27,9 @@ typedef struct {
     uint32_t    blocks;         /* of the call so far */
     fax_t      *f;              /* NULL until the first page begins */
     v90mfax_status st;          /* of the call, or of the last one */
+    int         page;           /* the one to look at now, from 1; 0: none yet */
+    uint32_t    view;           /* another number when that page begins anew, or another one does */
+    uint32_t    octets;         /* what there is of it */
     int         n;
     int16_t     rx[FAXCALL_BLOCK], tx[FAXCALL_BLOCK];
 } faxcall_t;
@@ -41,6 +44,14 @@ int  faxcall_begin(faxcall_t *c, const char *id, int max_rate, int tx_level, uin
 int  faxcall_tick(faxcall_t *c, int16_t rx, int16_t *tx);
 /* end the call: the sending machine is told, which takes a few seconds */
 void faxcall_stop(faxcall_t *c);
+/* The page coming in, or between two the last one: its number in the call
+ * from 1, its parameters and how many coded octets there are to look at.
+ * With error correction that is more than the store has: the block being
+ * collected too, up to its first missing frame. 0: no page yet. While
+ * c->view stays the same the octets only grow. */
+int  faxcall_live(const faxcall_t *c, v90mfax_page *p, uint32_t *octets);
+/* those octets from `from` on: how many went into out[0..cap) */
+size_t faxcall_live_read(const faxcall_t *c, size_t from, uint8_t *out, size_t cap);
 /* the line is gone (nothing if the call is over already) */
 void faxcall_gone(faxcall_t *c);
 #endif

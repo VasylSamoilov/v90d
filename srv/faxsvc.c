@@ -71,7 +71,8 @@ static void text(sbuf_t *b, const char *z)
 {
     sb_putc(b, '"');
     for (; *z; z++) {
-        if (*z == '<' || *z == '>' || *z == '&') { sb_puts(b, "\\u00"); sb_hex2(b, (unsigned char)*z); }
+        if (*z < 0x20 || *z > 0x7e) sb_putc(b, '?');
+        else if (*z == '<' || *z == '>' || *z == '&') { sb_puts(b, "\\u00"); sb_hex2(b, (unsigned char)*z); }
         else { if (*z == '"' || *z == '\\') sb_putc(b, '\\'); sb_putc(b, *z); }
     }
     sb_putc(b, '"');
@@ -96,10 +97,10 @@ static int json(void *ctx, char *buf, size_t cap)
     sb_puts(&b, ",\"calls\":[");
     for (i = 0; m && i < n_ports; i++) {
         const faxcall_t *c = &m->call[i];
+        v90mfax_page p; uint32_t octets; int at;
         if (!c->running) continue;
         if (any++) sb_putc(&b, ',');
         sb_puts(&b, "{\"port\":"); sb_u64(&b, (unsigned)c->port);
-        num(&b, "id", c->f ? (long)c->f->id : 0);
         num(&b, "phase", c->st.reserved[V90MFAX_ST_PHASE]);
         num(&b, "rate", c->st.bitrate);
         num(&b, "ecm", c->st.ecm);
@@ -107,6 +108,15 @@ static int json(void *ctx, char *buf, size_t cap)
         num(&b, "frames", c->st.reserved[V90MFAX_ST_FRAMES]);
         num(&b, "bad", c->st.reserved[V90MFAX_ST_BAD_FRAMES]);
         num(&b, "s", (long)(c->blocks / (8000 / FAXCALL_BLOCK)));
+        num(&b, "view", (long)(c->view & 0x7fffffffu));
+        /* the page coming in: coding, pixels across, pixels a metre across and down */
+        num(&b, "page", at = faxcall_live(c, &p, &octets));
+        if (at) {
+            const int32_t v[4] = { p.coding, p.width, p.xres, p.yres };
+            sb_puts(&b, ",\"form\":");
+            for (k = 0; k < 4; k++) { sb_putc(&b, k ? ',' : '['); sb_i32(&b, v[k]); }
+            sb_putc(&b, ']');
+        }
         sb_puts(&b, ",\"from\":"); text(&b, c->st.far_id);
         sb_putc(&b, '}');
     }
@@ -144,6 +154,13 @@ static int data(void *ctx, uint32_t id, int page, uint32_t from, uint8_t *buf, s
     return (int)n;
 }
 
+static int live(void *ctx, int port, uint32_t view, uint32_t from, uint8_t *buf, size_t cap)
+{
+    (void)ctx;
+    if (!m || port < 1 || port > n_ports || !m->call[port - 1].running || (m->call[port - 1].view & 0x7fffffffu) != view) return -1;
+    return (int)faxcall_live_read(&m->call[port - 1], from, buf, cap);
+}
+
 static size_t tiff(void *ctx, uint32_t id, size_t from, uint8_t *buf, size_t cap)
 {
     const fax_t *f = m ? fax_by_id(&m->store, id) : NULL;
@@ -162,7 +179,7 @@ static int act(void *ctx, uint32_t id, int what)
     return 0;
 }
 
-const httpd_fax_t faxsvc_http = { json, data, tiff, act, NULL };
+const httpd_fax_t faxsvc_http = { json, data, live, tiff, act, NULL };
 
 static const char *result(const fax_t *f)
 {
