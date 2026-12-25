@@ -65,7 +65,8 @@ void faxsvc_apply(const cfg_t *c, unsigned long (*available)(void))
         m->call[i].totals = &totals;
         srv_set_fax(&S[i], &m->call[i]);
     }
-    logf_(CFG_LOG_INFO, "fax: %s answers on every line; %u KB for the pages", c->fax_number, (unsigned)(store_size / 1024));
+    logf_(CFG_LOG_INFO, "fax: %s answers on every line; %u KB for the pages, %lu KB of memory stay available", c->fax_number,
+          (unsigned)(store_size / 1024), available());
 }
 
 void faxsvc_step(void) { if (m) fax_count_step(&m->store); }

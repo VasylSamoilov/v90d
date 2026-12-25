@@ -210,7 +210,7 @@ int main(void)
     for (i = 0; i < 3001; i++) faxsvc_apply(&c, available);
     CHECK(S[0].fax && S[1].fax && S[0].fax != S[1].fax && S[0].fax->store == S[1].fax->store);
     if (!S[0].fax) T_REPORT("test_faxsvc");
-    CHECK(S[0].fax->port == 1 && S[1].fax->port == 2 && asked == 2);
+    CHECK(S[0].fax->port == 1 && S[1].fax->port == 2 && asked == 3);
     CHECK(json() > 0 && has("\"size\":3145728") && has("\"faxes\":[]") && has("\"calls\":[]"));
     CHECK(list(sizeof buf) > 0 && has("No faxes"));
 
