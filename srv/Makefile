@@ -15,8 +15,8 @@ LIBV90M_DEFS ?= $(filter-out -D_POSIX_C_SOURCE%,$(filter -D%,$(CFLAGS)))
 include ../libv90m.mk
 
 # the daemon sees the library's public header only; the tests see its internals
-DAEMON_INC := -I. -I../tel -I../dce -I../cfg -I../ppp -I../term $(LIBV90M_INC)
-INC := -I. -I../tel -I../dce -I../dce/test -I../cfg -I../test -I../ppp -I../ppp/test $(LIBV90M_DEV_INC)
+DAEMON_INC := -I. -I../tel -I../dce -I../cfg -I../ppp -I../term -I../fw/drv $(LIBV90M_INC)
+INC := -I. -I../tel -I../dce -I../dce/test -I../cfg -I../test -I../ppp -I../ppp/test -I../fw/drv $(LIBV90M_DEV_INC)
 PPP_SRC := $(addprefix ../ppp/,ppp_md5.c ppp_crypto.c ppp_hdlc.c ppp_fsm.c ppp_deflate.c ppp_mppc.c ppp_mppe.c ppp_vj.c ppp.c ppp_lcp.c ppp_auth.c ppp_ipcp.c ppp_ccp.c ppp_data.c)
 CFG_SRC := ../cfg/config.c ../cfg/status.c ../cfg/sbuf.c ../cfg/pagetop.c
 # everything portable that goes into the daemon
@@ -55,7 +55,7 @@ $(OBJ_ARM)/_/%.o: ../%.c $(HDRS)
 	@mkdir -p $(@D)
 	$(ARM_CC) $(CFLAGS) $(INC) -c -o $@ $<
 
-DAEMON_SRC := main.c wideband.c job.c dcnowsvc.c logout.c diagjson.c diagsvc.c radius.c radsvc.c webtv.c satlink.c bbslink.c lfile.c termsvc.c dialsvc.c acts.c actsvc.c l2tp.c dnsrelay.c ra6.c xlat.c clat.c update.c netsvc.c tun.c nat.c ../cfg/httpd.c ../cfg/settings.c ../cfg/firmware.c ../cfg/vpn.c ../cfg/dcprof.c $(CORE_SRC) $(TERM_SRC)
+DAEMON_SRC := main.c wideband.c ../fw/drv/rxband.c job.c dcnowsvc.c logout.c diagjson.c diagsvc.c radius.c radsvc.c webtv.c satlink.c bbslink.c lfile.c termsvc.c dialsvc.c acts.c actsvc.c l2tp.c dnsrelay.c ra6.c xlat.c clat.c update.c netsvc.c tun.c nat.c ../cfg/httpd.c ../cfg/settings.c ../cfg/firmware.c ../cfg/vpn.c ../cfg/dcprof.c $(CORE_SRC) $(TERM_SRC)
 # the firmware's version, shown on the pages: one place, fw/VERSION
 VERSION := $(shell cat ../fw/VERSION 2>/dev/null || echo dev)
 DAEMON_DEF := -DV90D_VERSION='"$(VERSION)"'
@@ -335,10 +335,10 @@ $(BUILD)/test_webtv: test/test_webtv.c webtv.c webtv.h bbsdial.c bbsdial.h | $(B
 	$(CC) $(CFLAGS) $(INC) -o $@ test/test_webtv.c webtv.c bbsdial.c $(LDLIBS)
 $(BUILD)/arm_test_webtv: test/test_webtv.c webtv.c webtv.h bbsdial.c bbsdial.h | $(BUILD)
 	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_webtv.c webtv.c bbsdial.c $(LDLIBS)
-$(BUILD)/test_wideband: test/test_wideband.c wideband.c wideband.h | $(BUILD)
-	$(CC) $(CFLAGS) $(INC) -o $@ test/test_wideband.c wideband.c $(LDLIBS)
-$(BUILD)/arm_test_wideband: test/test_wideband.c wideband.c wideband.h | $(BUILD)
-	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_wideband.c wideband.c $(LDLIBS)
+$(BUILD)/test_wideband: test/test_wideband.c wideband.c wideband.h ../fw/drv/rxband.c ../fw/drv/rxband.h | $(BUILD)
+	$(CC) $(CFLAGS) $(INC) -o $@ test/test_wideband.c wideband.c ../fw/drv/rxband.c $(LDLIBS)
+$(BUILD)/arm_test_wideband: test/test_wideband.c wideband.c wideband.h ../fw/drv/rxband.c ../fw/drv/rxband.h | $(BUILD)
+	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_wideband.c wideband.c ../fw/drv/rxband.c $(LDLIBS)
 $(BUILD)/test_acts: test/test_acts.c acts.c acts.h | $(BUILD)
 	$(CC) $(CFLAGS) $(INC) -o $@ test/test_acts.c acts.c $(LDLIBS)
 $(BUILD)/arm_test_acts: test/test_acts.c acts.c acts.h | $(BUILD)

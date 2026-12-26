@@ -8,26 +8,15 @@
 #include "daemon.h"
 #include "config.h"
 #include "wideband.h"
+#include "rxband.h"             /* rxband_filter, RXBAND_WORDS, RXBAND_BASE */
 
-#define WORDS      WIDEBAND_WORDS
+#define WORDS      RXBAND_WORDS
 #define RECHECK_MS 10000u       /* a restart of the part by the driver loads the standard filters */
 
 /* TXACIIR_B0_1 on, the filter from the line to the box */
-static unsigned address(int word) { return 518u + (unsigned)word; }
+static unsigned address(int word) { return RXBAND_BASE + (unsigned)word; }
 
-/* Fifth order at 16 kHz, 29-bit two's complement, 2^27 is 1.0: section 1
- * (B0, B1, A1), sections 2 and 3 (B0, B1, B2, A1, A2 each). The gain in the
- * band is one half. */
-static const uint32_t filter[2][WORDS] = {
-    /* 0.5 dB down at 3450 Hz, 6 dB at 3750 Hz, 15 dB at 4000 Hz */
-    { 0x03538E80, 0x03538E80, 0x01AA9100, 0x0216D100, 0x02505400, 0x0216D100, 0x02CB8100, 0x1D7FA500,
-      0x02CD9B00, 0x01276D00, 0x02CD9B00, 0x02335300, 0x19D5F700 },
-    /* flat to 3750 Hz, 0.7 dB down at 3900 Hz, 2.6 dB at 4000 Hz, 12 dB at 4250 Hz */
-    { 0x033B9A00, 0x033B9A00, 0x01E09200, 0x02598800, 0x02D50D80, 0x02598800, 0x02133180, 0x1CFC0400,
-      0x0321C180, 0x01DBF300, 0x0321C180, 0x002C5800, 0x1973A180 },
-};
-
-const uint32_t *wideband_set(int which) { return filter[!!which]; }
+const uint32_t *wideband_set(int which) { return rxband_filter[!!which]; }
 
 int wideband_match(const uint32_t *words)
 {
@@ -35,7 +24,7 @@ int wideband_match(const uint32_t *words)
     int f, w;
     for (w = 0; w < WORDS; w++)
         for (f = 0; f < 2; f++)
-            if ((words[w] & 0x1FFFFFFFu) != filter[f][w]) m &= ~(1u << f);
+            if ((words[w] & 0x1FFFFFFFu) != rxband_filter[f][w]) m &= ~(1u << f);
     return m == 1 ? 0 : m == 2 ? 1 : -1;
 }
 
@@ -119,7 +108,7 @@ void wideband_poll(int port, int want, int idle, uint32_t now_ms)
         if (P[port].state == CHECK) P[port].target = want;
     }
     if (P[port].state == WRITE)
-        snprintf(req, sizeof req, "w %u %x", address(P[port].word), (unsigned)filter[P[port].target][P[port].word]);
+        snprintf(req, sizeof req, "w %u %x", address(P[port].word), (unsigned)rxband_filter[P[port].target][P[port].word]);
     else
         snprintf(req, sizeof req, "r %u", address(P[port].word));
     if (request(P[port].path, req, &v)) {
@@ -129,7 +118,7 @@ void wideband_poll(int port, int want, int idle, uint32_t now_ms)
     if (P[port].state != WRITE) {
         unsigned had = P[port].match;
         for (f = 0; f < 2; f++)
-            if ((v & 0x1FFFFFFFu) != filter[f][P[port].word]) P[port].match &= ~(1u << f);
+            if ((v & 0x1FFFFFFFu) != rxband_filter[f][P[port].word]) P[port].match &= ~(1u << f);
         if (had && !P[port].match)
             logf_(CFG_LOG_WARN, "port %d: receive filter: word %u reads %08x, in neither set", port + 1,
                   address(P[port].word), (unsigned)v);
