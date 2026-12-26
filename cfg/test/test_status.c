@@ -405,7 +405,7 @@ static void test_enums(void)
         snprintf(want, sizeof want, "\"modulation\":\"%s\",\"down_bps\":14400,\"up_bps\":12000,", mods[i]);
         CHECK(has(json, want));
         CHECK(calls_html(&s) > 0);
-        snprintf(want, sizeof want, "answered, 14400 / 12000 bit/s\">%s</td>", modh[i]);
+        snprintf(want, sizeof want, "answered, %s / 12000 bit/s\">%s</td>", i == ST_MOD_FAX ? "&mdash;" : "14400", modh[i]);
         CHECK(has(html, want));
     }
     /* a V.92 call as the page shows it */
@@ -933,9 +933,11 @@ static void test_fax_link(void)
     c.fax = 7;
     status_add_call(&p1, &c);
     CHECK(status_render_calls(one, html, sizeof html) > 0 && !has(html, "/fax/log"));
+    CHECK(has(html, "&mdash; / 9600 bit/s") && !has(html, "0 / 9600 bit/s"));
     status_faxes(is_kept); kept_fax = 7;
     CHECK(status_render_calls(one, html, sizeof html) > 0 && has(html, link));
     CHECK(status_render_html(&p1, html, sizeof html) > 0 && has(html, link) && has(html, "00:00:01</a>"));
+    CHECK(has(html, "<td>&mdash; / 9600</td>") && has(html, "&mdash; / 9600 bit/s"));
     kept_fax = 8;
     CHECK(status_render_calls(one, html, sizeof html) > 0 && !has(html, "/fax/log"));
     CHECK(status_render_html(&p1, html, sizeof html) > 0 && !has(html, "/fax/log"));

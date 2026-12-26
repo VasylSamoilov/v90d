@@ -926,14 +926,16 @@ static void log_line_values(int port, const char *who, const st_report_t *r)
 static void log_last_call(int port)
 {
     const st_call_t *h = status_call(&S[port].status, 0);
-    char who[12] = "";
+    char who[12] = "", rate[28];
     if (!h) return;
+    if (h->modulation == ST_MOD_FAX) snprintf(rate, sizeof rate, "%u", (unsigned)h->up_bps);
+    else snprintf(rate, sizeof rate, "%u/%u", (unsigned)h->down_bps, (unsigned)h->up_bps);
     if (n_ports > 1) snprintf(who, sizeof who, "port %d: ", port + 1);
-    logf_(CFG_LOG_INFO, "%scall to \"%s\": %s; %s %u/%u bit/s, %u s",
+    logf_(CFG_LOG_INFO, "%scall to \"%s\": %s; %s %s bit/s, %u s",
           who, h->dialed, (unsigned)h->tel_result < sizeof tel_name / sizeof tel_name[0] ? tel_name[h->tel_result] : "?",
           h->modulation == ST_MOD_V32BIS && h->down_bps > 14400 ? status_mod_name(h->modulation, h->down_bps)
           : (unsigned)h->modulation < sizeof mod_name / sizeof mod_name[0] ? mod_name[h->modulation] : "?",
-          (unsigned)h->down_bps, (unsigned)h->up_bps, (unsigned)h->duration_s);
+          rate, (unsigned)h->duration_s);
     if (S[port].fax_call && h->modulation == ST_MOD_FAX) {
         /* no modem ran: s->dce is an earlier call's */
         char say[400];

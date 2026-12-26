@@ -369,6 +369,13 @@ static void length_text(sbuf_t *b, uint32_t sec)
     else { sb_pad(b, sec / 60u, 2); sb_putc(b, ':'); sb_pad(b, sec % 60u, 2); }
 }
 
+/* "down / up" in bit/s; a fax is received only, so it has no downstream rate */
+static void rates_text(sbuf_t *b, const st_call_t *c)
+{
+    if (c->modulation == ST_MOD_FAX) sb_puts(b, "&mdash;"); else sb_u64(b, c->down_bps);
+    sb_puts(b, " / "); sb_u64(b, c->up_bps);
+}
+
 static void put_call(sbuf_t *b, const st_call_t *c, int port)
 {
     sb_puts(b, "<tr><td>");
@@ -377,7 +384,7 @@ static void put_call(sbuf_t *b, const st_call_t *c, int port)
     sb_puts(b, "</td><td title=\"Dialed: ");
     if (c->dialed[0]) sb_html(b, c->dialed, sizeof c->dialed, 0); else sb_putc(b, '-');
     sb_puts(b, ", "); sb_puts(b, name_of(tel_html, COUNT(tel_html), (long)c->tel_result));
-    sb_puts(b, ", "); sb_u64(b, c->down_bps); sb_puts(b, " / "); sb_u64(b, c->up_bps);
+    sb_puts(b, ", "); rates_text(b, c);
     sb_puts(b, " bit/s\">");
     sb_puts(b, status_mod_name(c->modulation, c->down_bps));
     sb_puts(b, "</td><td>"); length_text(b, c->duration_s);
@@ -1126,7 +1133,7 @@ static void recent(sbuf_t *b, const status_t *const *ports, const status_t *s)
         sb_puts(b, "</td><td>"); sb_u64(b, (uint64_t)(k + 1));
         sb_puts(b, "</td><td>"); sb_puts(b, status_mod_name(c->modulation, c->down_bps));
         sb_puts(b, "</td><td>");
-        if (c->down_bps || c->up_bps) { sb_u64(b, c->down_bps); sb_puts(b, " / "); sb_u64(b, c->up_bps); }
+        if (c->down_bps || c->up_bps) rates_text(b, c);
         else sb_puts(b, "&mdash;");
         sb_puts(b, "</td><td>"); length_text(b, c->duration_s);
         sb_puts(b, "</td><td>"); outcome(b, c);
@@ -1149,7 +1156,7 @@ static void glance(sbuf_t *b, const status_t *s, const char *name)
     static const char *const state[] = { "On hook", "Ringing", "Training", "Connected", "Hanging up" };
     sb_puts(b, "<div class=\"sl\"><span>"); sb_puts(b, name); sb_puts(b, "</span><span>");
     if (s->modulation && s->line == ST_LINE_CONNECTED) {
-        sb_puts(b, "<strong>"); sb_fix1(b, (int32_t)(s->down_bps / 100u)); sb_puts(b, "k</strong> ");
+        sb_puts(b, "<strong>"); sb_fix1(b, (int32_t)((s->modulation == ST_MOD_FAX ? s->up_bps : s->down_bps) / 100u)); sb_puts(b, "k</strong> ");
         sb_puts(b, name_of(mod_html, COUNT(mod_html), (long)s->modulation));
     } else sb_puts(b, state[(unsigned)s->line < COUNT(state) ? (unsigned)s->line : 0u]);
     sb_puts(b, "</span></div>");
@@ -1369,7 +1376,7 @@ static int render(const status_t *s, const status_t *const *ports, int sel, char
         else if (!last->modulation) sb_puts(&b, "No data mode");
         else {
             sb_puts(&b, status_mod_name(last->modulation, last->down_bps));
-            sb_puts(&b, ", "); sb_u64(&b, last->down_bps); sb_puts(&b, " / "); sb_u64(&b, last->up_bps); sb_puts(&b, " bit/s");
+            sb_puts(&b, ", "); rates_text(&b, last); sb_puts(&b, " bit/s");
         }
         h_close(&b);
         h_open(&b, "Last duration"); if (last) length_text(&b, last->duration_s); else sb_puts(&b, "&mdash;"); h_close(&b);
