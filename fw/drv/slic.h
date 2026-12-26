@@ -87,6 +87,12 @@ void slic_service(const ps_bus *b);
 void slic_dual_init(const ps_bus *b0, const ps_bus *b1, const slic_cfg *c0, const slic_cfg *c1,
                     slic_info *i0, slic_info *i1, int r[2]);
 int  slic_offhook(const ps_bus *b);             /* 1 off hook, 0 on hook */
+
+/* Load the receive band filter (the TX path, RAM 518..530): wide != 0 for the
+ * 3800 Hz edge, else the 3400 Hz edge the part has after its reset. For a part
+ * the caller has brought up; turns user mode on and leaves it on, as setup
+ * does. Returns 0 or SLIC_E_BUS. One coefficient table: fw/drv/rxband.h. */
+int  slic_rx_band(const ps_bus *b, int wide);
 long slic_vbat_mv(const ps_bus *b);
 void slic_shutdown(const ps_bus *b);            /* line open, converter off */
 

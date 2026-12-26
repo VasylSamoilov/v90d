@@ -91,6 +91,7 @@
 #include "diagjson.h"
 #include "diagsvc.h"
 #include "capup.h"
+#include "wideband.h"
 #include "logout.h"
 #include "settings.h"
 
@@ -1042,6 +1043,9 @@ static void block_services(uint32_t now_ms, int *blocks, uint32_t *listen_addr, 
          * and the last recording sent, only with every line free */
         int free_ = all_onhook();
         if (free_) rec_apply();
+        /* the v90line boards write the filter here; it is quietly idle where
+         * that driver is absent (the OBi, told over its socket from main) */
+        for (i = 0; i < n_ports; i++) wideband_poll(i, CFG_ON(&S[i].cfg, CFG_OPT_WIDE_BAND), free_, now_ms);
         diagsvc_poll(now_ms, free_, rec.seq);
         status_diag(rec_ports, diagsvc_result());
     }
@@ -1114,7 +1118,7 @@ int main(int argc, char **argv)
     int16_t lin[LINE_BLOCK]; int is_lin = 0, blk_lin[PORTS] = { 0, 0 }, cap_lin = 0, max_tx_code = 0;
     const char *rx_formats = "";        /* -R */
     uint32_t seed = 0, now_ms = 0, listen_addr = 0, calls_seen[PORTS] = { 0, 0 };
-    int opt, print_net = 0, line_law[PORTS] = { 0, 0 }, r, offhook = 0, i, p, blocks = 0, echo_delay = -1, listen_warned = 0, originate = 0;
+    int opt, print_net = 0, line_law[PORTS] = { 0, 0 }, line_wide[PORTS] = { -1, -1 }, r, offhook = 0, i, p, blocks = 0, echo_delay = -1, listen_warned = 0, originate = 0;
     struct sigaction sa;
     const char *cap_path = NULL; int cap_fd = -1, cap_port = 0; long cap_n = 0;
     const char *fxo_path = NULL; int n_fds;      /* -x: the dial-out modem */
@@ -1245,6 +1249,9 @@ int main(int argc, char **argv)
             /* a driver from before the linear format: companded it stays */
             logf_(CFG_LOG_INFO, "line %s: no linear receive (%s), staying companded", line_spec[p], strerror(errno));
         }
+        line_wide[p] = CFG_ON(&view, CFG_OPT_WIDE_BAND) ? 1 : 0;
+        if (line_set_wideband(&line[p], line_wide[p]) < 0)
+            logf_(CFG_LOG_WARN, "line %s: cannot set the receive filter: %s", line_spec[p], strerror(errno));
         pfd[p].fd = line[p].fd; pfd[p].events = POLLIN;
         logf_(CFG_LOG_INFO, "port %d ready on line %s; number \"%s\"", p + 1, line_spec[p], view.line_number[0] ? view.line_number : "any");
     }
@@ -1388,6 +1395,10 @@ int main(int argc, char **argv)
             if (S[p].tel.state == TEL_ONHOOK && line_law[p] != (S[p].cfg.law == CFG_LAW_ALAW)) {
                 line_law[p] = S[p].cfg.law == CFG_LAW_ALAW;
                 (void)line_set_law(&line[p], line_law[p]);
+            }
+            if (S[p].tel.state == TEL_ONHOOK && line_wide[p] != (CFG_ON(&S[p].cfg, CFG_OPT_WIDE_BAND) ? 1 : 0)) {
+                line_wide[p] = CFG_ON(&S[p].cfg, CFG_OPT_WIDE_BAND) ? 1 : 0;
+                (void)line_set_wideband(&line[p], line_wide[p]);
             }
             if (p != 0) continue;
 
