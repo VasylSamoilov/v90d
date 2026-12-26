@@ -1,6 +1,5 @@
 /* See slic.h. */
 #include "slic.h"
-#include "rxband.h"
 
 /* RAM locations (Si3217x rev C numbering, refs/si3217x-map.md 1.2) */
 enum {
@@ -177,16 +176,6 @@ long slic_vbat_mv(const ps_bus *b)
 }
 
 int slic_offhook(const ps_bus *b) { return (ps_rd(b, PS_LCRRTP) & 0x02) ? 1 : 0; }
-
-int slic_rx_band(const ps_bus *b, int wide)
-{
-    const uint32_t *f = rxband_filter[!!wide];
-    unsigned i;
-    if (ps_user_mode(b, 1)) return SLIC_E_BUS;
-    for (i = 0; i < RXBAND_WORDS; i++)
-        if (ps_ram_wr(b, RXBAND_BASE + i, f[i])) return SLIC_E_BUS;
-    return 0;
-}
 
 /* start a calibration and wait for the part to finish it */
 static int calibrate(const ps_bus *b, uint8_t c0, uint8_t c1, uint8_t c2, unsigned step_ms, unsigned limit_ms)
