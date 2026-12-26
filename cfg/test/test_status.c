@@ -1085,6 +1085,12 @@ static void test_report(void)
     for (n = 0; n < ST_TONES; n++) s.report.first.tone_x10[n] = ST_NO_FIGURE;
     CHECK(status_render_connect(&s, 1, html, sizeof html) > 0);
     CHECK(has(html, "\n\nLink at connect\n  Speed: 28800/33600 bit/s\n  Level: sent -9 dBm0 (setting)\n  Error control: none\n"));
+    /* V.90 and V.92 choose their power within the setting */
+    s.report.tx_most = 1;
+    CHECK(status_render_connect(&s, 1, html, sizeof html) > 0);
+    CHECK(has(html, "\n  Level: sent up to -9 dBm0\n"));
+    CHECK(status_render_live(&s, 0, json, sizeof json) > 0 && has(json, "\"up to -9 dBm0\""));
+    CHECK(status_render_json(&s, json, sizeof json) > 0 && has(json, "\"sent_level_max_dbm0\":-9") && !has(json, "\"sent_level_dbm0\""));
 
     /* an ID that would be markup, and one that is not text */
     fill(&s); fill_report(&s.report);

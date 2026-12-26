@@ -27,14 +27,16 @@ typedef struct {
     struct { int16_t level, snr; uint8_t have, rx[ST_BANDS], tx[ST_BANDS]; } hold[LINEREP_HOLD];
     int           held;
     v90m_levels_t rx, tx;
+    uint32_t      rx_sum[ST_BANDS], rx_n;  /* the counted seconds' levels, for the average */
+    int           tx_level, v90_level; /* the port's settings, dBm0 */
     uint32_t      down_max;            /* the port's highest speed towards the caller, bit/s */
     uint32_t      startup_retrains;    /* before data first moved: not rated */
     rater_t       rater;
 } linerep_t;
 
-/* a call begins; tx_level (dBm0) and down_max (bit/s) are the port's
- * settings. s is where the ratings and the live levels go. */
-void linerep_start(linerep_t *l, st_report_t *r, status_t *s, int tx_level, int down_max);
+/* a call begins; tx_level and v90_level (dBm0) and down_max (bit/s) are the
+ * port's settings. s is where the ratings and the live levels go. */
+void linerep_start(linerep_t *l, st_report_t *r, status_t *s, int tx_level, int v90_level, int down_max);
 /* a second of the call has passed: level_x10 is its received level in 0.1
  * dBm0, or ST_NO_FIGURE; modulation the call's */
 void linerep_second(linerep_t *l, st_report_t *r, status_t *s, const dce_t *d, const dce_status_t *ds, int level_x10,

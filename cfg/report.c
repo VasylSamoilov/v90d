@@ -154,6 +154,13 @@ static void response_text(sbuf_t *b, const char *title, const st_snap_t *p)
 
 static void either(sbuf_t *b, unsigned tx, unsigned rx) { if (tx == rx) sb_u64(b, tx); else pair(b, tx, rx); }
 
+/* V.90 and V.92 choose their power within a limit; the others send at the setting */
+static void sent_level(sbuf_t *b, const st_report_t *r)
+{
+    if (r->tx_most) sb_puts(b, "up to ");
+    sb_i32(b, r->tx_level); sb_puts(b, r->tx_most ? " dBm0" : " dBm0 (setting)");
+}
+
 static int has_blocks(const st_report_t *r) { return r->protocol == ST_V42_LAPM || r->protocol == ST_V42_MNP; }
 
 void report_connect_text(sbuf_t *b, const st_report_t *r)
@@ -165,7 +172,7 @@ void report_connect_text(sbuf_t *b, const st_report_t *r)
     codings_text(b, p);
     sb_puts(b, "\n  Level: ");
     if (HAVE(p->level_x10)) fix(b, "received ", p->level_x10, " dBm0, ");
-    sb_puts(b, "sent "); sb_i32(b, r->tx_level); sb_puts(b, " dBm0 (setting)");
+    sb_puts(b, "sent "); sent_level(b, r);
     if (HAVE(p->snr_x10)) fix(b, "\n  SNR ", p->snr_x10, " dB");
     if (HAVE(p->rtd_ms)) { sb_puts(b, HAVE(p->snr_x10) ? ", round trip " : "\n  Round trip "); sb_i32(b, p->rtd_ms); sb_puts(b, " ms"); }
     sb_puts(b, "\n  Error control: ");
@@ -369,7 +376,7 @@ void report_json(sbuf_t *b, const st_report_t *r, int id)
     sb_putc(b, '{');
     snap_json(b, "connect", &r->first); snap_json(b, "last", &r->last);
     range_json(b, "level_dbm0", &r->level); range_json(b, "snr_db", &r->snr);
-    whole(b, "sent_level_dbm0", r->tx_level);
+    whole(b, r->tx_most ? "sent_level_max_dbm0" : "sent_level_dbm0", r->tx_level);
     num(b, "down_bps_min", r->down_min); num(b, "down_bps_max", r->down_max);
     num(b, "up_bps_min", r->up_min); num(b, "up_bps_max", r->up_max);
     num(b, "retrains_requested", r->retrain_ours); num(b, "retrains_granted", r->retrain_far);
@@ -419,7 +426,7 @@ void report_cell(const status_t *s, int cell, char *buf, size_t cap)
     case RC_RTD: sb_u64(&b, s->rtd_ms); sb_puts(&b, " ms"); break;
     case RC_LEVEL: sb_fix1(&b, s->rx_level_x10); sb_puts(&b, " dBm0"); break;
     case RC_SNR: sb_fix1(&b, s->snr_x10); sb_puts(&b, " dB"); break;
-    case RC_TXLEVEL: if (v) { sb_i32(&b, r->tx_level); sb_puts(&b, " dBm0 (setting)"); } break;
+    case RC_TXLEVEL: if (v) sent_level(&b, r); break;
     case RC_ECHO: if (v) echo_text(&b, p); break;
     case RC_RESP:
         if (!v || !HAVE(report_tone(p, TONE_3000)) || !HAVE(report_tone(p, TONE_3300))) break;

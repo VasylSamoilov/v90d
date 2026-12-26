@@ -292,7 +292,8 @@ typedef struct {
     int         valid;          /* 1: data has moved in this call */
     int         complete;       /* 1: first is complete */
     int         steady;         /* 1: the latest second was one of undisturbed data */
-    int         tx_level;       /* the setting, dBm0 */
+    int         tx_level;       /* the setting that holds for this call, dBm0 */
+    int         tx_most;        /* 1: tx_level is the highest power of a V.90 or V.92 downstream */
     st_snap_t   first, last;    /* at connect; the latest while data moved */
     int16_t     tone_snr_x10[ST_TONES];     /* of last's probing, 0.1 dB */
     st_range_t  level, snr;     /* since connect, the last seconds of a call left out */
@@ -313,10 +314,10 @@ typedef struct {
     int         id_len;
     uint8_t     id[ST_REMOTE_ID_MAX];
     /* the spectrum in data mode, levels as in st_live_t: the received signal's
-     * least and greatest and its last, and the last of the sent one; the last
-     * seconds of a call are left out */
+     * least, greatest and average and its last, and the last of the sent one;
+     * the last seconds of a call are left out */
     int         have_bands;
-    uint8_t     rx_lo[ST_BANDS], rx_hi[ST_BANDS], rx_last[ST_BANDS], tx_last[ST_BANDS];
+    uint8_t     rx_lo[ST_BANDS], rx_hi[ST_BANDS], rx_avg[ST_BANDS], rx_last[ST_BANDS], tx_last[ST_BANDS];
 } st_report_t;
 /* the average of a value with n above 0, rounded */
 int status_average(const st_range_t *v);

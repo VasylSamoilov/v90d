@@ -1190,7 +1190,7 @@ static void call_init(srv_t *s, const dce_cfg_t *d)
         s->rec->automatic = !s->rec->full_limit && c->diag_auto;
     }
     dce_get_status(&s->dce, &s->ds);
-    linerep_start(&s->linerep, &s->report, &s->status, c->tx_level, c->max_down);
+    linerep_start(&s->linerep, &s->report, &s->status, c->tx_level, c->v90_level, c->max_down);
     s->in_call = 1; s->hangup_sent = 0;
 }
 

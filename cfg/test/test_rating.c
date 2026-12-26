@@ -59,6 +59,17 @@ static void test_limits(void)
     rating_start(&T, R); run(&v, 3605); CHECK_EQ_I(R[RT_RETRAINS], RATE_FAIR);
     v.retrains = 7; run(&v, 5); CHECK_EQ_I(R[RT_RETRAINS], RATE_POOR);
 
+    /* blocks sent again count for a minute, then the newer ones decide */
+    v = clean(); v.blocks = 119; v.blocks_bad = 16;
+    CHECK_EQ_I(of(RT_BLOCKS, &v), RATE_POOR);
+    for (i = 0; i < 30; i++) { v.blocks += 10; run(&v, 1); }
+    CHECK_EQ_I(R[RT_BLOCKS], RATE_FAIR);
+    for (i = 0; i < 60; i++) { v.blocks += 10; run(&v, 1); }
+    CHECK_EQ_I(R[RT_BLOCKS], RATE_GOOD);
+    v.blocks_bad += 40;                                 /* and new ones show in a long call */
+    for (i = 0; i < 10; i++) { v.blocks += 10; run(&v, 1); }
+    CHECK_EQ_I(R[RT_BLOCKS], RATE_POOR);
+
     /* echo, level and round trip do not lower the line's rating; the others do */
     v = clean(); v.near_x10 = 30; v.level_x10 = -400; v.rtd_ms = 900;
     CHECK_EQ_I(of(RT_LINE, &v), RATE_GOOD);

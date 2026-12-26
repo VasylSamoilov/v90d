@@ -32,7 +32,7 @@ static void no_snap(st_snap_t *p)
     for (i = 0; i < ST_TONES; i++) p->tone_x10[i] = ST_NO_FIGURE;
 }
 
-void linerep_start(linerep_t *l, st_report_t *r, status_t *s, int tx_level, int down_max)
+void linerep_start(linerep_t *l, st_report_t *r, status_t *s, int tx_level, int v90_level, int down_max)
 {
     int i;
     memset(l, 0, sizeof *l);
@@ -42,7 +42,8 @@ void linerep_start(linerep_t *l, st_report_t *r, status_t *s, int tx_level, int 
     l->down_max = down_max > 0 ? (uint32_t)down_max : UINT32_MAX;
     no_snap(&r->first); no_snap(&r->last);
     for (i = 0; i < ST_TONES; i++) r->tone_snr_x10[i] = ST_NO_FIGURE;
-    r->tx_level = tx_level;
+    l->tx_level = r->tx_level = tx_level;
+    l->v90_level = v90_level;
 }
 
 static void count(st_range_t *v, int x)
@@ -54,10 +55,13 @@ static void count(st_range_t *v, int x)
     v->n++;
 }
 
-static void bands(st_report_t *r, const uint8_t *rx, const uint8_t *tx)
+static void bands(linerep_t *l, st_report_t *r, const uint8_t *rx, const uint8_t *tx)
 {
     int i;
+    l->rx_n++;
     for (i = 0; i < ST_BANDS; i++) {
+        l->rx_sum[i] += rx[i];
+        r->rx_avg[i] = (uint8_t)((l->rx_sum[i] + l->rx_n / 2) / l->rx_n);
         if (!r->have_bands || rx[i] < r->rx_lo[i]) r->rx_lo[i] = rx[i];
         if (!r->have_bands || rx[i] > r->rx_hi[i]) r->rx_hi[i] = rx[i];
     }
@@ -72,7 +76,7 @@ static void release(linerep_t *l, st_report_t *r, int n)
     int i;
     for (i = 0; i < n; i++) {
         count(&r->level, l->hold[i].level); count(&r->snr, l->hold[i].snr);
-        if (l->hold[i].have) bands(r, l->hold[i].rx, l->hold[i].tx);
+        if (l->hold[i].have) bands(l, r, l->hold[i].rx, l->hold[i].tx);
     }
     l->held -= n;
     memmove(l->hold, l->hold + n, (size_t)l->held * sizeof l->hold[0]);
@@ -102,12 +106,27 @@ static void snapshot(st_report_t *r, const dce_t *d, const dce_status_t *ds)
     }
 }
 
+static void widen(uint32_t *lo, uint32_t *hi, uint32_t v)
+{
+    if (!v) return;
+    if (!*lo || v < *lo) *lo = v;
+    if (v > *hi) *hi = v;
+}
+
 /* the counts, of a call in progress or ended */
 static void counts(st_report_t *r, const dce_t *d, const dce_status_t *ds)
 {
     dce_shifts_t k;
+    dce_stop_t stop[DCE_STOP_LOG];
     v90m_ec_status v;
+    unsigned n, total;
     int i;
+    /* a speed can hold for less than a second, so each stop's new one counts too */
+    n = dce_stop_log(d, stop, DCE_STOP_LOG, &total);
+    while (n--) {
+        widen(&r->down_min, &r->down_max, (uint32_t)stop[n].tx_after);
+        widen(&r->up_min, &r->up_max, (uint32_t)stop[n].rx_after);
+    }
     dce_get_shifts(d, &k);
     for (i = 0; i < ST_SHIFT_KINDS; i++) { r->shift_ours[i] = k.ours[i]; r->shift_far[i] = k.far_[i]; }
     r->shift_unfinished = k.unfinished;
@@ -126,13 +145,6 @@ static void counts(st_report_t *r, const dce_t *d, const dce_status_t *ds)
     r->decomp_in = (uint32_t)v.decomp_in; r->decomp_out = (uint32_t)v.decomp_out;
     r->id_len = v90m_ec_get_remote_id(d->v42, r->id, sizeof r->id);
     if (r->id_len < 0) r->id_len = 0;
-}
-
-static void widen(uint32_t *lo, uint32_t *hi, uint32_t v)
-{
-    if (!v) return;
-    if (!*lo || v < *lo) *lo = v;
-    if (v > *hi) *hi = v;
 }
 
 /* the finished measurements to the page's copy, and the next ones begun */
@@ -179,6 +191,8 @@ void linerep_second(linerep_t *l, st_report_t *r, status_t *s, const dce_t *d, c
     if (!ms) { rate(l, r, s->rating, modulation); return; }
     if (!r->valid) l->startup_retrains = r->retrain_ours + r->retrain_far;
     r->valid = 1;
+    r->tx_most = modulation == ST_MOD_V90 || modulation == ST_MOD_V92;
+    r->tx_level = r->tx_most ? l->v90_level : l->tx_level;
     snapshot(r, d, ds);
     widen(&r->down_min, &r->down_max, r->last.down_bps);
     widen(&r->up_min, &r->up_max, r->last.up_bps);

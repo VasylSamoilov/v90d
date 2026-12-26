@@ -36,7 +36,7 @@ static const struct {
         "near 12, far 30 dB and up|near 6, far 20 dB and up|below that" },
     [RT_RESP]     = { RC_RESP, 0, 5, 8, " dB down",
         "How much weaker 3000 Hz arrives than the strongest tone. Above 3400 Hz phone ports filter, which is not rated.", NULL },
-    [RT_BLOCKS]   = { RC_BLOCKS, 0, 1, 5, " %", "Share of blocks sent again or dropped.", NULL },
+    [RT_BLOCKS]   = { RC_BLOCKS, 0, 1, 5, " %", "Share of blocks sent again or dropped in the last minute.", NULL },
     [RT_RETRAINS] = { RC_RETRAINS, 0, 0, 1, NULL, "The modems stopped the data and measured the line again. Those before data began do not count.",
         "none|1 in 10 minutes|more" },
     [RT_SHIFTS]   = { RC_SHIFTS, 0, 0, 2, NULL, "Changes of speed during the call. Only shifts down count.",
@@ -95,6 +95,9 @@ static int by_count(int which, uint32_t events, uint32_t seconds)
 static void rate_all(const rater_t *t, const rating_in_t *v, uint8_t *r)
 {
     int a, b, good, fair;
+    /* the ring's oldest entry; 0 in the first minute */
+    int oldest = (int)(t->seconds / 10 % RATING_TENS);
+    uint32_t blocks = v->blocks - t->past[oldest], bad = v->blocks_bad - t->past_bad[oldest];
     memset(r, RATE_NONE, RT_COUNT);
     /* a port set to less than the limit says nothing of the line */
     if (pcm(v->modulation) && v->down_bps && v->down_max >= row[RT_DOWN].good)
@@ -108,9 +111,9 @@ static void rate_all(const rater_t *t, const rating_in_t *v, uint8_t *r)
     if (a != ST_NO_FIGURE) r[RT_ECHO] = (uint8_t)by_row(RT_ECHO, a);
     if (b != ST_NO_FIGURE && (b = rate(b, FAR_GOOD, FAR_FAIR, 1)) > r[RT_ECHO]) r[RT_ECHO] = (uint8_t)b;
     if (v->loss_x10 != ST_NO_FIGURE) r[RT_RESP] = (uint8_t)by_row(RT_RESP, -v->loss_x10);
-    if (v->blocks >= 100)
-        r[RT_BLOCKS] = (uint64_t)v->blocks_bad * 100u <= (uint64_t)row[RT_BLOCKS].good * v->blocks ? RATE_GOOD
-                     : (uint64_t)v->blocks_bad * 100u <= (uint64_t)row[RT_BLOCKS].fair * v->blocks ? RATE_FAIR : RATE_POOR;
+    if (blocks >= 100)
+        r[RT_BLOCKS] = (uint64_t)bad * 100u <= (uint64_t)row[RT_BLOCKS].good * blocks ? RATE_GOOD
+                     : (uint64_t)bad * 100u <= (uint64_t)row[RT_BLOCKS].fair * blocks ? RATE_FAIR : RATE_POOR;
     if (t->seconds >= 10) {
         r[RT_RETRAINS] = (uint8_t)by_count(RT_RETRAINS, v->retrains, t->seconds);
         r[RT_SHIFTS] = (uint8_t)by_count(RT_SHIFTS, v->shifts_down, t->seconds);
@@ -150,6 +153,10 @@ void rating_second(rater_t *t, uint8_t *rating, const rating_in_t *v)
         if (t->n < RATING_AVERAGE) t->n++;
     }
     rate_all(t, v, now);
+    if (t->seconds % 10 == 9) {
+        i = (int)(t->seconds / 10 % RATING_TENS);
+        t->past[i] = v->blocks; t->past_bad[i] = v->blocks_bad;
+    }
     for (i = RT_LINE + 1; i < RT_COUNT; i++) {
         t->held[i] = now[i] == rating[i] ? 0 : now[i] == t->next[i] ? (uint8_t)(t->held[i] + 1) : 1;
         t->next[i] = now[i];

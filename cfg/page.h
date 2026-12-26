@@ -877,8 +877,8 @@ void page_rail(sbuf_t *b, const char *help);
     "function response(s,r,u){\n" \
     " var c=make('canvas','','',s),n=window.innerWidth<700,t,h,v,i,k=[];\n" \
     " c.width=n?460:900;c.height=n?280:360;c.setAttribute('role','img');c.setAttribute('aria-label','Line response and spectrum of the call');\n" \
-    " plot(c,{resp:r&&r.map(function(x){return x===null?null:x*10;}),rx:u&&u.rx,tx:u&&u.tx,lo:u&&u.rx_min,hi:u&&u.rx_max},{});\n" \
-    " if(u)k=[['6cc5ea','Received signal, last'],['2b5a70','Its lowest to highest in the call']];\n" \
+    " plot(c,{resp:r&&r.map(function(x){return x===null?null:x*10;}),rx:u&&u.rx_avg,tx:u&&u.tx,lo:u&&u.rx_min,hi:u&&u.rx_max},{});\n" \
+    " if(u)k=[['6cc5ea','Modem\\'s signal, average of the call'],['2b5a70','Its lowest to highest']];\n" \
     " if(r)k.push(['ffb43a','Line response, last measured']);\n" \
     " if(u)k.push(['9aa9b3','Sent signal, last']);\n" \
     " legend(s,k);\n" \
@@ -901,7 +901,7 @@ void page_rail(sbuf_t *b, const char *help);
     " x.onclick=close;pop.onclick=function(e){if(e.target===pop)close();};\n" \
     " p=make('div','pic','',w);o=graph={c:make('canvas','','',p),lo:[],hi:[]};\n" \
     " o.c.width=window.innerWidth<700?460:900;o.c.height=o.c.width===460?280:360;for(i=0;i<64;i++){o.lo[i]=255;o.hi[i]=0;}\n" \
-    " legend(p,[['6cc5ea','Received signal now'],['2b5a70','Its lowest to highest since this window opened'],['ffb43a','Line response, last measured'],['9aa9b3','Sent signal']]);\n" \
+    " legend(p,[['6cc5ea','Modem\\'s signal now'],['2b5a70','Its lowest to highest since this window opened'],['ffb43a','Line response, last measured'],['9aa9b3','Sent signal']]);\n" \
     " make('small','','Decibels below the strongest point of each curve, by frequency. The moving curves are the signals of the modems. The orange curve is the line, measured with test tones in the start-up or the last retrain.',p);\n" \
     " o.t=make('table','snr','',make('div','scroll','',p));\n" \
     " pop.stops=[x];x.focus();if(last)redraw();\n" \
@@ -953,7 +953,7 @@ void page_rail(sbuf_t *b, const char *help);
     "  if(t.firstChild.textContent===s)return;\n" \
     "  t.firstChild.textContent=s;b.setAttribute('aria-label',s+', show limits');b.firstChild.className='dot '+n;\n" \
     " });\n" \
-    " var w=j.r.limit&&d.getElementById('r-'+j.r.limit);put('why',w?'Held down now by: '+w.getAttribute('data-l')+'.':'');\n" \
+    " var w=j.r.limit&&d.getElementById('r-'+j.r.limit);put('why',w?'Held down now by: '+w.getAttribute('data-l')+'.':'');put('cause',w?w.getAttribute('data-l')+': '+j.r[j.r.limit]:'');\n" \
     "}\n" \
     "function live(){\n" \
     " var r=new XMLHttpRequest(),k,e,j=null;\n" \

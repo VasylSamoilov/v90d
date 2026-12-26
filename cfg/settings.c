@@ -722,7 +722,7 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
     sb_puts(&b, "</div>");
     row_close(&b, "");
     in_int(&b, "Max downstream", F_DOWN, c->max_down, "bit/s");
-    in_int(&b, "Max upstream", F_UP, c->max_up, "bit/s");
+    in_int(&b, "Max upstream", F_UP, c->max_up, "bit/s, above 33600 with V.92 only");
     in_int(&b, "Transmit level", F_TXLEVEL, c->tx_level, "dBm0");
     in_int(&b, "V.90/V.92 power limit", F_V90LEVEL, c->v90_level, "dBm0, -16 to -6");
     in_select(&b, "V.8", F_V8, c->v8, cfg_n_onoff, t_v8, 2);

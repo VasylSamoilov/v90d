@@ -2910,6 +2910,8 @@ static void test_line_report(void)
     CHECK(S.status.live.rx[30] > 60 && S.status.live.tx[30] > 60);
     CHECK(r->have_bands && r->rx_last[30] > 60 && r->tx_last[30] > 60);
     CHECK(r->rx_lo[30] <= r->rx_last[30] && r->rx_last[30] <= r->rx_hi[30]);
+    CHECK(r->rx_lo[30] <= r->rx_avg[30] && r->rx_avg[30] <= r->rx_hi[30]);
+    CHECK_EQ_I(r->tx_most, 1); CHECK_EQ_I(r->tx_level, c.v90_level);
     CHECK_EQ_I((int)(r->shift_far[0] + r->shift_far[1] + r->shift_far[2] + r->shift_ours[0] + r->shift_ours[1] + r->shift_ours[2]), 0);
     /* a clean simulated line is good in what the call has */
     CHECK_EQ_I(S.status.rating[RT_LINE], RATE_GOOD); CHECK_EQ_I(S.status.rating[RT_SNR], RATE_GOOD);
@@ -2965,8 +2967,20 @@ static void test_line_report(void)
         /* a report that begins now has the two retrains before its first data: shown, not rated */
         static linerep_t l; static status_t st; static st_report_t rep;
         int i;
-        linerep_start(&l, &rep, &st, -12, 56000);
+        linerep_start(&l, &rep, &st, -12, -9, 56000);
         for (i = 0; i < 15; i++) linerep_second(&l, &rep, &st, &S.dce, &S.ds, -100, ST_MOD_V90);
+        CHECK_EQ_I(rep.tx_level, -9); CHECK_EQ_I(rep.tx_most, 1);
+        linerep_second(&l, &rep, &st, &S.dce, &S.ds, -100, ST_MOD_V34);
+        CHECK_EQ_I(rep.tx_level, -12); CHECK_EQ_I(rep.tx_most, 0);
+        {
+            /* a speed that held between two seconds is in the call's highest */
+            dce_stop_t *k = &S.dce.stop_log[(S.dce.stops - 1) % DCE_STOP_LOG], was = *k;
+            CHECK(S.dce.stops > 0 && rep.down_max < 57333);
+            k->tx_after = 57333;
+            linerep_second(&l, &rep, &st, &S.dce, &S.ds, -100, ST_MOD_V90);
+            CHECK_EQ_I((int)rep.down_max, 57333); CHECK((int)rep.last.down_bps < 57333);
+            *k = was;
+        }
         CHECK_EQ_I((int)(rep.retrain_ours + rep.retrain_far), 2); CHECK_EQ_I(st.rating[RT_RETRAINS], RATE_GOOD);
     }
 

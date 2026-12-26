@@ -803,6 +803,10 @@ have gets no line.
 
 - *At connect* is the first second of undisturbed data after error control
   and PPP have begun, or the last seen when the call ended before that.
+- *Sent* is the port's `tx_level`. In V.90 and V.92 the modem chooses the
+  power itself within `v90_level`, and the line then says "sent up to -9
+  dBm0". The speeds "lowest" and "highest" include those that held for less
+  than a second.
 - *Response* is the received level of the tones that a V.34 or V.90 start-up
   sends to probe the line, against the strongest of them. Neighbouring tones
   within 0.5 dB of it are one range, "flat". There are no tones at 900, 1200,
@@ -869,8 +873,8 @@ recording's JSON has it without both.
 `/calls/log.json` also has `spectrum`, for a call with at least four seconds
 of undisturbed data: `bands` (64), and as `rx` in the live reply `rx` and
 `tx`, the received and the sent signal in the last second that counted, and
-`rx_min` and `rx_max`, the lowest and highest of the received one in the
-call. The seconds that count are those of *Level* above. The start-up
+`rx_min`, `rx_max` and `rx_avg`, the lowest, the highest and the average of
+the received one in the call. The seconds that count are those of *Level* above. The start-up
 recording's JSON does not have it.
 
 ### The ratings
@@ -893,7 +897,7 @@ and the limits of the SNR as `l`. The call log has no ratings.
 | SNR, V.22bis, V.22, Bell 212A | `snr` | 6 dB over the need | 3 to 6 | under 3 | need at 2400: 20 dB, simulation (no errors at 20.0, first at 19.1); at 1200: 13 dB, from theory (4 points instead of 16 need 7 dB less). The margins are provisional |
 | Echo loss | `echo` | near 12, far 30 dB and up | near 6, far 20 | below | near: simulation with a caller at -29 dBm0: no loss of speed at 15, up to two steps in V.90 at 12 and 9, no start at 3. Far: provisional |
 | Line response at 3000 Hz | `resp` | up to 5 dB down | to 8 | over 8 | simulation: at 5 dB 28800 or more upstream, at 8 dB 21600 to 26400, at 9 dB 16800 to 21600, at 12 dB 9600 to 12000 |
-| Blocks sent again or dropped | `blocks` | up to 1 % | to 5 % | over 5 % | provisional |
+| Blocks sent again or dropped in the last minute | `blocks` | up to 1 % | to 5 % | over 5 % | provisional |
 | Retrains | `retr` | none | 1 in 10 minutes | more | provisional |
 | Speed shifts down | `shift` | none | 1 or 2 in 10 minutes | more | provisional |
 
@@ -907,7 +911,7 @@ to be too strict but not that it is right.
   the modem corrects for them.
 - Level, SNR and echo loss are averages over the last ten seconds of
   undisturbed data, rated from five on; retrains and shifts are rated ten
-  seconds after data began, blocks from 100 blocks on. In a call shorter than
+  seconds after data began, blocks from 100 blocks in the last minute on. In a call shorter than
   ten minutes the counts are held against the limit of ten minutes.
 - A rating changes once the new one has held for five seconds.
 - V.34 and the V.34 upstream of the PCM modulations take their speed from the
@@ -1057,8 +1061,8 @@ tab with Copy log. Use the arrow keys to switch tabs.
 
 The third tab, Line response, is there for a call whose report has the
 response or whose log has a spectrum. It draws both in one graph, as the
-status page does for a call in progress: the received signal of the last
-second that counted, its lowest to highest in the call, the sent signal,
+status page does for a call in progress: the modem's signal as the average
+of the call, its lowest to highest in the call, the last of the sent signal,
 and the response with a mark at each measured frequency. The figures of the
 response stand in a table below the graph.
 

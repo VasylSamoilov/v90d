@@ -962,7 +962,7 @@ static void call_log_json(sbuf_t *b, const st_call_t *c, int port, int private_)
     if (c->report.have_bands && !private_) {
         j_key(b, "spectrum"); sb_puts(b, "{\"bands\":64");
         levels_json(b, "rx", c->report.rx_last); levels_json(b, "rx_min", c->report.rx_lo);
-        levels_json(b, "rx_max", c->report.rx_hi); levels_json(b, "tx", c->report.tx_last);
+        levels_json(b, "rx_max", c->report.rx_hi); levels_json(b, "rx_avg", c->report.rx_avg); levels_json(b, "tx", c->report.tx_last);
         sb_puts(b, "},");
     }
     j_num(b, "duration_s", c->duration_s, ",");
@@ -1349,7 +1349,7 @@ static int render(const status_t *s, const status_t *const *ports, int sel, char
     sb_puts(&b, "</h2><table>");
     h_open(&b, "State");
     /* the rating's dot stands in the lamp's place */
-    if (s->line == ST_LINE_CONNECTED) { sb_puts(&b, "Connected"); dot(&b, s, RT_LINE); }
+    if (s->line == ST_LINE_CONNECTED) { sb_puts(&b, "Connected"); dot(&b, s, RT_LINE); sb_puts(&b, "<span class=mm id=cause></span>"); }
     else line_state(&b, s);
     h_close(&b);
     h_str(&b, "Modulation", name_of(mod_html, COUNT(mod_html), (long)s->modulation));
@@ -1363,8 +1363,18 @@ static int render(const status_t *s, const status_t *const *ports, int sel, char
     h_open(&b, "Modem compression"); modem_comp(&b, &s->link); h_close(&b);
     h_num(&b, "Retransmits", s->link.retransmits, "");
     for (i = RC_BLOCKS; i < RC_COUNT; i++) cell_row(&b, s, i);
+    sb_puts(&b, "</table></section>");
+    /* /ui.js draws it and shows it once the line has something to draw */
+    if (s->line == ST_LINE_CONNECTED) {
+        sb_puts(&b, "<section id=spectrum hidden><h2>"); sb_puts(&b, sel ? "Line 2" : "Line 1");
+        sb_puts(&b, " &middot; Spectrum<button type=button class=enlarge>Enlarge</button></h2>"
+                    "<canvas width=460 height=150 role=img aria-label=\"The received signal now and the line's response, by frequency\"></canvas>"
+                    "<p class=lgd><span><i style=\"background:#6cc5ea\"></i>Modem's signal now</span>"
+                    "<span><i style=\"background:#ffb43a\"></i>Line response, last measured</span></p></section>");
+    }
     {
         const st_call_t *last = status_call(s, 0);
+        sb_puts(&b, sel ? "<section><h2>Line 2 &middot; Last call</h2><table>" : "<section><h2>Line 1 &middot; Last call</h2><table>");
         h_open(&b, "Last connection");
         if (!last) sb_puts(&b, "None");
         else if (!last->modulation) sb_puts(&b, "No data mode");
@@ -1380,14 +1390,6 @@ static int render(const status_t *s, const status_t *const *ports, int sel, char
         h_close(&b);
     }
     sb_puts(&b, "</table></section>");
-    /* /ui.js draws it and shows it once the line has something to draw */
-    if (s->line == ST_LINE_CONNECTED) {
-        sb_puts(&b, "<section id=spectrum hidden><h2>"); sb_puts(&b, sel ? "Line 2" : "Line 1");
-        sb_puts(&b, " &middot; Spectrum<button type=button class=enlarge>Enlarge</button></h2>"
-                    "<canvas width=460 height=150 role=img aria-label=\"The received signal now and the line's response, by frequency\"></canvas>"
-                    "<p class=lgd><span><i style=\"background:#6cc5ea\"></i>Signal now</span>"
-                    "<span><i style=\"background:#ffb43a\"></i>Line response, last measured</span></p></section>");
-    }
     sb_puts(&b, "</div><div><section><h2>PPP<a href=/users>Users</a></h2>\n<table>\n");
     h_str(&b, "Phase", name_of(ppp_names, COUNT(ppp_names), (long)s->ppp));
     h_open(&b, "Peer name"); sb_html(&b, s->peer_name, sizeof s->peer_name, 0); h_close(&b);
