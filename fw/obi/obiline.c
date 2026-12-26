@@ -162,6 +162,10 @@ static void phone_led(int on)
 static pthread_mutex_t lk = PTHREAD_MUTEX_INITIALIZER;
 static pump_t pump;
 static int hook, want_phone, fresh, law, lin = 1, want_law, want_lin = 1;
+/* the receive band filter: want_wide is the daemon's wish (default wide, as
+ * the cfg default is; the daemon sends 'w'/'n' once it connects); wide is what
+ * the part holds, -1 until applied after a bring-up. */
+static int want_wide = 1, wide = -1;
 static int16_t lin16[2][256];
 static pump_meter meter;
 static int notify[2] = { -1, -1 };      /* the audio loop tells the server a block is ready */
@@ -360,6 +364,7 @@ static void *slic_loop(void *arg)
             slic_up = 1;
             power_led();
             seen = run = 0;
+            wide = -1;          /* a reset part is at the standard filter; re-apply the wish */
             pthread_mutex_lock(&lk); pump_restart_locked(0); pthread_mutex_unlock(&lk);
         }
         pthread_mutex_lock(&lk);
@@ -372,6 +377,20 @@ static void *slic_loop(void *arg)
         }
         pthread_mutex_unlock(&lk);
         if (changed) logm("%s, %s receive", wl ? "A-law" : "mu-law", wn ? "linear" : "companded");
+        /* the receive band filter, retuned only while on hook (never mid-call) */
+        {
+            int ww, oh;
+            pthread_mutex_lock(&lk);
+            ww = want_wide; oh = hook;
+            pthread_mutex_unlock(&lk);
+            if (ww != wide && !oh) {
+                if (slic_rx_band(&bus0, ww) == 0) {
+                    wide = ww;
+                    logm("receive filter %s", ww ? "wide (3800 Hz)" : "standard (3400 Hz)");
+                } else
+                    logm("receive filter: write failed");
+            }
+        }
         /* the hook, believed when it reads the same three times running */
         h = slic_offhook(&bus0);
         if (h == seen) {
@@ -436,6 +455,7 @@ static void serve(int cl)
                 if (msg[0] == '0' || msg[0] == '1') want_phone = msg[0] == '1';
                 else if (msg[0] == 'u' || msg[0] == 'a') want_law = msg[0] == 'a';
                 else if (msg[0] == 'l' || msg[0] == 'c') want_lin = msg[0] == 'l';
+                else if (msg[0] == 'w' || msg[0] == 'n') want_wide = msg[0] == 'w';
                 pthread_mutex_unlock(&lk);
             } else if (n == PUMP_BLOCK) {
                 pthread_mutex_lock(&lk);

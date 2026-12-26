@@ -132,4 +132,11 @@ int line_set_linear(line_t *l, int on)
     return write(l->fd, &c, 1) == 1 ? 0 : -1;
 }
 
+int line_set_wideband(line_t *l, int wide)
+{
+    uint8_t c = wide ? 'w' : 'n';
+    if (!l->dev) return 0;      /* the local codec path tunes its own filter */
+    return write(l->fd, &c, 1) == 1 ? 0 : -1;
+}
+
 void line_close(line_t *l) { if (l->fd >= 0) close(l->fd); l->fd = -1; }

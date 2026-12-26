@@ -61,6 +61,9 @@ int  line_read2(line_t *l, uint8_t rx[LINE_BLOCK], int16_t lin[LINE_BLOCK], int 
  * over within some 10 ms, and blocks of the new format follow. 0, or -1 with
  * errno (ENOTSUP: not a line that can). */
 int  line_set_linear(line_t *l, int on);
+/* the line chip's receive band filter: wide != 0 for the 3800 Hz edge. Only
+ * a dev line (the OBi helper) acts; the local codec path tunes its own. */
+int  line_set_wideband(line_t *l, int wide);
 /* A linear sample as the codec gives it, put on the modem's scale (the
  * 16-bit scale of the G.711 tables, 0 dBm0 = 15770 RMS). Measured on the
  * unit (HARDWARE.md, "Linear PCM and the gain knobs"): the Si3217x hands
