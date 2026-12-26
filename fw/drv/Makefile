@@ -7,7 +7,7 @@ ARM_CC  ?= $(wildcard $(CURDIR)/../../toolchain/*/bin/arm-linux-gcc)
 QEMU    ?= qemu-arm-static
 BUILD   := build
 TESTS   := test_pump test_proslic test_slic test_qspi test_daa
-SRC     := pump.c proslic.c slic.c daa.c qspi.c test/chipsim.c test/qspisim.c
+SRC     := pump.c proslic.c slic.c rxband.c daa.c qspi.c test/chipsim.c test/qspisim.c
 # test_pump compares the pump's tables with the modem's G.711 (libv90modem)
 include ../../libv90m.mk
 .PHONY: test test-arm clean

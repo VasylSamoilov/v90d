@@ -2,6 +2,7 @@
 #include <string.h>
 #include "test.h"
 #include "../slic.h"
+#include "../rxband.h"
 #include "chipsim.h"
 
 /* what the model of the analogue side does */
@@ -56,6 +57,23 @@ static void fresh(void)
 }
 
 static const slic_cfg CFG = { SLIC_PCM_LINEAR, 0, 0 };
+
+/* the receive band filter lands at RAM 518..530, wide or standard, on a part
+ * that is up (the obiline path: slic_init, then slic_rx_band on hook) */
+static void test_rx_band(void)
+{
+    slic_info in;
+    unsigned i;
+    fresh();
+    CHECK_EQ_I(slic_init(&B, &CFG, &in), SLIC_OK);
+    CHECK_EQ_I(slic_rx_band(&B, 1), SLIC_OK);
+    for (i = 0; i < RXBAND_WORDS; i++)
+        CHECK_EQ_I((long)C.ram[RXBAND_BASE + i], (long)rxband_filter[1][i]);
+    CHECK_EQ_I(slic_rx_band(&B, 0), SLIC_OK);
+    for (i = 0; i < RXBAND_WORDS; i++)
+        CHECK_EQ_I((long)C.ram[RXBAND_BASE + i], (long)rxband_filter[0][i]);
+    CHECK_EQ_I(C.bad, 0);
+}
 
 static void test_healthy(void)
 {
@@ -442,6 +460,7 @@ int main(void)
     test_companded_second_port();
     test_wrong_part();
     test_si3226x();
+    test_rx_band();
     test_deferred_service();
     test_second_channel_cid();
     test_running_converter_left_alone();
