@@ -169,8 +169,8 @@ require_message_authenticator = on
 # Empty (default): no faxes. Needs an admin_password other than the default.
 number = ""
 # what the sending machine is told: up to 20 digits, + and blanks; empty:
-# the fax number
-id = ""
+# the fax number. The default is a number that nobody has
+id = "+1 800 555 0199"
 # the fastest rate offered: 14400 (default), 9600, 4800 or 2400 bit/s
 max_speed = 14400
 # where each fax is sent as a TIFF file; empty (default): nowhere. One of

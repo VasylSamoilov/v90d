@@ -1022,7 +1022,7 @@ static void test_fax_page(void)
     CHECK(has(html, "<h1>Fax</h1>"));
     CHECK(has(html, "aria-current=page href=\"/fax\">Fax</a>"));
     CHECK(has(html, "name=\"fax_number\" size=\"16\" maxlength=\"15\" value=\"\">"));
-    CHECK(has(html, "name=\"fax_id\" size=\"22\" maxlength=\"20\" value=\"\">"));
+    CHECK(has(html, "name=\"fax_id\" size=\"22\" maxlength=\"20\" value=\"+1 800 555 0199\">"));
     CHECK(has(html, "<option value=\"14400\" selected>") && has(html, "<option value=\"2400\">"));
     CHECK(submit(html, body, sizeof body) > 0);
     CHECK_EQ_I(apply(&c, body, &out), SETTINGS_OK);

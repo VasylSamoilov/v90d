@@ -140,7 +140,7 @@ daemon's decision.
 | radius | `tries` | times a request is sent, 1..5 | `2` |
 | radius | `require_message_authenticator` | `on`, `off`: drop an answer without a Message-Authenticator (RFC 3579), the defence against BlastRADIUS (CVE-2024-3596); off only for an old server that cannot send one | `on` |
 | fax | `number` | the number that receives faxes, 3 to 15 digits, on either line; empty: no faxes; needs an `admin_password` other than the default | empty |
-| fax | `id` | what the sending machine is told: up to 20 digits, `+` and blanks; empty: the fax number | empty |
+| fax | `id` | what the sending machine is told: up to 20 digits, `+` and blanks; empty: the fax number | `+1 800 555 0199`, which nobody has |
 | fax | `max_speed` | `14400`, `9600`, `4800`, `2400`: the fastest rate offered, bit/s | `14400` |
 | fax | `post_url` | where each fax is sent: `https://`, `http://` or `ftp://HOST[:PORT][/PATH]` (with ftp the folder); empty: nowhere. http and ftp are not encrypted | empty |
 | fax | `post_user` | the login there; empty: anonymous with ftp, none with http and https | empty |

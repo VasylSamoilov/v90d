@@ -1672,7 +1672,7 @@ static void test_fax(void)
         { "[fax]\necm = on\n", "t.conf:2: unknown key 'ecm' in [fax]" },
     };
     cfg_default(&c);
-    CHECK(c.fax_number[0] == 0 && c.fax_id[0] == 0); CHECK_EQ_I(c.fax_max, 14400);
+    CHECK(c.fax_number[0] == 0); CHECK_EQ_S(c.fax_id, "+1 800 555 0199"); CHECK_EQ_I(c.fax_max, 14400);
     CHECK(cfg_write(&c, 1, text, sizeof text) > 0); CHECK(strstr(text, "[fax]") == NULL);
     for (i = 0; i < sizeof wrong / sizeof wrong[0]; i++) {
         CHECK_EQ_I(parse(&c, wrong[i].text), CFG_ERR);
@@ -1707,6 +1707,8 @@ static void test_fax(void)
     CHECK(cfg_write(&d, 1, text, sizeof text) > 0);
     CHECK(strstr(text, "max_speed = 14400\npost_delete = on\nkeep_hours = 8760\nmax_pages = 1\n") != NULL);
     { cfg_t e; CHECK_EQ_I(parse(&e, text), CFG_OK); CHECK(memcmp(&d, &e, sizeof d) == 0); }
+    CHECK_EQ_I(parse(&d, "[fax]\nid = \"\"\n"), CFG_OK); CHECK(d.fax_id[0] == 0);
+    CHECK(cfg_write(&d, 1, text, sizeof text) > 0); CHECK(strstr(text, "\n[fax]\nnumber = \"\"\nid = \"\"\n") != NULL);
     CHECK_EQ_I(parse(&d, "[fax]\nkeep_hours = 48\n"), CFG_OK);
     CHECK(cfg_write(&d, 1, text, sizeof text) > 0);
     CHECK(strstr(text, "\nkeep_hours = 48\n") && !strstr(text, "max_pages") && !strstr(text, "post_delete"));

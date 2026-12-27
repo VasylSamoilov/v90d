@@ -300,7 +300,7 @@
  *                             a port's number nor the beginning of one, nor
  *                             a number of [services]. Needs an administrator
  *                             password of the owner's own
- *   id = ""                   what the sending machine shows as our number:
+ *   id = "+1 800 555 0199"    what the sending machine shows as our number:
  *                             up to 20 digits, + and blanks; empty: number
  *   max_speed = 14400         2400 | 4800 | 9600 | 14400: the fastest rate
  *                             offered, bit/s
@@ -347,6 +347,7 @@
 #define CFG_SVC_NAME_MAX 47
 #define CFG_RADIUS_PORT 1812   /* [radius] port's default */
 #define CFG_FAX_ID_MAX 20      /* [fax] id: T.30's field has 20 characters */
+#define CFG_FAX_ID_DEF "+1 800 555 0199"  /* a number kept for fiction: nobody has it */
 #define CFG_FAX_PAGES_MAX 100  /* [fax] max_pages: FAX_CALL_PAGES of srv/faxstore.h */
 #define CFG_DIAG_URL_MAX 160   /* [diag] upload_url's longest */
 #define CFG_DIAG_HEADER_MAX 40 /* [diag] token_header's longest */

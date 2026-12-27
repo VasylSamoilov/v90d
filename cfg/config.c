@@ -265,6 +265,7 @@ void cfg_default(cfg_t *c)
     c->radius_require_ma = 1;          /* BlastRADIUS: only an old server needs it off */
     snprintf(c->diag_header, sizeof c->diag_header, "%s", CFG_DIAG_HEADER_DEFAULT);
     c->fax_max       = 14400;
+    strcpy(c->fax_id, CFG_FAX_ID_DEF);
     c->fax_pages     = CFG_FAX_PAGES_MAX;
     c->dc.port = CFG_DC_PORT;
     port_take(&c->port2, c);            /* the same modem and line settings */
@@ -1759,7 +1760,7 @@ int cfg_write(const cfg_t *c, int with_secrets, char *buf, size_t cap)
         sb_puts(&s, "<redacted>");
     sb_putc(&s, '\n');
 
-    if (c->fax_number[0] || c->fax_id[0] || c->fax_max != 14400 || c->fax_post_url[0] || c->fax_post_user[0] || c->fax_post_secret[0] ||
+    if (c->fax_number[0] || strcmp(c->fax_id, CFG_FAX_ID_DEF) || c->fax_max != 14400 || c->fax_post_url[0] || c->fax_post_user[0] || c->fax_post_secret[0] ||
         c->fax_post_delete || c->fax_keep || c->fax_pages != CFG_FAX_PAGES_MAX) {
         sb_puts(&s, "\n[fax]\n");
         w_key(&s, K_FAX_NUMBER);
