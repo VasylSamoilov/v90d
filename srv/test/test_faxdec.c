@@ -1,7 +1,9 @@
 /* The fax page's decoder (faxdec in ../cfg/page.h) against libv90mfax's: the
  * same octets must give the same rows, pixel by pixel, the same rows marked
  * as damaged, and the same end. Whole pages in MH, MR and MMR, and pages
- * damaged at every octet, cut off, or without their beginning.
+ * damaged at every octet, cut off, or without their beginning. And its PDF
+ * (faxpdf): one bits ahead of an MH or MR page are not in it, the rest is, and
+ * an MMR page is there as it came.
  *
  * The library's side runs here and goes to a node process that runs the
  * script. Without node there is nothing to run it: the test says so and
@@ -37,6 +39,34 @@ static const char harness[] =
     " n++;if(why&&bad++<20)console.log('  FAIL '+['MH','MR','MMR'][k]+' damage '+kind+' at '+at+': '+why);\n"
     "}\n"
     "console.log('faxdec: '+n+' pages compared, '+bad+' differ');process.exit(bad||!n?1:0);\n"
+    "};\n";
+
+/* the PDF's first image stream, its bits turned back */
+static const char pdf_harness[] =
+    "module.exports=function(faxdec,faxpdf){\n"
+    "const b=require('fs').readFileSync(0);let o=0,n=0,bad=0;\n"
+    "const num=()=>{o+=4;return b.readUInt32LE(o-4);};\n"
+    "const turn=v=>{let r=0;for(let i=0;i<8;i++)r|=(v>>i&1)<<(7-i);return r;};\n"
+    "const pdf=(k,u)=>{const f=Buffer.from(faxpdf([{w:1728,h:24,x:8031,y:7700,k:k,o:Array.from(u)}]));\n"
+    " const m=/\\/Length (\\d+)>>stream\\n/.exec(f.toString('latin1')),a=m.index+m[0].length,e=a+Number(m[1]);\n"
+    " if(f.toString('latin1',e,e+10)!=='\\nendstream')return [];return Array.from(f.subarray(a,e)).map(turn);};\n"
+    "const rows=(k,u)=>{const r=[],d=faxdec(1728,k,(q,y,x)=>r.push([q.join(),y,x]));d.put(u);return JSON.stringify([r,d.end()]);};\n"
+    "const bits=u=>{const r=[];for(const v of u)for(let i=0;i<8;i++)r.push(v>>i&1);return r;};\n"
+    "const octets=z=>{const r=[];z.forEach((v,i)=>{if(!(i&7))r.push(0);r[i>>3]|=v<<(i&7);});return r;};\n"
+    "const fail=(k,t)=>{bad++;console.log('  FAIL pdf '+['MH','MR','MMR'][k]+' '+t);};\n"
+    "while(o<b.length){\n"
+    " const k=num(),len=num(),u=Array.from(b.subarray(o,o+len)),z=bits(u);o+=len;\n"
+    " for(const ones of [0,1,2,3,4,5,6,7,8,1001,9450]){\n"
+    "  const page=octets(Array(ones).fill(1).concat(z)),got=pdf(k,page);n++;\n"
+    "  if(k===2){if(got.join()!==page.join())fail(k,ones+' ones: not as it came');continue;}\n"
+    "  const g=bits(got),at=g.indexOf(1);\n"
+    "  if(at<11||at>18)fail(k,ones+' ones: the first one bit is bit '+at);\n"
+    "  if(g.slice(at-11,at-11+z.length).join()!==z.join())fail(k,ones+' ones: other bits');\n"
+    "  if(rows(k,got)!==rows(k,u))fail(k,ones+' ones: other rows');\n"
+    " }\n"
+    " const none=Array(300).fill(0x55);n++;if(pdf(k,none).join()!==none.join())fail(k,'without an EOL: not as it came');\n"
+    "}\n"
+    "console.log('faxpdf: '+n+' files, '+bad+' faults');process.exit(bad||!n?1:0);\n"
     "};\n";
 
 static FILE *out;
@@ -102,36 +132,44 @@ static size_t page(int coding, uint8_t *d)
     return n;
 }
 
-int main(int argc, char **argv)
-{
-    static uint8_t d[OCTETS], h[OCTETS];
-    const char *js = strstr(PAGE_JS, "function faxdec("), *end = js ? strstr(js, "function faxpdf(") : NULL;
-    const char *dir = argc > 1 ? argv[1] : ".";
-    char name[512], cmd[600];
-    int c, st;
-    FILE *f;
+static char name[512];
 
-    CHECK(js && end);
-    if (!js || !end) T_REPORT("test_faxdec");
-    if (system("node --version >/dev/null 2>&1") != 0) {
-        puts("test_faxdec: SKIPPED, there is no node to run the page's script");
-        return 0;
-    }
+/* a node process with this harness and the page's functions from js to end, its input in out */
+static int node(const char *dir, const char *harness_js, const char *js, const char *end, const char *call)
+{
+    char cmd[600];
+    FILE *f;
     snprintf(name, sizeof name, "%s/faxdec.js", dir);
     f = fopen(name, "w");
     CHECK(f != NULL);
-    if (!f) T_REPORT("test_faxdec");
-    fwrite(harness, 1, sizeof harness - 1, f);
+    if (!f) return -1;
+    fputs(harness_js, f);
     fwrite(js, 1, (size_t)(end - js), f);
-    fputs("\nmodule.exports(faxdec);\n", f);
+    fputs(call, f);
     CHECK(fclose(f) == 0);
-
-    signal(SIGPIPE, SIG_IGN);
     snprintf(cmd, sizeof cmd, "node '%s'", name);
     fflush(stdout);
     out = popen(cmd, "w");
     CHECK(out != NULL);
-    if (!out) T_REPORT("test_faxdec");
+    return out ? 0 : -1;
+}
+
+int main(int argc, char **argv)
+{
+    static uint8_t d[OCTETS], h[OCTETS];
+    const char *js = strstr(PAGE_JS, "function faxdec("), *end = js ? strstr(js, "function faxpdf(") : NULL;
+    const char *end2 = end ? strstr(end, "function save(") : NULL;
+    const char *dir = argc > 1 ? argv[1] : ".";
+    int c, st;
+
+    CHECK(js && end && end2);
+    if (!js || !end || !end2) T_REPORT("test_faxdec");
+    if (system("node --version >/dev/null 2>&1") != 0) {
+        puts("test_faxdec: SKIPPED, there is no node to run the page's script");
+        return 0;
+    }
+    signal(SIGPIPE, SIG_IGN);
+    if (node(dir, harness, js, end, "\nmodule.exports(faxdec);\n")) T_REPORT("test_faxdec");
     for (c = V90MFAX_MH; c <= V90MFAX_MMR; c++) {
         static const uint8_t flip[] = { 0x5A, 0xFF, 0x01, 0x80 };
         size_t n = page(c, d), i, k;
@@ -157,6 +195,14 @@ int main(int argc, char **argv)
             for (k = 0; k < 300; k++) h[k] = (uint8_t)(rnd() & (i & 1 ? rnd() : 0xFFu));
             one(c, 3000, (uint32_t)i, h, 300);
         }
+    }
+    st = pclose(out);
+    CHECK(st == 0);
+    if (node(dir, pdf_harness, js, end2, "\nmodule.exports(faxdec,faxpdf);\n")) T_REPORT("test_faxdec");
+    for (c = V90MFAX_MH; c <= V90MFAX_MMR; c++) {
+        size_t n = page(c, d);
+        num((uint32_t)c); num((uint32_t)n);
+        fwrite(d, 1, n, out);
     }
     st = pclose(out);
     CHECK(st == 0);
