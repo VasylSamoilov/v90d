@@ -112,7 +112,7 @@ static char want[HTTPD_BODY_MAX];
 
 /* What /ui.css and /ui.js unpack to, through the host's own gzip (not the
  * code that made them): n octets of gz into out (NUL after them), or -1 */
-static char plain[HTTPD_BODY_MAX + 1];
+static char plain[HTTPD_BODY_MAX + sizeof PAGE_JS];
 static int gunzip(const char *gz, int n, char *out, int cap)
 {
     char path[] = "/tmp/test_httpd_gz.XXXXXX", cmd[64];
