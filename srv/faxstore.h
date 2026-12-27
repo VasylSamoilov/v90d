@@ -141,7 +141,8 @@ void    fax_init(faxstore_t *s, uint8_t *mem, size_t size, v90mfax_dec_t *dec);
  * FAX_STORE_MIN and FAX_STORE_MAX, 8 MiB left to the rest of the box; 0: too
  * little */
 size_t  fax_budget(unsigned long available_kib);
-/* octets that new pages can have: free, and those of fetched faxes */
+/* octets that a new fax can have: free, and those of fetched faxes; 0 when
+ * there is no place for one more fax (FAX_FAXES) or page (FAX_PAGES) */
 uint32_t fax_room(const faxstore_t *s);
 /* octets in use; how many faxes nobody has fetched */
 uint32_t fax_used(const faxstore_t *s);

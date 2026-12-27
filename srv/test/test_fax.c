@@ -387,6 +387,27 @@ static void full(int ecm)
     CHECK(fax_by_id(&store, f->id) == f);
 }
 
+/* every place for a fax is taken and memory is left: busy tone, and the next
+ * call is taken once one fax was deleted */
+static void places(void)
+{
+    cfg_t c; fax_t *f; v90mfax_page p; int i;
+    setup(&c);
+    memset(&p, 0, sizeof p); p.width = 1728; p.xres = 8031; p.yres = 7700;
+    for (i = 0; i < FAX_FAXES; i++) {
+        f = fax_begin(&store, 2, 1); CHECK_EQ_I(fax_page_begin(&store, f, &p), 0); CHECK_EQ_I(fax_write(&store, f, (const uint8_t *)"page", 4), 0);
+        fax_page_end(&store, f, 1, 1, 0); fax_end(&store, f, 1, V90MFAX_DONE);
+    }
+    sender(V90MFAX_RATES_ALL, 0, V90MFAX_MH, 1);
+    CHECK_EQ_I(call(FAXNUM, 240), -1); CHECK_EQ_I(S.tel.state, TEL_BUSY);
+    printf("  no place for a fax: the sender's end %d, line state %d\n", v90mfax_ended(snd), (int)S.tel.state);
+    hang_up();
+    CHECK_EQ_I(fax_delete(&store, fax_nth(&store, 3)->id), 0);
+    sender(V90MFAX_RATES_ALL, 0, V90MFAX_MH, 1);
+    CHECK_EQ_I(call(FAXNUM, 240), 0); CHECK_EQ_I(v90mfax_ended(snd), V90MFAX_DONE);
+    hang_up();
+}
+
 static void endings(void)
 {
     cfg_t c; const fax_t *f; long i;
@@ -476,7 +497,7 @@ int main(int argc, char **argv)
     if (!one || one == 1) rates(0);
     if (!one || one == 2) rates(1);
     if (!one || one == 3) { refused(0); refused(1); full(0); full(1); }
-    if (!one || one == 4) endings();
+    if (!one || one == 4) { places(); endings(); }
     if (!one || one == 5) nameless();
     printf("  the longest call: %ld ms\n", max_ms);
     v90mfax_destroy(snd); v90mfax_enc_destroy(tx.enc); free(dec); free(fc.fax);

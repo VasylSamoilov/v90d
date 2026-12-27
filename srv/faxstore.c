@@ -41,9 +41,13 @@ static uint32_t pieces_of(const faxstore_t *s, const fax_t *f)
 
 uint32_t fax_room(const faxstore_t *s)
 {
-    uint32_t n = s->free; int i;
-    for (i = 0; i < FAX_FAXES; i++) if (droppable(s, &s->fax[i])) n += pieces_of(s, &s->fax[i]);
-    return n * FAX_PIECE;
+    uint32_t n = s->free; int i, faxes = 0, pages = 0;
+    for (i = 0; i < FAX_FAXES; i++) {
+        if (droppable(s, &s->fax[i])) { n += pieces_of(s, &s->fax[i]); pages += s->fax[i].n_pages; faxes++; }
+        else faxes += s->fax[i].state == FAX_FREE;
+    }
+    for (i = 0; i < FAX_PAGES; i++) pages += s->page[i].state == FAX_PAGE_FREE;
+    return faxes && pages ? n * FAX_PIECE : 0;
 }
 
 uint32_t fax_used(const faxstore_t *s) { return (s->pieces - s->free) * FAX_PIECE; }

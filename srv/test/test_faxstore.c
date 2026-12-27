@@ -105,6 +105,32 @@ static void keep(void)
     CHECK_EQ_I(fax_page(&s, a, 1)->rows, -1);
 }
 
+/* memory is left, but no place for one more fax, or for one more page */
+static void places(void)
+{
+    v90mfax_page p = page_of(V90MFAX_MH, 3850); fax_t *f; int i, k;
+    fax_init(&s, mem, FAX_STORE_MAX, NULL);
+    for (i = 0; i < FAX_FAXES; i++) { CHECK(fax_room(&s) >= FAX_ROOM); CHECK(one((uint32_t)i, 100) != NULL); }
+    CHECK(s.free > FAX_ROOM / FAX_PIECE);
+    CHECK_EQ_I(fax_room(&s), 0); CHECK(one(99, 100) == NULL);
+    fax_flag(&s, fax_nth(&s, 5)->id, FAX_FETCHED);
+    CHECK(fax_room(&s) >= FAX_ROOM); CHECK(one(99, 100) != NULL);
+    CHECK_EQ_I(fax_room(&s), 0);
+    CHECK_EQ_I(fax_delete(&s, fax_nth(&s, 0)->id), 0); CHECK(fax_room(&s) >= FAX_ROOM);
+
+    fax_init(&s, mem, FAX_STORE_MAX, NULL);
+    for (i = 0; i < FAX_PAGES; i += k) {
+        CHECK(fax_room(&s) >= FAX_ROOM);
+        f = fax_begin(&s, 1, 1);
+        for (k = 0; k < 64; k++) { CHECK_EQ_I(fax_page_begin(&s, f, &p), 0); CHECK_EQ_I(put(f, 1, 0, 10), 0); fax_page_end(&s, f, 1, 1, 0); }
+        fax_end(&s, f, 1, V90MFAX_DONE);
+    }
+    CHECK(s.free > FAX_ROOM / FAX_PIECE);
+    CHECK_EQ_I(fax_room(&s), 0); CHECK(one(99, 100) == NULL);
+    fax_flag(&s, fax_nth(&s, 0)->id, FAX_FETCHED);
+    CHECK(fax_room(&s) >= FAX_ROOM); CHECK(one(99, 100) != NULL);
+}
+
 static void full(void)
 {
     fax_t *f; uint32_t id[8], cur; int i, n;
@@ -275,7 +301,7 @@ static void any(void)
 
 int main(int argc, char **argv)
 {
-    budget(); keep(); full(); rows(); tiff(argc > 1 ? argv[1] : NULL); any();
+    budget(); keep(); full(); places(); rows(); tiff(argc > 1 ? argv[1] : NULL); any();
     free(dec);
     T_REPORT("test_faxstore");
 }
