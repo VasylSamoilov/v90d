@@ -145,6 +145,9 @@ daemon's decision.
 | fax | `post_url` | where each fax is sent: `https://`, `http://` or `ftp://HOST[:PORT][/PATH]` (with ftp the folder); empty: nowhere. http and ftp are not encrypted | empty |
 | fax | `post_user` | the login there; empty: anonymous with ftp, none with http and https | empty |
 | fax | `post_secret` | its password; http and https without `post_user`: a bearer token. Shown as `<redacted>` | empty |
+| fax | `post_delete` | `on`, `off`: a fax is deleted once that server has taken it | `off` |
+| fax | `keep_hours` | 0..8760: hours after its call a fax is deleted, downloaded or not; 0 = never for its age | `0` |
+| fax | `max_pages` | 1..100: the most pages of one fax; the page after them is not confirmed and ends the call | `100` |
 | diag | `full_call` | Record continuous audio from answer through disconnect on lines with `startup_recording` enabled. Requires a non-default administrator password and `automatic` off. | `off` |
 | diag | `automatic` | Send future recorded failures to Netstalgia when all lines are idle. Applies to all ports. | `off` |
 | diag | `upload_url` | Manual report destination: `https://HOST[:PORT][/PATH]` (a DNS name; https only, the certificate checked against ISRG Root X1 and X2), at most 160 octets of printable ASCII without blanks, quotes, backslashes or `#`, or `""` for the built-in Netstalgia destination | empty |
