@@ -442,6 +442,7 @@ output.
 |---|---|---|---|
 | HT802 V2.5A | `9610003725A` | 2 | **Tested** (the bench unit) |
 | HT802 V1.6A | `9610003716A` | 2 | **Confirmed by its owner** (issue #4) |
+| HT802 V1.6C | `9610003716C` | 2 | **Runs v90d from flash, PHONE 2 tested** (owner's local build; PHONE 1 unqualified) |
 | HT802 V1.5A | `9610003715A` | 2 | **Confirmed by its owner** (issue #48) |
 | HT802 V1.5B | `9610003715B` | 2 | **Confirmed by its owner** (issue #131) |
 | HT802 V2.1A | `9610003721A` | 2 | **Confirmed by its owner** (issue #26) |
