@@ -165,6 +165,7 @@ void faxlog_event(faxlog_t *l, fax_rec_t *r, const v90mfax_event *e)
         if ((e->fcf & 0x7F) == C_EOR && l->how.eors) { l->how.eors--; l->how.blocks--; }
         return;
     case V90MFAX_EV_TIMEOUT: up(&r->late); note(r, e, 0); return;
+    case V90MFAX_EV_NO_RTC: l->how.no_end = 1; note(r, e, 0); return;
     case V90MFAX_EV_TCF:
         if (e->tx) return;
         up(&r->trains);
@@ -213,6 +214,7 @@ void faxlog_count(fax_totals_t *t, const fax_t *f, int kept)
     t->pages += f->good;
     if (f->flags & FAX_CUT) t->full++;
     else if (f->flags & FAX_OVER) t->over++;
+    else if (f->end == V90MFAX_DONE && (f->flags & FAX_NO_END)) t->no_end++;
     else if (f->end < COUNT(t->end)) t->end[f->end]++;
     if (kept) t->faxes++; else t->none = *f;
 }
@@ -256,7 +258,8 @@ const char *faxlog_end(int end) { return end >= 0 && end < (int)COUNT(ends) ? en
 const char *faxlog_result(const fax_t *f)
 {
     if (f->state == FAX_RECEIVING) return "Receiving";
-    return f->flags & FAX_CUT ? "No room for the next page" : f->flags & FAX_OVER ? "Too many pages" : faxlog_end(f->end);
+    return f->flags & FAX_CUT ? "No room for the next page" : f->flags & FAX_OVER ? "Too many pages"
+         : f->end == V90MFAX_DONE && (f->flags & FAX_NO_END) ? "Incomplete" : faxlog_end(f->end);
 }
 
 static const char *phase(const fax_rec_t *r)
@@ -321,6 +324,7 @@ static void put_event(sbuf_t *b, const fax_event_t *e)
     case V90MFAX_EV_TONE: sb_puts(b, e->value == 2100 ? "CED tone" : "CNG tone"); break;
     case V90MFAX_EV_BAD_FRAME: sb_puts(b, "a frame with errors"); break;
     case V90MFAX_EV_TIMEOUT: sb_puts(b, "nothing in time"); break;
+    case V90MFAX_EV_NO_RTC: sb_puts(b, "a page without its end mark (RTC)"); break;
     case V90MFAX_EV_TCF: put_n(b, "TCF: ", e->value); sb_puts(b, " ms of 1500 without an error"); break;
     case V90MFAX_EV_SIGNAL:
         if (e->value) { put_n(b, "page signal, ", e->value); sb_puts(b, " bit/s"); }
@@ -351,6 +355,7 @@ static void put_page(sbuf_t *b, const fax_page_t *p, unsigned n)
     if (p->rows >= 0) put_n(b, " by ", (uint32_t)p->rows);
     sb_puts(b, ", "); sb_puts(b, resolution(p)); sb_puts(b, ", "); sb_puts(b, p->coding < COUNT(coding_name) ? coding_name[p->coding] : "?");
     if (p->rows >= 0) put_n(b, ", bad rows ", (uint32_t)p->bad);
+    if (h->no_end) sb_puts(b, ", incomplete (no end mark)");
     put_n(b, ", ", p->octets); sb_puts(b, " octets");
     if (h->rate) { sb_puts(b, ", "); put_s(b, h->ms); sb_puts(b, " s at "); put_rate(b, h->mod, h->rate); }
     if (h->level) { sb_puts(b, ", level "); sb_i32(b, faxlog_dbm0(h->level)); sb_puts(b, " dBm0"); }
@@ -396,7 +401,7 @@ int faxlog_text(const faxstore_t *s, const fax_t *f, char *buf, size_t cap)
                         : f->flags & FAX_OVER ? "the next page was more than a fax may have, and was not confirmed" : r->cut ? "the line was hung up"
                         : f->end < COUNT(ends) ? ends[f->end].cause : "?");
             sb_puts(&b, ", "); sb_puts(&b, phase(r));
-        }
+        } else if (f->flags & FAX_NO_END) sb_puts(&b, "\nCause: the signal of a page stopped before its end mark (RTC)");
         put_n(&b, "\nPages: ", f->n_pages); put_n(&b, ", ", f->good); sb_puts(&b, " confirmed");
     }
     sb_puts(&b, "\n\nOffered by us (DIS): "); put_caps(&b, &r->dis, 0);

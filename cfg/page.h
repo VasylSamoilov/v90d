@@ -1077,7 +1077,7 @@ void page_rail(sbuf_t *b, const char *help);
     " start(coding>1);\n" \
     " return {put:function(u){for(var i=0;i<u.length;i++)buf.push(u[i]);nb=buf.length*8;while(state<4&&step());},\n" \
     "  end:function(){\n" \
-    "   if(state<2){while(!have&&p<nb)have=bit(p++);if(have)give(1);}else if(state===3&&have)give(have>1);\n" \
+    "   if(coding<2&&eols>1&&(state<2||have>1))have=0;else if(state<2){while(!have&&p<nb)have=bit(p++);if(have)give(1);}else if(state===3&&have)give(have>1);\n" \
     "   state=4;return {rows:rows,bad:bad,ended:ended};\n" \
     "  },octets:function(){return buf;}};\n" \
     "}\n" \
@@ -1170,7 +1170,7 @@ void page_rail(sbuf_t *b, const char *help);
     "    pdf.onclick=function(){save('fax-'+id+'.pdf',new Blob([faxpdf(all)],{type:'application/pdf'}));fetched(id);};\n" \
     "    return;\n" \
     "   }\n" \
-    "   var p=make('div','pic','',w),head=make('p','spread','Page '+n+' of '+f.pages.length+(g[6]===3?', not confirmed to the sender':''),p),v=faxview(p,'/fax/data?id='+id+'&page='+n,g);\n" \
+    "   var p=make('div','pic','',w),head=make('p','spread','Page '+n+' of '+f.pages.length+(g[6]===3?', not confirmed to the sender':'')+(g[8]?', incomplete (no end mark)':''),p),v=faxview(p,'/fax/data?id='+id+'&page='+n,g);\n" \
     "   v.more(function got(whole,k){\n" \
     "    if(dialog!==pop)return;\n" \
     "    if(!whole&&k)return v.more(got);\n" \

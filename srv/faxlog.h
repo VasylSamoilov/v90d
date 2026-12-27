@@ -21,6 +21,7 @@ typedef struct {
 /* since the daemon started */
 typedef struct {
     uint32_t calls, faxes, pages;       /* faxes: calls that left a page; pages: confirmed */
+    uint32_t no_end;                    /* in order, but with a page without its end mark */
     uint32_t full, over;                /* calls ended for want of memory; for too many pages */
     uint32_t end[V90MFAX_PAGE_LOST + 1];        /* the other calls, by v90mfax_end */
     fax_t    none;                      /* the last call that left no page; state FAX_FREE: there was none */

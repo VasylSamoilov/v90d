@@ -43,6 +43,7 @@ typedef struct {
     uint8_t  answer;            /* our answer to it, T.30's code; 0 none was sent */
     uint8_t  again;             /* times the page was sent before; FAX_AGAIN_MAYBE */
     uint8_t  blocks, pprs, ctcs, eors;
+    uint8_t  no_end;            /* its signal was over before its end mark (RTC) was whole: rows may be missing */
 } fax_how_t;
 #define FAX_AGAIN_MAYBE 0x80u   /* this may be the page before once more */
 
@@ -102,6 +103,7 @@ enum { FAX_FREE = 0, FAX_RECEIVING, FAX_KEPT };
 #define FAX_FAILED  16u         /* could not be posted (faxpost.h) */
 #define FAX_CUT     8u          /* the store had no room for the page after the last one */
 #define FAX_OVER    32u         /* that page was one more than a fax may have */
+#define FAX_NO_END  64u         /* a page came without its end mark */
 typedef struct {
     uint32_t id;                /* from 1, never used twice */
     uint32_t time;              /* UTC seconds, 0: the clock was not set */
@@ -169,6 +171,7 @@ const fax_t *fax_nth(const faxstore_t *s, int n);
 fax_t  *fax_by_id(faxstore_t *s, uint32_t id);
 /* page n of a fax, from 1; NULL: not there */
 const fax_page_t *fax_page(const faxstore_t *s, const fax_t *f, int n);
+int fax_no_end(const faxstore_t *s, const fax_t *f);     /* pages without their end mark */
 fax_page_t *fax_last_page(faxstore_t *s, const fax_t *f);
 int     fax_delete(faxstore_t *s, uint32_t id);         /* -1: not there, or still coming */
 void    fax_flag(faxstore_t *s, uint32_t id, unsigned flags);

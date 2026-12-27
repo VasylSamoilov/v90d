@@ -265,7 +265,19 @@ int main(void)
     CHECK_EQ_I(faxsvc_unfetched(), 2);
     CHECK(json() > 0);
     CHECK(has("\"from\":\"+1 555 \\u003cb\\u003e\\\"\\\\\""));
-    CHECK(has("\"pages\":[[0,1728,8040,3850,1143,2,2,70000],[0,1728,8040,3850,1143,2,2,70000]]"));
+    CHECK(has("\"pages\":[[0,1728,8040,3850,1143,2,2,70000,0],[0,1728,8040,3850,1143,2,2,70000,0]]"));
+    CHECK(list(sizeof buf) > 0 && !has("Incomplete") && !has("end mark"));
+    /* the second page came without its end mark */
+    {
+        faxstore_t *s = S[0].fax->store;
+        fax_page_t *p = fax_last_page(s, fax_by_id(s, a));
+        p->how.no_end = 1;
+        fax_by_id(s, a)->flags |= FAX_NO_END;
+        CHECK(json() > 0 && has("1143,2,2,70000,0],[0,1728,8040,3850,1143,2,2,70000,1]]"));
+        CHECK(list(sizeof buf) > 0 && has("<td>Incomplete<small>") && has("Pages without their end mark: 1</small>"));
+        p->how.no_end = 0;
+        fax_by_id(s, a)->flags &= (uint8_t)~FAX_NO_END;
+    }
     CHECK(list(sizeof buf) > 0);
     CHECK(has("2025-12-31 23:59:59") && has("+1 555 &lt;b&gt;&quot;\\") && !has("<b>\""));
     CHECK(has("Line 1") && has("Line 2") && has("The line was lost") && has("9600"));

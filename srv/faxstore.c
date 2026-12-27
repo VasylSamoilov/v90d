@@ -218,6 +218,14 @@ const fax_page_t *fax_page(const faxstore_t *s, const fax_t *f, int n)
     return p == FAX_NONE ? NULL : &s->page[p];
 }
 
+int fax_no_end(const faxstore_t *s, const fax_t *f)
+{
+    const fax_page_t *p;
+    int k, n = 0;
+    for (k = 1; (p = fax_page(s, f, k)) != NULL; k++) n += p->how.no_end;
+    return n;
+}
+
 fax_page_t *fax_last_page(faxstore_t *s, const fax_t *f)
 {
     return f->last == FAX_NONE ? NULL : &s->page[f->last];

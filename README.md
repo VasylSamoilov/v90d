@@ -253,6 +253,11 @@ The page shows a call as it goes and draws the page coming in, line by line,
 and lists what was received: view, PNG, PDF, TIFF, delete. The PNG and the PDF
 are made in the browser; without a script there is the TIFF.
 
+Without error correction a page ends with a mark. Some modems stop before it is
+out; such a page is taken when its rows are good, and marked **incomplete (no
+end mark)**: rows may be missing at its end. The result of its fax is
+Incomplete in the list, in the log and in what is sent to a web server.
+
 **Log** tells how a fax came, as text to copy: the sender's number and
 subaddress, what the box offered and what the sender chose, each speed and
 why it changed, the trainings and repeats, every page with its size, bad rows,

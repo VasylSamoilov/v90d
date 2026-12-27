@@ -159,6 +159,7 @@ static void finish(faxcall_t *c, int why)
         l->from[i] = c->st.far_id[i] >= 0x20 && c->st.far_id[i] < 0x7f ? c->st.far_id[i] : '?';
     l->from[i] = 0;
     l->flags |= (uint8_t)c->lost;
+    if (c->f && fax_no_end(c->store, c->f)) l->flags |= FAX_NO_END;
     if (c->f) {
         c->f->bitrate = l->bitrate;
         c->f->ecm = l->ecm;

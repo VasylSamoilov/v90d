@@ -137,6 +137,26 @@ static void check_seen(const fax_t *f, int n, int kept)
     CHECK(seen_of[n].n > k / 2 && seen_of[n].n <= k && !memcmp(b, seen_of[n].b, seen_of[n].n));
 }
 
+/* A sender whose carrier goes off 36 bits (7.5 ms at 4800) before the end of a page: its
+ * samples wait 100 ms, and at the end of a signal of more than 4 s the last
+ * 17.5 ms are taken out, 10 ms of them V.27ter's ones after the data */
+static int early;
+static int16_t carrier_off_early(int16_t y)
+{
+    static int16_t late[800];
+    static long at, sound; static int quiet;
+    int16_t out = late[at % 800];
+    int i;
+    late[at++ % 800] = y;
+    sound++;
+    quiet = y ? 0 : quiet + 1;
+    if (quiet == 20) {                  /* 2.5 ms of zeros: the signal is over */
+        if (sound > 4 * FS) for (i = 1; i <= 160; i++) late[(at - i) % 800] = 0;
+        sound = 0;
+    }
+    return out;
+}
+
 static void step(double tone)
 {
     static int was;
@@ -153,7 +173,7 @@ static void step(double tone)
     if (now % 80 == 0) fax_count_step(&store);
     if (now % 8000 == 0) look();
     x = (int16_t)lround(crx);
-    if (calling) { v90mfax_run(snd, &x, &y, 1); c_tx = y; } else c_tx = tone;
+    if (calling) { v90mfax_run(snd, &x, &y, 1); c_tx = early ? carrier_off_early(y) : y; } else c_tx = tone;
     now++;
 }
 static void run_ms(long ms) { long i; for (i = 0; i < ms * 8; i++) step(0); }
@@ -344,6 +364,41 @@ static void refused(int ecm)
     printf("  a damaged page, %s: sent again %d times, %d kept, %d of them good, at %d bit/s\n", ecm ? "error correction" : "none", tx.resent, n, good, f->bitrate);
 }
 
+/* two pages whose signal ends without the end mark are kept, and marked */
+static void without_end(void)
+{
+    cfg_t c; const fax_t *f; int i;
+    setup(&c); sender(V90MFAX_V27TER, 0, V90MFAX_MH, 2);
+    early = 1;
+    CHECK_EQ_I(call(FAXNUM, 300), 0);
+    hang_up(); run_ms(300);
+    early = 0;
+    f = fax_nth(&store, 0);
+    CHECK(f && f->n_pages == 2 && f->end == V90MFAX_DONE);
+    if (!f) return;
+    for (i = 1; i <= f->n_pages; i++) {
+        const fax_page_t *p = fax_page(&store, f, i);
+        CHECK(p->state == FAX_PAGE_GOOD && p->how.no_end == 1 && p->rows == ROWS && !p->bad);
+        printf("  a page without its end mark: %ld rows, %ld bad\n", (long)p->rows, (long)p->bad);
+    }
+    CHECK(!strcmp(faxlog_result(f), "Incomplete") && totals.no_end == 1 && !totals.end[V90MFAX_DONE]);
+    {
+        char z[400];
+        faxlog_line(f, 0, z, sizeof z); CHECK(strstr(z, "2 pages confirmed, Incomplete; ") != NULL);
+    }
+    read_log(f);
+    CHECK_EQ_I(how_many("Result: Incomplete after "), 1); CHECK_EQ_I(how_many("Complete"), 0);
+    CHECK_EQ_I(how_many("incomplete (no end mark)"), 2); CHECK_EQ_I(how_many("received  a page without its end mark (RTC)\n"), 2);
+    CHECK_EQ_I(sent_ok(), 2);
+    /* the mark is the page's, not the next call's */
+    setup(&c); sender(V90MFAX_V27TER, 0, V90MFAX_MH, 1);
+    CHECK_EQ_I(call(FAXNUM, 300), 0);
+    hang_up(); run_ms(300);
+    f = fax_nth(&store, 0);
+    CHECK(f && f->n_pages == 1 && !fax_page(&store, f, 1)->how.no_end);
+    if (f) CHECK(!strcmp(faxlog_result(f), "Complete"));
+}
+
 /* what nobody fetched fills the store: the page is not confirmed */
 static void full(int ecm)
 {
@@ -518,7 +573,7 @@ int main(int argc, char **argv)
     show_logs = argc > 2;
     if (!one || one == 1) rates(0);
     if (!one || one == 2) rates(1);
-    if (!one || one == 3) { refused(0); refused(1); full(0); full(1); }
+    if (!one || one == 3) { refused(0); refused(1); without_end(); full(0); full(1); }
     if (!one || one == 4) { places(); too_many(0); too_many(1); endings(); }
     if (!one || one == 5) nameless();
     printf("  the longest call: %ld ms\n", max_ms);

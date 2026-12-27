@@ -164,7 +164,8 @@ static int json(void *ctx, char *buf, size_t cap)
         sb_puts(&b, ",\"from\":"); text(&b, c->st.far_id);
         sb_putc(&b, '}');
     }
-    /* a page: coding, pixels across, pixels a metre across and down, rows, bad rows, FAX_PAGE_*, octets */
+    /* a page: coding, pixels across, pixels a metre across and down, rows, bad rows, FAX_PAGE_*, octets,
+     * 1 when it came without its end mark */
     sb_puts(&b, "],\"faxes\":[");
     for (i = 0; m && (f = fax_nth(&m->store, i)) != NULL; i++) {
         const fax_page_t *p;
@@ -175,9 +176,9 @@ static int json(void *ctx, char *buf, size_t cap)
         sb_puts(&b, ",\"from\":"); text(&b, f->from);
         sb_puts(&b, ",\"pages\":[");
         for (k = 1; (p = fax_page(&m->store, f, k)) != NULL; k++) {
-            const int32_t v[8] = { p->coding, p->width, p->xres, p->yres, p->rows, p->bad, p->state, (int32_t)p->octets };
+            const int32_t v[9] = { p->coding, p->width, p->xres, p->yres, p->rows, p->bad, p->state, (int32_t)p->octets, p->how.no_end };
             int j;
-            for (j = 0; j < 8; j++) { sb_puts(&b, j ? "," : k > 1 ? ",[" : "["); sb_i32(&b, v[j]); }
+            for (j = 0; j < 9; j++) { sb_puts(&b, j ? "," : k > 1 ? ",[" : "["); sb_i32(&b, v[j]); }
             sb_putc(&b, ']');
         }
         sb_puts(&b, "]}");
@@ -262,6 +263,9 @@ static void put_totals(sbuf_t *b)
         sb_puts(b, any++ ? ", " : "<br>Not complete: "); sb_u64(b, n);
         sb_puts(b, " x "); sb_puts(b, i > 1 ? faxlog_end((int)i - 2) : i ? "Too many pages" : "No room for the next page");
     }
+    if (totals.no_end) {
+        sb_puts(b, any ? ", " : "<br>Not complete: "); sb_u64(b, totals.no_end); sb_puts(b, " x No end mark on a page");
+    }
     if (totals.none.state != FAX_FREE) sb_puts(b, "<br><a data-pop href=\"/fax/log?id=0\">Log of the last call without a page</a>");
     sb_puts(b, "</p>\n");
 }
@@ -269,6 +273,7 @@ static void put_totals(sbuf_t *b)
 static void row(sbuf_t *b, const fax_t *f)
 {
     char sent[200];
+    int cut = fax_no_end(&m->store, f);
     sb_puts(b, "<tr><td>");
     if (f->time) sb_time(b, f->time, ' ', ""); else sb_puts(b, "Time not known");
     sb_puts(b, "<small>Line "); sb_u64(b, f->port); sb_puts(b, "</small></td><td>");
@@ -282,6 +287,7 @@ static void row(sbuf_t *b, const fax_t *f)
         sb_u64(b, f->bitrate);
         sb_puts(b, f->ecm ? " bit/s, error correction</small>" : " bit/s</small>");
     }
+    if (cut) { sb_puts(b, "<small>Pages without their end mark: "); sb_u64(b, (unsigned)cut); sb_puts(b, "</small>"); }
     if ((f->flags & (FAX_FETCHED | FAX_POSTED)) == FAX_FETCHED) sb_puts(b, "<small>Downloaded</small>");
     if (faxpost_state(f, clock_ms, sent, sizeof sent)[0]) { sb_puts(b, "<small>"); sb_html(b, sent, sizeof sent, 0); sb_puts(b, "</small>"); }
     sb_puts(b, "</td><td><button type=button data-fax="); sb_u64(b, f->id);

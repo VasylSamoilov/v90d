@@ -162,6 +162,8 @@ int main(int argc, char **argv)
     z = memmem(got, got_n, "II*", 4); CHECK(z && !memcmp(z, tif, n) && !memcmp(z + n, "\r\n--", 4) && !memcmp(got + got_n - 4, "--\r\n", 4));
     CHECK(strstr(got, "name=\"time\"\r\n\r\n2025-12-31T23:59:59Z\r\n") && strstr(got, "name=\"from\"\r\n\r\n+1 (555)??../x\r\n"));
     CHECK(strstr(got, "name=\"result\"\r\n\r\ncomplete\r\n") && strstr(got, "filename=\"fax-20251231-235959-line1.tif\""));
+    a = put(1767225599u, 5, V90MFAX_DONE); fax_by_id(&s, a)->flags |= FAX_NO_END;
+    CHECK(settle()); CHECK(slurp(bodyf) && strstr(got, "\r\nincomplete\r\n"));
     where("https://a.example/", "", "tok"); a = put(1767225600u, 5, V90MFAX_LOST);
     CHECK(settle()); CHECK(slurp(argsf)); CHECK_EQ_S(got, "v90capup\na.example\n443\n");
     CHECK(slurp(bodyf) && strstr(got, "\r\nAuthorization: Bearer tok\r\n") && strstr(got, "\r\nincomplete\r\n"));
