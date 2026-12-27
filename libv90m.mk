@@ -54,4 +54,4 @@ $(LIBV90M_OUT)/host/%.a: .libv90m-force
 $(LIBV90M_OUT)/arm/%.a: .libv90m-force
 	@$(MAKE) -s -C $(LIBV90M) BUILD=$(LIBV90M_OUT)/arm CC=$(LIBV90M_ARM_CC) EXTRA_CPPFLAGS="$(LIBV90M_DEFS)" $@
 $(LIBV90M_OUT)/arm-os/%.a: .libv90m-force
-	@$(MAKE) -s -C $(LIBV90M) BUILD=$(LIBV90M_OUT)/arm-os CC=$(LIBV90M_ARM_CC) CFLAGS="-std=c99 -Os -Wall -Wextra -Werror" FAX_V34=$(FAX_V34) EXTRA_CPPFLAGS="$(LIBV90M_DEFS)" $@
+	@$(MAKE) -s -C $(LIBV90M) BUILD=$(LIBV90M_OUT)/arm-os CC=$(LIBV90M_ARM_CC) CFLAGS="-std=c99 -Os -ffunction-sections -fdata-sections -Wall -Wextra -Werror" FAX_V34=$(FAX_V34) EXTRA_CPPFLAGS="$(LIBV90M_DEFS)" $@
