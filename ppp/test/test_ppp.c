@@ -973,6 +973,90 @@ static void test_mschap1(void)
     }
 }
 
+/* Windows 95 Dial-Up Networking sends only the LM response (flag 0), which
+ * is refused by default (test_mschap1 above). cfg.mschap1_lm_ok opts in to
+ * accepting it on the right password: no NT hash is proven, so no MPPE keys
+ * are made and a link that requires encryption still ends. */
+static void test_mschap1_lm_ok(void)
+{
+    ppp_config_t c;
+    frame_t *ch;
+
+    /* on + the right password, LM answer only (flag 0): accepted, no keys */
+    base_cfg(&c);
+    c.auth = PPP_AUTH_MSCHAPV1 | PPP_AUTH_MSCHAPV2 | PPP_AUTH_CHAP | PPP_AUTH_PAP;
+    c.mschap1_lm_ok = 1;
+    start(&c);
+    lcp_up(win98_lcp, sizeof win98_lcp);
+    ch = find(PPP_PROTO_CHAP, 1);
+    if (ch) mschap1_answer(ch, "alice", "wonderland", 0);
+    pull();
+    CHECK(find(PPP_PROTO_CHAP, 3) != NULL);                     /* CHAP Success */
+    CHECK_EQ_I(status()->phase, PPP_PHASE_NETWORK);
+    CHECK(strcmp(status()->peer_name, "alice") == 0);
+    CHECK_EQ_I(status()->counters.auth_why, PPP_AUTH_WHY_NONE);
+    CHECK_EQ_I(status()->counters.auth_lm, 1);                  /* the marker, for the log */
+    CHECK_EQ_I(S.mppe_have, 0);                                 /* no keys from an LM-only login */
+    CHECK_EQ_I(S.mppe_v1, 0);
+
+    /* on + a wrong password, LM answer only: refused (the LM hash is wrong) */
+    base_cfg(&c);
+    c.auth = PPP_AUTH_MSCHAPV1 | PPP_AUTH_MSCHAPV2 | PPP_AUTH_CHAP | PPP_AUTH_PAP;
+    c.mschap1_lm_ok = 1;
+    start(&c);
+    lcp_up(win98_lcp, sizeof win98_lcp);
+    ch = find(PPP_PROTO_CHAP, 1);
+    if (ch) mschap1_answer(ch, "alice", "looking-glass", 0);
+    pull();
+    CHECK(find(PPP_PROTO_CHAP, 3) == NULL);
+    CHECK_EQ_I(status()->end_reason, PPP_END_AUTH_FAILED);
+    CHECK_EQ_I(status()->counters.auth_why, PPP_AUTH_WHY_SECRET);
+    CHECK_EQ_I(status()->counters.auth_lm, 0);
+
+    /* on + the NT flag set with a wrong-case password: still refused. The
+     * setting accepts an LM-only answer (flag 0) only; a client that sent an
+     * NT response gets the strict check, so a wrong case stays WHY_CASE. */
+    base_cfg(&c);
+    c.auth = PPP_AUTH_MSCHAPV1 | PPP_AUTH_MSCHAPV2 | PPP_AUTH_CHAP | PPP_AUTH_PAP;
+    c.mschap1_lm_ok = 1;
+    start(&c);
+    lcp_up(win98_lcp, sizeof win98_lcp);
+    ch = find(PPP_PROTO_CHAP, 1);
+    if (ch) mschap1_answer(ch, "alice", "Wonderland", 1);
+    pull();
+    CHECK(find(PPP_PROTO_CHAP, 4) != NULL);
+    CHECK_EQ_I(status()->counters.auth_why, PPP_AUTH_WHY_CASE);
+    CHECK_EQ_I(status()->counters.auth_lm, 0);
+
+    /* on + encryption required: the LM-only login makes no keys, so the link
+     * cannot encrypt and ends PPP_END_ENCRYPT_REQUIRED (network_start) */
+    base_cfg(&c);
+    c.auth = PPP_AUTH_MSCHAPV1 | PPP_AUTH_MSCHAPV2 | PPP_AUTH_CHAP | PPP_AUTH_PAP;
+    c.mschap1_lm_ok = 1;
+    c.encrypt = 1;
+    start(&c);
+    lcp_up(win98_lcp, sizeof win98_lcp);
+    ch = find(PPP_PROTO_CHAP, 1);
+    if (ch) mschap1_answer(ch, "alice", "wonderland", 0);
+    pull();
+    CHECK_EQ_I(status()->end_reason, PPP_END_ENCRYPT_REQUIRED);
+    CHECK(status()->phase != PPP_PHASE_NETWORK);
+    CHECK_EQ_I(S.mppe_have, 0);
+
+    /* off (the default): an LM-only answer is refused even with the right
+     * password -- the guard against turning the setting on by accident */
+    base_cfg(&c);
+    c.auth = PPP_AUTH_MSCHAPV1 | PPP_AUTH_MSCHAPV2 | PPP_AUTH_CHAP | PPP_AUTH_PAP;
+    start(&c);
+    lcp_up(win98_lcp, sizeof win98_lcp);
+    ch = find(PPP_PROTO_CHAP, 1);
+    if (ch) mschap1_answer(ch, "alice", "wonderland", 0);
+    pull();
+    CHECK(find(PPP_PROTO_CHAP, 3) == NULL);
+    CHECK_EQ_I(status()->counters.auth_why, PPP_AUTH_WHY_LM_ONLY);
+    CHECK_EQ_I(status()->counters.auth_lm, 0);
+}
+
 static void test_mschap2(void)
 {
     ppp_config_t c;
@@ -2753,6 +2837,7 @@ int main(void)
     test_chap();
     test_mschap2();
     test_mschap1();
+    test_mschap1_lm_ok();
     test_win98_detect();
     test_encrypt_needs_keys();
     test_pap();
