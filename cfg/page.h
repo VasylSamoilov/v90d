@@ -1081,9 +1081,12 @@ void page_rail(sbuf_t *b, const char *help);
     "   state=4;return {rows:rows,bad:bad,ended:ended};\n" \
     "  },octets:function(){return buf;}};\n" \
     "}\n" \
-    /* a PDF of the coded octets as they came, the bits of each turned round */ \
+    /* a PDF of the coded octets, the bits of each turned round. MH and MR
+     * begin at the first EOL, eleven zeros and a one: s is its first bit, z
+     * counts zeros, and what stands before it in its octet becomes zeros. MMR,
+     * and a page without an EOL, are whole. */ \
     "function faxpdf(pages){\n" \
-    " var out=[],off=[],n=0,i,j,p,s,b;\n" \
+    " var out=[],off=[],n=0,i,j,p,s,b,z;\n" \
     " function t(x){for(var k=0;k<x.length;k++)out.push(x.charCodeAt(k));}\n" \
     " function obj(x){off.push(out.length);n++;t(n+' 0 obj\\n'+x);}\n" \
     " t('%PDF-1.4\\n');for(s=[],i=0;i<pages.length;i++)s.push(3+i*3+' 0 R');\n" \
@@ -1091,8 +1094,9 @@ void page_rail(sbuf_t *b, const char *help);
     " for(i=0;i<pages.length;i++){\n" \
     "  p=pages[i];var W=(p.w*2834.6/p.x).toFixed(1),H=(p.h*2834.6/p.y).toFixed(1),c='q '+W+' 0 0 '+H+' 0 0 cm/I Do Q';\n" \
     "  obj('<</Type/Page/Parent 2 0 R/MediaBox[0 0 '+W+' '+H+']/Contents '+(n+3)+' 0 R/Resources<</XObject<</I '+(n+2)+' 0 R>>>>>>\\nendobj\\n');\n" \
-    "  obj('<</Type/XObject/Subtype/Image/Width '+p.w+'/Height '+p.h+'/BitsPerComponent 1/ColorSpace/DeviceGray/Filter/CCITTFaxDecode/DecodeParms<</K '+(p.k>1?-1:p.k)+'/Columns '+p.w+'/Rows '+p.h+'>>/Length '+p.o.length+'>>stream\\n');\n" \
-    "  for(j=0;j<p.o.length;j++){b=p.o[j];b=(b&15)<<4|b>>4;b=(b&51)<<2|b>>2&51;out.push((b&85)<<1|b>>1&85);}\n" \
+    "  s=z=0;if(p.k<2)for(j=0;j<p.o.length*8;j++)if(!(p.o[j>>3]>>(j&7)&1))z++;else if(z>10){s=j-11;break;}else z=0;\n" \
+    "  obj('<</Type/XObject/Subtype/Image/Width '+p.w+'/Height '+p.h+'/BitsPerComponent 1/ColorSpace/DeviceGray/Filter/CCITTFaxDecode/DecodeParms<</K '+(p.k>1?-1:p.k)+'/Columns '+p.w+'/Rows '+p.h+'>>/Length '+(p.o.length-(s>>3))+'>>stream\\n');\n" \
+    "  for(j=s>>3;j<p.o.length;j++){b=p.o[j];if(j===s>>3)b=b>>(s&7)<<(s&7);b=(b&15)<<4|b>>4;b=(b&51)<<2|b>>2&51;out.push((b&85)<<1|b>>1&85);}\n" \
     "  t('\\nendstream\\nendobj\\n');obj('<</Length '+c.length+'>>stream\\n'+c+'\\nendstream\\nendobj\\n');\n" \
     " }\n" \
     " b=out.length;t('xref\\n0 '+(n+1)+'\\n0000000000 65535 f \\n');for(i=0;i<n;i++)t(('000000000'+off[i]).slice(-10)+' 00000 n \\n');\n" \
