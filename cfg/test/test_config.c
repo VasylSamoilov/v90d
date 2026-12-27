@@ -204,7 +204,7 @@ static void test_port2(void)
     CHECK(strstr(text, "\n[modem2]\nmodulations = v22bis\nmax_downstream = 2400\nmax_upstream = 1200\n"
                        "tx_level = -15\nv90_level = -12\nv42 = on\nv42bis = off\nv92 = off\nx2 = off\nk56 = off\nbell103 = on\nbell212a = on\nv23 = off\nmnp = off\nhst = off\nv8 = on\nrings = 3\nlaw = alaw\n") != NULL);
     CHECK(strstr(text, "\nv42bis = on\nv92 = on\nx2 = off\nk56 = off\nbell103 = on\nbell212a = on\nv23 = off\nmnp = off\nhst = off\nv8 = on\nrings = 2\n") != NULL);          /* port 1 */
-    CHECK(strstr(text, "\ncompression = on\nuser = ") != NULL);          /* no encryption keys (0.14) */
+    CHECK(strstr(text, "\ncompression = on\nmschap1_lm_ok = off\nuser = ") != NULL);          /* no encryption keys (0.14) */
     CHECK(strstr(text, "\n[line2]\nnumber = 5559999\ntones = eu\nbusy_chance = 10\ndrop_mean = 5\n"
                        "session_limit = 60\nidle_timeout = 7\n") != NULL);
     CHECK(strstr(text, "\n[line]\nnumber = 5551111\n") != NULL);
@@ -865,7 +865,7 @@ static void test_write(void)
     CHECK(strstr(a, "dns2 = none\n") != NULL);
     CHECK(strstr(a, "\nv42bis = off\nv92 = on\nx2 = off\nk56 = off\nbell103 = on\nbell212a = on\nv23 = off\nmnp = off\nhst = off\nv8 = on\nrings = 10\n") != NULL);
     /* PPP compression is written with the rest of [ppp] */
-    CHECK(strstr(a, "\necho_interval = 0\ncompression = off\nuser = ") != NULL);
+    CHECK(strstr(a, "\necho_interval = 0\ncompression = off\nmschap1_lm_ok = off\nuser = ") != NULL);
     /* V.92 upstream rates: up to 48000 goes through a write and a parse */
     c.max_up = 48000; c.v92 = 0;
     CHECK(cfg_write(&c, 1, a, sizeof a) > 0);

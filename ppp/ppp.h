@@ -208,6 +208,14 @@ typedef struct {
     /* Optional: check each login elsewhere first (see ppp_login_t). NULL:
      * every login is checked here at once, as before. */
     int (*check_cb)(void *ctx, const ppp_login_t *l);
+    /* nonzero: accept an MS-CHAP v1 response that carries only the LM
+     * response (Flags octet 0), on the right password. The original Windows
+     * 95 Dial-Up Networking sends this. Off by default: the LAN Manager hash
+     * ignores letter case and takes only the first 14 octets, so such a login
+     * is far weaker than an NT one, and it yields no MPPE keys (a link that
+     * requires encryption still ends PPP_END_ENCRYPT_REQUIRED). A client that
+     * sends an NT response is checked strictly whatever this is set to. */
+    uint8_t  mschap1_lm_ok;
 
     /* --- addresses (see PPP_IP4) --- */
     uint32_t our_ip;           /* announced in our IPCP request */
@@ -344,6 +352,8 @@ typedef struct {
                                   check_cb's verdict (ACCEPT, or REJECT / NO_ANSWER
                                   and then the user table) */
     uint8_t  auth_result;      /* the last login: 0 none yet, 1 accepted, 2 refused */
+    uint8_t  auth_lm;          /* the login was taken from an MS-CHAP v1 LM-only
+                                  response (cfg.mschap1_lm_ok): for the log */
     /* Van Jacobson header compression: slots agreed towards / from the peer
      * (0: not in use that way), and the TCP packets each way */
     uint8_t  vj_tx_slots, vj_rx_slots;

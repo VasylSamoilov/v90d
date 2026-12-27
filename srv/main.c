@@ -751,6 +751,9 @@ static void log_ppp_end(int port, const char *who, const dce_t *d)
     /* a caller that takes packets smaller than ours (a WebTV box, say) */
     if (srv_mtu_note(&ps, note, sizeof note))
         logf_(CFG_LOG_INFO, "%s  PPP: %s", who, note);
+    /* a Windows 95 login taken from an MS-CHAP v1 LM-only response */
+    if (k->auth_lm)
+        logf_(CFG_LOG_INFO, "%s  PPP: logged in with an MS-CHAP v1 LM-only response (Windows 95; no encryption keys)", who);
     if (d->ppp_end == PPP_END_NONE || d->ppp_end == PPP_END_PEER_TERMINATED ||
         d->ppp_end == PPP_END_LOWER_DOWN || d->ppp_end == PPP_END_LOCAL_CLOSE ||
         (unsigned)d->ppp_end >= sizeof why / sizeof why[0]) return;

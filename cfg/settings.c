@@ -15,7 +15,7 @@
 enum {
     F_NUMBER, F_TONES, F_RINGS, F_BUSY, F_DROP, F_SESSION, F_IDLE, F_AUTH,
     F_MODS, F_V90, F_V34, F_V32BIS, F_V22BIS, F_V22, F_V21, F_DOWN, F_UP, F_ADMINPW, F_ADMINCLR,
-    F_LAN, F_ADDRESS, F_NETMASK, F_GATEWAY, F_DNS1, F_DNS2, F_PORT, F_SERVICE, F_V92, F_COMPRESSION,
+    F_LAN, F_ADDRESS, F_NETMASK, F_GATEWAY, F_DNS1, F_DNS2, F_PORT, F_SERVICE, F_V92, F_COMPRESSION, F_MSCHAP1LM,
     F_DCSERVER, F_DCHOST, F_DCPORT, F_DCPREFIX,
     F_DCNOW, F_DCLAN, F_DCUPNP, F_DCIWANGO, F_SATMATCH, F_UPDATE_CHECK, F_X2, F_K56,
     F_SVCNET, F_ADD, F_SVCMENU, F_DNSRELAY, F_IPV6, F_WTV, F_WTVADDR,
@@ -51,7 +51,7 @@ static const field_t fields[F_COUNT] = {
     FS("admin_password", "status"), FS("admin_clear", "status"),
     FK("lan", K_LAN), FK("address", K_ADDRESS), FK("netmask", K_NETMASK),
     FK("gateway", K_GATEWAY), FK("dns1", K_DNS1), FK("dns2", K_DNS2),
-    FS("port", "line"), FK("service", K_SERVICE), FS("mod_v92", "modem"), FK("compression", K_COMPRESSION),
+    FS("port", "line"), FK("service", K_SERVICE), FS("mod_v92", "modem"), FK("compression", K_COMPRESSION), FK("mschap1_lm_ok", K_MSCHAP1LM),
     FK("dreamcast_server", K_DCSERVER), FS("dreamcast_host", "line"), FK("dreamcast_port", K_DCPORT), FK("dreamcast_prefixes", K_DCPREFIX),
     FK("dreamcast_now", K_DCNOW), FK("dreamcast_lan", K_DCLAN), FK("dreamcast_upnp", K_DCUPNP), FK("dreamcast_iwango", K_DCIWANGO),
     FK("saturn_matchmaking", K_SATMATCH),
@@ -88,6 +88,8 @@ static const char *const t_v42[] = { "Off", "LAPM when supported" };
 static const char *const t_mnp[] = { "Off", "On" };
 static const char *const t_v42bis[] = { "Off", "V.42bis or V.44" };
 static const char *const t_comp[] = { "Off", "Deflate or MPPC" };
+static const char *const t_mschap1lm[] = { "Off",
+    "On: accept Windows 95 Dial-Up Networking (MS-CHAP v1, LM response only); such a login makes no encryption keys" };
 static const char *const t_mods[]  = { "V.90", "V.34", "V.32bis", "V.22bis", "V.22", "V.21" };     /* bit i */
 static const char *const service_labels[] = { "Raw TCP", "Telnet", "Local PPP", "WebTV", "L2TP", "Archive", "RADIUS" };        /* CFG_SVC_* */
 static const char *const t_svcnet[] = { "Off - Local only",
@@ -761,6 +763,7 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
     if (ON(SETTINGS_USERS)) {
     sb_puts(&b, "<section class=wide><h2>PPP Login</h2>\n<table>\n");
     in_select(&b, "Authentication", F_AUTH, c->auth, cfg_n_auth, t_auth, 3);
+    in_select(&b, "Windows 95 login", F_MSCHAP1LM, c->mschap1_lm_ok, cfg_n_onoff, t_mschap1lm, 2);
     row_open(&b, "RADIUS");
     if (c->radius_on) { sb_puts(&b, "Enabled &middot; "); sb_ip(&b, c->radius_addr); }
     else sb_puts(&b, "Disabled");
@@ -906,6 +909,7 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
     if (page == SETTINGS_PPP) {
         sb_puts(&b, "<section><h2>Internet / PPP</h2><table>");
         in_select(&b, "Authentication", F_AUTH, c->auth, cfg_n_auth, t_auth, 3);
+        in_select(&b, "Windows 95 login", F_MSCHAP1LM, c->mschap1_lm_ok, cfg_n_onoff, t_mschap1lm, 2);
         in_select(&b, "PPP compression", F_COMPRESSION, c->compression, cfg_n_onoff, t_comp, 2);
         sb_puts(&b, "</table><div class=bottom><a href=/users>PPP Users</a> &middot; <a href=/network>Network settings</a></div></section>");
     }

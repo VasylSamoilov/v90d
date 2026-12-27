@@ -40,6 +40,11 @@
  *                             counts as an answer; none on a WebTV port
  *   compression = on          on | off: PPP compression (CCP) with callers
  *                             that ask for it, Deflate or MPPC
+ *   mschap1_lm_ok = off       on | off: accept a Windows 95 Dial-Up login
+ *                             (MS-CHAP v1 with the LM response only) on the
+ *                             right password. Off by default; such a login
+ *                             is weak and makes no MPPE keys, so a port that
+ *                             requires encryption still turns it away
  *   (no encryption key since 0.14: a caller that asks for MPPE gets it
  *   when it logs in with MS-CHAPv2, which auth = chap offers first; any
  *   other is served in the clear. An older file's encryption and
@@ -518,6 +523,8 @@ typedef struct {
     int        mru;
     int        echo_interval;   /* seconds, 0 = off */
     int        compression;     /* 1 = PPP compression (CCP: Deflate, MPPC) is negotiated */
+    int        mschap1_lm_ok;   /* 1 = accept an MS-CHAP v1 LM-only response (Windows 95
+                                   Dial-Up Networking); off by default, no MPPE keys from it */
     int        old_encryption;  /* read only: an older file had encryption or encryption2 = on
                                    (required), which 0.14 no longer offers; never written */
     int        n_users;

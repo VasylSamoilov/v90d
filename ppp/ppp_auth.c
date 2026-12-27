@@ -260,7 +260,7 @@ static int chap_local(ppp_t *p, const uint8_t *d, size_t vs, const uint8_t **pus
             const uint8_t *ntr = d + 24;
             int use_nt = d[48] & 1;
             uint8_t h[16];
-            int nt_ok, lm_ok;
+            int nt_ok, lm_ok, lm_accept = 0;
             ppp_nt_password_hash(secret, sl >= 0 ? (size_t)sl : 0, h);
             ppp_mschap1_response(p->challenge, h, want);
             nt_ok = same_bytes(want, ntr, 24);
@@ -272,8 +272,18 @@ static int chap_local(ppp_t *p, const uint8_t *d, size_t vs, const uint8_t **pus
                 ppp_lm_password_hash(secret, (size_t)sl, h);
                 ppp_mschap1_response(p->challenge, h, want);
                 lm_ok = same_bytes(want, d, 24);
-                p->cnt.auth_why = (uint8_t)(!lm_ok ? PPP_AUTH_WHY_SECRET
-                                            : use_nt ? PPP_AUTH_WHY_CASE : PPP_AUTH_WHY_LM_ONLY);
+                if (lm_ok && !use_nt && p->cfg.mschap1_lm_ok) {
+                    /* Windows 95 Dial-Up Networking sends the LM response
+                     * only. Opt-in (cfg.mschap1_lm_ok): accept it on the
+                     * right password. No NT hash is proven, so no MPPE keys
+                     * are made (the mppe block below is skipped); a link that
+                     * requires encryption still ends for want of them. */
+                    lm_accept = 1;
+                    p->cnt.auth_lm = 1;
+                } else {
+                    p->cnt.auth_why = (uint8_t)(!lm_ok ? PPP_AUTH_WHY_SECRET
+                                                : use_nt ? PPP_AUTH_WHY_CASE : PPP_AUTH_WHY_LM_ONLY);
+                }
             }
             ppp_wipe(h, sizeof h);
             if (ok) {
@@ -286,6 +296,8 @@ static int chap_local(ppp_t *p, const uint8_t *d, size_t vs, const uint8_t **pus
                 p->mppe_have = 1;
                 p->mppe_v1 = 1;
             }
+            /* set after the mppe block so an LM-only accept carries no keys */
+            if (lm_accept) ok = 1;
         }
     } else if (vs == 16) {
         /* RFC 1994 4.1: MD5 over identifier, secret, challenge value (an
