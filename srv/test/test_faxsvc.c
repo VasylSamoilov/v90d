@@ -182,6 +182,51 @@ static void records(void)
     }
 }
 
+/* what goes by itself: too old, or sent; the box's clock plays no part */
+static uint32_t clk;
+static void pass(const cfg_t *c, uint32_t s) { while (s--) { clk += 1000; faxsvc_send(c, clk, 0); } }
+static void cleaning(cfg_t *c)
+{
+    static uint8_t got[1000];
+    faxstore_t *s = S[0].fax->store;
+    uint32_t a, b, d;
+    int i;
+    while (fax_nth(s, 0)) CHECK_EQ_I(fax_delete(s, fax_nth(s, 0)->id), 0);
+    clk = 0xFFFFFFFFu - 1800000u;               /* the milliseconds wrap within the first hour */
+    faxsvc_send(c, clk, 0);
+    /* no limit: it stays */
+    a = put(1, "", 1, 100, V90MFAX_DONE); pass(c, 100 * 3600); CHECK(faxsvc_kept(a));
+    fax_delete(s, a);
+    /* two hours, from the end of the call, fetched or not */
+    c->fax_keep = 2;
+    a = put(1, "", 1, 100, V90MFAX_DONE); pass(c, 3600); b = put(2, "", 1, 100, V90MFAX_LOST);
+    d = put(1, "", 1, 100, V90MFAX_RUNNING);
+    pass(c, 3599); CHECK(faxsvc_kept(a)); pass(c, 1); CHECK(!faxsvc_kept(a) && faxsvc_kept(b));
+    pass(c, 3600); CHECK(!faxsvc_kept(b) && faxsvc_kept(d));
+    pass(c, 7200); CHECK(faxsvc_kept(d));       /* still coming: its time begins at its end */
+    fax_end(s, fax_by_id(s, d), 1, V90MFAX_DONE);
+    pass(c, 7199); CHECK(faxsvc_kept(d));
+    /* being sent, then being downloaded: afterwards */
+    s->busy = d; pass(c, 100); CHECK(faxsvc_kept(d));
+    CHECK(faxsvc_http.tiff(NULL, d, 0, NULL, 0) > 0); s->busy = 0;
+    for (i = 0; i < 5; i++) { pass(c, 50); CHECK(faxsvc_http.tiff(NULL, d, 0, got, sizeof got) > 0); }
+    pass(c, 59); CHECK(faxsvc_kept(d)); pass(c, 1); CHECK(!faxsvc_kept(d));
+    CHECK_EQ_I(faxsvc_http.tiff(NULL, d, 0, got, sizeof got), 0);
+    /* every place taken by faxes nobody fetched: busy, until their time is over */
+    for (i = 0; i < FAX_FAXES; i++) CHECK(put(1, "", 1, 100, V90MFAX_DONE));
+    CHECK_EQ_I(fax_room(s), 0); pass(c, 7199); CHECK_EQ_I(fax_room(s), 0);
+    pass(c, 1); CHECK(fax_room(s) >= FAX_ROOM && !fax_nth(s, 0));
+    /* sent: only then, and only when asked for; one that failed or was downloaded stays */
+    c->fax_keep = 0;
+    a = put(1, "", 1, 100, V90MFAX_DONE); b = put(1, "", 1, 100, V90MFAX_DONE); d = put(1, "", 1, 100, V90MFAX_DONE);
+    fax_flag(s, a, FAX_POSTED | FAX_FETCHED); fax_flag(s, b, FAX_FETCHED); fax_flag(s, d, FAX_FAILED);
+    pass(c, 10); CHECK(faxsvc_kept(a));
+    c->fax_post_delete = 1; pass(c, 1); CHECK(!faxsvc_kept(a) && faxsvc_kept(b) && faxsvc_kept(d));
+    /* both: the one that cannot be sent goes by its age */
+    c->fax_keep = 1; pass(c, 3600); CHECK(!fax_nth(s, 0)); CHECK_EQ_I(fax_used(s), 0);
+    c->fax_keep = c->fax_post_delete = 0;
+}
+
 int main(void)
 {
     static cfg_t c;
@@ -267,7 +312,7 @@ int main(void)
     CHECK_EQ_I(faxsvc_http.act(NULL, open, HTTPD_FAX_DELETE), 0);
 
     /* a call that is taken shows before its first page does */
-    CHECK_EQ_I(faxcall_begin(S[1].fax, "329", 14400, 1000, 0), 0);
+    CHECK_EQ_I(faxcall_begin(S[1].fax, "329", 14400, 100, 1000, 0), 0);
     CHECK(json() > 0 && has("\"calls\":[{\"port\":2,") && has("\"page\":0"));
     CHECK_EQ_I(faxsvc_http.live(NULL, 1, S[1].fax->view, 0, got, sizeof got), -1);
     CHECK_EQ_I(faxsvc_http.live(NULL, 2, S[1].fax->view + 1, 0, got, sizeof got), -1);
@@ -286,7 +331,7 @@ int main(void)
     records();
     /* the totals, and a call that left no page */
     CHECK_EQ_I(faxsvc_http.log(NULL, 0, buf, sizeof buf), -1); CHECK_EQ_I(faxsvc_http.log(NULL, 999, buf, sizeof buf), -1);
-    CHECK_EQ_I(faxcall_begin(S[0].fax, "1", 14400, 1000, 1767225599u), 0);
+    CHECK_EQ_I(faxcall_begin(S[0].fax, "1", 14400, 100, 1000, 1767225599u), 0);
     n = (size_t)S[0].fax->store->seq;
     faxcall_gone(S[0].fax);
     CHECK(S[0].fax->store->seq != n);   /* the page asks for the list again */
@@ -318,6 +363,7 @@ int main(void)
     CHECK(list(5000) > 0 && has("</section>") && has("more"));
     for (i = 0; i < 2000; i += 7) list((size_t)i + 1);
 
+    cleaning(&c);
     faxsvc_release();
     CHECK(!S[0].fax && !S[1].fax && faxsvc_unfetched() == 0);
     T_REPORT("test_faxsvc");

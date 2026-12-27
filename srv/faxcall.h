@@ -3,7 +3,8 @@
  *
  * A page is confirmed to the sending machine only when all of it is in the
  * store. When the store has no room for one, the call is ended without
- * confirming that page; those before it stay.
+ * confirming that page; those before it stay. The same when it would be
+ * more pages than a fax may have.
  *
  * One faxcall_t for each port, for one call at a time. Its fax machine
  * works in blocks of FAXCALL_BLOCK samples, one block behind the line.
@@ -22,7 +23,8 @@ typedef struct {
     v90mfax_t  *fax;            /* v90mfax_size() octets of the owner's */
     int         port;           /* from 1 */
     int         running;
-    int         lost;           /* the store did not take a page */
+    int         max_pages;      /* of one fax */
+    int         lost;           /* a page was not taken: FAX_CUT, no room, or FAX_OVER, one too many; else 0 */
     uint32_t    time;           /* UTC seconds of the answer, 0: not known */
     uint32_t    blocks;         /* of the call so far */
     fax_t      *f;              /* NULL until the first page begins */
@@ -44,9 +46,9 @@ typedef struct {
 /* memory: v90mfax_size() octets, aligned as malloc's */
 void faxcall_init(faxcall_t *c, faxstore_t *store, void *memory, int port);
 /* the call is answered. id: our number for the sending machine; max_rate:
- * the fastest rate offered, bit/s; tx_level: RMS, 16-bit units. 0, or -1:
- * the call cannot be had */
-int  faxcall_begin(faxcall_t *c, const char *id, int max_rate, int tx_level, uint32_t time);
+ * the fastest rate offered, bit/s; max_pages: 1..FAX_CALL_PAGES; tx_level:
+ * RMS, 16-bit units. 0, or -1: the call cannot be had */
+int  faxcall_begin(faxcall_t *c, const char *id, int max_rate, int max_pages, int tx_level, uint32_t time);
 /* a sample each way, 16-bit linear; 0: the call is over */
 int  faxcall_tick(faxcall_t *c, int16_t rx, int16_t *tx);
 /* end the call: the sending machine is told, which takes a few seconds */

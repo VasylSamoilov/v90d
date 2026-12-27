@@ -212,6 +212,7 @@ void faxlog_count(fax_totals_t *t, const fax_t *f, int kept)
     t->calls++;
     t->pages += f->good;
     if (f->flags & FAX_CUT) t->full++;
+    else if (f->flags & FAX_OVER) t->over++;
     else if (f->end < COUNT(t->end)) t->end[f->end]++;
     if (kept) t->faxes++; else t->none = *f;
 }
@@ -255,7 +256,7 @@ const char *faxlog_end(int end) { return end >= 0 && end < (int)COUNT(ends) ? en
 const char *faxlog_result(const fax_t *f)
 {
     if (f->state == FAX_RECEIVING) return "Receiving";
-    return f->flags & FAX_CUT ? "No room for the next page" : faxlog_end(f->end);
+    return f->flags & FAX_CUT ? "No room for the next page" : f->flags & FAX_OVER ? "Too many pages" : faxlog_end(f->end);
 }
 
 static const char *phase(const fax_rec_t *r)
@@ -391,7 +392,8 @@ int faxlog_text(const faxstore_t *s, const fax_t *f, char *buf, size_t cap)
         put_n(&b, " after ", f->seconds); sb_puts(&b, " s");
         if (f->end != V90MFAX_DONE) {
             sb_puts(&b, "\nCause: ");
-            sb_puts(&b, f->flags & FAX_CUT ? "the memory was full, and the page was not confirmed" : r->cut ? "the line was hung up"
+            sb_puts(&b, f->flags & FAX_CUT ? "the memory was full, and the page was not confirmed"
+                        : f->flags & FAX_OVER ? "the next page was more than a fax may have, and was not confirmed" : r->cut ? "the line was hung up"
                         : f->end < COUNT(ends) ? ends[f->end].cause : "?");
             sb_puts(&b, ", "); sb_puts(&b, phase(r));
         }

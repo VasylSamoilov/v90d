@@ -10,9 +10,9 @@ void faxcall_init(faxcall_t *c, faxstore_t *store, void *memory, int port)
 
 /* The page under way cannot be kept. v90mfax_stop inside page_end, or
  * before it, is what keeps the library from confirming the page. */
-static void no_room(faxcall_t *c)
+static void refuse(faxcall_t *c, int why)
 {
-    c->lost = 1;
+    c->lost = why;
     v90mfax_stop(c->fax);
 }
 
@@ -23,9 +23,10 @@ static void page_begin(void *user, const v90mfax_page *p)
     uint8_t before = c->again & 0x7F;
     if (c->lost) return;
     c->again = same == V90MFAX_NEXT_PAGE ? 0 : (uint8_t)((before < 0x7F ? before + 1 : before) | (same == V90MFAX_MAYBE_SAME ? FAX_AGAIN_MAYBE : 0));
-    if (!c->f && !(c->f = fax_begin(c->store, c->port, c->time))) { no_room(c); return; }
+    if (!c->f && !(c->f = fax_begin(c->store, c->port, c->time))) { refuse(c, FAX_CUT); return; }
     if (same == V90MFAX_SAME_PAGE) fax_page_drop(c->store, c->f);
-    if (fax_page_begin(c->store, c->f, p)) no_room(c);
+    if (c->f->n_pages >= c->max_pages) refuse(c, FAX_OVER);
+    else if (fax_page_begin(c->store, c->f, p)) refuse(c, FAX_CUT);
 }
 
 static void page_write(void *user, const uint8_t *b, int n)
@@ -34,7 +35,7 @@ static void page_write(void *user, const uint8_t *b, int n)
     if (c->lost) return;
     if (fax_write(c->store, c->f, b, (size_t)n)) {
         fax_page_drop(c->store, c->f);
-        no_room(c);
+        refuse(c, FAX_CUT);
     }
 }
 
@@ -103,7 +104,7 @@ size_t faxcall_live_read(const faxcall_t *c, size_t from, uint8_t *out, size_t c
     return k + n;
 }
 
-int faxcall_begin(faxcall_t *c, const char *id, int max_rate, int tx_level, uint32_t time)
+int faxcall_begin(faxcall_t *c, const char *id, int max_rate, int max_pages, int tx_level, uint32_t time)
 {
     v90mfax_cfg cfg;
     size_t n = strlen(id);
@@ -126,6 +127,7 @@ int faxcall_begin(faxcall_t *c, const char *id, int max_rate, int tx_level, uint
     c->st.size = sizeof c->st;
     c->st.ended = V90MFAX_RUNNING;
     c->running = 1;
+    c->max_pages = max_pages;
     c->lost = c->n = c->page = 0;
     c->octets = 0;
     c->blocks = 0;
@@ -156,7 +158,7 @@ static void finish(faxcall_t *c, int why)
     for (i = 0; i + 1 < sizeof l->from && c->st.far_id[i]; i++)
         l->from[i] = c->st.far_id[i] >= 0x20 && c->st.far_id[i] < 0x7f ? c->st.far_id[i] : '?';
     l->from[i] = 0;
-    if (c->lost) l->flags |= FAX_CUT;
+    l->flags |= (uint8_t)c->lost;
     if (c->f) {
         c->f->bitrate = l->bitrate;
         c->f->ecm = l->ecm;

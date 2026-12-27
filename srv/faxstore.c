@@ -187,6 +187,7 @@ void fax_end(faxstore_t *s, fax_t *f, uint32_t seconds, v90mfax_end why)
     if (!f->n_pages) { drop(s, f); return; }
     f->seconds = (uint16_t)(seconds > 65535 ? 65535 : seconds);
     f->end = (uint8_t)why;
+    f->ended = s->now_s;
     f->state = FAX_KEPT;
     s->seq++;
 }

@@ -1074,6 +1074,17 @@ static void test_fax_page(void)
     CHECK_EQ_I(apply(&c, "fax_post_url=&fax_post_secret=new", &out), SETTINGS_OK);
     CHECK(!out.fax_post_url[0] && !out.fax_post_secret[0]);
     CHECK_EQ_I(apply(&c, "fax_post_url=nas", &out), SETTINGS_INVALID);
+    /* the limits */
+    CHECK_EQ_I(apply(&c, "fax_post_delete=on&fax_keep_hours=72&fax_max_pages=20", &out), SETTINGS_OK);
+    CHECK(out.fax_post_delete == 1 && out.fax_keep == 72 && out.fax_pages == 20);
+    c = out;
+    CHECK(settings_render_page(&c, SETTINGS_FAX, 0, NULL, html, sizeof html) > 0);
+    CHECK(has(html, "name=\"fax_keep_hours\" size=\"6\" maxlength=\"5\" value=\"72\">") && has(html, "also those nobody has downloaded"));
+    CHECK(submit(html, body, sizeof body) > 0);
+    CHECK_EQ_I(apply(&c, body, &out), SETTINGS_OK); CHECK(memcmp(&c, &out, sizeof c) == 0);
+    CHECK_EQ_I(apply(&c, "fax_max_pages=0", &out), SETTINGS_INVALID); CHECK(has(err, "[fax] max_pages: "));
+    CHECK_EQ_I(apply(&c, "fax_keep_hours=9000", &out), SETTINGS_INVALID); CHECK(has(err, "[fax] keep_hours: "));
+    CHECK_EQ_I(apply(&c, "fax_post_delete=1", &out), SETTINGS_INVALID); CHECK(has(err, "[fax] post_delete: "));
     c.admin_password[0] = 0;
     CHECK_EQ_I(apply(&c, "fax_number=329", &out), SETTINGS_INVALID);
     CHECK(has(err, "administrator password"));

@@ -408,6 +408,28 @@ static void places(void)
     hang_up();
 }
 
+/* more pages than a fax may have: those before stay, the next is not
+ * confirmed, and the result names the reason */
+static void too_many(int ecm)
+{
+    cfg_t c; const fax_t *f; char z[200]; int i;
+    setup(&c); c.fax_pages = 2; srv_reconfigure(&S, &c);
+    sender(V90MFAX_RATES_ALL, ecm, V90MFAX_MH, 2);
+    CHECK_EQ_I(call(FAXNUM, 240), 0); CHECK_EQ_I(v90mfax_ended(snd), V90MFAX_DONE); hang_up();
+    f = fax_nth(&store, 0); CHECK(f && f->n_pages == 2 && !(f->flags & FAX_OVER) && f->end == V90MFAX_DONE);
+    sender(V90MFAX_RATES_ALL, ecm, V90MFAX_MH, 3);
+    CHECK_EQ_I(call(FAXNUM, 240), 0); CHECK(v90mfax_ended(snd) != V90MFAX_DONE); hang_up();
+    f = fax_nth(&store, 0);
+    CHECK(f && f->n_pages == 2 && f->good == 2 && (f->flags & (FAX_OVER | FAX_CUT)) == FAX_OVER);
+    if (!f) return;
+    for (i = 0; i < 2; i++) { CHECK_EQ_I(fax_page(&store, f, i + 1)->state, FAX_PAGE_GOOD); check_page(f, i + 1, i, ROWS); }
+    CHECK_EQ_I(sent_ok(), 2);
+    read_log(f); CHECK(says("Result: Too many pages after ") && says("Cause: the next page was more than a fax may have, and was not confirmed") && says("Pages: 2, 2 confirmed") && !says("memory"));
+    faxlog_line(f, 0, z, sizeof z); CHECK(strstr(z, "2 pages confirmed, Too many pages") != NULL);
+    CHECK(totals.over == 1 && !totals.full && totals.calls == 2 && totals.end[V90MFAX_DONE] == 1);
+    printf("  a page too many, %s: 2 of 3 confirmed, the sender's end %d\n", ecm ? "error correction" : "none", v90mfax_ended(snd));
+}
+
 static void endings(void)
 {
     cfg_t c; const fax_t *f; long i;
@@ -497,7 +519,7 @@ int main(int argc, char **argv)
     if (!one || one == 1) rates(0);
     if (!one || one == 2) rates(1);
     if (!one || one == 3) { refused(0); refused(1); full(0); full(1); }
-    if (!one || one == 4) { places(); endings(); }
+    if (!one || one == 4) { places(); too_many(0); too_many(1); endings(); }
     if (!one || one == 5) nameless();
     printf("  the longest call: %ld ms\n", max_ms);
     v90mfax_destroy(snd); v90mfax_enc_destroy(tx.enc); free(dec); free(fc.fax);

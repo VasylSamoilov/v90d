@@ -147,6 +147,9 @@ const cfg_key_t cfg_keys[] = {
     OWN(S_FAX, "post_url"),
     OWN(S_FAX, "post_user"),
     OWN(S_FAX, "post_secret"),
+    ONOFF(S_FAX, "post_delete", fax_post_delete),
+    INT(S_FAX, "keep_hours", fax_keep, 0, 8760),
+    INT(S_FAX, "max_pages", fax_pages, 1, CFG_FAX_PAGES_MAX),
 
     ONOFF(S_SYSTEM, "update_check", update_check),
     OWN(S_NETWORK, "archive"),                  /* read and set aside: see cfg_parse */
@@ -262,6 +265,7 @@ void cfg_default(cfg_t *c)
     c->radius_require_ma = 1;          /* BlastRADIUS: only an old server needs it off */
     snprintf(c->diag_header, sizeof c->diag_header, "%s", CFG_DIAG_HEADER_DEFAULT);
     c->fax_max       = 14400;
+    c->fax_pages     = CFG_FAX_PAGES_MAX;
     c->dc.port = CFG_DC_PORT;
     port_take(&c->port2, c);            /* the same modem and line settings */
     c->port2.ppp_peer = 0x0A404003u;    /* 10.64.64.3 */
@@ -955,7 +959,7 @@ static int validate(const cfg_t *c, char *msg, int *k1, int *k2)
     }
     *k2 = -1;
 
-    if (check_keys(c, K_DIAG_FULL, K_FAX_SECRET, 0, msg, k1)) return -1;
+    if (check_keys(c, K_DIAG_FULL, K_FAX_PAGES, 0, msg, k1)) return -1;
 
     /* port 2 */
     {
@@ -1755,7 +1759,8 @@ int cfg_write(const cfg_t *c, int with_secrets, char *buf, size_t cap)
         sb_puts(&s, "<redacted>");
     sb_putc(&s, '\n');
 
-    if (c->fax_number[0] || c->fax_id[0] || c->fax_max != 14400 || c->fax_post_url[0] || c->fax_post_user[0] || c->fax_post_secret[0]) {
+    if (c->fax_number[0] || c->fax_id[0] || c->fax_max != 14400 || c->fax_post_url[0] || c->fax_post_user[0] || c->fax_post_secret[0] ||
+        c->fax_post_delete || c->fax_keep || c->fax_pages != CFG_FAX_PAGES_MAX) {
         sb_puts(&s, "\n[fax]\n");
         w_key(&s, K_FAX_NUMBER);
         w_quoted(&s, c->fax_number, sizeof c->fax_number);
@@ -1776,6 +1781,9 @@ int cfg_write(const cfg_t *c, int with_secrets, char *buf, size_t cap)
             else sb_puts(&s, "<redacted>");
             sb_putc(&s, '\n');
         }
+        if (c->fax_post_delete) w_value(&s, c, K_FAX_DELETE, 0);
+        if (c->fax_keep) w_value(&s, c, K_FAX_KEEP, 0);
+        if (c->fax_pages != CFG_FAX_PAGES_MAX) w_value(&s, c, K_FAX_PAGES, 0);
     }
     return sb_end(&s);
 }

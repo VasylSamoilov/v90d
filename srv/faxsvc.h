@@ -16,7 +16,10 @@
 void   faxsvc_apply(const cfg_t *c, unsigned long (*available)(void));
 /* in each block: a step of the store's row counting */
 void   faxsvc_step(void);
-/* in each block: the faxes sent on ([fax] post_url), see faxpost.h */
+/* in each block: the faxes sent on ([fax] post_url), see faxpost.h; and once
+ * a second those deleted that were sent (post_delete) or are too old
+ * (keep_hours, counted in now_ms from the end of the call: the box's clock may
+ * not be set). One that is being sent or downloaded goes afterwards. */
 void   faxsvc_send(const cfg_t *c, uint32_t now_ms, int lines_free);
 /* what is being sent is stopped: at the end of the daemon */
 void   faxsvc_stop(void);

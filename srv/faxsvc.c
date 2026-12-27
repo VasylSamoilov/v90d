@@ -8,6 +8,8 @@
 #include "faxsvc.h"
 #include "sbuf.h"
 
+typedef char pages_agree[CFG_FAX_PAGES_MAX == FAX_CALL_PAGES ? 1 : -1];
+#define READ_S 60                       /* a fax asked for so lately is being downloaded */
 #define RETRY 3000                      /* blocks of 10 ms until memory is asked for again */
 
 /* what is mapped: this, then the row counter, a fax machine for each port,
@@ -22,6 +24,7 @@ static uint32_t last_id;     /* numbers go on in the next store: the calls of ea
 static int    retry, wanted;
 static fax_totals_t totals;             /* they outlive the memory */
 static uint32_t clock_ms;               /* of the last block */
+static uint32_t up_s = 1, up_ms;        /* whole seconds counted, and clock_ms at the last of them */
 
 static size_t up(size_t n) { return (n + 15u) & ~(size_t)15u; }
 
@@ -70,10 +73,29 @@ void faxsvc_apply(const cfg_t *c, unsigned long (*available)(void))
 }
 
 void faxsvc_step(void) { if (m) fax_count_step(&m->store); }
+
+static void clean(const cfg_t *c)
+{
+    int i;
+    for (i = 0; i < FAX_FAXES; i++) {
+        const fax_t *f = &m->store.fax[i];
+        uint32_t id = f->id;
+        int old = c->fax_keep && up_s - f->ended >= (uint32_t)c->fax_keep * 3600u;
+        if (f->state != FAX_KEPT || (!old && !(c->fax_post_delete && (f->flags & FAX_POSTED)))) continue;
+        if (f->read && up_s - f->read < READ_S) continue;
+        if (!fax_delete(&m->store, id))
+            logf_(CFG_LOG_INFO, "fax: fax %lu deleted, %s", (unsigned long)id, old ? "it was kept as long as is set" : "the server has it");
+    }
+}
+
 void faxsvc_send(const cfg_t *c, uint32_t now_ms, int lines_free)
 {
+    uint32_t s = (now_ms - up_ms) / 1000u;
     clock_ms = now_ms;
+    up_ms += s * 1000u; up_s += s;
+    if (m) m->store.now_s = up_s;
     faxpost_poll(c, m ? &m->store : NULL, now_ms, lines_free);
+    if (m && s) clean(c);
 }
 void faxsvc_stop(void) { faxpost_stop(m ? &m->store : NULL); }
 int  faxsvc_unfetched(void) { return m ? fax_unfetched(&m->store) : 0; }
@@ -166,11 +188,12 @@ static int json(void *ctx, char *buf, size_t cap)
 
 static int data(void *ctx, uint32_t id, int page, uint32_t from, uint8_t *buf, size_t cap, int *end)
 {
-    const fax_t *f = m ? fax_by_id(&m->store, id) : NULL;
+    fax_t *f = m ? fax_by_id(&m->store, id) : NULL;
     const fax_page_t *p = f && page > 0 ? fax_page(&m->store, f, page) : NULL;
     size_t n;
     (void)ctx;
     if (!p) return -1;
+    f->read = up_s;
     n = fax_read(&m->store, p, from, buf, cap);
     *end = p->state != FAX_PAGE_OPEN && from + n >= p->octets;
     return (int)n;
@@ -185,9 +208,10 @@ static int live(void *ctx, int port, uint32_t view, uint32_t from, uint8_t *buf,
 
 static size_t tiff(void *ctx, uint32_t id, size_t from, uint8_t *buf, size_t cap)
 {
-    const fax_t *f = m ? fax_by_id(&m->store, id) : NULL;
+    fax_t *f = m ? fax_by_id(&m->store, id) : NULL;
     (void)ctx;
     if (!f) return 0;
+    f->read = up_s;
     return buf ? fax_tiff_read(&m->store, f, from, buf, cap) : fax_tiff_size(&m->store, f);
 }
 
@@ -232,11 +256,11 @@ static void put_totals(sbuf_t *b)
     sb_puts(b, "<p>Since the start: "); sb_u64(b, totals.calls); sb_puts(b, totals.calls > 1 ? " calls, " : " call, ");
     sb_u64(b, totals.faxes); sb_puts(b, totals.faxes == 1 ? " fax, " : " faxes, ");
     sb_u64(b, totals.pages); sb_puts(b, totals.pages == 1 ? " page confirmed" : " pages confirmed");
-    for (i = 0; i <= sizeof totals.end / sizeof totals.end[0]; i++) {
-        uint32_t n = i ? totals.end[i - 1] : totals.full;
-        if (!n || (i && i - 1 == V90MFAX_DONE)) continue;
+    for (i = 0; i < 2 + sizeof totals.end / sizeof totals.end[0]; i++) {
+        uint32_t n = i > 1 ? totals.end[i - 2] : i ? totals.over : totals.full;
+        if (!n || (i > 1 && i - 2 == V90MFAX_DONE)) continue;
         sb_puts(b, any++ ? ", " : "<br>Not complete: "); sb_u64(b, n);
-        sb_puts(b, " x "); sb_puts(b, i ? faxlog_end((int)i - 1) : "No room for the next page");
+        sb_puts(b, " x "); sb_puts(b, i > 1 ? faxlog_end((int)i - 2) : i ? "Too many pages" : "No room for the next page");
     }
     if (totals.none.state != FAX_FREE) sb_puts(b, "<br><a data-pop href=\"/fax/log?id=0\">Log of the last call without a page</a>");
     sb_puts(b, "</p>\n");

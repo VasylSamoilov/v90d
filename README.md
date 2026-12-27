@@ -270,6 +270,14 @@ page, so the sending machine reports it as not sent, and the next caller
 hears busy tone. A firmware update waits until they are downloaded or
 deleted. A fax call is never recorded or reported to the diagnostics server.
 
+Three limits, none of them set by default. **Pages of a fax**: the page after
+that many is not confirmed and the call ends; the confirmed ones stay.
+**Keep faxes for** so many hours: then a fax is deleted, also when nobody has
+downloaded it or the server below has not taken it yet. The hours are counted
+from the end of its call, whether the box's clock is set or not. **Delete
+after sending**: a fax goes as soon as the server has taken it. A fax that is
+being received, sent on or downloaded is deleted only after that.
+
 **Send to** passes each fax on as a TIFF file to one server of yours, off by
 default: `ftp://nas/faxes`, `https://server/path` or `http://server/path`,
 with a user name and password. It is sent when both lines are free, stops when

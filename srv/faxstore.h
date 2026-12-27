@@ -7,13 +7,14 @@
  * A fax that was fetched (downloaded or posted) gives its memory up when
  * new pages need it, the oldest first. One that was not is never dropped:
  * fax_write then says -1, and the caller of the store must not let the page
- * be confirmed to the machine that sends it.
+ * be confirmed to the machine that sends it. Only its owner deletes such a
+ * fax (faxsvc.h: when it is older than the settings allow).
  *
  * With error correction nobody counts a page's rows, and a TIFF file has to
  * name them. fax_count_step does, with libv90mfax's decoder, a little
  * at a time.
  *
- * Portable C99, no allocation, no clock of its own. */
+ * Portable C99, no allocation, no clock of its own: the owner counts now_s. */
 #ifndef V90D_FAXSTORE_H
 #define V90D_FAXSTORE_H
 #include <stddef.h>
@@ -100,9 +101,12 @@ enum { FAX_FREE = 0, FAX_RECEIVING, FAX_KEPT };
 #define FAX_POSTED  4u
 #define FAX_FAILED  16u         /* could not be posted (faxpost.h) */
 #define FAX_CUT     8u          /* the store had no room for the page after the last one */
+#define FAX_OVER    32u         /* that page was one more than a fax may have */
 typedef struct {
     uint32_t id;                /* from 1, never used twice */
     uint32_t time;              /* UTC seconds, 0: the clock was not set */
+    uint32_t ended;             /* the store's now_s at the end of the call */
+    uint32_t read;              /* now_s when its octets were last asked for by the web server, 0: never */
     uint16_t seconds;           /* the call's length */
     uint16_t bitrate;
     uint16_t first, last;       /* pages */
@@ -122,6 +126,7 @@ typedef struct {
     uint32_t pieces, free;      /* of mem */
     uint32_t last_id;
     uint32_t busy;              /* the id of a fax that must stay, being posted; 0 none */
+    uint32_t now_s;             /* seconds, the owner's count, never set back; not the time of day */
     uint32_t seq;               /* changes with every change of what the list shows */
     fax_t      fax[FAX_FAXES];
     fax_page_t page[FAX_PAGES];

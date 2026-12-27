@@ -815,6 +815,7 @@ static void worst(cfg_t *c)
     memset(c->fax_id, '7', CFG_FAX_ID_MAX);
     memset(c->fax_post_url, 'u', CFG_DIAG_URL_MAX); memcpy(c->fax_post_url, "ftp://", 6); c->fax_post_url[30] = '/';
     memset(c->fax_post_user, '"', CFG_SECRET_MAX); memset(c->fax_post_secret, '"', CFG_SECRET_MAX);
+    c->fax_post_delete = 1; c->fax_keep = 8760; c->fax_pages = 99;
     for (i = 0; i < CFG_PROFILES; i++) {
         memset(c->profiles[i].name, 'a'+i, 20);
         c->profiles[i].mods = 60; c->profiles[i].rings = 10;
@@ -1664,6 +1665,10 @@ static void test_fax(void)
         { "[fax]\npost_user = \"a\\x0a\"\n", "t.conf:2: [fax] post_user: printable ASCII without a colon only" },
         { "[fax]\npost_user = a:b\n", "t.conf:2: [fax] post_user: printable ASCII without a colon only" },
         { "[fax]\npost_secret = \"a\\x0d\\x0ab\"\n", "t.conf:2: [fax] post_secret: printable ASCII only" },
+        { "[fax]\npost_delete = yes\n", "t.conf:2: [fax] post_delete: 'yes' is not one of: on, off" },
+        { "[fax]\nkeep_hours = 8761\n", "t.conf:2: [fax] keep_hours: 8761 is out of range 0..8760" },
+        { "[fax]\nmax_pages = 0\n", "t.conf:2: [fax] max_pages: 0 is out of range 1..100" },
+        { "[fax]\nmax_pages = 101\n", "t.conf:2: [fax] max_pages: 101 is out of range 1..100" },
         { "[fax]\necm = on\n", "t.conf:2: unknown key 'ecm' in [fax]" },
     };
     cfg_default(&c);
@@ -1694,6 +1699,17 @@ static void test_fax(void)
       CHECK_EQ_I(cfg_url_parts("http://10.0.0.2:8080", host, sizeof host, &port, &path), CFG_URL_HTTP); CHECK_EQ_I(port, 8080); CHECK_EQ_S(path, "/");
       CHECK_EQ_I(cfg_url_parts("https://a.b/c", host, sizeof host, &port, &path), CFG_URL_HTTPS); CHECK_EQ_I(port, 443);
       CHECK_EQ_I(cfg_diag_url_parts("http://a.b/c", host, sizeof host, &port, &path), -1); }
+    /* the limits: not written while they are the default, each by itself when not */
+    CHECK(!strstr(text, "post_delete") && !strstr(text, "keep_hours") && !strstr(text, "max_pages"));
+    CHECK(!c.fax_post_delete && !c.fax_keep && c.fax_pages == 100);
+    CHECK_EQ_I(parse(&d, "[fax]\npost_delete = on\nkeep_hours = 8760\nmax_pages = 1\n"), CFG_OK);
+    CHECK(d.fax_post_delete == 1 && d.fax_keep == 8760 && d.fax_pages == 1);
+    CHECK(cfg_write(&d, 1, text, sizeof text) > 0);
+    CHECK(strstr(text, "max_speed = 14400\npost_delete = on\nkeep_hours = 8760\nmax_pages = 1\n") != NULL);
+    { cfg_t e; CHECK_EQ_I(parse(&e, text), CFG_OK); CHECK(memcmp(&d, &e, sizeof d) == 0); }
+    CHECK_EQ_I(parse(&d, "[fax]\nkeep_hours = 48\n"), CFG_OK);
+    CHECK(cfg_write(&d, 1, text, sizeof text) > 0);
+    CHECK(strstr(text, "\nkeep_hours = 48\n") && !strstr(text, "max_pages") && !strstr(text, "post_delete"));
     c.fax_number[0] = 0; memset(c.fax_number, 0, sizeof c.fax_number);
     CHECK(cfg_write(&c, 1, text, sizeof text) > 0);
     CHECK_EQ_I(parse(&d, text), CFG_OK);

@@ -107,7 +107,7 @@ static int request(const fax_t *f, const char *name)
         PART "\"speed\"\r\n\r\n%d\r\n" PART "\"ecm\"\r\n\r\n%d\r\n" PART "\"result\"\r\n\r\n%s\r\n"
         PART "\"fax\"; filename=\"%s\"\r\nContent-Type: image/tiff\r\n\r\n",
         mark, when, mark, f->port, mark, from, mark, f->n_pages, mark, f->bitrate, mark, f->ecm,
-        mark, f->end == V90MFAX_DONE && !(f->flags & FAX_CUT) ? "complete" : "incomplete", mark, name);
+        mark, f->end == V90MFAX_DONE && !(f->flags & (FAX_CUT | FAX_OVER)) ? "complete" : "incomplete", mark, name);
     if (n < 0 || (size_t)n >= sizeof body) return -1;
     tail_n = (size_t)snprintf(tail, sizeof tail, "\r\n--%s--\r\n", mark);
     if (to.user[0]) {

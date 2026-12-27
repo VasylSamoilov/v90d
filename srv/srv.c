@@ -1229,7 +1229,7 @@ static void fax_start(srv_t *s)
     memset(&s->ds, 0, sizeof s->ds);
     s->hangup_sent = 0;
     s->fax_call = 1;
-    if (faxcall_begin(s->fax, c->fax_id[0] ? c->fax_id : c->fax_number, c->fax_max, srv_level_rms(c->tx_level), s->clock))
+    if (faxcall_begin(s->fax, c->fax_id[0] ? c->fax_id : c->fax_number, c->fax_max, c->fax_pages, srv_level_rms(c->tx_level), s->clock))
         reject_call(s);
 }
 

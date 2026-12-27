@@ -314,6 +314,14 @@
  *   post_secret = ""          its password; with http and https and no
  *                             post_user a bearer token. Both up to 64
  *                             printable ASCII characters. Redacted in a dump
+ *   post_delete = off         on: a fax is deleted once that server has
+ *                             taken it
+ *   keep_hours = 0            0..8760: hours after its call a fax is deleted,
+ *                             fetched or not; 0 = never for its age
+ *   max_pages = 100           1..100: the most pages of one fax. The page
+ *                             after them is not confirmed and ends the call.
+ *                             These three are written only when they are not
+ *                             the default
  *
  * Numbers are plain decimal without leading zeros. Addresses are dotted
  * quads without leading zeros.
@@ -339,6 +347,7 @@
 #define CFG_SVC_NAME_MAX 47
 #define CFG_RADIUS_PORT 1812   /* [radius] port's default */
 #define CFG_FAX_ID_MAX 20      /* [fax] id: T.30's field has 20 characters */
+#define CFG_FAX_PAGES_MAX 100  /* [fax] max_pages: FAX_CALL_PAGES of srv/faxstore.h */
 #define CFG_DIAG_URL_MAX 160   /* [diag] upload_url's longest */
 #define CFG_DIAG_HEADER_MAX 40 /* [diag] token_header's longest */
 #define CFG_DIAG_HEADER_DEFAULT "X-Capture-Token"  /* [diag] token_header's default */
@@ -625,6 +634,9 @@ typedef struct {
     char       fax_post_url[CFG_DIAG_URL_MAX + 1];  /* where faxes are sent; "" = nowhere */
     char       fax_post_user[CFG_SECRET_MAX + 1];
     char       fax_post_secret[CFG_SECRET_MAX + 1];
+    int        fax_post_delete; /* 1 = a fax goes once it was sent */
+    int        fax_keep;        /* hours a fax is kept, 0 = no limit */
+    int        fax_pages;       /* the most pages of one fax */
     /* port 2; the [modem] and [line] fields above and ppp_peer are port 1 */
     cfg_port_t port2;
 } cfg_t;
