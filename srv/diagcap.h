@@ -109,6 +109,11 @@ void diagcap_retrain(diagcap_t *r, const v90m_t *modem, uint32_t sample, int16_t
 
 /* Full call buffer size in bytes for available memory in KiB. */
 size_t diagcap_budget(unsigned long available_kib);
+/* The same with a store for received faxes: the store and the recording share
+ * half of what was available before the store took taken_kib, and fax_kib of
+ * that half are the store's. The daemon's memory is locked, so available_kib
+ * is without taken_kib already. At least 8 MiB stay available. */
+size_t diagcap_budget_fax(unsigned long available_kib, unsigned long taken_kib, unsigned long fax_kib);
 /* An empty recorder over buf (DIAGCAP_BYTES octets; NULL: it never records). */
 void   diagcap_init(diagcap_t *r, uint8_t *buf);
 /* A new recording for owner's call, replacing what was kept. 0, or -1 when

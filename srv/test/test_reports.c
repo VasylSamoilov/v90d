@@ -75,6 +75,7 @@ static int check_request(int argc, char **argv)
 static void test_phone_light(void)
 {
     static srv_t port;
+    static faxcall_t fax;
     unsigned phase = 0;
     assert(!phone_light(&port, 0, &phase));
     port.tel.state = TEL_DIALTONE;
@@ -98,14 +99,22 @@ static void test_phone_light(void)
     port.tel.state = TEL_DIALING;
     assert(phone_light(&port, 1, &phase));
     assert(!phone_light(&port, 0, &phase) && !phase);
-    puts("phone light: dialing, training, error control, data, retrain and hangup passed");
+    /* a fax call: blinking until the modems agree on a rate, then steady */
+    port.tel.state = TEL_ANSWERED; port.in_call = 0; port.fax_call = 1; port.fax = &fax;
+    for (int i = 0; i < 50; i++) assert(phone_light(&port, 1, &phase) == (i < 25));
+    fax.st.bitrate = 9600;
+    for (int i = 0; i < 50; i++) assert(phone_light(&port, 1, &phase));
+    puts("phone light: dialing, training, fax, error control, data, retrain and hangup passed");
 }
 
 static void test_flash(void)
 {
     char dir[] = "/tmp/v90d-flash-XXXXXX", pic[96], note[96];
     struct timespec nap = {0, 10000000};
-    int i, fd;
+    int i, fd, was;
+    fax_t *fax;
+    v90mfax_page page_of;
+    const char *why;
     assert(mkdtemp(dir));
     spec_dir = dir;
     snprintf(pic, sizeof pic, "%s/1-7.bin", dir);
@@ -133,10 +142,29 @@ static void test_flash(void)
     assert(fw_take(NULL, HTTPD_FW_UPLOAD, fd, "", 0, 50, "application/octet-stream"));
     assert(rec.buf && saved.port && diagsvc_pending() && !access(pic, F_OK));
     S[1].tel.state = TEL_ONHOOK;
+    /* a fax that nobody has downloaded holds it up, one that was does not */
+    strcpy(live.fax_number, "329");
+    faxsvc_apply(&live, mem_available);
+    assert(S[0].fax && S[1].fax);
+    fax = fax_begin(S[0].fax->store, 1, 1);
+    memset(&page_of, 0, sizeof page_of);
+    page_of.width = 1728; page_of.xres = 8031; page_of.yres = 3850;
+    assert(!fax_page_begin(S[0].fax->store, fax, &page_of) && !fax_write(S[0].fax->store, fax, (const uint8_t *)"page", 4));
+    fax_page_end(S[0].fax->store, fax, 1, 1, 0);
+    fax_end(S[0].fax->store, fax, 1, V90MFAX_DONE);
+    why = fw_take(NULL, HTTPD_FW_UPLOAD, fd, "", 0, 50, "application/octet-stream");
+    assert(why && strstr(why, "faxes") && S[0].fax && rec.buf);
+    was = available; available = 1;
+    why = fw_install(NULL);
+    assert(why && strstr(why, "faxes") && S[0].fax && rec.buf);
+    available = was;
+    assert(!faxsvc_http.act(NULL, fax->id, HTTPD_FAX_DONE));
     assert(!fw_take(NULL, HTTPD_FW_UPLOAD, fd, "", 0, 50, "application/octet-stream"));
     close(fd);
     assert(!diagsvc_pending() && !saved.port && !rec_json[0] && !rec_ports[0]);
     assert(!S[0].rec && !S[1].rec && !rec.buf && access(pic, F_OK) < 0);
+    assert(!S[0].fax && !S[1].fax);
+    live.fax_number[0] = 0;
     rec_apply();
     assert(!rec.buf);
     for (i = 0; i < 200 && fw_busy(); i++) nanosleep(&nap, NULL);
@@ -306,6 +334,10 @@ int main(int argc, char **argv)
     assert(diagcap_budget(32768) <= 16384u * 1024);
     assert(diagcap_budget(999999) <= DIAGCAP_FULL_MAX);
     assert((diagcap_budget(999999) - DIAGCAP_HDR) % 24000 == 0);
+    assert(!diagcap_budget_fax(8192, 4000, 0) && !diagcap_budget_fax(12000, 0, 6000) && !diagcap_budget_fax(12000, 4000, 8000));
+    assert(diagcap_budget_fax(17000, 3000, 7000) == DIAGCAP_HDR + 24000u * 127);        /* whole seconds in 3000 KiB, with the header */
+    assert(diagcap_budget_fax(11192, 8808, 5000) == DIAGCAP_HDR + 24000u * 127);        /* 5000 KiB would leave less than 8 MiB */
+    assert(diagcap_budget_fax(999999, 0, 0) <= DIAGCAP_FULL_MAX);
     live.diag_full = 1;
     strcpy(live.admin_password, "pw");
     S[0].cfg = live;

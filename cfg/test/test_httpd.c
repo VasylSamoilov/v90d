@@ -112,7 +112,7 @@ static char want[HTTPD_BODY_MAX];
 
 /* What /ui.css and /ui.js unpack to, through the host's own gzip (not the
  * code that made them): n octets of gz into out (NUL after them), or -1 */
-static char plain[HTTPD_BODY_MAX + 1];
+static char plain[HTTPD_BODY_MAX + sizeof PAGE_JS];
 static int gunzip(const char *gz, int n, char *out, int cap)
 {
     char path[] = "/tmp/test_httpd_gz.XXXXXX", cmd[64];
@@ -2158,6 +2158,207 @@ static void test_recording(void)
 #undef DEST
 }
 
+/* ---- the received faxes ---- */
+/* fax 5: page 1 whole, page 2 still coming; its file is fx_file[0..fx_len) */
+#define FX_PAGE (HTTPD_BODY_MAX + 1000)
+static uint8_t fx_file[3 * HTTPD_TX_MAX];
+static size_t  fx_len;
+static int     fx_did[4], fx_refuse;
+static int fx_json(void *ctx, char *buf, size_t cap) { (void)ctx; return snprintf(buf, cap, "{\"seq\":7}"); }
+static int fx_live(void *ctx, int port, uint32_t view, uint32_t from, uint8_t *buf, size_t cap)
+{
+    (void)ctx;
+    if (port != 2 || view != 7) return -1;
+    if (from >= 3 || !cap) return 0;
+    memcpy(buf, "abc" + from, 3 - from);
+    return (int)(3 - from);
+}
+static int fx_data(void *ctx, uint32_t id, int page, uint32_t from, uint8_t *buf, size_t cap, int *end)
+{
+    size_t n = page == 1 ? FX_PAGE : 100;
+    (void)ctx;
+    if (id != 5 || page < 1 || page > 2) return -1;
+    if (from > n) from = (uint32_t)n;
+    if (cap > n - from) cap = n - from;
+    memcpy(buf, fx_file + from, cap);
+    *end = page == 1 && from + cap == n;
+    return (int)cap;
+}
+static size_t fx_tiff(void *ctx, uint32_t id, size_t from, uint8_t *buf, size_t cap)
+{
+    (void)ctx;
+    if (id != 5) return 0;
+    if (!buf) return fx_len;
+    if (from >= fx_len) return 0;
+    if (cap > fx_len - from) cap = fx_len - from;
+    memcpy(buf, fx_file + from, cap);
+    return cap;
+}
+static int fx_act(void *ctx, uint32_t id, int what)
+{
+    (void)ctx;
+    if (id != 5 || fx_refuse) return -1;
+    fx_did[what]++;
+    return 0;
+}
+
+static int fx_log(void *ctx, uint32_t id, char *buf, size_t cap)
+{
+    (void)ctx;
+    return id == 5 || id == 0 ? snprintf(buf, cap, "Fax %u\n", (unsigned)id) : -1;
+}
+
+static void test_fax(void)
+{
+    static const httpd_fax_t fx = { fx_json, fx_data, fx_live, fx_tiff, fx_act, fx_log, NULL };
+    const char *here = "Host: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n";
+    char req[300];
+    resp_t r;
+    size_t i;
+    int len, c;
+
+    fixture();
+    for (i = 0; i < sizeof fx_file; i++) fx_file[i] = (uint8_t)(i * 7u + (i >> 9));
+    fx_len = sizeof fx_file - 5;
+    /* no faxes on this box */
+    CHECK_EQ_I(code_of("GET /fax.json HTTP/1.0\r\n\r\n"), 404);
+    CHECK_EQ_I(code_of("GET /fax/tiff?id=5 HTTP/1.0\r\n\r\n"), 404);
+    CHECK_EQ_I(post_to("/fax/delete", here, "id=5"), 405);  /* as any path that takes no post */
+    httpd_on_fax(&H, &fx);
+    CHECK_EQ_I(code_of("GET /fax HTTP/1.0\r\n\r\n"), 200);
+
+    len = exchange("GET /fax.json HTTP/1.0\r\n\r\n", resp, sizeof resp);
+    CHECK(parse_resp(resp, len, &r) && r.code == 200 && !memcmp(r.body, "{\"seq\":7}", 9));
+    CHECK(strstr(resp, "Content-Type: application/json\r\n") != NULL);
+
+    /* a page's octets, as many as an answer holds, then the rest */
+    len = exchange("GET /fax/data?id=5&page=1&from=0 HTTP/1.0\r\n\r\n", resp, sizeof resp);
+    CHECK(parse_resp(resp, len, &r) && r.code == 200 && r.body_len == HTTPD_BODY_MAX);
+    CHECK(!memcmp(r.body, fx_file, HTTPD_BODY_MAX));
+    CHECK(strstr(resp, "\r\nX-Fax-End: 0\r\n") != NULL);
+    snprintf(req, sizeof req, "GET /fax/data?page=1&from=%d&id=5 HTTP/1.0\r\n\r\n", HTTPD_BODY_MAX);
+    len = exchange(req, resp, sizeof resp);
+    CHECK(parse_resp(resp, len, &r) && r.code == 200 && r.body_len == 1000);
+    CHECK(!memcmp(r.body, fx_file + HTTPD_BODY_MAX, 1000));
+    CHECK(strstr(resp, "\r\nX-Fax-End: 1\r\n") != NULL);
+    /* the page that is still coming: what there is, and nothing yet */
+    len = exchange("GET /fax/data?id=5&page=2&from=100 HTTP/1.0\r\n\r\n", resp, sizeof resp);
+    CHECK(parse_resp(resp, len, &r) && r.code == 200 && r.body_len == 0);
+    CHECK(strstr(resp, "\r\nX-Fax-End: 0\r\n") != NULL);
+    CHECK_EQ_I(code_of("GET /fax/data?id=5&page=3&from=0 HTTP/1.0\r\n\r\n"), 404);
+    CHECK_EQ_I(code_of("GET /fax/data?id=6&page=1&from=0 HTTP/1.0\r\n\r\n"), 404);
+    CHECK_EQ_I(code_of("GET /fax/data?id=5&page=1 HTTP/1.0\r\n\r\n"), 400);
+    CHECK_EQ_I(code_of("GET /fax/data?id=5&page=1&from=0&from=0 HTTP/1.0\r\n\r\n"), 400);
+    CHECK_EQ_I(code_of("GET /fax/data?id=5&page=1&from=-1 HTTP/1.0\r\n\r\n"), 400);
+    CHECK_EQ_I(code_of("GET /fax/data?id=5&page=1&from=99999999999 HTTP/1.0\r\n\r\n"), 400);
+    CHECK_EQ_I(code_of("GET /fax/data HTTP/1.0\r\n\r\n"), 400);
+    /* the page coming in */
+    len = exchange("GET /fax/live?port=2&view=7&from=1 HTTP/1.0\r\n\r\n", resp, sizeof resp);
+    CHECK(len > 2 && strstr(resp, " 200 ") && strstr(resp, "Content-Length: 2\r\n") && !memcmp(resp + len - 2, "bc", 2));
+    len = exchange("GET /fax/live?port=2&view=7&from=3 HTTP/1.0\r\n\r\n", resp, sizeof resp);
+    CHECK(len > 0 && strstr(resp, " 200 ") && strstr(resp, "Content-Length: 0\r\n"));
+    CHECK_EQ_I(code_of("GET /fax/live?port=2&view=8&from=0 HTTP/1.0\r\n\r\n"), 404);
+    CHECK_EQ_I(code_of("GET /fax/live?port=2&page=7&from=0 HTTP/1.0\r\n\r\n"), 400);
+    CHECK_EQ_I(code_of("GET /fax/live HTTP/1.0\r\n\r\n"), 400);
+
+    /* the file: whole, and fetched only once all of it has gone out */
+    len = exchange("HEAD /fax/tiff?id=5 HTTP/1.0\r\n\r\n", resp, sizeof resp);
+    CHECK(parse_resp(resp, len, &r) && r.code == 200 && r.clen == (int)fx_len && r.body_len == 0);
+    CHECK_EQ_I(fx_did[HTTPD_FAX_DONE], 0);
+    if (open_conn(&c) >= 0) {
+        cputs(c, "GET /fax/tiff?id=5 HTTP/1.0\r\n\r\n");
+        len = cread(c, spec_big, 4096, 3);
+        CHECK(len > 0);
+        close(c);
+        step(50);
+        CHECK_EQ_I(httpd_active(&H), 0);
+    }
+    CHECK_EQ_I(fx_did[HTTPD_FAX_DONE], 0);
+    len = exchange("GET /fax/tiff?id=5 HTTP/1.0\r\n\r\n", spec_big, sizeof spec_big);
+    CHECK(parse_resp(spec_big, len, &r) && r.code == 200 && r.body_len == (int)fx_len);
+    CHECK(!memcmp(r.body, fx_file, fx_len));
+    CHECK(strstr(spec_big, "\r\nContent-Type: image/tiff\r\n") != NULL);
+    CHECK(strstr(spec_big, "\r\nContent-Disposition: attachment; filename=\"fax-5.tif\"\r\n") != NULL);
+    CHECK_EQ_I(fx_did[HTTPD_FAX_DONE], 1);
+    CHECK_EQ_I(code_of("GET /fax/tiff?id=6 HTTP/1.0\r\n\r\n"), 404);
+    CHECK_EQ_I(code_of("GET /fax/tiff HTTP/1.0\r\n\r\n"), 400);
+    /* dropped from the store half way: cut, not padded, and not fetched */
+    if (open_conn(&c) >= 0) {
+        size_t whole = fx_len;
+        cputs(c, "GET /fax/tiff?id=5 HTTP/1.0\r\n\r\n");
+        step(1);
+        fx_len = 0;
+        len = cread(c, spec_big, sizeof spec_big, 200);
+        CHECK(got_eof == 1 && len < (int)whole);
+        close(c);
+        step(3);
+        fx_len = whole;
+    }
+    /* the flash is about to be written: let go of the store */
+    if (open_conn(&c) >= 0) {
+        cputs(c, "GET /fax/tiff?id=5 HTTP/1.0\r\n\r\n");
+        step(1);
+        httpd_close_recordings(&H);
+        CHECK_EQ_I(httpd_active(&H), 0);
+        close(c);
+    }
+    CHECK_EQ_I(fx_did[HTTPD_FAX_DONE], 1);
+
+    /* how the call went; 0 is the last one that left no fax */
+    len = exchange("GET /fax/log?id=5 HTTP/1.0\r\n\r\n", resp, sizeof resp);
+    CHECK(parse_resp(resp, len, &r) && r.code == 200 && r.body_len == 6 && !memcmp(r.body, "Fax 5\n", 6));
+    CHECK(strstr(resp, "\r\nContent-Type: text/plain") != NULL);
+    CHECK_EQ_I(code_of("GET /fax/log?id=0 HTTP/1.0\r\n\r\n"), 200);
+    CHECK_EQ_I(code_of("GET /fax/log?id=6 HTTP/1.0\r\n\r\n"), 404);
+    CHECK_EQ_I(code_of("GET /fax/log HTTP/1.0\r\n\r\n"), 400);
+    CHECK_EQ_I(code_of("GET /fax/log?id=5 HTTP/1.0\r\nHost: box.example\r\n\r\n"), 403);
+    CHECK_EQ_I(post_to("/fax/log", here, "id=5"), 405);
+
+    /* the posts, with the checks of every form */
+    CHECK_EQ_I(code_of("GET /fax/delete?id=5 HTTP/1.0\r\n\r\n"), 405);
+    CHECK_EQ_I(post_to("/fax/delete", "Origin: http://evil.example\r\nHost: 192.168.1.2\r\n", "id=5"), 403);
+    CHECK_EQ_I(post_to("/fax/delete", "Host: box.example\r\nOrigin: http://box.example\r\n", "id=5"), 403);
+    CHECK_EQ_I(post_to("/fax/delete", here, "id=x"), 400);
+    CHECK_EQ_I(post_to("/fax/delete", here, "id=5&id=5"), 400);
+    CHECK_EQ_I(post_to("/fax/delete", here, ""), 400);
+    CHECK_EQ_I(fx_did[HTTPD_FAX_DELETE], 0);
+    CHECK_EQ_I(post_to("/fax/delete", here, "id=5"), 303);
+    CHECK(strstr(resp, "\r\nLocation: /fax\r\n") != NULL);
+    CHECK_EQ_I(fx_did[HTTPD_FAX_DELETE], 1);
+    CHECK_EQ_I(code_of("GET /fax/post?id=5 HTTP/1.0\r\n\r\n"), 405);
+    CHECK_EQ_I(post_to("/fax/post", "Origin: http://evil.example\r\nHost: 192.168.1.2\r\n", "id=5"), 403);
+    CHECK_EQ_I(fx_did[HTTPD_FAX_POST], 0);
+    CHECK_EQ_I(post_to("/fax/post", here, "id=5"), 303);
+    CHECK_EQ_I(fx_did[HTTPD_FAX_POST], 1);
+    CHECK_EQ_I(fx_did[HTTPD_FAX_DELETE], 1);
+    CHECK_EQ_I(post_to("/fax/done", here, "id=5"), 303);
+    CHECK_EQ_I(fx_did[HTTPD_FAX_DONE], 2);
+    fx_refuse = 1;                      /* it is still coming, or gone */
+    CHECK_EQ_I(post_to("/fax/delete", here, "id=5"), 409);
+    fx_refuse = 0;
+
+    /* what was faxed is private: by address only without a password, not from
+     * another site's page, and behind the login */
+    CHECK_EQ_I(code_of("GET /fax.json HTTP/1.0\r\nHost: box.example\r\n\r\n"), 403);
+    CHECK_EQ_I(code_of("GET /fax/tiff?id=5 HTTP/1.0\r\nHost: box.example\r\n\r\n"), 403);
+    CHECK_EQ_I(code_of("GET /fax/tiff?id=5 HTTP/1.0\r\nHost: 192.168.1.2\r\nReferer: http://evil.example/\r\n\r\n"), 403);
+    strcpy(C.admin_password, "pw");
+    CHECK_EQ_I(code_of("GET /fax.json HTTP/1.0\r\n\r\n"), 401);
+    CHECK_EQ_I(code_of("GET /fax/data?id=5&page=1&from=0 HTTP/1.0\r\n\r\n"), 401);
+    CHECK_EQ_I(code_of("GET /fax/live?port=2&view=7&from=0 HTTP/1.0\r\n\r\n"), 401);
+    CHECK_EQ_I(code_of("GET /fax/tiff?id=5 HTTP/1.0\r\n\r\n"), 401);
+    CHECK_EQ_I(post_to("/fax/delete", here, "id=5"), 401);
+    CHECK_EQ_I(post_to("/fax/post", here, "id=5"), 401);
+    CHECK_EQ_I(fx_did[HTTPD_FAX_POST], 1);
+    CHECK_EQ_I(fx_did[HTTPD_FAX_DELETE], 1);
+    snprintf(req, sizeof req, "GET /fax/data?id=5&page=1&from=0 HTTP/1.0\r\n%s\r\n", basic("admin", "pw"));
+    CHECK_EQ_I(code_of(req), 200);
+    C.admin_password[0] = 0;
+    httpd_on_fax(&H, NULL);
+    CHECK_EQ_I(code_of("GET /fax.json HTTP/1.0\r\n\r\n"), 404);
+    httpd_on_save(&H, on_save, &sv);
+}
+
 static void test_call_spec(void)
 {
     char dir[] = "/tmp/v90d-spec-test-XXXXXX", path[200];
@@ -3540,6 +3741,7 @@ int main(void)
     test_pages();
     test_recording();
     test_call_spec();
+    test_fax();
     test_two_ports();
     test_bbs_page();
     test_vpn_profile();

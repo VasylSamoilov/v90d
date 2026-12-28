@@ -811,6 +811,11 @@ static void worst(cfg_t *c)
     memset(c->tunnel_secret, 0xfd, CFG_SECRET_MAX);
     c->lns = IP(223, 255, 255, 254);
     memset(c->realm, 'a', CFG_NAME_MAX);
+    memset(c->fax_number, '6', CFG_SVC_NUMBER_MAX);
+    memset(c->fax_id, '7', CFG_FAX_ID_MAX);
+    memset(c->fax_post_url, 'u', CFG_DIAG_URL_MAX); memcpy(c->fax_post_url, "ftp://", 6); c->fax_post_url[30] = '/';
+    memset(c->fax_post_user, '"', CFG_SECRET_MAX); memset(c->fax_post_secret, '"', CFG_SECRET_MAX);
+    c->fax_post_delete = 1; c->fax_keep = 8760; c->fax_pages = 99;
     for (i = 0; i < CFG_PROFILES; i++) {
         memset(c->profiles[i].name, 'a'+i, 20);
         c->profiles[i].mods = 60; c->profiles[i].rings = 10;
@@ -1631,10 +1636,94 @@ static void test_diag(void)
     CHECK_EQ_I(cfg_validate(&c, err, sizeof err), CFG_ERR);
 }
 
+/* [fax]: off without a number, written only when something is set, and the
+ * number is no other's */
+static void test_fax(void)
+{
+    static char text[CFG_TEXT_MAX];
+    cfg_t c, d;
+    size_t i;
+#define FAX_PW "[status]\nadmin_password = test\n"
+    static const struct { const char *text; const char *what; } wrong[] = {
+        { "[fax]\nnumber = 5550100\n", "t.conf:2: [fax] number: set a non-default administrator password" },
+        { "[status]\nadmin_password = admin\n[fax]\nnumber = 5550100\n", "t.conf:4: [fax] number: set a non-default administrator password" },
+        { FAX_PW "[fax]\nnumber = 55\n", "t.conf:4: [fax] number: 3 to 15 digits, or empty" },
+        { FAX_PW "[fax]\nnumber = 1234567890123456\n", "t.conf:4: [fax] number: number is longer than 15 octets" },
+        { FAX_PW "[fax]\nnumber = *550100\n", "t.conf:4: [fax] number: 3 to 15 digits, or empty" },
+        { FAX_PW "[fax]\nnumber = 8002273425\n", "t.conf:4: [fax] number: 8002273425 is a number the box answers itself" },
+        { FAX_PW "[line]\nnumber = 5550100\n[fax]\nnumber = 5550100\n", "t.conf:6: [fax] number: 5550100 is the number of port 1, or begins it" },
+        { FAX_PW "[line2]\nnumber = 5550100\n[fax]\nnumber = 5550\n", "t.conf:6: [fax] number: 5550 is the number of port 2, or begins it" },
+        { FAX_PW "[services]\nservice = 5550100 a.example:23 raw A\n[fax]\nnumber = 5550100\n", "t.conf:6: [fax] number: 5550100 is listed under [services]" },
+        { "[fax]\nid = \"555-0100\"\n", "t.conf:2: [fax] id: digits, + and blanks only" },
+        { "[fax]\nid = \"123456789012345678901\"\n", "t.conf:2: [fax] id: identification is longer than 20 octets" },
+        { "[fax]\nmax_speed = 28800\n", "t.conf:2: [fax] max_speed: 28800 is not one of: 2400, 4800, 9600, 14400" },
+        { "[fax]\nmax_speed = 7200\n", "t.conf:2: [fax] max_speed: 7200 is not one of" },
+        { "[fax]\npost_url = gopher://a.example/\n", "t.conf:2: [fax] post_url: not https://, http:// or ftp:// with HOST[:PORT][/PATH]" },
+        { "[fax]\npost_url = ftp://-u/\n", "t.conf:2: [fax] post_url: not https://" },
+        { "[fax]\npost_url = ftp://a.example:0/\n", "t.conf:2: [fax] post_url: not https://" },
+        { "[fax]\npost_url = \"ftp://a.example/a\\x0d\\x0aDELE\"\n", "t.conf:2: [fax] post_url: not https://" },
+        { "[fax]\npost_user = \"a\\x0a\"\n", "t.conf:2: [fax] post_user: printable ASCII without a colon only" },
+        { "[fax]\npost_user = a:b\n", "t.conf:2: [fax] post_user: printable ASCII without a colon only" },
+        { "[fax]\npost_secret = \"a\\x0d\\x0ab\"\n", "t.conf:2: [fax] post_secret: printable ASCII only" },
+        { "[fax]\npost_delete = yes\n", "t.conf:2: [fax] post_delete: 'yes' is not one of: on, off" },
+        { "[fax]\nkeep_hours = 8761\n", "t.conf:2: [fax] keep_hours: 8761 is out of range 0..8760" },
+        { "[fax]\nmax_pages = 0\n", "t.conf:2: [fax] max_pages: 0 is out of range 1..100" },
+        { "[fax]\nmax_pages = 101\n", "t.conf:2: [fax] max_pages: 101 is out of range 1..100" },
+        { "[fax]\necm = on\n", "t.conf:2: unknown key 'ecm' in [fax]" },
+    };
+    cfg_default(&c);
+    CHECK(c.fax_number[0] == 0); CHECK_EQ_S(c.fax_id, "+1 800 555 0199"); CHECK_EQ_I(c.fax_max, 14400);
+    CHECK(cfg_write(&c, 1, text, sizeof text) > 0); CHECK(strstr(text, "[fax]") == NULL);
+    for (i = 0; i < sizeof wrong / sizeof wrong[0]; i++) {
+        CHECK_EQ_I(parse(&c, wrong[i].text), CFG_ERR);
+        if (strncmp(err, wrong[i].what, strlen(wrong[i].what))) printf("    case %u: got \"%s\"\n", (unsigned)i, err);
+        CHECK(strncmp(err, wrong[i].what, strlen(wrong[i].what)) == 0);
+    }
+    CHECK_EQ_I(parse(&c, FAX_PW "[fax]\nnumber = 5550100\nid = \"+1 555 0100\"\nmax_speed = 4800\n"), CFG_OK);
+    if (err[0]) printf("  unexpected: %s\n", err);
+    CHECK_EQ_S(c.fax_number, "5550100"); CHECK_EQ_S(c.fax_id, "+1 555 0100"); CHECK_EQ_I(c.fax_max, 4800);
+    CHECK(cfg_write(&c, 1, text, sizeof text) > 0);
+    CHECK(strstr(text, "\n[fax]\nnumber = \"5550100\"\nid = \"+1 555 0100\"\nmax_speed = 4800\n") != NULL);
+    CHECK_EQ_I(parse(&d, text), CFG_OK);
+    CHECK(memcmp(&c, &d, sizeof c) == 0);
+    /* turned off again with its other settings kept */
+    CHECK(strstr(text, "post_") == NULL);
+    { cfg_t d; char host[CFG_DIAG_URL_MAX + 1]; const char *path; unsigned port;
+      CHECK_EQ_I(parse(&d, "[fax]\npost_url = ftp://nas.example/in/fax\npost_user = \"box one\"\npost_secret = \"p \\\"w\"\n"), CFG_OK);
+      CHECK_EQ_S(d.fax_post_url, "ftp://nas.example/in/fax"); CHECK_EQ_S(d.fax_post_user, "box one"); CHECK_EQ_S(d.fax_post_secret, "p \"w");
+      CHECK(cfg_write(&d, 1, text, sizeof text) > 0);
+      CHECK(strstr(text, "post_url = \"ftp://nas.example/in/fax\"\npost_user = \"box one\"\npost_secret = \"p \\\"w\"\n") != NULL);
+      CHECK(cfg_write(&d, 0, text, sizeof text) > 0); CHECK(strstr(text, "post_secret = <redacted>\n") != NULL && !strstr(text, "p \\\"w"));
+      CHECK_EQ_I(cfg_url_parts(d.fax_post_url, host, sizeof host, &port, &path), CFG_URL_FTP);
+      CHECK_EQ_S(host, "nas.example"); CHECK_EQ_I(port, 21); CHECK_EQ_S(path, "/in/fax");
+      CHECK_EQ_I(cfg_url_parts("http://10.0.0.2:8080", host, sizeof host, &port, &path), CFG_URL_HTTP); CHECK_EQ_I(port, 8080); CHECK_EQ_S(path, "/");
+      CHECK_EQ_I(cfg_url_parts("https://a.b/c", host, sizeof host, &port, &path), CFG_URL_HTTPS); CHECK_EQ_I(port, 443);
+      CHECK_EQ_I(cfg_diag_url_parts("http://a.b/c", host, sizeof host, &port, &path), -1); }
+    /* the limits: not written while they are the default, each by itself when not */
+    CHECK(!strstr(text, "post_delete") && !strstr(text, "keep_hours") && !strstr(text, "max_pages"));
+    CHECK(!c.fax_post_delete && !c.fax_keep && c.fax_pages == 100);
+    CHECK_EQ_I(parse(&d, "[fax]\npost_delete = on\nkeep_hours = 8760\nmax_pages = 1\n"), CFG_OK);
+    CHECK(d.fax_post_delete == 1 && d.fax_keep == 8760 && d.fax_pages == 1);
+    CHECK(cfg_write(&d, 1, text, sizeof text) > 0);
+    CHECK(strstr(text, "max_speed = 14400\npost_delete = on\nkeep_hours = 8760\nmax_pages = 1\n") != NULL);
+    { cfg_t e; CHECK_EQ_I(parse(&e, text), CFG_OK); CHECK(memcmp(&d, &e, sizeof d) == 0); }
+    CHECK_EQ_I(parse(&d, "[fax]\nid = \"\"\n"), CFG_OK); CHECK(d.fax_id[0] == 0);
+    CHECK(cfg_write(&d, 1, text, sizeof text) > 0); CHECK(strstr(text, "\n[fax]\nnumber = \"\"\nid = \"\"\n") != NULL);
+    CHECK_EQ_I(parse(&d, "[fax]\nkeep_hours = 48\n"), CFG_OK);
+    CHECK(cfg_write(&d, 1, text, sizeof text) > 0);
+    CHECK(strstr(text, "\nkeep_hours = 48\n") && !strstr(text, "max_pages") && !strstr(text, "post_delete"));
+    c.fax_number[0] = 0; memset(c.fax_number, 0, sizeof c.fax_number);
+    CHECK(cfg_write(&c, 1, text, sizeof text) > 0);
+    CHECK_EQ_I(parse(&d, text), CFG_OK);
+    CHECK(memcmp(&c, &d, sizeof c) == 0);
+#undef FAX_PW
+}
+
 int main(void)
 {
     test_defaults();
     test_diag();
+    test_fax();
     test_radius();
     test_dialout();
     test_exact_modes();

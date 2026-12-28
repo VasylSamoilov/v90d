@@ -240,6 +240,65 @@ seconds. The number is fixed. Netstalgia answers the same number the same
 way. The marker is within about 5 ms of its time: the box works in 10 ms
 blocks.
 
+## Fax
+
+Set a **fax number** on Status > Fax and a fax machine that dials it, on
+either port, is answered by the box: Group 3, black and white, V.27ter, V.29
+and V.17 up to 14400 bit/s, coded in MH, MR or MMR, with or without error
+correction (ECM). Super G3 (V.34) is not offered. An empty number, the
+default, means no faxes, and the number is not taken without an
+administrator password of your own.
+
+The page shows a call as it goes and draws the page coming in, line by line,
+and lists what was received: view, PNG, PDF, TIFF, delete. The PNG and the PDF
+are made in the browser; without a script there is the TIFF.
+
+Without error correction a page ends with a mark. Some modems stop before it is
+out; such a page is taken when its rows are good, and marked **incomplete (no
+end mark)**: rows may be missing at its end. The result of its fax is
+Incomplete in the list, in the log and in what is sent to a web server.
+
+**Log** tells how a fax came, as text to copy: the sender's number and
+subaddress, what the box offered and what the sender chose, each speed and
+why it changed, the trainings and repeats, every page with its size, bad rows,
+time, level, signal to noise ratio and our answer, and the signals of the call
+with their times. A sending machine does not tell what else it can do, so the
+log cannot either. Above the list are the calls, faxes and pages since the box
+started, how the calls that failed ended, and the log of the last one that
+left no page.
+
+Faxes are kept in memory only: a restart loses them. They may take half of the
+memory that is free when the fax number is set, 6 MB at most, or a quarter
+while full-call recording is on, which has the other quarter. 1 MB holds some
+20 full pages of text at fine resolution, some 40 with MMR. A page that has
+begun may go 256 KB over that limit; pages after it are refused. When room is
+needed, the oldest fax that was downloaded goes first. One that nobody has
+downloaded is never dropped: with no room left the box confirms no further
+page, so the sending machine reports it as not sent, and the next caller
+hears busy tone. A firmware update waits until they are downloaded or
+deleted. A fax call is never recorded or reported to the diagnostics server.
+
+Three limits, none of them set by default. **Pages of a fax**: the page after
+that many is not confirmed and the call ends; the confirmed ones stay.
+**Keep faxes for** so many hours: then a fax is deleted, also when nobody has
+downloaded it or the server below has not taken it yet. The hours are counted
+from the end of its call, whether the box's clock is set or not. **Delete
+after sending**: a fax goes as soon as the server has taken it. A fax that is
+being received, sent on or downloaded is deleted only after that.
+
+**Send to** passes each fax on as a TIFF file to one server of yours, off by
+default: `ftp://nas/faxes`, `https://server/path` or `http://server/path`,
+with a user name and password. It is sent when both lines are free, stops when
+one is picked up, and is tried again until the server has it; the list says
+Waiting, Sending, Sent, or Failed with the reason. A fax that was sent counts
+as downloaded. With ftp and http neither the fax nor the password is
+encrypted, so keep those to your own network. With https the server's
+certificate must come from Let's Encrypt. An FTP file is written under its
+final name, so an upload that was cut short stays there as a part of a fax
+until the next try overwrites it. The web server gets a form's POST
+(multipart/form-data) with the fields time, line, from, pages, speed, ecm,
+result and the file as fax; any 2xx answer means it was taken.
+
 ## Numbers to services
 
 A number can also connect a caller straight to one service on the internet,

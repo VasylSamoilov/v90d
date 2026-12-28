@@ -362,6 +362,9 @@
     ":root:not([data-theme]) .online{color:#86e597}" \
     ":root:not([data-theme]) .note{background:#302c1f;color:#f0d799}" \
     "}" \
+    ".pop .faxpage,.faxpage{display:block;box-sizing:border-box;width:100%;height:auto;max-height:none;background:white;border:1px solid var(--edge)}" \
+    ".pop.fax{overflow-x:hidden}.faxlive{max-height:75vh;overflow:auto;padding:0 12px 12px}#faxes progress{display:block;width:calc(100% - 24px);margin:10px 12px}" \
+    "#faxes td form{display:inline;margin-left:6px}#faxes td:nth-child(4){white-space:normal}" \
     "body.c .shell .menu a.sel:hover:not(.nested){color:var(--ink)}" \
     ".c h2 a:hover{color:white}" \
     ".c .rail>section h2{background:#ffcf73;color:#302816}"
@@ -383,6 +386,7 @@
 #define PAGE_TAB_PROFILES 16
 #define PAGE_TAB_PPP 17
 #define PAGE_TAB_L2TP 18
+#define PAGE_TAB_FAX 19
 /* The box has an FXO line (the HT813): its dial-out modem gets a page, Modem
  * (FXO), and the page of the phone ports' modem is called Modem (FXS).
  * Set once at start (settings_set_fxo); defined in status.c. */
@@ -418,7 +422,7 @@ void page_rail(sbuf_t *b, const char *help);
 #define PAGE_RAIL_END "</div></div>"
 
 /* The pages' one script, served at /ui.js (the policy allows script from
- * the box only, none inline). It does six things, and without it every
+ * the box only, none inline). It does seven things, and without it every
  * page still works:
  * - an Add button that names a template (data-tpl) puts a copy of it into
  *   its table (data-rows), the IDX in its field names replaced by the next
@@ -441,7 +445,8 @@ void page_rail(sbuf_t *b, const char *help);
  *   it, the graph of the report and spectrum of the same reply, as in the
  *   live graph's window. Copy and Close are under all; Copy
  *   copies the text alone from any tab (the text's panel, when not
- *   shown, is put off the screen, so that it can still be selected);
+ *   shown, is put off the screen, so that it can still be selected). The log
+ *   of a fax (/fax/log) is shown alone, without tabs;
  * - a link marked data-form (the Dreamcast Now profile's Edit profile)
  *   opens a window of the same kind with the form of the page it leads to
  *   (its form id=dcp), Close and Esc, Tab round inside; Save posts it
@@ -458,7 +463,13 @@ void page_rail(sbuf_t *b, const char *help);
  *   while the page is visible: the cells v-KEY and m-KEY, the ratings' dots
  *   r-KEY, each a button that opens a popup with the limits, and the graph
  *   (id="spectrum"), whose Enlarge button opens it in a window with the sent
- *   signal, the range since the window was opened, and the table of tones. */
+ *   signal, the range since the window was opened, and the table of tones;
+ * - the page of faxes (id="faxes") asks for /fax.json every 4 s, in a call
+ *   every second. The page coming in is drawn on a canvas as its coded
+ *   octets arrive (/fax/live, decoded here), and the list is read again when
+ *   data-seq is behind. View (data-fax) opens a window with every page of a
+ *   fax drawn, and saves a page as PNG or the fax as PDF, both made here;
+ *   without the script the TIFF link is what there is. */
 #define PAGE_JS \
     "(function(){\n" \
     "var d=document,pop=null,from=null,ask=0,graph=null,last=null,timer=0,rates=['good','fair','poor'],box=d.getElementById('statusDetails');\n" \
@@ -706,7 +717,7 @@ void page_rail(sbuf_t *b, const char *help);
     " var r=new XMLHttpRequest(),mine=++ask;\n" \
     " r.onreadystatechange=function(){\n" \
     "  if(r.readyState!==4||mine!==ask)return;\n" \
-    "  if(r.status===200&&/^text\\/plain/.test(r.getResponseHeader('Content-Type')||''))show(r.responseText,a.href.indexOf('/live')<0?a.href.split('?')[1]:'',a.className==='thumb');\n" \
+    "  if(r.status===200&&/^text\\/plain/.test(r.getResponseHeader('Content-Type')||''))show(r.responseText,a.pathname!=='/fax/log'&&a.href.indexOf('/live')<0?a.href.split('?')[1]:'',a.className==='thumb');\n" \
     "  else window.location.href=a.href;\n" \
     " };\n" \
     " r.open('GET',a.href,true);r.send();\n" \
@@ -987,6 +998,221 @@ void page_rail(sbuf_t *b, const char *help);
     " };\n" \
     " r.open('GET',window.location.pathname,true);r.send();\n" \
     "}\n" \
+    /* T.4 and T.6 pages (w pixels across; coding 0 MH, 1 MR, 2 MMR) decoded as
+     * their octets come, with the same result as libv90mfax's decoder:
+     * row(change positions from white on, number, damaged). A damaged row is
+     * the last good one again, and two-dimensional rows after it are damaged
+     * too, until a one-dimensional one; MMR ends at its first damaged row.
+     * end() gives a last row that was cut off.
+     * state: 0 a run, 1 a mode, 2 the tag after EOL, 3 before EOL, 4 the end;
+     * have: 1 something of this row, 2 it is damaged; last: the length of the
+     * last code word, whose final zeros may belong to an EOL.
+     * T: the code words of white, then black runs, 104 each (0 to 63, 64 to
+     * 2560 in steps of 64): a hexadecimal digit of length, two of value */ \
+    "function faxdec(w,coding,row){\n" \
+    " var T='83560740740840b40c40e40f51351450750860860363463562a62b72770c70871770370472872b71372471880280381a81b81281381481581681782882982a82b82c82d80480580a80b85285385485582482585885985a85b84a84b832833" \
+    "83451b5126177378368378648658688679cc9cd9d29d39d49d59d69d79d89d99da9db99899999a61899bb08b0cb0dc12c13c14c15c16c17c1cc1dc1ec1fa37302203202303403402503605604704705707804807918a17a18a08b67b68b6cb37b28b17b18" \
+    "ccaccbcccccdc68c69c6ac6bcd2cd3cd4cd5cd6cd7c6cc6dcdacdbc54c55c56c57c64c65c52c53c24c37c38c27c28c58c59c2bc2cc5ac66c67a0fcc8cc9c5bc33c34c35d6cd6dd4ad4bd4cd4dd72d73d74d75d76d77d52d53d54d55d5ad5bd64d65b08b0cb0dc12c13c14c15c16c17c1cc1dc1ec1f',\n" \
+    "  code=[{},{}],buf=[],nb=0,p=0,ref=[w,w,w],cur=[],rows=0,bad=0,ended=false,state=0,lost=coding===1,have=0,zeros=0,last=0,eols=0,a=0,c=0,b=0,runs=0,i,k,x;\n" \
+    " for(k=0;k<2;k++)for(i=0;i<104;i++){x=T.substr((k*104+i)*3,3);code[k][parseInt(x.charAt(0),16)*8192+parseInt(x.substr(1),16)]=i<64?i:(i-63)*64;}\n" \
+    " function bit(q){return q<nb?buf[q>>3]>>(q&7)&1:0;}\n" \
+    " function take(n){last=n;p+=n;}\n" \
+    " function start(two){state=two?1:0;a=two?-1:0;c=b=runs=have=last=0;cur=[];}\n" \
+    " function give(e){\n" \
+    "  rows++;\n" \
+    "  if(e){bad++;lost=true;}else{cur.push(w,w,w);ref=cur;cur=[];lost=false;}\n" \
+    "  row(ref,rows-1,e?1:0);\n" \
+    " }\n" \
+    " function change(){c^=1;if(a<w)if(cur.length&&cur[cur.length-1]===a)cur.pop();else cur.push(a);}\n" \
+    " function find(f){while(ref[f]<=a)f+=2;return f;}\n" \
+    " function leave(h){\n" \
+    "  have=h;zeros=0;state=3;\n" \
+    "  if(coding<2||!h)return 1;\n" \
+    "  give(h>1);if(h>1)state=4;else start(1);\n" \
+    "  return 1;\n" \
+    " }\n" \
+    " function step(){\n" \
+    "  var n=nb-p,z=0,v=0,r;\n" \
+    "  if(state===3){\n" \
+    "   while(p<nb){\n" \
+    "    if(!bit(p++)){zeros++;continue;}\n" \
+    "    if(coding>1){if(zeros<11)leave(2);else if(++eols>1){ended=true;state=4;}zeros=0;return 1;}\n" \
+    "    if(zeros<11){have=2;for(z=p-2-zeros;last-->0&&!bit(z--);)zeros++;}\n" \
+    "    last=0;\n" \
+    "    if(zeros<11){zeros=0;continue;}\n" \
+    "    if(have===1||have&&(rows||eols)){give(have>1);eols=0;}\n" \
+    "    if(++eols>5){ended=true;state=4;}else if(coding){have=0;state=2;}else start(0);\n" \
+    "    return 1;\n" \
+    "   }\n" \
+    "   return 0;\n" \
+    "  }\n" \
+    "  if(state===2){if(!n)return 0;start(!bit(p++));return 1;}\n" \
+    "  while(z<8&&!bit(p+z))z++;\n" \
+    "  if(state&&lost)return z>7&&n<8?0:leave(z>7?0:2);\n" \
+    "  if(z>7-state)return n<8-state?0:leave(have?2:0);\n" \
+    "  if(!state){\n" \
+    "   for(z=0;r===undefined&&z<13;)v=v*2+bit(p+z++),r=code[c][z*8192+v];\n" \
+    "   if(n<z)return 0;\n" \
+    "   have=1;if(r===undefined)return leave(2);\n" \
+    "   take(z);a+=r;\n" \
+    "   if(a>w)return leave(2);\n" \
+    "   if(r>63)return 1;\n" \
+    "   change();\n" \
+    "   if(runs){if(--runs)return 1;state=1;if(a<w)b=find(b);}\n" \
+    "   return a===w?leave(1):1;\n" \
+    "  }\n" \
+    "  if(n<(z&&z!==2&&z!==3?z+2:z+1))return 0;\n" \
+    "  have=1;\n" \
+    "  if(z===2){take(3);if(a<0)a=0;runs=2;state=0;return 1;}\n" \
+    "  if(z===3){take(4);a=ref[b+1];if(a>=w)return leave(2);b=find(b+2);return 1;}\n" \
+    "  if(z===6)return leave(2);\n" \
+    "  v=ref[b];\n" \
+    "  if(z){r=z>1?z-2:1;v+=bit(p+z+1)?r:-r;take(z+2);}else take(1);\n" \
+    "  if(v<=a||v>w)return leave(2);\n" \
+    "  a=v;change();\n" \
+    "  if(a===w)return leave(1);\n" \
+    "  b=find(b?b-1:1);\n" \
+    "  return 1;\n" \
+    " }\n" \
+    " start(coding>1);\n" \
+    " return {put:function(u){for(var i=0;i<u.length;i++)buf.push(u[i]);nb=buf.length*8;while(state<4&&step());},\n" \
+    "  end:function(){\n" \
+    "   if(coding<2&&eols>1&&(state<2||have>1))have=0;else if(state<2){while(!have&&p<nb)have=bit(p++);if(have)give(1);}else if(state===3&&have)give(have>1);\n" \
+    "   state=4;return {rows:rows,bad:bad,ended:ended};\n" \
+    "  },octets:function(){return buf;}};\n" \
+    "}\n" \
+    /* a PDF of the coded octets, the bits of each turned round. MH and MR
+     * begin at the first EOL, eleven zeros and a one: s is its first bit, z
+     * counts zeros, and what stands before it in its octet becomes zeros. MMR,
+     * and a page without an EOL, are whole. */ \
+    "function faxpdf(pages){\n" \
+    " var out=[],off=[],n=0,i,j,p,s,b,z;\n" \
+    " function t(x){for(var k=0;k<x.length;k++)out.push(x.charCodeAt(k));}\n" \
+    " function obj(x){off.push(out.length);n++;t(n+' 0 obj\\n'+x);}\n" \
+    " t('%PDF-1.4\\n');for(s=[],i=0;i<pages.length;i++)s.push(3+i*3+' 0 R');\n" \
+    " obj('<</Type/Catalog/Pages 2 0 R>>\\nendobj\\n');obj('<</Type/Pages/Count '+pages.length+'/Kids['+s.join(' ')+']>>\\nendobj\\n');\n" \
+    " for(i=0;i<pages.length;i++){\n" \
+    "  p=pages[i];var W=(p.w*2834.6/p.x).toFixed(1),H=(p.h*2834.6/p.y).toFixed(1),c='q '+W+' 0 0 '+H+' 0 0 cm/I Do Q';\n" \
+    "  obj('<</Type/Page/Parent 2 0 R/MediaBox[0 0 '+W+' '+H+']/Contents '+(n+3)+' 0 R/Resources<</XObject<</I '+(n+2)+' 0 R>>>>>>\\nendobj\\n');\n" \
+    "  s=z=0;if(p.k<2)for(j=0;j<p.o.length*8;j++)if(!(p.o[j>>3]>>(j&7)&1))z++;else if(z>10){s=j-11;break;}else z=0;\n" \
+    "  obj('<</Type/XObject/Subtype/Image/Width '+p.w+'/Height '+p.h+'/BitsPerComponent 1/ColorSpace/DeviceGray/Filter/CCITTFaxDecode/DecodeParms<</K '+(p.k>1?-1:p.k)+'/Columns '+p.w+'/Rows '+p.h+'>>/Length '+(p.o.length-(s>>3))+'>>stream\\n');\n" \
+    "  for(j=s>>3;j<p.o.length;j++){b=p.o[j];if(j===s>>3)b=b>>(s&7)<<(s&7);b=(b&15)<<4|b>>4;b=(b&51)<<2|b>>2&51;out.push((b&85)<<1|b>>1&85);}\n" \
+    "  t('\\nendstream\\nendobj\\n');obj('<</Length '+c.length+'>>stream\\n'+c+'\\nendstream\\nendobj\\n');\n" \
+    " }\n" \
+    " b=out.length;t('xref\\n0 '+(n+1)+'\\n0000000000 65535 f \\n');for(i=0;i<n;i++)t(('000000000'+off[i]).slice(-10)+' 00000 n \\n');\n" \
+    " t('trailer<</Size '+(n+1)+'/Root 1 0 R>>\\nstartxref\\n'+b+'\\n%%EOF\\n');\n" \
+    " return new Uint8Array(out);\n" \
+    "}\n" \
+    "function save(name,blob){\n" \
+    " var a=make('a','','',d.body);a.href=URL.createObjectURL(blob);a.download=name;a.click();d.body.removeChild(a);\n" \
+    " setTimeout(function(){URL.revokeObjectURL(a.href);},9999);\n" \
+    "}\n" \
+    /* A page on a canvas in box: its octets are at url, g is its coding,
+     * pixels across, pixels a metre across and down. more()
+     * fetches what has come since, then calls done(whole page here). */ \
+    "function faxview(box,url,g){\n" \
+    " var c=make('canvas','faxpage','',box),x,im,w=g[1],h=600,seen=0,at=0,busy=false,whole=false,rep=Math.max(1,Math.round(g[2]/g[3])),dec;\n" \
+    " function shape(){c.style.aspectRatio=w/g[2]+'/'+h/rep/g[3];}\n" \
+    " function size(k){var o=make('canvas','','',d.createElement('div'));o.width=w;o.height=Math.max(1,seen);o.getContext('2d').drawImage(c,0,0);h=c.height=k;x.fillStyle='#fff';x.fillRect(0,0,w,h);x.drawImage(o,0,0);shape();}\n" \
+    " c.width=w;c.height=h;x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,w,h);im=x.createImageData(w,rep);shape();\n" \
+    " dec=faxdec(w,g[0],function(r,y,bad){\n" \
+    "  var a=im.data,q,i,k,v,o=0,j;if((y+1)*rep>h)size(h+600);\n" \
+    "  for(j=0;j<rep;j++)for(q=i=0;i<=r.length;i++){k=i<r.length?r[i]:w;v=i&1?0:255;for(;q<k;q++){a[o++]=v;a[o++]=a[o++]=bad?v>>1:v;a[o++]=255;}}\n" \
+    "  x.putImageData(im,0,y*rep);seen=(y+1)*rep;\n" \
+    " });\n" \
+    /* the tint of damaged rows leaves red as it is */ \
+    " function plain(){\n" \
+    "  var o=d.createElement('canvas'),g,m,a,i;o.width=w;o.height=c.height;g=o.getContext('2d');\n" \
+    "  m=x.getImageData(0,0,w,c.height);a=m.data;for(i=0;i<a.length;i+=4)a[i+1]=a[i+2]=a[i];g.putImageData(m,0,0);return o;\n" \
+    " }\n" \
+    " return {plain:plain,dec:dec,more:function(done){\n" \
+    "  if(busy||whole)return;busy=true;\n" \
+    "  var r=new XMLHttpRequest();\n" \
+    "  r.onloadend=function(){\n" \
+    "   busy=false;if(r.status!==200)return done(false);\n" \
+    "   var u=new Uint8Array(r.response);at+=u.length;dec.put(u);whole=r.getResponseHeader('X-Fax-End')==='1';\n" \
+    "   if(whole)dec.end();if(whole&&seen)size(seen);\n" \
+    "   done(whole,u.length);\n" \
+    "  };\n" \
+    "  r.open('GET',url+'&from='+at,true);r.responseType='arraybuffer';r.send();\n" \
+    " }};\n" \
+    "}\n" \
+    "function faxes(){\n" \
+    " var sec=d.getElementById('faxes'),state={faxes:[],calls:[]},lines={};\n" \
+    " if(!sec||!window.Uint8Array)return;\n" \
+    " function fax(id){for(var i=0;i<state.faxes.length;i++)if(state.faxes[i].id===id)return state.faxes[i];}\n" \
+    " function list(fresh){\n" \
+    "  if(fresh){sec.parentNode.replaceChild(fresh,sec);sec=fresh;}\n" \
+    "  var b=sec.querySelectorAll('[data-fax]'),f=sec.querySelectorAll('form'),i;\n" \
+    "  for(i=0;i<b.length;i++){b[i].hidden=false;b[i].onclick=function(){from=this;view(+this.getAttribute('data-fax'));};}\n" \
+    "  for(i=0;i<f.length;i++)f[i].onsubmit=function(e){return !!(e.submitter&&e.submitter.formAction.slice(-5)==='/post')||window.confirm('Delete this fax? It is kept nowhere else on the box.');};\n" \
+    " }\n" \
+    " function reload(){\n" \
+    "  var r=new XMLHttpRequest();\n" \
+    "  r.onload=function(){var s=new DOMParser().parseFromString(r.responseText,'text/html').getElementById('faxes');if(s)list(d.importNode(s,true));};\n" \
+    "  r.open('GET','/fax',true);r.send();\n" \
+    " }\n" \
+    " function fetched(id){\n" \
+    "  var r=new XMLHttpRequest();r.open('POST','/fax/done',true);r.setRequestHeader('Content-Type','application/x-www-form-urlencoded');r.send('id='+id);\n" \
+    " }\n" \
+    " function view(id){\n" \
+    "  var f=fax(id);if(!f||!f.pages.length)return;close();\n" \
+    "  pop=make('div','ov','',d.body);\n" \
+    "  var dialog=pop,w=make('div','pop fax','',pop),t=make('h2','','Fax'+(f.from?' from '+f.from:''),w),x=make('button','','Close',t),bar=make('div','tabs','',w),all=[],pdf,a;\n" \
+    "  w.setAttribute('role','dialog');w.setAttribute('aria-modal','true');w.setAttribute('aria-label','Fax');\n" \
+    "  x.onclick=close;pop.onclick=function(e){if(e.target===pop)close();};pop.stops=[x];x.focus();\n" \
+    "  function page(n){\n" \
+    "   var g=f.pages[n-1];\n" \
+    "   if(!g){\n" \
+    "    if(f.state!==2)return;\n" \
+    "    pdf=make('button','secondary','Download PDF',bar);a=make('a','','Download TIFF',bar);a.href='/fax/tiff?id='+id;\n" \
+    "    pop.stops.splice(1,0,pdf,a);\n" \
+    "    pdf.onclick=function(){save('fax-'+id+'.pdf',new Blob([faxpdf(all)],{type:'application/pdf'}));fetched(id);};\n" \
+    "    return;\n" \
+    "   }\n" \
+    "   var p=make('div','pic','',w),head=make('p','spread','Page '+n+' of '+f.pages.length+(g[6]===3?', not confirmed to the sender':'')+(g[8]?', incomplete (no end mark)':''),p),v=faxview(p,'/fax/data?id='+id+'&page='+n,g);\n" \
+    "   v.more(function got(whole,k){\n" \
+    "    if(dialog!==pop)return;\n" \
+    "    if(!whole&&k)return v.more(got);\n" \
+    "    var e=v.dec.end(),b=make('button','','Save as PNG',head);\n" \
+    "    if(e.bad)head.firstChild.data+=', '+e.bad+' damaged row'+(e.bad>1?'s':'');\n" \
+    "    pop.stops.push(b);b.onclick=function(){v.plain().toBlob(function(o){save('fax-'+id+'-'+n+'.png',o);if(f.pages.length===1&&f.state===2)fetched(id);});};\n" \
+    "    if(e.rows)all.push({w:g[1],h:e.rows,k:g[0],x:g[2],y:g[3],o:v.dec.octets()});\n" \
+    "    page(n+1);\n" \
+    "   });\n" \
+    "  }\n" \
+    "  page(1);\n" \
+    " }\n" \
+    " function calls(){\n" \
+    "  var here={},i,c,l,n,k;\n" \
+    "  for(i=0;i<state.calls.length;i++){\n" \
+    "   c=state.calls[i];here[c.port]=1;l=lines[c.port];\n" \
+    "   if(!l){\n" \
+    "    l=lines[c.port]={box:d.createElement('section')};sec.parentNode.insertBefore(l.box,sec);\n" \
+    "    make('h2','','Line '+c.port+': receiving a fax',l.box);l.text=make('p','','',l.box);l.text.setAttribute('role','status');l.pic=make('div','faxlive','',l.box);\n" \
+    "   }\n" \
+    "   n=c.page;\n" \
+    "   l.text.textContent=['Starting','Agreeing on how to send','Testing the line','Receiving page '+n,'Between pages'][n||c.phase!==3?c.phase:0]+\n" \
+    "    (c.rate?', '+({1:'V.27ter ',2:'V.29 ',4:'V.17 '}[c.mod]||'')+c.rate+' bit/s':'')+(c.ecm?', error correction':'')+(c.from?', from '+c.from:'')+(c.dbm0?', level '+c.dbm0+' dBm0':'')+(c.snr10>0?', SNR '+(c.snr10/10).toFixed(1)+' dB':'')+\n" \
+    "    (c.frames?', '+c.frames+' frames'+(c.bad?' and '+c.bad+' damaged':''):'')+(c.rows?', '+c.rows+' rows'+(c.badrows?' and '+c.badrows+' damaged':''):'')+(c.trains?', trainings '+c.trains+(c.failed?', '+c.failed+' failed':''):'')+', '+c.s+' s';\n" \
+    "   if(n){\n" \
+    "    if(l.id!==c.view){l.id=c.view;l.pic.textContent='';l.view=faxview(l.pic,'/fax/live?port='+c.port+'&view='+c.view,c.form);}\n" \
+    "    l.view.more(function(){});\n" \
+    "   }\n" \
+    "  }\n" \
+    "  for(k in lines)if(!here[k]){lines[k].box.parentNode.removeChild(lines[k].box);delete lines[k];}\n" \
+    " }\n" \
+    " function poll(){\n" \
+    "  var r=new XMLHttpRequest();\n" \
+    "  r.onloadend=function(){\n" \
+    "   try{if(r.status===200){state=JSON.parse(r.responseText);calls();if(!pop&&state.seq!==+sec.getAttribute('data-seq'))reload();}}catch(e){}\n" \
+    "   setTimeout(poll,state.calls.length?1000:4000);\n" \
+    "  };\n" \
+    "  r.open('GET','/fax.json',true);r.send();\n" \
+    " }\n" \
+    " list();poll();\n" \
+    "}\n" \
+    "faxes();\n" \
     "function again(ms){\n" \
     " if(!box&&!d.getElementById('calls'))return;\n" \
     " clearTimeout(timer);\n" \

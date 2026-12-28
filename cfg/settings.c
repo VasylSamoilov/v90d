@@ -25,6 +25,7 @@ enum {
     F_TXLEVEL, F_V90LEVEL,          /* the Modem page: the transmit level, and V.90's and V.92's highest */
     F_DIAGURL, F_DIAGHDR, F_DIAGTOKEN, F_DIAGTOKCLR,   /* manual uploads */
     F_AUTO, F_FULL, F_DIAGFORM, F_REC2, F_DAILY, F_DAILYFORM, F_LNS, F_TUNNEL, F_TUNCLEAR, F_REALM,
+    F_FAXNUM, F_FAXID, F_FAXMAX, F_FAXURL, F_FAXUSER, F_FAXSECRET, F_FAXDEL, F_FAXKEEP, F_FAXPAGES,    /* the Fax page */
     F_OPT, F_OPT_LAST = F_OPT + CFG_OPT_COUNT - 1,     /* the Modem page: the further switches, CFG_OPT_* (names: cfg_opt_key) */
     F_COUNT,
     F_USER = 128, F_PASS = 200,     /* plus the row */
@@ -69,6 +70,9 @@ static const field_t fields[F_COUNT] = {
     FS("diag_token_clear", "diag"), FS("diag_auto", "diag"), FS("diag_full", "diag"), FS("diag_form", "diag"),
     FS("startup_recording2", "modem2"), FS("daily", "system"), FS("daily_form", "system"),
     FK("lns", K_LNS), FS("tunnel_secret", "services"), FS("tunnel_clear", "services"), FS("realm", "services"),
+    FS("fax_number", "fax"), FS("fax_id", "fax"), FK("fax_speed", K_FAX_MAX),
+    FS("fax_post_url", "fax"), FS("fax_post_user", "fax"), FS("fax_post_secret", "fax"),
+    FK("fax_post_delete", K_FAX_DELETE), FK("fax_keep_hours", K_FAX_KEEP), FK("fax_max_pages", K_FAX_PAGES),
 };
 
 static const char *const t_tones[] = { "North America", "Europe" };
@@ -85,6 +89,7 @@ static const char *const t_satmatch[] = { "Off: direct only (dial 0 to wait, #a*
 static const char *const t_v34pre[CFG_V34PRE_COUNT] = { "On, as V.34 asks", "Off (not V.34): for a caller that fails with it", "On, at most 28800 at 3429 baud: for a caller that fails faster" };
 static const char *const t_v8[] = { "Off", "Automatic negotiation" };
 static const char *const t_v42[] = { "Off", "LAPM when supported" };
+static const char *const t_faxdel[] = { "Off: it stays until its room is needed", "On: once the server has it" };
 static const char *const t_mnp[] = { "Off", "On" };
 static const char *const t_v42bis[] = { "Off", "V.42bis or V.44" };
 static const char *const t_comp[] = { "Off", "Deflate or MPPC" };
@@ -321,6 +326,7 @@ static const struct { const char *path, *title; } pages[SETTINGS_PAGES] = {
     { "/services", "services" }, { "/dialout", "modem (FXO)" }, { "/radius", "RADIUS" },
     { "/diagnostics", "Diagnostics" }, { "/webtv", "WebTV" },
     { "/profiles", "Modem Profiles" }, { "/ppp", "Internet / PPP" }, { "/l2tp", "L2TP" },
+    { "/fax", "fax" },
 };
 
 const char *settings_page_path(int page)
@@ -352,6 +358,9 @@ int settings_page_of(const char *path, size_t len)
 
 static settings_svc_rows_fn svc_rows;
 void settings_set_svc_rows(settings_svc_rows_fn fn) { svc_rows = fn; }
+static settings_fax_fn fax_list;
+void settings_set_fax(settings_fax_fn fn) { fax_list = fn; }
+#define FAX_FORM_MAX 5120       /* the rest of the Fax page, after the list */
 
 static char dcnow_box[65];
 void settings_set_dcnow(const char *box)
@@ -516,11 +525,11 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
              page == SETTINGS_PROFILES ? PAGE_TAB_PROFILES : page == SETTINGS_PPP ? PAGE_TAB_PPP :
              page == SETTINGS_L2TP ? PAGE_TAB_L2TP : page == SETTINGS_DIAG ? PAGE_TAB_DIAG : page == SETTINGS_WEBTV ? PAGE_TAB_WEBTV :
              page == SETTINGS_CONSOLES ? PAGE_TAB_CONSOLES : page == SETTINGS_SERVICES ? PAGE_TAB_SERVICES
-             : page == SETTINGS_DIALOUT ? PAGE_TAB_FXO : page == SETTINGS_RADIUS ? PAGE_TAB_RADIUS : page ? page : -1, NULL);
+             : page == SETTINGS_FAX ? PAGE_TAB_FAX : page == SETTINGS_DIALOUT ? PAGE_TAB_FXO : page == SETTINGS_RADIUS ? PAGE_TAB_RADIUS : page ? page : -1, NULL);
     if (page) {
         static const char *const titles[SETTINGS_PAGES] = {
             "Settings", "Line Settings", "Modem Settings", "PPP Users", "Network", "System", "", "",
-            "Consoles", "", "Numbers", "Modem (FXO)", "RADIUS", "Diagnostics", "WebTV", "Modem Profiles", "Internet / PPP", "L2TP"
+            "Consoles", "", "Numbers", "Modem (FXO)", "RADIUS", "Diagnostics", "WebTV", "Modem Profiles", "Internet / PPP", "L2TP", "Fax"
         };
         sb_puts(&b, "<div class=head><h1>"); sb_puts(&b, titles[page]); sb_puts(&b, "</h1>");
         if (page == SETTINGS_USERS) sb_puts(&b, "<a href=/radius>RADIUS settings</a>");
@@ -564,6 +573,9 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
         case SETTINGS_LINE: help = "<p><b>Telephone line</b><br>Set the number a caller dials, the service to answer with and how long to ring.</p>"; break;
         case SETTINGS_RADIUS: help = "<p><b>RADIUS server</b><br>The server checks remote accounts before the local list.</p>"
             "<p><b>Pre-authentication</b><br>Assign RADIUS to a number to check the dialed digits before answering. An authenticated accept selects local PPP or an IPv4 L2TP tunnel. Rejection or timeout returns busy.</p>"; break;
+        case SETTINGS_FAX:
+            help = "<p><b>Receiving</b><br>Dial the fax number from a fax machine on either line. Black and white, V.27ter, V.29 and V.17 up to 14400 bit/s, with or without error correction.</p>"
+                   "<p><b>Storage</b><br>Faxes are kept in memory only: a restart or a firmware update loses them. A fax you downloaded makes room for new ones, the oldest first. One you did not is never dropped for room: when none is left, callers hear busy tone. Set a time to keep faxes to have old ones deleted.</p>"; break;
         case SETTINGS_NETWORK: help = "<p><b>Ethernet</b><br>Use DHCP for automatic addressing. A new address can change how you reach this page.</p>"; break;
         case SETTINGS_PROFILES:
             help = "<p><b>Default</b><br>Use the settings of the line that answered.</p>"
@@ -601,6 +613,8 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
     } else if (saved) {
         sb_puts(&b, "<p><b>Settings saved.</b></p>\n");
     }
+    if (page == SETTINGS_FAX && fax_list && b.len + FAX_FORM_MAX < b.cap)
+        b.len += fax_list(b.p + b.len, b.cap - b.len - FAX_FORM_MAX);
     sb_puts(&b, "<form method=\"post\" action=\""); sb_puts(&b, pages[own].path); sb_puts(&b, "\">\n");
     /* Enter in a field presses the form's first button: a Save first, out of
      * sight, so that it is never the Add button of a table */
@@ -811,6 +825,40 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
         sb_puts(&b, " Authentication on the Users page is none just now: nobody logs in, so the server"
                     " is not asked.");
     sb_puts(&b, " A change takes effect at the next login.</p></section>\n");
+    }
+    if (page == SETTINGS_FAX) {
+    sb_puts(&b, "<section><h2>Settings</h2>\n<table>\n");
+    row_open(&b, "Fax number");
+    in_open(&b, "text", fields[F_FAXNUM].name, -1, 16, CFG_SVC_NUMBER_MAX);
+    sb_puts(&b, " value=\""); sb_html(&b, c->fax_number, sizeof c->fax_number, 0); sb_puts(&b, "\">");
+    row_close(&b, "3 to 15 digits, on either line; empty: no faxes");
+    row_open(&b, "Our identification");
+    in_open(&b, "text", fields[F_FAXID].name, -1, 22, CFG_FAX_ID_MAX);
+    sb_puts(&b, " value=\""); sb_html(&b, c->fax_id, sizeof c->fax_id, 0); sb_puts(&b, "\">");
+    row_close(&b, "shown by the sending machine: digits, + and blanks; empty: the fax number");
+    row_open(&b, "Highest speed");
+    sb_puts(&b, "<select name=\""); sb_puts(&b, fields[F_FAXMAX].name); sb_puts(&b, "\">");
+    for (i = CFG_FAX_SPEEDS - 1; i >= 0; i--) option(&b, cfg_fax_speeds[i], c->fax_max, NULL);
+    sb_puts(&b, "</select> bit/s");
+    row_close(&b, "a lower one can help on a bad line");
+    in_int(&b, "Pages of a fax", F_FAXPAGES, c->fax_pages, "1 to 100 at most; the page after that is not confirmed, and the call ends");
+    in_int(&b, "Keep faxes for", F_FAXKEEP, c->fax_keep, "hours, up to 8760; 0: no limit. Then they are deleted, <b>also those nobody has downloaded and those not sent yet</b>");
+    sb_puts(&b, "</table></section>\n<section><h2>Send Received Faxes</h2>\n<table>\n");
+    row_open(&b, "Send to");
+    in_open(&b, "text", fields[F_FAXURL].name, -1, 40, CFG_DIAG_URL_MAX);
+    sb_puts(&b, " value=\""); sb_html(&b, c->fax_post_url, sizeof c->fax_post_url, 0); sb_puts(&b, "\">");
+    row_close(&b, "ftp://server/folder, https://server/path or http://server/path; a port: server:2121. Empty: nowhere");
+    row_open(&b, "User name");
+    in_open(&b, "text", fields[F_FAXUSER].name, -1, 22, CFG_SECRET_MAX);
+    sb_puts(&b, " value=\""); sb_html(&b, c->fax_post_user, sizeof c->fax_post_user, 0); sb_puts(&b, "\">");
+    row_close(&b, "https and http: empty sends the password as a bearer token");
+    row_open(&b, "Password");
+    in_password(&b, fields[F_FAXSECRET].name, -1);
+    row_close(&b, c->fax_post_secret[0] ? "A password is set. Empty: keep it; it goes when the address changes." : "No password is set.");
+    in_select(&b, "Delete after sending", F_FAXDEL, c->fax_post_delete, cfg_n_onoff, t_faxdel, 2);
+    sb_puts(&b, "</table><p>Each fax is sent as a TIFF file when both lines are free, and tried again until the server has it."
+                " With ftp:// and http:// the password and the fax are not encrypted: anyone on the way can read them."
+                " https:// needs a server with a Let's Encrypt certificate.</p></section>\n");
     }
     if (ON(SETTINGS_NETWORK)) {
     sb_puts(&b, "<section><h2>Ethernet</h2>\n<table>\n");
@@ -1038,6 +1086,7 @@ typedef struct {
     char        admin_pw[CFG_SECRET_MAX + 1];
     char        rad_secret[CFG_SECRET_MAX + 1];   /* the RADIUS secret as posted, "" = keep */
     char        tunnel_secret[CFG_SECRET_MAX + 1];
+    char        fax_secret[CFG_SECRET_MAX + 1];
     char        diag_token[CFG_SECRET_MAX + 1];   /* the upload token as posted, "" = keep */
     char        wtv_addr[VAL_MAX + 1];      /* the WebTV server's address as posted (F_WTVADDR) */
     int         invalid;
@@ -1065,6 +1114,8 @@ static const char *key_of(const form_t *f, int fi)
     /* the RADIUS page's fields carry the section in their names */
     if (fi == F_RADON) return "enabled";
     if (fi > F_RADON && fi <= F_RADREQMA) return fields[fi].name + 7;
+    if (fi == F_FAXMAX) return "max_speed";
+    if (fi >= F_FAXDEL && fi <= F_FAXPAGES) return fields[fi].name + 4;
     /* and the upload's, in [diag] */
     if (fi == F_DIAGURL || fi == F_DIAGHDR || fi == F_DIAGTOKEN) return fields[fi].name + 5;
     return fname(fi);
@@ -1286,6 +1337,19 @@ static void set_field(form_t *f, int fi, const char *v, size_t len)
         memset(c->line_number, 0, sizeof c->line_number);
         if (strcmp(v, "any") != 0) memcpy(c->line_number, v, len);
         break;
+    case F_FAXNUM:
+    case F_FAXID:
+    case F_FAXURL:
+    case F_FAXUSER: {
+        char *to = fi == F_FAXNUM ? c->fax_number : fi == F_FAXID ? c->fax_id : fi == F_FAXURL ? c->fax_post_url : c->fax_post_user;
+        size_t max = fi == F_FAXNUM ? CFG_SVC_NUMBER_MAX : fi == F_FAXID ? CFG_FAX_ID_MAX : fi == F_FAXURL ? CFG_DIAG_URL_MAX : CFG_SECRET_MAX;
+        while (len && *v == ' ') { v++; len--; }
+        while (len && v[len - 1] == ' ') len--;
+        if (len > max) { fail(f, "[fax] %s: longer than %d characters", fields[fi].name + 4, (int)max); break; }
+        memset(to, 0, max + 1);
+        memcpy(to, v, len);
+        break;
+    }
     case F_DCHOST:
         if (len >= sizeof c->dc.host) { fail(f, "[%s] dreamcast_host: server name too long", sec_of(f, fi)); break; }
         memset(c->dc.host, 0, sizeof c->dc.host);
@@ -1307,6 +1371,10 @@ static void set_field(form_t *f, int fi, const char *v, size_t len)
             fail(f, "[radius] secret: longer than %d octets", CFG_SECRET_MAX);
         else
             memcpy(f->rad_secret, v, len + 1);
+        break;
+    case F_FAXSECRET:
+        if (len > CFG_SECRET_MAX) fail(f, "[fax] post_secret: longer than %d characters", CFG_SECRET_MAX);
+        else memcpy(f->fax_secret, v, len + 1);
         break;
     case F_DIAGURL:
         /* blanks around it dropped; what is left is checked with the rest
@@ -1546,7 +1614,7 @@ int settings_apply(const cfg_t *cur, const char *body, size_t len, cfg_t *out,
         }
         /* every value is decoded to VAL_MAX octets (its set_field sees the
          * whole length and refuses one too long), the upload URL to its own */
-        if (decode_max(eq + 1, pl - (size_t)(eq + 1 - pair), val, fi == F_DIAGURL ? CFG_DIAG_URL_MAX : VAL_MAX, &vlen))
+        if (decode_max(eq + 1, pl - (size_t)(eq + 1 - pair), val, fi == F_DIAGURL || fi == F_FAXURL ? CFG_DIAG_URL_MAX : VAL_MAX, &vlen))
             goto bad;
         set_field(&f, fi, val, vlen);
         if (f.bad) goto bad;
@@ -1597,6 +1665,9 @@ int settings_apply(const cfg_t *cur, const char *body, size_t len, cfg_t *out,
         memset(out->tunnel_secret, 0, sizeof out->tunnel_secret);
     else if (f.tunnel_secret[0]) memcpy(out->tunnel_secret, f.tunnel_secret, sizeof f.tunnel_secret);
     if (f.rad_secret[0]) memcpy(out->radius_secret, f.rad_secret, sizeof f.rad_secret);
+    if (f.fax_secret[0]) memcpy(out->fax_post_secret, f.fax_secret, sizeof f.fax_secret);
+    else if (strcmp(out->fax_post_url, cur->fax_post_url)) memset(out->fax_post_secret, 0, sizeof out->fax_post_secret);
+    if (!out->fax_post_url[0]) memset(out->fax_post_secret, 0, sizeof out->fax_post_secret);
     if (f.sw[F_DIAGTOKCLR] == 1 && f.diag_token[0])
         fail(&f, "[diag] upload_token: a new token and diag_token_clear together");
     else if (f.sw[F_DIAGTOKCLR] == 1)

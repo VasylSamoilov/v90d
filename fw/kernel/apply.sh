@@ -110,6 +110,15 @@ add "$tree/drivers/mtd/devices/Kconfig" 'config MTD_DVF99_QSPI
 	depends on ARCH_DVF99
 ' '^endmenu'
 add "$tree/drivers/mtd/devices/Makefile" 'obj-$(CONFIG_MTD_DVF99_QSPI)	+= dvf99-qspi.o dvf99-qspi-core.o'
+# xz's settings for the image: ARM code is words of four octets, which the
+# literal coder follows with lc=2 and lp=2 (xz's own are 3 and 0); the kernel's
+# decoder takes every lc + lp up to 4.
+edit "$tree/scripts/xz_wrap.sh" 's/^\(\tarm)  *BCJ=--arm\) ;;$/\1; LZMA2OPTS=preset=9e,lc=2,lp=2,nice=273 ;;/'
+# The same settings and the ARM branch filter for the initramfs, whose programs
+# are ARM code too. The dictionary is 2 MiB: the kernel allocates it while it
+# unpacks the initramfs, and a larger one saves less than 5 KB more.
+edit "$tree/scripts/Makefile.lib" '/^ *cmd_xzmisc = /s/--check=crc32 .*--lzma2=[^ ]*/--check=crc32 --arm --lzma2=preset=9e,lc=2,lp=2,nice=273,dict=2MiB/'
+grep -q 'cmd_xzmisc = .* --arm .*dict=2MiB' "$tree/scripts/Makefile.lib" || { echo "apply.sh: $tree/scripts/Makefile.lib is not the 6.6 one this edit was written for" >&2; exit 1; }
 # the Obihai OBi200 (Marvell FFxAV)
 # Its ARM926EJ-S says 0x4115926x (architecture field "v5TE", variant 1),
 # which the ARM926 entry (0x4106926x, mask 0xff0ffff0) turns away: match on

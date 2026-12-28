@@ -40,6 +40,8 @@
  *   POST /hangup      body port=N&call=M, a line's Hang up button: sets
  *                     hangup_call (the checks of /restart and of a form;
  *                     409 when that call is not the line's or cannot be ended)
+ *   GET /fax.json, /fax/data, /fax/live, /fax/tiff, /fax/log, POST /fax/done, /fax/delete,
+ *   /fax/post         the received faxes: see httpd_on_fax()
  *   GET, POST /dreamcast/now   the box's Dreamcast Now profile: see
  *                     httpd_on_dcnow()
  *
@@ -164,12 +166,14 @@ typedef struct {
     int audio_port;
     uint32_t audio_call;
     size_t audio_len, audio_off;
+    uint32_t fax_id;             /* a fax's file is being sent after the head in pieces of tx[]; 0: none */
+    size_t   fax_off, fax_len;
     int      file_fd;            /* a file sent after the head in pieces of tx[], or -1 */
     size_t   file_left;          /* its octets not yet read */
     int      post_firmware;      /* return to Firmware after saving the daily check */
     int      post_page;          /* ... or the settings page (settings.h) it came from */
     int      post_login;         /* the body being collected is a login form (1), a VPN profile (2), a Hang up (3)
-                                    or the Dreamcast Now profile (4) */
+                                    or the Dreamcast Now profile (4), a fax downloaded (5), deleted (6) or sent on again (7) */
     int      dcnow;              /* held for the Dreamcast Now profile: its page (1), that after a save (2), a save (3) */
     int      dcnow_theme;        /* the look that request asked for (page_theme) */
     char     rx[HTTPD_REQ_MAX];
@@ -215,6 +219,33 @@ typedef struct {
     const char *(*install)(void *ctx);
     void       *ctx;
 } httpd_fw_t;
+
+/* The received faxes (httpd_on_fax; the daemon's is srv/faxsvc.h). id is a
+ * fax's own number, never used twice. */
+enum { HTTPD_FAX_DONE = 1, HTTPD_FAX_DELETE = 2, HTTPD_FAX_POST = 3 };
+typedef struct {
+    /* the calls in progress and the store, as JSON: the length, or -1 */
+    int    (*json)(void *ctx, char *buf, size_t cap);
+    /* A page's coded octets from `from` on, at most cap: how many, 0 when no
+     * more are there yet, -1 when there is no such page. *end: these were
+     * the last of a page that is complete. */
+    int    (*data)(void *ctx, uint32_t id, int page, uint32_t from, uint8_t *buf, size_t cap, int *end);
+    /* The page coming in on a port (from 1), octets from `from` on, at most
+     * cap: how many; -1 when there is none or its view (/fax.json) is
+     * another one by now */
+    int    (*live)(void *ctx, int port, uint32_t view, uint32_t from, uint8_t *buf, size_t cap);
+    /* The fax as a TIFF file: its octets from `from` on, how many; with buf
+     * NULL the file's length. 0: there is none. */
+    size_t (*tiff)(void *ctx, uint32_t id, size_t from, uint8_t *buf, size_t cap);
+    /* HTTPD_FAX_DONE: it was downloaded; HTTPD_FAX_DELETE; HTTPD_FAX_POST:
+     * sent to [fax] post_url again. -1: not there, or
+     * still coming */
+    int    (*act)(void *ctx, uint32_t id, int what);
+    /* the log of a fax, plain ASCII, or with id 0 of the last call that left
+     * none: the length, or -1 when there is none */
+    int    (*log)(void *ctx, uint32_t id, char *buf, size_t cap);
+    void   *ctx;
+} httpd_fax_t;
 
 /* The owner's side of the Dreamcast Now profile (httpd_on_dcnow; the
  * daemon's is srv/dcnowsvc.h): start a read (user NULL) or a save of user
@@ -264,6 +295,7 @@ typedef struct httpd {
                                     it if it is still that call, and clears it */
     httpd_fw_t      fw;
     httpd_dcnow_t   dcnow;
+    httpd_fax_t     fax;
     struct {                     /* client addresses with recent wrong logins */
         uint32_t    addr;        /* IPv4, host order (0: a client of no known address) */
         int         on;
@@ -334,6 +366,21 @@ void httpd_on_vpn(httpd_t *h, int (*keep)(void *ctx, const char *profile, size_t
  * acceptable 400 with the page, and a malformed one 400. HEAD shows the form
  * without asking the site. */
 void httpd_on_dcnow(httpd_t *h, const httpd_dcnow_t *d);
+/* The received faxes, copied; NULL takes them away (404). All behind the
+ * login (401), by address only while no password is set:
+ *   GET /fax.json                     the calls in progress and the store
+ *   GET /fax/data?id=N&page=P&from=F  a page's coded octets from F on, as many
+ *       as an answer holds; X-Fax-End: 1 when the page is complete with them
+ *   GET /fax/live?port=P&view=V&from=F  the same of the page coming in, with
+ *       what is not sure to be kept yet; 404 when the page began anew
+ *   GET /fax/tiff?id=N                the fax as a file; once all of it has
+ *       gone out, it counts as downloaded (HTTPD_FAX_DONE)
+ *   GET /fax/log?id=N                 how that call went, as text; N 0: the
+ *       last call that left no fax
+ *   POST /fax/done, /fax/delete, /fax/post  body id=N, the checks of every form:
+ *       303 to /fax, or 409
+ * The page itself, /fax, is one of the settings pages. */
+void httpd_on_fax(httpd_t *h, const httpd_fax_t *f);
 /* GET /log: a plain-text diagnostics dump (the daemon's recent log and the
  * kernel's) the owner can read or save and attach to a bug report, so a board
  * that misbehaves need not be opened for a serial console. Behind the same
@@ -381,7 +428,7 @@ int httpd_active(const httpd_t *h);
 
 /* Close the listening socket and every connection. */
 void httpd_close(httpd_t *h);
-/* Stop streaming call audio and release open picture files before flashing. */
+/* Stop streaming call audio and faxes and release open picture files before flashing. */
 void httpd_close_recordings(httpd_t *h);
 
 #endif

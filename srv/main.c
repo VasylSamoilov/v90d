@@ -71,6 +71,7 @@
 #include "dclist.h"
 #include "dcnow.h"
 #include "dcnowsvc.h"
+#include "faxsvc.h"
 #include "upnp.h"
 #include "daemon.h"
 #include "job.h"
@@ -270,7 +271,8 @@ static struct {
 static char rec_json[DIAGJSON_MAX];
 static char rec_ports[32];          /* "line 1", "line 1 and line 2", ...: for the status page */
 
-static size_t full_budget(void)
+/* what the box has to spare, KiB; 0: not known */
+static unsigned long mem_available(void)
 {
     char line[128];
     unsigned long kib = 0;
@@ -281,10 +283,13 @@ static size_t full_budget(void)
         if (!kib) (void)sscanf(line, "MemFree: %lu", &kib);
     }
     fclose(f);
-    return diagcap_budget(kib);
+    return kib;
 }
 
 static unsigned rec_retry;
+static int rec_shared;              /* a full-call recording's memory leaves the faxes their part */
+
+static int fax_memory(void) { return live.fax_number[0] || faxsvc_size(); }
 
 /* The uploader forks with borrowed audio and JSON. Reap it first. The
  * anonymous mapping lets us release every page without first faulting in
@@ -323,6 +328,13 @@ static void rec_ports_fill(int mask, int with_limit)
     rec_ports_limit = rec.full_limit;
 }
 
+/* a recorder of another size than the settings want gives its memory back,
+ * before the faxes' memory is measured */
+static void rec_fit(void)
+{
+    if (rec.buf && (!!rec.full_limit != live.diag_full || (rec.full_limit && rec_shared != fax_memory()))) rec_release(0);
+}
+
 /* Runs in every block with all lines free: the recorder's memory as the
  * settings want it. The status text is rebuilt only when it changes (an
  * snprintf per line per block was most of this function's cost). */
@@ -330,7 +342,7 @@ static void rec_apply(void)
 {
     int i, mask = 0;
     if (fw_job.pid > 0 || fw_restarting) return;
-    if (rec.buf && !!rec.full_limit != live.diag_full) rec_release(0);
+    rec_fit();
     for (i = 0; i < n_ports; i++)
         if (CFG_ON(&S[i].cfg, CFG_OPT_STARTUP_REC)) mask |= 1 << i;
     if (!mask) {
@@ -347,7 +359,10 @@ static void rec_apply(void)
         size_t bytes;
         uint8_t *m;
         if (rec_retry) { rec_retry--; rec_ports[0] = '\0'; return; }
-        bytes = live.diag_full ? full_budget() : DIAGCAP_BYTES;
+        rec_shared = fax_memory();
+        bytes = !live.diag_full ? DIAGCAP_BYTES :
+                rec_shared ? diagcap_budget_fax(mem_available(), (unsigned long)(faxsvc_taken() / 1024), (unsigned long)(faxsvc_size() / 1024)) :
+                diagcap_budget(mem_available());
         m = bytes ? mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) : MAP_FAILED;
         if (m == MAP_FAILED) {
             rec_ports[0] = '\0';
@@ -516,8 +531,16 @@ static void fw_clear_recordings(void)
 {
     httpd_close_recordings(&H);
     rec_release(1);
+    faxsvc_release();
     callspec_clear(spec_dir);
     logf_(CFG_LOG_INFO, "firmware update: cleared recordings and call pictures");
+}
+
+/* writing the flash ends in a restart, and the faxes are in memory only */
+static const char *fw_faxes(void)
+{
+    return faxsvc_unfetched() ? "There are faxes that nobody has downloaded, and the restart would lose them."
+                                " Download or delete them on the Fax page, then try again." : NULL;
 }
 
 /* this process's environment with V90NV_EARLY_FD=3 for the flash tool
@@ -547,6 +570,7 @@ static const char *fw_take(void *ctx, int what, int fd, const char *early, size_
     /* flash writes hold the processor in bursts: not under a call */
     if (!all_onhook()) return "A call is in progress. Try again when the lines are free.";
     if (fw_busy()) return "The flash is being written already. Wait until that is done.";
+    if (fw_faxes()) return fw_faxes();
     if (what == HTTPD_FW_UPLOAD && !content_length) return "The firmware upload is empty.";
     /* what we have of the body goes ahead through a pipe (it holds 64 kB,
      * the request buffer is two) */
@@ -581,6 +605,7 @@ static const char *fw_install(void *ctx)
     if (!update_available(ver, sizeof ver)) return "There is no update to install.";
     if (!all_onhook()) return "A call is in progress. Try again when the lines are free.";
     if (fw_busy()) return "The flash is being written already. Wait until that is done.";
+    if (fw_faxes()) return fw_faxes();
     /* ver is digits and dots only (update_available checks), so the command is safe to build */
     if (snprintf(cmd, sizeof cmd, "%s %s", fw_update_cmd, ver) >= (int)sizeof cmd) return "The box cannot start the update just now.";
     fw_clear_recordings();
@@ -664,7 +689,7 @@ static int on_save(void *ctx, const cfg_t *n)
 
 static const char *const tel_name[] = { "answered", "busy", "wrong number", "abandoned", "line dropped", "session limit", "idle timeout", "dialed",
                                          "hung up from the web page" };
-static const char *const mod_name[] = { "no carrier", "V.90", "V.34", "V.32bis", "V.22bis", "V.22", "V.21", "V.92", "Bell 103", "Bell 212A", "x2", "K56flex", "V.23", "HST", "V.FC", "V.32terbo", "V.32" };
+static const char *const mod_name[] = { "no carrier", "V.90", "V.34", "V.32bis", "V.22bis", "V.22", "V.21", "V.92", "Bell 103", "Bell 212A", "x2", "K56flex", "V.23", "HST", "V.FC", "V.32terbo", "V.32", "fax" };
 typedef char mod_names_whole[sizeof mod_name / sizeof mod_name[0] == ST_MOD_COUNT ? 1 : -1];
 
 /* each PPP control packet of a call, at debug level (set the log level to
@@ -917,14 +942,26 @@ static void log_line_values(int port, const char *who, const st_report_t *r)
 static void log_last_call(int port)
 {
     const st_call_t *h = status_call(&S[port].status, 0);
-    char who[12] = "";
+    char who[12] = "", rate[28];
     if (!h) return;
+    if (h->modulation == ST_MOD_FAX) snprintf(rate, sizeof rate, "%u", (unsigned)h->up_bps);
+    else snprintf(rate, sizeof rate, "%u/%u", (unsigned)h->down_bps, (unsigned)h->up_bps);
     if (n_ports > 1) snprintf(who, sizeof who, "port %d: ", port + 1);
-    logf_(CFG_LOG_INFO, "%scall to \"%s\": %s; %s %u/%u bit/s, %u s",
+    logf_(CFG_LOG_INFO, "%scall to \"%s\": %s; %s %s bit/s, %u s",
           who, h->dialed, (unsigned)h->tel_result < sizeof tel_name / sizeof tel_name[0] ? tel_name[h->tel_result] : "?",
           h->modulation == ST_MOD_V32BIS && h->down_bps > 14400 ? status_mod_name(h->modulation, h->down_bps)
           : (unsigned)h->modulation < sizeof mod_name / sizeof mod_name[0] ? mod_name[h->modulation] : "?",
-          (unsigned)h->down_bps, (unsigned)h->up_bps, (unsigned)h->duration_s);
+          rate, (unsigned)h->duration_s);
+    if (S[port].fax_call && h->modulation == ST_MOD_FAX) {
+        /* no modem ran: s->dce is an earlier call's */
+        char say[400];
+        int i;
+        for (i = 0; i < 2; i++) {
+            faxlog_line(&S[port].fax->last, i, say, sizeof say);
+            if (say[0]) logf_(CFG_LOG_INFO, "%s  %s", who, say);
+        }
+        return;
+    }
     modem_event(port, CFG_LOG_INFO, "call ended: %s, %u/%u bit/s, duration %u s",
                 h->end == ST_END_OPERATOR ? "hung up from the web page" : dce_end_name(S[port].ds.end_reason), (unsigned)h->down_bps, (unsigned)h->up_bps, (unsigned)h->duration_s);
     if (h->neg.valid)
@@ -1054,6 +1091,10 @@ static int phone_light(const srv_t *s, int offhook, unsigned *phase)
         *phase = 0;
         return 0;
     }
+    if (s->tel.state == TEL_ANSWERED && s->fax_call && s->fax && s->fax->st.bitrate) {
+        *phase = 0;
+        return 1;
+    }
     if (s->tel.state == TEL_ANSWERED && s->in_call) {
         if (s->dce.state == DCE_ONLINE && !s->dce.retraining) {
             *phase = 0;
@@ -1097,7 +1138,13 @@ static void block_services(uint32_t now_ms, int *blocks, uint32_t *listen_addr, 
         /* the start-up recorder: its memory as the settings want it,
          * and the last recording sent, only with every line free */
         int free_ = all_onhook();
-        if (free_) rec_apply();
+        if (free_) {
+            /* the faxes' memory first: a full-call recording takes the rest of the half they share */
+            if (fw_job.pid <= 0 && !fw_restarting) { rec_fit(); faxsvc_apply(&live, mem_available); }
+            rec_apply();
+        }
+        faxsvc_step();
+        faxsvc_send(&live, now_ms, free_ && fw_job.pid <= 0 && !fw_restarting);
         /* the v90line boards write the filter here; it is quietly idle where
          * that driver is absent (the OBi, told over its socket from main) */
         for (i = 0; i < n_ports; i++) wideband_poll(i, CFG_ON(&S[i].cfg, CFG_OPT_WIDE_BAND), free_, now_ms);
@@ -1345,6 +1392,9 @@ int main(int argc, char **argv)
         if (if_mac(lan_if, m) == 0) { dcnow_box(m, box); settings_set_dcnow(box); }
         httpd_on_dcnow(&H, &dn);
     }
+    httpd_on_fax(&H, &faxsvc_http);
+    settings_set_fax(faxsvc_list);
+    status_faxes(faxsvc_kept);
     {
         static const httpd_fw_t fw = { V90D_VERSION " (built " __DATE__ ")", fw_text, fw_take, fw_install, NULL };
         httpd_on_firmware(&H, &fw);
@@ -1469,6 +1519,7 @@ int main(int argc, char **argv)
     radsvc_stop();
     l2tp_stop();
     diagsvc_stop();
+    faxsvc_stop();
     netsvc_stop();
     bbslink_stop();
     update_stop();

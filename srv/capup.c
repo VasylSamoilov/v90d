@@ -179,11 +179,11 @@ static int dates_by_build(void *ctx, mbedtls_x509_crt *crt, int depth, uint32_t 
     return 0;
 }
 
-/* all of n octets through TLS; 0, or the failing return */
-static int tls_put(mbedtls_ssl_context *ssl, const unsigned char *b, size_t n)
+/* all of n octets through TLS, or without (ssl NULL); 0, or the failing return */
+static int tls_put(mbedtls_ssl_context *ssl, int fd, const unsigned char *b, size_t n)
 {
     while (n) {
-        int w = mbedtls_ssl_write(ssl, b, n);
+        int w = ssl ? mbedtls_ssl_write(ssl, b, n) : bio_send(&fd, b, n);
         if (w == MBEDTLS_ERR_SSL_WANT_READ || w == MBEDTLS_ERR_SSL_WANT_WRITE) continue;
         if (w <= 0) return w ? w : MBEDTLS_ERR_SSL_INTERNAL_ERROR;
         b += w; n -= (size_t)w;
@@ -216,15 +216,15 @@ static int relay(mbedtls_ssl_context *ssl, int fd, const char *host)
         struct pollfd p;
         ssize_t n;
         p.fd = fd; p.events = POLLIN; p.revents = 0;
-        if (mbedtls_ssl_get_bytes_avail(ssl) || (poll(&p, 1, 0) > 0 && p.revents)) break;   /* it answers already */
+        if ((ssl && mbedtls_ssl_get_bytes_avail(ssl)) || (poll(&p, 1, 0) > 0 && p.revents)) break;   /* it answers already */
         do n = read(0, buf, sizeof buf); while (n < 0 && errno == EINTR);
         if (n < 0) { say("reading the request: %s", strerror(errno)); return CAPUP_NET; }
         if (n == 0) break;
-        r = tls_put(ssl, buf, (size_t)n);
+        r = tls_put(ssl, fd, buf, (size_t)n);
         if (r) { send_err = r; break; }             /* the server may still have answered */
         sent += (unsigned long long)n;
     }
-    if (sent == 0 && !send_err) {
+    if (ssl && sent == 0 && !send_err) {
         /* nothing to send: only the connection and its certificate checked */
         (void)mbedtls_ssl_close_notify(ssl);
         say("%s: connected with TLS 1.2 (%s), its certificate good%s; nothing sent", host,
@@ -232,7 +232,7 @@ static int relay(mbedtls_ssl_context *ssl, int fd, const char *host)
         return CAPUP_OK;
     }
     for (;;) {
-        r = mbedtls_ssl_read(ssl, buf, sizeof buf);
+        r = ssl ? mbedtls_ssl_read(ssl, buf, sizeof buf) : bio_recv(&fd, buf, sizeof buf);
         if (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE) continue;
         if (r <= 0) break;
         if (got < CAPUP_REPLY_MAX) {
@@ -266,9 +266,16 @@ int capup_main(int argc, char **argv)
 
     (void)signal(SIGPIPE, SIG_IGN);
     no_dates = 0;
+    if (argc == 4 && strcmp(argv[1], "-p") == 0 && host_ok(argv[2]) && port_ok(argv[3])) {
+        fd = dial(argv[2], argv[3]);
+        if (fd < 0) return CAPUP_NET;
+        rc = relay(NULL, fd, argv[2]);
+        close(fd);
+        return rc;
+    }
     if (argc == 4 && strcmp(argv[1], "-D") == 0) { no_dates = 1; argv++; argc--; }
     if (argc != 3 || !host_ok(argv[1]) || !port_ok(argv[2])) {
-        say("usage: v90capup [-D] HOST PORT (the HTTP request on standard input)");
+        say("usage: v90capup [-D | -p] HOST PORT (the HTTP request on standard input)");
         return CAPUP_USAGE;
     }
     host = argv[1]; port = argv[2];

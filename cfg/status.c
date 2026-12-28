@@ -17,8 +17,8 @@ char page_mark[9];          /* page.h; httpd_init */
 
 /* names: machine form for JSON, display form for HTML */
 static const char *const line_names[]  = { "idle", "ringing", "negotiating", "connected", "hanging up" };
-static const char *const mod_json[]    = { "none", "v90", "v34", "v32bis", "v22bis", "v22", "v21", "v92", "bell103", "bell212a", "x2", "k56flex", "v23", "hst", "vfc", "v32terbo", "v32" };
-static const char *const mod_html[]    = { "none", "V.90", "V.34", "V.32bis", "V.22bis", "V.22", "V.21", "V.92", "Bell 103", "Bell 212A", "x2", "K56flex", "V.23", "HST", "V.FC", "V.32terbo", "V.32" };
+static const char *const mod_json[]    = { "none", "v90", "v34", "v32bis", "v22bis", "v22", "v21", "v92", "bell103", "bell212a", "x2", "k56flex", "v23", "hst", "vfc", "v32terbo", "v32", "fax" };
+static const char *const mod_html[]    = { "none", "V.90", "V.34", "V.32bis", "V.22bis", "V.22", "V.21", "V.92", "Bell 103", "Bell 212A", "x2", "K56flex", "V.23", "HST", "V.FC", "V.32terbo", "V.32", "Fax" };
 typedef char mod_names_whole[COUNT(mod_json) == ST_MOD_COUNT && COUNT(mod_html) == ST_MOD_COUNT ? 1 : -1];
 static const char *const v42_json[]    = { "off", "detect", "lapm", "async", "mnp" };
 static const char *const v42_html[]    = { "off", "detecting", "LAPM", "async fallback", "MNP" };
@@ -87,30 +87,6 @@ const st_call_t *status_call(const status_t *s, unsigned i)
 }
 
 /* ---- pieces --------------------------------------------------------------- */
-
-/* UTC date and time of t (seconds since 1970) with the given separators.
- * Day count to civil date by the era method: shift the epoch to 1 March
- * 0000 so that leap days fall at the end of a 400-year cycle. */
-static void put_time(sbuf_t *b, uint32_t t, char sep, const char *tail)
-{
-    uint32_t days = t / 86400u, sod = t % 86400u;
-    uint32_t z = days + 719468u;
-    uint32_t era = z / 146097u;
-    uint32_t doe = z - era * 146097u;                                   /* 0..146096 */
-    uint32_t yoe = (doe - doe / 1460u + doe / 36524u - doe / 146096u) / 365u;
-    uint32_t doy = doe - (365u * yoe + yoe / 4u - yoe / 100u);          /* from 1 March */
-    uint32_t mp = (5u * doy + 2u) / 153u;
-    uint32_t d = doy - (153u * mp + 2u) / 5u + 1u;
-    uint32_t m = mp < 10u ? mp + 3u : mp - 9u;
-    uint32_t y = yoe + era * 400u + (m <= 2u ? 1u : 0u);
-
-    sb_pad(b, y, 4); sb_putc(b, '-'); sb_pad(b, m, 2); sb_putc(b, '-'); sb_pad(b, d, 2);
-    sb_putc(b, sep);
-    sb_pad(b, sod / 3600u, 2); sb_putc(b, ':');
-    sb_pad(b, sod / 60u % 60u, 2); sb_putc(b, ':');
-    sb_pad(b, sod % 60u, 2);
-    sb_puts(b, tail);
-}
 
 /* H:MM:SS */
 static void put_hms(sbuf_t *b, uint32_t sec, int pad_hours)
@@ -273,7 +249,7 @@ int status_render_json(const status_t *s, char *buf, size_t cap)
         j_num(&b, "number", c->number, ",");
         j_key(&b, "log"); sb_puts(&b, c->neg.valid ? "true," : "false,");
         j_key(&b, "start");
-        if (c->start_time) { sb_putc(&b, '"'); put_time(&b, c->start_time, 'T', "Z\","); }
+        if (c->start_time) { sb_putc(&b, '"'); sb_time(&b, c->start_time, 'T', "Z\","); }
         else sb_puts(&b, "null,");
         j_num(&b, "start_unix", c->start_time, ",");
         j_num(&b, "duration_s", c->duration_s, ",");
@@ -361,8 +337,20 @@ static void put_port(sbuf_t *b, int port)
     if (port == STATUS_PORT_FXO) sb_puts(b, "FXO"); else sb_u64(b, (uint64_t)port);
 }
 
+static int (*fax_kept)(uint32_t id);
+void status_faxes(int (*f)(uint32_t id)) { fax_kept = f; }
+
+static int has_log(const st_call_t *c)
+{
+    return c->neg.valid || (c->fax && fax_kept && fax_kept(c->fax));
+}
+
 static void log_link(sbuf_t *b, const st_call_t *c, int port)
 {
+    if (!c->neg.valid) {
+        sb_puts(b, "<a href=\"/fax/log?id="); sb_u64(b, c->fax); sb_puts(b, "\" data-pop>");
+        return;
+    }
     sb_puts(b, "<a href=\"/calls/log?port="); sb_u64(b, (uint64_t)port);
     sb_puts(b, "&amp;call="); sb_u64(b, c->number); sb_puts(b, "\" data-pop>");
 }
@@ -381,21 +369,28 @@ static void length_text(sbuf_t *b, uint32_t sec)
     else { sb_pad(b, sec / 60u, 2); sb_putc(b, ':'); sb_pad(b, sec % 60u, 2); }
 }
 
+/* "down / up" in bit/s; a fax is received only, so it has no downstream rate */
+static void rates_text(sbuf_t *b, const st_call_t *c)
+{
+    if (c->modulation == ST_MOD_FAX) sb_puts(b, "&mdash;"); else sb_u64(b, c->down_bps);
+    sb_puts(b, " / "); sb_u64(b, c->up_bps);
+}
+
 static void put_call(sbuf_t *b, const st_call_t *c, int port)
 {
     sb_puts(b, "<tr><td>");
-    if (c->start_time) put_time(b, c->start_time, ' ', ""); else sb_putc(b, '-');
+    if (c->start_time) sb_time(b, c->start_time, ' ', ""); else sb_putc(b, '-');
     sb_puts(b, "</td><td>"); put_port(b, port);
     sb_puts(b, "</td><td title=\"Dialed: ");
     if (c->dialed[0]) sb_html(b, c->dialed, sizeof c->dialed, 0); else sb_putc(b, '-');
     sb_puts(b, ", "); sb_puts(b, name_of(tel_html, COUNT(tel_html), (long)c->tel_result));
-    sb_puts(b, ", "); sb_u64(b, c->down_bps); sb_puts(b, " / "); sb_u64(b, c->up_bps);
+    sb_puts(b, ", "); rates_text(b, c);
     sb_puts(b, " bit/s\">");
     sb_puts(b, status_mod_name(c->modulation, c->down_bps));
     sb_puts(b, "</td><td>"); length_text(b, c->duration_s);
     sb_puts(b, "</td><td>"); outcome(b, c);
     sb_puts(b, "</td><td></td><td>");
-    if (c->neg.valid) { log_link(b, c, port); sb_puts(b, "Log</a>"); }
+    if (has_log(c)) { log_link(b, c, port); sb_puts(b, "Log</a>"); }
     else sb_putc(b, '-');
     sb_puts(b, "</td></tr>\n");
 }
@@ -863,7 +858,7 @@ static void call_log_text(sbuf_t *b, const st_call_t *c, int port)
     if (port == STATUS_PORT_FXO) sb_puts(b, "Dial-out modem (FXO)");
     else { sb_puts(b, "Port "); sb_u64(b, (uint64_t)port); }
     sb_puts(b, ", call "); sb_u64(b, c->number);
-    if (c->start_time) { sb_puts(b, ", "); put_time(b, c->start_time, ' ', " UTC"); }
+    if (c->start_time) { sb_puts(b, ", "); sb_time(b, c->start_time, ' ', " UTC"); }
     sb_puts(b, "\nDialed: ");
     if (c->dialed[0]) {             /* digits from outside: printable ASCII only */
         for (i = 0; i < sizeof c->dialed && c->dialed[i]; i++)
@@ -1121,23 +1116,24 @@ static void recent(sbuf_t *b, const status_t *const *ports, const status_t *s)
                "<tr><th>Time (UTC)</th><th>Line</th><th>Mode</th><th>Rx / Tx (bit/s)</th><th>Length</th><th>Ended</th></tr>\n");
     for (rows = 0; rows < RECENT_CALLS && (at[0] < have[0] || at[1] < have[1]); rows++) {
         const st_call_t *c;
-        int k;
+        int k, log;
         if (at[0] >= have[0]) k = 1;
         else if (at[1] >= have[1]) k = 0;
         else k = status_call(p[1], at[1])->start_time > status_call(p[0], at[0])->start_time;
         c = status_call(p[k], at[k]++);
         sb_puts(b, "<tr><td>");
-        if (c->neg.valid) log_link(b, c, k + 1);
+        log = has_log(c);
+        if (log) log_link(b, c, k + 1);
         if (c->start_time) {
             uint32_t sod = c->start_time % 86400u;
             sb_pad(b, sod / 3600u, 2); sb_putc(b, ':'); sb_pad(b, sod / 60u % 60u, 2);
             sb_putc(b, ':'); sb_pad(b, sod % 60u, 2);
         } else sb_putc(b, '-');
-        if (c->neg.valid) sb_puts(b, "</a>");
+        if (log) sb_puts(b, "</a>");
         sb_puts(b, "</td><td>"); sb_u64(b, (uint64_t)(k + 1));
         sb_puts(b, "</td><td>"); sb_puts(b, status_mod_name(c->modulation, c->down_bps));
         sb_puts(b, "</td><td>");
-        if (c->down_bps || c->up_bps) { sb_u64(b, c->down_bps); sb_puts(b, " / "); sb_u64(b, c->up_bps); }
+        if (c->down_bps || c->up_bps) rates_text(b, c);
         else sb_puts(b, "&mdash;");
         sb_puts(b, "</td><td>"); length_text(b, c->duration_s);
         sb_puts(b, "</td><td>"); outcome(b, c);
@@ -1160,7 +1156,7 @@ static void glance(sbuf_t *b, const status_t *s, const char *name)
     static const char *const state[] = { "On hook", "Ringing", "Training", "Connected", "Hanging up" };
     sb_puts(b, "<div class=\"sl\"><span>"); sb_puts(b, name); sb_puts(b, "</span><span>");
     if (s->modulation && s->line == ST_LINE_CONNECTED) {
-        sb_puts(b, "<strong>"); sb_fix1(b, (int32_t)(s->down_bps / 100u)); sb_puts(b, "k</strong> ");
+        sb_puts(b, "<strong>"); sb_fix1(b, (int32_t)((s->modulation == ST_MOD_FAX ? s->up_bps : s->down_bps) / 100u)); sb_puts(b, "k</strong> ");
         sb_puts(b, name_of(mod_html, COUNT(mod_html), (long)s->modulation));
     } else sb_puts(b, state[(unsigned)s->line < COUNT(state) ? (unsigned)s->line : 0u]);
     sb_puts(b, "</span></div>");
@@ -1380,7 +1376,7 @@ static int render(const status_t *s, const status_t *const *ports, int sel, char
         else if (!last->modulation) sb_puts(&b, "No data mode");
         else {
             sb_puts(&b, status_mod_name(last->modulation, last->down_bps));
-            sb_puts(&b, ", "); sb_u64(&b, last->down_bps); sb_puts(&b, " / "); sb_u64(&b, last->up_bps); sb_puts(&b, " bit/s");
+            sb_puts(&b, ", "); rates_text(&b, last); sb_puts(&b, " bit/s");
         }
         h_close(&b);
         h_open(&b, "Last duration"); if (last) length_text(&b, last->duration_s); else sb_puts(&b, "&mdash;"); h_close(&b);

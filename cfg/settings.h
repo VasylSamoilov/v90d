@@ -51,6 +51,12 @@
  *   radius_secret     the shared secret, empty = keep the one there is
  *   radius_timeout    1..10 seconds
  *   radius_tries      1..5
+ *   fax_number        3..15 digits, empty = no faxes
+ *   fax_id            up to 20 digits, + and blanks, empty = the fax number
+ *   fax_speed         one of cfg_fax_speeds
+ *   fax_post_url, fax_post_user   as [fax] post_url and post_user; without a
+ *                     URL the password goes too
+ *   fax_post_secret   never shown; empty: kept while the URL stays the same
  *
  * The service rows: when any s field is posted, the table is made anew
  * from the rows, a row that is not posted keeping what it had and a row
@@ -129,7 +135,10 @@ enum { SETTINGS_ALL, SETTINGS_LINE, SETTINGS_MODEM, SETTINGS_USERS, SETTINGS_NET
        SETTINGS_DIALOUT,
        /* the RADIUS page (/radius, under Services): the server the PPP logins
         * go to first. Not on the page of all settings either. */
-       SETTINGS_RADIUS, SETTINGS_DIAG, SETTINGS_WEBTV, SETTINGS_PROFILES, SETTINGS_PPP, SETTINGS_L2TP, SETTINGS_PAGES };
+       SETTINGS_RADIUS, SETTINGS_DIAG, SETTINGS_WEBTV, SETTINGS_PROFILES, SETTINGS_PPP, SETTINGS_L2TP,
+       /* the Fax page (/fax, under Status): the received faxes
+        * (settings_set_fax) and the settings of [fax] */
+       SETTINGS_FAX, SETTINGS_PAGES };
 int settings_render_page(const cfg_t *c, int page, int saved, const char *error, char *buf, size_t cap);
 /* The same with add: one more empty row on the Users and Numbers pages (the
  * Add button: the page saved, then shown again with a row to fill in). Those
@@ -178,6 +187,10 @@ void settings_set_fxo(int fxo);
  * or were not shown. NULL (the default): no list. */
 typedef size_t (*settings_svc_rows_fn)(char *buf, size_t cap, int *shown, int *left);
 void settings_set_svc_rows(settings_svc_rows_fn fn);
+/* The received faxes for the Fax page: fn writes them as HTML into
+ * buf[0..cap) and returns how many octets. NULL (the default): none. */
+typedef size_t (*settings_fax_fn)(char *buf, size_t cap);
+void settings_set_fax(settings_fax_fn fn);
 const char *settings_page_path(int page);
 /* the page whose path is path[0..len), -1 if it is none */
 int settings_page_of(const char *path, size_t len);

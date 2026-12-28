@@ -8,7 +8,7 @@
  *   # comment            a line whose first non-blank character is # or ;
  *   [section]            opens a section: network, ppp, modem, modem2, line,
  *                        line2, status, log, system, services, dialout,
- *                        radius, diag
+ *                        radius, diag, fax
  *   key = value          sets a key of the open section
  *
  * Blanks around section names, keys and values are ignored. There are no
@@ -297,6 +297,37 @@
  *                             quotes or backslashes; redacted in a dump as
  *                             the admin password is
  *
+ *   [fax]
+ *   Faxes received on a number of their own, on either port, and kept in
+ *   memory until the box restarts (srv/faxstore.h). The section is written
+ *   only when one of its keys is not the default.
+ *   number = ""               3..15 digits as dialled; empty: no faxes. Not
+ *                             a port's number nor the beginning of one, nor
+ *                             a number of [services]. Needs an administrator
+ *                             password of the owner's own
+ *   id = "+1 800 555 0199"    what the sending machine shows as our number:
+ *                             up to 20 digits, + and blanks; empty: number
+ *   max_speed = 14400         2400 | 4800 | 9600 | 14400: the fastest rate
+ *                             offered, bit/s
+ *   post_url = ""             where each fax is sent as a TIFF file (srv/
+ *                             faxpost.h); empty: nowhere. https://, http://
+ *                             or ftp://HOST[:PORT][/PATH], up to 160
+ *                             characters. Of ftp the PATH is the folder,
+ *                             from where the login lands
+ *   post_user = ""            the login there, without a colon; for ftp
+ *                             empty is anonymous
+ *   post_secret = ""          its password; with http and https and no
+ *                             post_user a bearer token. Both up to 64
+ *                             printable ASCII characters. Redacted in a dump
+ *   post_delete = off         on: a fax is deleted once that server has
+ *                             taken it
+ *   keep_hours = 0            0..8760: hours after its call a fax is deleted,
+ *                             fetched or not; 0 = never for its age
+ *   max_pages = 100           1..100: the most pages of one fax. The page
+ *                             after them is not confirmed and ends the call.
+ *                             These three are written only when they are not
+ *                             the default
+ *
  * Numbers are plain decimal without leading zeros. Addresses are dotted
  * quads without leading zeros.
  *
@@ -320,6 +351,9 @@
 #define CFG_SVC_HOST_MAX 63
 #define CFG_SVC_NAME_MAX 47
 #define CFG_RADIUS_PORT 1812   /* [radius] port's default */
+#define CFG_FAX_ID_MAX 20      /* [fax] id: T.30's field has 20 characters */
+#define CFG_FAX_ID_DEF "+1 800 555 0199"  /* a number kept for fiction: nobody has it */
+#define CFG_FAX_PAGES_MAX 100  /* [fax] max_pages: FAX_CALL_PAGES of srv/faxstore.h */
 #define CFG_DIAG_URL_MAX 160   /* [diag] upload_url's longest */
 #define CFG_DIAG_HEADER_MAX 40 /* [diag] token_header's longest */
 #define CFG_DIAG_HEADER_DEFAULT "X-Capture-Token"  /* [diag] token_header's default */
@@ -330,7 +364,7 @@
                                   for file names up to 60 characters */
 /* cfg_write output never exceeds these (including the NUL) */
 #define CFG_TEXT_MAX          15360  /* with secrets */
-#define CFG_TEXT_REDACTED_MAX 10240  /* secrets redacted */
+#define CFG_TEXT_REDACTED_MAX 10496  /* secrets redacted */
 
 /* return values */
 #define CFG_OK        0
@@ -601,9 +635,23 @@ typedef struct {
     char       diag_url[CFG_DIAG_URL_MAX + 1];     /* manual destination, "" = Netstalgia */
     char       diag_header[CFG_DIAG_HEADER_MAX + 1];    /* the header the token goes in */
     char       diag_token[CFG_SECRET_MAX + 1];     /* the box's token for it, "" = none (nothing sent) */
+    /* [fax] */
+    char       fax_number[CFG_SVC_NUMBER_MAX + 1];  /* "" = no faxes */
+    char       fax_id[CFG_FAX_ID_MAX + 1];          /* "" = fax_number */
+    int        fax_max;         /* the fastest rate offered, bit/s: one of cfg_fax_speeds */
+    char       fax_post_url[CFG_DIAG_URL_MAX + 1];  /* where faxes are sent; "" = nowhere */
+    char       fax_post_user[CFG_SECRET_MAX + 1];
+    char       fax_post_secret[CFG_SECRET_MAX + 1];
+    int        fax_post_delete; /* 1 = a fax goes once it was sent */
+    int        fax_keep;        /* hours a fax is kept, 0 = no limit */
+    int        fax_pages;       /* the most pages of one fax */
     /* port 2; the [modem] and [line] fields above and ppp_peer are port 1 */
     cfg_port_t port2;
 } cfg_t;
+
+/* what [fax] max_speed can be */
+#define CFG_FAX_SPEEDS 4
+extern const int cfg_fax_speeds[CFG_FAX_SPEEDS];
 
 /* Live can still be dialled with *68 when the default is remote. */
 static inline int cfg_dc_live(const cfg_t *c)
@@ -695,6 +743,9 @@ const char *cfg_webtv_name(int server);
  * none). 0, or -1 when u is not a URL upload_url takes (an empty one
  * included). */
 int cfg_diag_url_parts(const char *u, char *host, size_t hcap, unsigned *port, const char **path);
+/* the same for [fax] post_url: which of them u is, or -1 */
+enum { CFG_URL_HTTPS, CFG_URL_HTTP, CFG_URL_FTP };
+int cfg_url_parts(const char *u, char *host, size_t hcap, unsigned *port, const char **path);
 /* 1 if h is a [diag] token_header value */
 int cfg_diag_header_ok(const char *h);
 

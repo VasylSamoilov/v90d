@@ -44,10 +44,11 @@ typedef enum {
     ST_MOD_VFC,         /* appended: V.FC (Rockwell's V.Fast Class, experimental) */
     ST_MOD_V32TERBO,    /* appended: V.32terbo, V.32bis with 16800 and 19200 (offered as
                          * a modulation of its own; libv90modem 0.8.14 names a call on it) */
-    ST_MOD_V32          /* appended (libv90modem 0.8.14): V.32, a caller whose rate signal
+    ST_MOD_V32,         /* appended (libv90modem 0.8.14): V.32, a caller whose rate signal
                          * is V.32's (4800, 9600). Never offered: V.32bis answers it */
+    ST_MOD_FAX          /* appended: a fax call (srv/faxcall.h), V.27ter, V.29 or V.17 */
 } st_mod_t;
-#define ST_MOD_COUNT (ST_MOD_V32 + 1)
+#define ST_MOD_COUNT (ST_MOD_FAX + 1)
 
 typedef enum {
     ST_V42_OFF = 0,     /* no error control */
@@ -340,6 +341,7 @@ typedef struct {
                                called, so the CM was ours and the JM the far
                                end's, and down is what came from the far end */
     int      login;         /* how its PPP login went: ST_LOGIN_* */
+    uint32_t fax;           /* the received fax it left (GET /fax/log?id=), 0 = none */
     st_neg_t neg;
     st_report_t report;
 } st_call_t;
@@ -438,6 +440,9 @@ void status_side(const status_t *port1, const status_t *port2);
 /* the model the header and the lamps name ("HT802"), NULL = none; kept as
  * a pointer */
 void status_model(const char *model);
+/* says whether a received fax is still kept: its call then links to its log.
+ * NULL, the default: no such links. */
+void status_faxes(int (*kept)(uint32_t id));
 /* The page of the last calls: the newest STATUS_HISTORY finished calls of
  * both ports in one table, newest first (by the time they began; port 1
  * first when two began in the same second), each with the port it came in

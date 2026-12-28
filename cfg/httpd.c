@@ -92,6 +92,7 @@ static void conn_close(httpd_conn_t *c)
     c->fd = -1;
     if (c->file_fd >= 0) close(c->file_fd);
     c->audio_port = 0;
+    c->fax_id = 0;
     c->file_fd = -1; c->file_left = 0;
     c->state = HC_FREE;
     c->rx_len = c->tx_off = c->tx_end = 0;
@@ -151,6 +152,16 @@ static void do_send(httpd_t *h, httpd_conn_t *c, uint32_t now)
         c->audio_off += (size_t)r;
         if (c->audio_off < n) return;
         c->audio_port = 0;
+    }
+    if (c->fax_id && h->fax.tiff) {
+        /* the fax's next piece, sent at the next poll; the fax may have gone meanwhile */
+        size_t left = c->fax_len - c->fax_off;
+        size_t n = left ? h->fax.tiff(h->fax.ctx, c->fax_id, c->fax_off, (uint8_t *)c->tx, left < HTTPD_TX_MAX ? left : HTTPD_TX_MAX) : 0;
+        c->deadline = now + h->tx_timeout_ms;
+        if (n) { c->fax_off += n; c->tx_off = 0; c->tx_end = n; return; }
+        if (left) { conn_close(c); return; }
+        h->fax.act(h->fax.ctx, c->fax_id, HTTPD_FAX_DONE);
+        c->fax_id = 0;
     }
     if (c->file_fd >= 0) {
         /* a file after the head (/calls/spec): its next piece, sent at the next poll */
@@ -236,6 +247,31 @@ static int call_query(const char *q, size_t n, int *port, uint32_t *number)
         if (i < n) i++;
     }
     return seen == 3;
+}
+
+/* "id=5&page=1&from=0" in any order: 1 when each of the names, n_names of
+ * them (4 at most), is there once with a number, and nothing else is */
+static int num_query(const char *q, size_t n, const char *const *names, int n_names, uint32_t *v)
+{
+    unsigned seen = 0;
+    size_t i = 0;
+    while (q && i < n) {
+        int k;
+        size_t l = 0, first;
+        uint32_t x = 0;
+        for (k = 0; k < n_names; k++) {
+            l = strlen(names[k]);
+            if (n - i > l && memcmp(q + i, names[k], l) == 0 && q[i + l] == '=') break;
+        }
+        if (k == n_names || (seen >> k & 1u)) return 0;
+        first = i += l + 1;
+        while (i < n && q[i] >= '0' && q[i] <= '9' && x < 100000000u) x = x * 10u + (uint32_t)(q[i++] - '0');
+        if (i == first || (i < n && q[i] != '&')) return 0;
+        v[k] = x;
+        seen |= 1u << k;
+        if (i < n) i++;
+    }
+    return seen == (1u << n_names) - 1u;
 }
 
 /* GET /calls/spec?port=N&call=M: the call's start-up picture as the daemon
@@ -963,6 +999,19 @@ static void hangup_done(httpd_t *h, httpd_conn_t *c, uint32_t now)
     respond_text(h, c, 303, "Location: /\r\n", NULL, 0, now);
 }
 
+/* ---- the received faxes (httpd_on_fax) -------------------------------------- */
+
+static const char *const FAX_ID[] = { "id" };
+
+/* the body of a post to /fax/done, /fax/delete or /fax/post is complete in tx[] */
+static void fax_done(httpd_t *h, httpd_conn_t *c, int what, uint32_t now)
+{
+    uint32_t id;
+    if (!num_query(c->tx, c->body_want, FAX_ID, 1, &id)) respond_text(h, c, 400, NULL, NULL, 0, now);
+    else if (!h->fax.act || h->fax.act(h->fax.ctx, id, what)) respond_text(h, c, 409, NULL, "That fax is gone, or in use just now.", 0, now);
+    else respond_text(h, c, 303, "Location: /fax\r\n", NULL, 0, now);
+}
+
 /* ---- the Dreamcast Now profile (httpd_on_dcnow) ----------------------------- */
 
 static int dcnow_page(httpd_conn_t *c, const char *user, const char *note, const char *error, int saved)
@@ -1033,6 +1082,7 @@ static void post_done(httpd_t *h, httpd_conn_t *c, uint32_t now)
     if (c->post_login == 2) { vpn_done(h, c, now); return; }
     if (c->post_login == 3) { hangup_done(h, c, now); return; }
     if (c->post_login == 4) { dcnow_post(h, c, now); return; }
+    if (c->post_login >= 5) { fax_done(h, c, c->post_login - 4, now); return; }
     {
         /* the port is the page's: a post to a port-2 page says port=2, any
          * other page's does not (settings_apply reads it from the body) */
@@ -1171,6 +1221,57 @@ static void dcnow_request(httpd_t *h, httpd_conn_t *c, size_t n, int method, con
     if (method == M_POST) take_body(h, c, n, SETTINGS_DCNOW_BODY_MAX, 4, now);
     else if (method == M_HEAD) finish(h, c, 200, CT_HTML, NULL, dcnow_page(c, "", NULL, NULL, 0), 1, now);
     else dcnow_hold(h, c, NULL, NULL, query && qlen == 7 && memcmp(query, "saved=1", 7) == 0 ? 2 : 1, now);
+}
+
+/* A request for a path that begins with /fax and is not the page: what is
+ * uri[4..plen), the head c->rx[0..n). 0: no such path. */
+#define FAX_BODY_MAX 16
+static int fax_request(httpd_t *h, httpd_conn_t *c, size_t n, int method, const char *what, size_t wlen,
+                       const char *query, size_t qlen, uint32_t now)
+{
+    static const char *const page[] = { "id", "page", "from" }, *const live[] = { "port", "view", "from" };
+    static const char *const paths[] = { ".json", "/data", "/live", "/tiff", "/log", "/done", "/delete", "/post" };
+    char *body = c->tx + HTTPD_HDR_RESERVE;
+    uint32_t v[3];
+    int k, a, head_only = method == M_HEAD;
+
+    for (k = 0; k < 8; k++) if (strlen(paths[k]) == wlen && memcmp(paths[k], what, wlen) == 0) break;
+    if (k == 8 || !h->fax.json) return 0;
+    if (k >= 5) {
+        if (method != M_POST) respond_text(h, c, 405, "Allow: POST\r\n", NULL, head_only, now);
+        else if (admin_door(h, c, n, method, now)) take_body(h, c, n, FAX_BODY_MAX, k, now);
+        return 1;
+    }
+    if (method != M_GET && method != M_HEAD) { respond_text(h, c, 405, ALLOW_READ, NULL, 0, now); return 1; }
+    a = authorised(h, c, n, now);
+    if (a != 1) { refuse(h, c, a, 0, head_only, now); return 1; }
+    if (!h->cfg->admin_password[0] && !host_is_address(c->rx, n)) { respond_text(h, c, 403, NULL, BY_ADDRESS, head_only, now); return 1; }
+    if (cross_site(h, c, c->rx, n, 0, now)) return 1;
+    if (k == 0) {
+        finish(h, c, 200, "application/json", NULL, h->fax.json(h->fax.ctx, body, HTTPD_BODY_MAX), head_only, now);
+    } else if (!num_query(query, qlen, k == 1 ? page : k == 2 ? live : FAX_ID, k < 3 ? 3 : 1, v)) {
+        respond_text(h, c, 400, NULL, NULL, head_only, now);
+    } else if (k == 1) {
+        int end = 0, len = h->fax.data(h->fax.ctx, v[0], (int)v[1], v[2], (uint8_t *)body, HTTPD_BODY_MAX, &end);
+        if (len < 0) respond_text(h, c, 404, NULL, NULL, head_only, now);
+        else finish(h, c, 200, CT_BIN, end ? "X-Fax-End: 1\r\n" : "X-Fax-End: 0\r\n", len, head_only, now);
+    } else if (k == 2) {
+        int len = h->fax.live(h->fax.ctx, (int)v[0], v[1], v[2], (uint8_t *)body, HTTPD_BODY_MAX);
+        if (len < 0) respond_text(h, c, 404, NULL, NULL, head_only, now);
+        else finish(h, c, 200, CT_BIN, NULL, len, head_only, now);
+    } else if (k == 4) {
+        int len = h->fax.log ? h->fax.log(h->fax.ctx, v[0], body, HTTPD_BODY_MAX) : -1;
+        if (len < 0) respond_text(h, c, 404, NULL, NULL, head_only, now);
+        else finish(h, c, 200, CT_TEXT, NULL, len, head_only, now);
+    } else {
+        char extra[80];
+        size_t len = h->fax.tiff(h->fax.ctx, v[0], 0, NULL, 0);
+        if (!len) { respond_text(h, c, 404, NULL, "No such fax, or its rows are still being counted.", head_only, now); return 1; }
+        snprintf(extra, sizeof extra, "Content-Disposition: attachment; filename=\"fax-%lu.tif\"\r\n", (unsigned long)v[0]);
+        if (!head_only) { c->fax_id = v[0]; c->fax_off = 0; c->fax_len = len; }
+        finish_len(h, c, 200, "image/tiff", extra, 0, len, head_only, now);
+    }
+    return 1;
 }
 
 /* The head c->rx[0..n) announces a posted form: check it, collect the body
@@ -1336,6 +1437,8 @@ static void handle(httpd_t *h, httpd_conn_t *c, size_t n, uint32_t now)
         settings_request(h, c, n, method, settings_page_of(uri, plen), q ? q + 1 : NULL, q ? ulen - plen - 1 : 0, now);
         return;
     }
+    if (plen > 4 && memcmp(uri, "/fax", 4) == 0 &&
+        fax_request(h, c, n, method, uri + 4, plen - 4, q ? q + 1 : NULL, q ? ulen - plen - 1 : 0, now)) return;
     if (plen == 14 && memcmp(uri, "/dreamcast/now", 14) == 0) {
         dcnow_request(h, c, n, method, q ? q + 1 : NULL, q ? ulen - plen - 1 : 0, now);
         return;
@@ -1625,6 +1728,12 @@ void httpd_on_dcnow(httpd_t *h, const httpd_dcnow_t *d)
     else memset(&h->dcnow, 0, sizeof h->dcnow);
 }
 
+void httpd_on_fax(httpd_t *h, const httpd_fax_t *f)
+{
+    if (f) h->fax = *f;
+    else memset(&h->fax, 0, sizeof h->fax);
+}
+
 void httpd_on_vpn(httpd_t *h, int (*keep)(void *ctx, const char *profile, size_t len), void *ctx)
 {
     h->vpn = keep;
@@ -1764,7 +1873,7 @@ void httpd_close_recordings(httpd_t *h)
     int i;
     for (i = 0; i < HTTPD_MAX_CONN; i++) {
         httpd_conn_t *c = &h->conn[i];
-        if (c->state == HC_SEND && (c->audio_port || c->file_fd >= 0)) conn_close(c);
+        if (c->state == HC_SEND && (c->audio_port || c->fax_id || c->file_fd >= 0)) conn_close(c);
     }
 }
 

@@ -191,7 +191,7 @@ static void test_idle(void)
         }
         /* The header, navigation, help and port links all stay local. */
 
-        CHECK_EQ_I(n_links, 25);
+        CHECK_EQ_I(n_links, 26);
     }
     CHECK(has(html, "<meta http-equiv=\"refresh\" content=\"5\">"));
     /* the look: the router's frame, the line in a box with its state in
@@ -200,7 +200,7 @@ static void test_idle(void)
     CHECK(has(html, "<nav class=\"tb\"><a class=\"sel\" href=\"/\">Status</a><a href=\"/line\">Phone Lines</a>"
                     "<a href=\"/modem\">Modem</a><a href=\"/users\">Users</a><a href=\"/services\">Services</a>"
                     "<a href=\"/network\">Administration</a></nav>"));
-    CHECK(has(html, "href=\"/\">Lines</a><a href=\"/calls\">Call Log</a><a href=\"/syslog\">System Log</a>"));
+    CHECK(has(html, "href=\"/\">Lines</a><a href=\"/calls\">Call Log</a><a href=\"/fax\">Fax</a><a href=\"/syslog\">System Log</a>"));
 
     CHECK(has(html, "<title>V.9x-OS status</title>"));
     CHECK(has(html, "<div class=name>" PAGE_LOGO "<div><strong>V.9x-OS</strong><small>Dial-up Access Server &middot; v90d</small></div>"));
@@ -363,9 +363,9 @@ static void test_enums(void)
 {
     static const char *const lines[] = { "idle", "ringing", "negotiating", "connected", "hanging up" };
     static const char *const mods[] = { "none", "v90", "v34", "v32bis", "v22bis", "v22", "v21", "v92", "bell103", "bell212a",
-                                        "x2", "k56flex", "v23", "hst", "vfc", "v32terbo", "v32" };
+                                        "x2", "k56flex", "v23", "hst", "vfc", "v32terbo", "v32", "fax" };
     static const char *const modh[] = { "none", "V.90", "V.34", "V.32bis", "V.22bis", "V.22", "V.21", "V.92", "Bell 103", "Bell 212A",
-                                        "x2", "K56flex", "V.23", "HST", "V.FC", "V.32terbo", "V.32" };
+                                        "x2", "K56flex", "V.23", "HST", "V.FC", "V.32terbo", "V.32", "Fax" };
     static const char *const v42s[] = { "off", "detect", "lapm", "async", "mnp" };
     static const char *const ppps[] = { "dead", "establish", "authenticate", "network", "running", "terminate" };
     status_t s;
@@ -385,7 +385,7 @@ static void test_enums(void)
     }
     CHECK_EQ_I(ST_MOD_V21, 6); CHECK_EQ_I(ST_MOD_V92, 7); CHECK_EQ_I(ST_MOD_BELL103, 8); CHECK_EQ_I(ST_MOD_BELL212A, 9);      /* appended: the old values stay */
     CHECK_EQ_I(ST_MOD_HST, 13); CHECK_EQ_I(ST_MOD_VFC, 14); CHECK_EQ_I(ST_MOD_V32TERBO, 15);
-    CHECK_EQ_I(ST_MOD_V32, 16); CHECK_EQ_I(ST_MOD_COUNT, 17);     /* (libv90modem 0.8.14) */
+    CHECK_EQ_I(ST_MOD_V32, 16); CHECK_EQ_I(ST_MOD_FAX, 17); CHECK_EQ_I(ST_MOD_COUNT, 18);
     for (i = 0; i < ST_MOD_COUNT; i++) {
         st_call_t call;
         status_init(&s); s.modulation = (st_mod_t)i;
@@ -405,7 +405,7 @@ static void test_enums(void)
         snprintf(want, sizeof want, "\"modulation\":\"%s\",\"down_bps\":14400,\"up_bps\":12000,", mods[i]);
         CHECK(has(json, want));
         CHECK(calls_html(&s) > 0);
-        snprintf(want, sizeof want, "answered, 14400 / 12000 bit/s\">%s</td>", modh[i]);
+        snprintf(want, sizeof want, "answered, %s / 12000 bit/s\">%s</td>", i == ST_MOD_FAX ? "&mdash;" : "14400", modh[i]);
         CHECK(has(html, want));
     }
     /* a V.92 call as the page shows it */
@@ -917,6 +917,31 @@ static void test_history(void)
     CHECK(n > 0 && n < STATUS_HTML_MAX);
     printf("  largest call history: %d octets of %d\n", n, STATUS_HTML_MAX);
     CHECK_EQ_I(status_render_calls(both, html, 2000), -1);
+}
+
+/* a fax call links to its fax's log, for as long as that fax is kept */
+static uint32_t kept_fax;
+static int is_kept(uint32_t id) { return id == kept_fax; }
+static void test_fax_link(void)
+{
+    static const char link[] = "<a href=\"/fax/log?id=7\" data-pop>";
+    static status_t p1;
+    const status_t *one[STATUS_PORTS] = { &p1, NULL, NULL };
+    st_call_t c;
+    memset(&c, 0, sizeof c); memset(&p1, 0, sizeof p1);
+    c.start_time = 1; c.modulation = ST_MOD_FAX; c.up_bps = 9600; c.tel_result = ST_TEL_ANSWERED; c.end = ST_END_CALLER_HANGUP;
+    c.fax = 7;
+    status_add_call(&p1, &c);
+    CHECK(status_render_calls(one, html, sizeof html) > 0 && !has(html, "/fax/log"));
+    CHECK(has(html, "&mdash; / 9600 bit/s") && !has(html, "0 / 9600 bit/s"));
+    status_faxes(is_kept); kept_fax = 7;
+    CHECK(status_render_calls(one, html, sizeof html) > 0 && has(html, link));
+    CHECK(status_render_html(&p1, html, sizeof html) > 0 && has(html, link) && has(html, "00:00:01</a>"));
+    CHECK(has(html, "<td>&mdash; / 9600</td>") && has(html, "&mdash; / 9600 bit/s"));
+    kept_fax = 8;
+    CHECK(status_render_calls(one, html, sizeof html) > 0 && !has(html, "/fax/log"));
+    CHECK(status_render_html(&p1, html, sizeof html) > 0 && !has(html, "/fax/log"));
+    status_faxes(NULL);
 }
 
 /* a call whose log is as full as it can be */
@@ -1891,6 +1916,7 @@ int main(void)
     test_enums();
     test_escaping();
     test_calls();
+    test_fax_link();
     test_bounds();
     T_REPORT("test_status");
 }

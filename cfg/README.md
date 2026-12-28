@@ -139,6 +139,15 @@ daemon's decision.
 | radius | `timeout` | seconds to wait for an answer, 1..10 | `3` |
 | radius | `tries` | times a request is sent, 1..5 | `2` |
 | radius | `require_message_authenticator` | `on`, `off`: drop an answer without a Message-Authenticator (RFC 3579), the defence against BlastRADIUS (CVE-2024-3596); off only for an old server that cannot send one | `on` |
+| fax | `number` | the number that receives faxes, 3 to 15 digits, on either line; empty: no faxes; needs an `admin_password` other than the default | empty |
+| fax | `id` | what the sending machine is told: up to 20 digits, `+` and blanks; empty: the fax number | `+1 800 555 0199`, which nobody has |
+| fax | `max_speed` | `14400`, `9600`, `4800`, `2400`: the fastest rate offered, bit/s | `14400` |
+| fax | `post_url` | where each fax is sent: `https://`, `http://` or `ftp://HOST[:PORT][/PATH]` (with ftp the folder); empty: nowhere. http and ftp are not encrypted | empty |
+| fax | `post_user` | the login there; empty: anonymous with ftp, none with http and https | empty |
+| fax | `post_secret` | its password; http and https without `post_user`: a bearer token. Shown as `<redacted>` | empty |
+| fax | `post_delete` | `on`, `off`: a fax is deleted once that server has taken it | `off` |
+| fax | `keep_hours` | 0..8760: hours after its call a fax is deleted, downloaded or not; 0 = never for its age | `0` |
+| fax | `max_pages` | 1..100: the most pages of one fax; the page after them is not confirmed and ends the call | `100` |
 | diag | `full_call` | Record continuous audio from answer through disconnect on lines with `startup_recording` enabled. Requires a non-default administrator password and `automatic` off. | `off` |
 | diag | `automatic` | Send future recorded failures to Netstalgia when all lines are idle. Applies to all ports. | `off` |
 | diag | `upload_url` | Manual report destination: `https://HOST[:PORT][/PATH]` (a DNS name; https only, the certificate checked against ISRG Root X1 and X2), at most 160 octets of printable ASCII without blanks, quotes, backslashes or `#`, or `""` for the built-in Netstalgia destination | empty |
@@ -288,7 +297,8 @@ One shared RAM buffer holds the newest recorded call. It can miss an
 overlapping call. Status shows the limit in seconds. At allocation the
 recorder leaves at least half the available memory and at least 8 MiB
 for other work, using at most 32 MiB at 24,000 bytes per second plus
-an 8-byte header. If memory is insufficient it waits and tries again.
+an 8-byte header. With a fax number set, faxes and the recording share half
+the available memory, a quarter each. If memory is insufficient it waits and tries again.
 The beginning is retained when the limit is reached. In Call Log, open
 the call and choose **Download**. A truncated capture is labeled as such.
 The authenticated download uses plain HTTP on the LAN. Use a trusted

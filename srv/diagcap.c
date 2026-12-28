@@ -2,16 +2,29 @@
 #include <string.h>
 #include "diagcap.h"
 
+static size_t whole_seconds(unsigned long kib)
+{
+    unsigned long seconds;
+    if (!kib) return 0;
+    if (kib > DIAGCAP_FULL_MAX / 1024) kib = DIAGCAP_FULL_MAX / 1024;
+    seconds = (kib * 1024 - DIAGCAP_HDR) / (3 * DIAGCAP_RATE);
+    return seconds ? DIAGCAP_HDR + seconds * 3 * DIAGCAP_RATE : 0;
+}
+
 size_t diagcap_budget(unsigned long available_kib)
 {
     /* Leave at least 8 MiB and at least half the available memory for the
      * second modem, firmware maintenance, kernel, network and TLS client. */
-    unsigned long kib, seconds;
     if (available_kib <= 8192) return 0;
-    kib = available_kib > 16384 ? available_kib / 2 : available_kib - 8192;
-    if (kib > DIAGCAP_FULL_MAX / 1024) kib = DIAGCAP_FULL_MAX / 1024;
-    seconds = (kib * 1024 - DIAGCAP_HDR) / (3 * DIAGCAP_RATE);
-    return seconds ? DIAGCAP_HDR + seconds * 3 * DIAGCAP_RATE : 0;
+    return whole_seconds(available_kib > 16384 ? available_kib / 2 : available_kib - 8192);
+}
+
+size_t diagcap_budget_fax(unsigned long available_kib, unsigned long taken_kib, unsigned long fax_kib)
+{
+    unsigned long half = (available_kib + taken_kib) / 2, kib;
+    if (available_kib <= 8192 || half <= fax_kib) return 0;
+    kib = half - fax_kib;
+    return whole_seconds(kib < available_kib - 8192 ? kib : available_kib - 8192);
 }
 
 void diagcap_init(diagcap_t *r, uint8_t *buf)
