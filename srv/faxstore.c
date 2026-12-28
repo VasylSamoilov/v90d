@@ -6,11 +6,11 @@
 #define COUNT_ROWS   64         /* and no more after this many rows: one octet of MMR can hold 8 */
 #define COUNT_PIECE  16u
 
-size_t fax_budget(unsigned long available_kib)
+size_t fax_budget(unsigned long available_kib, int shared)
 {
-    unsigned long kib = available_kib > 8192 ? available_kib - 8192 : 0;
-    if (kib < FAX_STORE_MIN / 1024) return 0;
-    if (kib > FAX_STORE_MAX / 1024) kib = FAX_STORE_MAX / 1024;
+    unsigned long kib = available_kib / (shared ? 4 : 2);
+    if (available_kib < 8192 + FAX_STORE_MIN / 1024) return 0;
+    if (kib > FAX_LIMIT_MAX / 1024) kib = FAX_LIMIT_MAX / 1024;
     return (size_t)(kib / 4 * 4) * 1024;
 }
 
@@ -26,6 +26,8 @@ void fax_init(faxstore_t *s, uint8_t *mem, size_t size, v90mfax_dec_t *dec)
     s->free_first = s->pieces ? 0 : FAX_NONE;
     s->c_page = FAX_NONE;
 }
+
+void fax_spare(faxstore_t *s, size_t octets) { s->spare = (uint32_t)(octets / FAX_PIECE); }
 
 static int droppable(const faxstore_t *s, const fax_t *f)
 {
@@ -47,7 +49,7 @@ uint32_t fax_room(const faxstore_t *s)
         else faxes += s->fax[i].state == FAX_FREE;
     }
     for (i = 0; i < FAX_PAGES; i++) pages += s->page[i].state == FAX_PAGE_FREE;
-    return faxes && pages ? n * FAX_PIECE : 0;
+    return faxes && pages && n > s->spare ? (n - s->spare) * FAX_PIECE : 0;
 }
 
 uint32_t fax_used(const faxstore_t *s) { return (s->pieces - s->free) * FAX_PIECE; }
@@ -113,6 +115,7 @@ int fax_page_begin(faxstore_t *s, fax_t *f, const v90mfax_page *p)
 {
     uint16_t k;
     if (f->n_pages >= FAX_CALL_PAGES || p->coding < V90MFAX_MH || p->coding > V90MFAX_MMR) return -1;
+    while (s->free <= s->spare) if (!drop_oldest(s)) return -1;
     do {
         for (k = 0; k < FAX_PAGES; k++) {
             fax_page_t *q = &s->page[k];

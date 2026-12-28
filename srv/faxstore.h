@@ -22,7 +22,9 @@
 #include "v90mfax.h"
 
 #define FAX_PIECE       4096u
-#define FAX_STORE_MAX   (3u * 1024u * 1024u)
+#define FAX_LIMIT_MAX   (6u * 1024u * 1024u)    /* for the pages of all faxes */
+#define FAX_SPARE       (256u * 1024u)          /* behind the limit, for the pages that have begun */
+#define FAX_STORE_MAX   (FAX_LIMIT_MAX + FAX_SPARE)
 #define FAX_STORE_MIN   (1536u * 1024u)         /* about the largest page (FAX_PAGE_MAX) */
 #define FAX_PIECES      (FAX_STORE_MAX / FAX_PIECE)
 #define FAX_FAXES       32                      /* kept at a time */
@@ -126,6 +128,7 @@ typedef struct {
 typedef struct {
     uint8_t *mem;               /* NULL: the store is off */
     uint32_t pieces, free;      /* of mem */
+    uint32_t spare;             /* pieces of them that no new page may count on */
     uint32_t last_id;
     uint32_t busy;              /* the id of a fax that must stay, being posted; 0 none */
     uint32_t now_s;             /* seconds, the owner's count, never set back; not the time of day */
@@ -144,12 +147,17 @@ typedef struct {
 
 /* size octets at mem, FAX_STORE_MAX at most. dec: the row counter's memory */
 void    fax_init(faxstore_t *s, uint8_t *mem, size_t size, v90mfax_dec_t *dec);
-/* how much memory the store takes when kib are available: between
- * FAX_STORE_MIN and FAX_STORE_MAX, 8 MiB left to the rest of the box; 0: too
- * little */
-size_t  fax_budget(unsigned long available_kib);
-/* octets that a new fax can have: free, and those of fetched faxes; 0 when
- * there is no place for one more fax (FAX_FAXES) or page (FAX_PAGES) */
+/* the last octets of mem are for pages that have begun: with only those free
+ * no call is taken and no page begins. fax_init leaves none */
+void    fax_spare(faxstore_t *s, size_t octets);
+/* the limit for the pages when kib are available: half of them, or a quarter
+ * when a full-call recording has the other quarter (shared); FAX_LIMIT_MAX at
+ * most. 0: less than FAX_STORE_MIN and 8 MiB are available. FAX_SPARE is not
+ * in it */
+size_t  fax_budget(unsigned long available_kib, int shared);
+/* octets that a new fax can have: free without the spare ones, and those of
+ * fetched faxes; 0 when there is no place for one more fax (FAX_FAXES) or page
+ * (FAX_PAGES) */
 uint32_t fax_room(const faxstore_t *s);
 /* octets in use; how many faxes nobody has fetched */
 uint32_t fax_used(const faxstore_t *s);

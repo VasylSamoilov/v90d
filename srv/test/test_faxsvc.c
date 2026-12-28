@@ -256,7 +256,7 @@ int main(void)
     CHECK(S[0].fax && S[1].fax && S[0].fax != S[1].fax && S[0].fax->store == S[1].fax->store);
     if (!S[0].fax) T_REPORT("test_faxsvc");
     CHECK(S[0].fax->port == 1 && S[1].fax->port == 2 && asked == 3);
-    CHECK(json() > 0 && has("\"size\":3145728") && has("\"faxes\":[]") && has("\"calls\":[]"));
+    CHECK(json() > 0 && has("\"size\":6291456") && has("\"faxes\":[]") && has("\"calls\":[]"));
     CHECK(list(sizeof buf) > 0 && has("No faxes"));
 
     a = put(1, "+1 555 <b>\"\\", 2, 70000, V90MFAX_DONE);
@@ -359,17 +359,28 @@ int main(void)
     faxsvc_apply(&c, available);
     CHECK(!S[0].fax && !S[1].fax);
 
+    /* full-call recording shares the half: another store, but not while a fax is there */
+    strcpy(c.fax_number, "329"); spare_kib = 12000;
+    CHECK_EQ_I(faxsvc_size(), 0);
+    faxsvc_apply(&c, available); CHECK_EQ_I(faxsvc_size(), 6000u * 1024u);
+    a = put(1, "", 1, 100, V90MFAX_DONE); c.diag_full = 1;
+    faxsvc_apply(&c, available); CHECK(faxsvc_kept(a)); CHECK_EQ_I(faxsvc_size(), 6000u * 1024u);
+    CHECK_EQ_I(faxsvc_http.act(NULL, a, HTTPD_FAX_DELETE), 0);
+    faxsvc_apply(&c, available); CHECK_EQ_I(faxsvc_size(), 3000u * 1024u);
+    c.diag_full = 0;
+    faxsvc_apply(&c, available); CHECK_EQ_I(faxsvc_size(), 6000u * 1024u);
+    spare_kib = 65536;
+
     /* as many faxes, and as many pages, as are kept: all of it fits */
-    strcpy(c.fax_number, "329");
     faxsvc_apply(&c, available);
     CHECK(S[0].fax != NULL);
     for (i = 0; i < FAX_FAXES; i++) CHECK(put(1, "<<<<<<<<<<<<<<<<<<<<", i < FAX_FAXES - 1 ? 8 : 8, 9, V90MFAX_PAGE_REJECTED));
-    CHECK(json() > 0 && has("]}\n") && has("\"id\":37,") && has("\"id\":6,"));
-    /* the numbers go on from the store before, whose last fax was 5 */
-    CHECK(faxsvc_kept(6) && faxsvc_kept(37) && !faxsvc_kept(5) && !faxsvc_kept(38));
+    CHECK(json() > 0 && has("]}\n") && has("\"id\":38,") && has("\"id\":7,"));
+    /* the numbers go on from the store before, whose last fax was 6 */
+    CHECK(faxsvc_kept(7) && faxsvc_kept(38) && !faxsvc_kept(6) && !faxsvc_kept(39));
     printf("  the largest JSON: %d of %d octets\n", (int)strlen(buf), HTTPD_BODY_MAX);
     n = list(sizeof buf - 6000);
-    CHECK(has("id=6>") && has("</section>"));
+    CHECK(has("id=7>") && has("</section>"));
     printf("  the longest list: %d of %d octets\n", (int)n, HTTPD_BODY_MAX - 6000);
     /* less room: whole rows only, and how many are missing */
     CHECK(list(5000) > 0 && has("</section>") && has("more"));

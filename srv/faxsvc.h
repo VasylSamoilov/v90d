@@ -12,8 +12,11 @@
 
 /* With every line free, in each block: the memory as [fax] number wants it.
  * available() says how many KiB the box has to spare; asked only when the
- * memory is needed, and after a refusal not again for 30 s. */
+ * memory is needed, and after a refusal not again for 30 s. An empty store is
+ * made anew when full-call recording was switched on or off. */
 void   faxsvc_apply(const cfg_t *c, unsigned long (*available)(void));
+/* the limit for the pages, octets; 0: there is no store */
+size_t faxsvc_size(void);
 /* in each block: a step of the store's row counting */
 void   faxsvc_step(void);
 /* in each block: the faxes sent on ([fax] post_url), see faxpost.h; and once

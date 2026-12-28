@@ -334,6 +334,9 @@ int main(int argc, char **argv)
     assert(diagcap_budget(32768) <= 16384u * 1024);
     assert(diagcap_budget(999999) <= DIAGCAP_FULL_MAX);
     assert((diagcap_budget(999999) - DIAGCAP_HDR) % 24000 == 0);
+    assert(!diagcap_budget_fax(8192, 0) && !diagcap_budget_fax(12000, 6000) && !diagcap_budget_fax(12000, 7000));
+    assert(diagcap_budget_fax(12000, 3000) == DIAGCAP_HDR + 24000u * 127);      /* whole seconds in 3000 KiB, with the header */
+    assert(diagcap_budget_fax(999999, 0) <= DIAGCAP_FULL_MAX);
     live.diag_full = 1;
     strcpy(live.admin_password, "pw");
     S[0].cfg = live;

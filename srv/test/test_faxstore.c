@@ -53,12 +53,35 @@ static fax_t *one(uint32_t seed, uint32_t n)
 
 static void budget(void)
 {
-    CHECK_EQ_I(fax_budget(0), 0);
-    CHECK_EQ_I(fax_budget(8192 + 1535), 0);
-    CHECK_EQ_I(fax_budget(8192 + 1536), FAX_STORE_MIN);
-    CHECK_EQ_I(fax_budget(8192 + 2050), 2048u * 1024u);
-    CHECK_EQ_I(fax_budget(15000), FAX_STORE_MAX);
-    CHECK_EQ_I(fax_budget(100000), FAX_STORE_MAX);
+    CHECK_EQ_I(fax_budget(0, 0), 0);
+    CHECK_EQ_I(fax_budget(8192 + 1535, 0), 0); CHECK_EQ_I(fax_budget(8192 + 1535, 1), 0);
+    CHECK_EQ_I(fax_budget(8192 + 1536, 0), 4864u * 1024u); CHECK_EQ_I(fax_budget(8192 + 1536, 1), 2432u * 1024u);
+    CHECK_EQ_I(fax_budget(12006, 0), 6000u * 1024u); CHECK_EQ_I(fax_budget(12006, 1), 3000u * 1024u);
+    CHECK_EQ_I(fax_budget(100000, 0), FAX_LIMIT_MAX); CHECK_EQ_I(fax_budget(100000, 1), FAX_LIMIT_MAX);
+}
+
+/* a page that has begun may go into the spare pieces; no new page may, and no call */
+static void spare(void)
+{
+    v90mfax_page p = page_of(V90MFAX_MH, 3850);
+    fax_t *f; uint32_t id;
+    fax_init(&s, mem, FAX_STORE_MIN + FAX_SPARE, NULL);
+    CHECK_EQ_I(fax_room(&s), FAX_STORE_MIN + FAX_SPARE);
+    fax_spare(&s, FAX_SPARE);
+    CHECK_EQ_I(fax_room(&s), FAX_STORE_MIN);
+    f = one(1, FAX_STORE_MIN - FAX_PIECE); CHECK(f != NULL); id = f->id;
+    CHECK_EQ_I(fax_room(&s), FAX_PIECE);
+    f = fax_begin(&s, 1, 2); CHECK_EQ_I(fax_page_begin(&s, f, &p), 0);
+    CHECK_EQ_I(put(f, 2, 0, FAX_SPARE), 0); CHECK_EQ_I(fax_room(&s), 0);
+    CHECK_EQ_I(put(f, 2, FAX_SPARE, FAX_PIECE), 0); CHECK_EQ_I(s.free, 0);
+    CHECK_EQ_I(put(f, 2, FAX_SPARE + FAX_PIECE, 1), -1);
+    CHECK(same(fax_page(&s, f, 1), 2));
+    fax_page_end(&s, f, 1, 1, 0);
+    CHECK_EQ_I(fax_page_begin(&s, f, &p), -1); CHECK_EQ_I(f->n_pages, 1);
+    fax_end(&s, f, 1, V90MFAX_STOPPED);
+    CHECK(one(3, 10) == NULL); CHECK(fax_by_id(&s, id) != NULL);
+    fax_flag(&s, id, FAX_FETCHED);
+    CHECK(one(3, 10) != NULL); CHECK(!fax_by_id(&s, id));
 }
 
 static void keep(void)
@@ -301,7 +324,7 @@ static void any(void)
 
 int main(int argc, char **argv)
 {
-    budget(); keep(); full(); places(); rows(); tiff(argc > 1 ? argv[1] : NULL); any();
+    budget(); spare(); keep(); full(); places(); rows(); tiff(argc > 1 ? argv[1] : NULL); any();
     free(dec);
     T_REPORT("test_faxstore");
 }

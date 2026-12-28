@@ -267,8 +267,11 @@ log cannot either. Above the list are the calls, faxes and pages since the box
 started, how the calls that failed ended, and the log of the last one that
 left no page.
 
-Faxes are kept in memory only, 3 MB where the box can spare it (some 25 to
-60 dense pages, many more ordinary ones): a restart loses them. When room is
+Faxes are kept in memory only: a restart loses them. They may take half of the
+memory that is free when the fax number is set, 6 MB at most, or a quarter
+while full-call recording is on, which has the other quarter. 1 MB holds some
+20 full pages of text at fine resolution, some 40 with MMR. A page that has
+begun may go 256 KB over that limit; pages after it are refused. When room is
 needed, the oldest fax that was downloaded goes first. One that nobody has
 downloaded is never dropped: with no room left the box confirms no further
 page, so the sending machine reports it as not sent, and the next caller

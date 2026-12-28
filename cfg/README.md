@@ -297,7 +297,8 @@ One shared RAM buffer holds the newest recorded call. It can miss an
 overlapping call. Status shows the limit in seconds. At allocation the
 recorder leaves at least half the available memory and at least 8 MiB
 for other work, using at most 32 MiB at 24,000 bytes per second plus
-an 8-byte header. If memory is insufficient it waits and tries again.
+an 8-byte header. With a fax number set, faxes and the recording share half
+the available memory, a quarter each. If memory is insufficient it waits and tries again.
 The beginning is retained when the limit is reached. In Call Log, open
 the call and choose **Download**. A truncated capture is labeled as such.
 The authenticated download uses plain HTTP on the LAN. Use a trusted

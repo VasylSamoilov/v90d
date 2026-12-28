@@ -19,7 +19,8 @@ typedef struct {
     faxcall_t  call[PORTS];
 } mem_t;
 static mem_t *m;                        /* NULL: no faxes */
-static size_t m_size, store_size;
+static size_t m_size, store_size;       /* store_size: the limit for the pages */
+static int    m_shared;                 /* it leaves a full-call recording its part */
 static uint32_t last_id;     /* numbers go on in the next store: the calls of earlier faxes are still listed */
 static int    retry, wanted;
 static fax_totals_t totals;             /* they outlive the memory */
@@ -49,10 +50,12 @@ void faxsvc_apply(const cfg_t *c, unsigned long (*available)(void))
         if (m && !fax_nth(&m->store, 0)) give_back();
         return;
     }
+    if (m && m_shared != c->diag_full && !fax_nth(&m->store, 0)) give_back();
     if (m) return;
     if (retry) { retry--; return; }
-    store_size = fax_budget(available());
-    p = store_size ? mmap(NULL, head + store_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) : MAP_FAILED;
+    m_shared = c->diag_full;
+    store_size = fax_budget(available(), m_shared);
+    p = store_size ? mmap(NULL, head + store_size + FAX_SPARE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) : MAP_FAILED;
     if (p == MAP_FAILED) {
         store_size = 0;
         retry = RETRY;
@@ -60,8 +63,9 @@ void faxsvc_apply(const cfg_t *c, unsigned long (*available)(void))
         return;
     }
     m = (mem_t *)(void *)p;
-    m_size = head + store_size;
-    fax_init(&m->store, p + head, store_size, (v90mfax_dec_t *)(void *)(p + up(sizeof(mem_t))));
+    m_size = head + store_size + FAX_SPARE;
+    fax_init(&m->store, p + head, store_size + FAX_SPARE, (v90mfax_dec_t *)(void *)(p + up(sizeof(mem_t))));
+    fax_spare(&m->store, FAX_SPARE);
     m->store.last_id = last_id;
     for (i = 0; i < n_ports; i++) {
         faxcall_init(&m->call[i], &m->store, p + up(sizeof(mem_t)) + dec + (size_t)i * one, i + 1);
@@ -71,6 +75,8 @@ void faxsvc_apply(const cfg_t *c, unsigned long (*available)(void))
     logf_(CFG_LOG_INFO, "fax: %s answers on every line; %u KB for the pages, %lu KB of memory stay available", c->fax_number,
           (unsigned)(store_size / 1024), available());
 }
+
+size_t faxsvc_size(void) { return m ? store_size : 0; }
 
 void faxsvc_step(void) { if (m) fax_count_step(&m->store); }
 

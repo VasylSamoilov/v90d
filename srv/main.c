@@ -287,6 +287,9 @@ static unsigned long mem_available(void)
 }
 
 static unsigned rec_retry;
+static int rec_shared;              /* a full-call recording's memory leaves the faxes their part */
+
+static int fax_memory(void) { return live.fax_number[0] || faxsvc_size(); }
 
 /* The uploader forks with borrowed audio and JSON. Reap it first. The
  * anonymous mapping lets us release every page without first faulting in
@@ -325,6 +328,13 @@ static void rec_ports_fill(int mask, int with_limit)
     rec_ports_limit = rec.full_limit;
 }
 
+/* a recorder of another size than the settings want gives its memory back,
+ * before the faxes' memory is measured */
+static void rec_fit(void)
+{
+    if (rec.buf && (!!rec.full_limit != live.diag_full || (rec.full_limit && rec_shared != fax_memory()))) rec_release(0);
+}
+
 /* Runs in every block with all lines free: the recorder's memory as the
  * settings want it. The status text is rebuilt only when it changes (an
  * snprintf per line per block was most of this function's cost). */
@@ -332,7 +342,7 @@ static void rec_apply(void)
 {
     int i, mask = 0;
     if (fw_job.pid > 0 || fw_restarting) return;
-    if (rec.buf && !!rec.full_limit != live.diag_full) rec_release(0);
+    rec_fit();
     for (i = 0; i < n_ports; i++)
         if (CFG_ON(&S[i].cfg, CFG_OPT_STARTUP_REC)) mask |= 1 << i;
     if (!mask) {
@@ -349,7 +359,9 @@ static void rec_apply(void)
         size_t bytes;
         uint8_t *m;
         if (rec_retry) { rec_retry--; rec_ports[0] = '\0'; return; }
-        bytes = live.diag_full ? diagcap_budget(mem_available()) : DIAGCAP_BYTES;
+        rec_shared = fax_memory();
+        bytes = !live.diag_full ? DIAGCAP_BYTES :
+                rec_shared ? diagcap_budget_fax(mem_available(), (unsigned long)(faxsvc_size() / 1024)) : diagcap_budget(mem_available());
         m = bytes ? mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) : MAP_FAILED;
         if (m == MAP_FAILED) {
             rec_ports[0] = '\0';
@@ -1126,8 +1138,8 @@ static void block_services(uint32_t now_ms, int *blocks, uint32_t *listen_addr, 
          * and the last recording sent, only with every line free */
         int free_ = all_onhook();
         if (free_) {
-            /* the faxes' memory first: a full-call recording takes what is left */
-            if (fw_job.pid <= 0 && !fw_restarting) faxsvc_apply(&live, mem_available);
+            /* the faxes' memory first: a full-call recording takes the rest of the half they share */
+            if (fw_job.pid <= 0 && !fw_restarting) { rec_fit(); faxsvc_apply(&live, mem_available); }
             rec_apply();
         }
         faxsvc_step();
