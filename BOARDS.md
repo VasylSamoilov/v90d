@@ -17,6 +17,7 @@ stock as before.
 |---|---|---|---|---|---|---|
 | HT802 | V2.5A | `9610003725A` | DSPG DVF9918 | 2 | 2 × Si3217x | **Tested** |
 | HT802 | V1.6A | `9610003716A` | DVF99 (same device tree) | 2 | 1 × Si3226x (Si32260, dual-channel) | **Confirmed by its owner** (issue #4) |
+| HT802 | V1.6C | `9610003716C` | DVF99 (marked DVF99) | 2 | 1 × Si32260 (dual-channel, package marked 32260-FM2) | **Runs v90d from flash, PHONE 2 tested** (owner's local build, V.90 and V.92 PCM upstream with PPP; PHONE 1 remains unqualified, so under the untried rule) |
 | HT802 | V1.5A | `9610003715A` | DVF99 (expected) | 2 | 1 × Si3226x (expected, as the V1.6A: one SLIC by the jacks, two DC-DC coils) | **Confirmed by its owner** (issue #48, v0.14.5-rc1: a V.90 call to data mode) |
 | HT802 | V1.5B | `9610003715B` | DVF99 (expected, as the V1.5A) | 2 | 1 × Si3226x (expected, as the V1.5A) | **Confirmed by its owner** (issue #131, v0.18.29.1-rc1: dial tone and a modem call on both ports) |
 | HT802 | V2.1A | `9610003721A` | DVF9918 (expected) | 2 | 2 × Si3217x (expected) | **Confirmed by its owner** (issue #26, v0.11.1-rc1) |

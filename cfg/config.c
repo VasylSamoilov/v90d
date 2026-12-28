@@ -80,6 +80,7 @@ const cfg_key_t cfg_keys[] = {
     INT(S_PPP, "mru", mru, 68, 1500),
     INT(S_PPP, "echo_interval", echo_interval, 0, 3600),
     ONOFF(S_PPP, "compression", compression),
+    ONOFF(S_PPP, "mschap1_lm_ok", mschap1_lm_ok),
 
     OWN(S_MODEM, "modulations"),
     INT(S_MODEM, "max_downstream", max_down, 300, 56000),
@@ -1668,7 +1669,7 @@ int cfg_write(const cfg_t *c, int with_secrets, char *buf, size_t cap)
     w_values(&s, c, K_DNS1, K_IPV6, 0);
 
     sb_puts(&s, "\n[ppp]\n");
-    w_values(&s, c, K_AUTH, K_COMPRESSION, 0);
+    w_values(&s, c, K_AUTH, K_MSCHAP1LM, 0);
     n = c->n_users < 0 ? 0 : c->n_users > CFG_MAX_USERS ? CFG_MAX_USERS : c->n_users;
     for (i = 0; i < n; i++) {
         w_key(&s, K_USER);

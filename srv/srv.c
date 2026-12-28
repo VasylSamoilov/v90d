@@ -1144,6 +1144,10 @@ static void call_ppp_options(srv_t *s, dce_cfg_t *d, int bbs)
     else
         d->ppp.auth = c->auth == CFG_AUTH_CHAP ? PPP_AUTH_CHAP : c->auth == CFG_AUTH_PAP ? PPP_AUTH_PAP : PPP_AUTH_NONE;
     d->ppp.encrypt = 0;              /* on request, never required */
+    /* Windows 95 Dial-Up Networking sends an MS-CHAP v1 LM-only response;
+     * accept it only where MS-CHAP v1 is offered (the encryption-on-request
+     * path) and the operator asked for it. It makes no MPPE keys. */
+    d->ppp.mschap1_lm_ok = (uint8_t)(enc && c->mschap1_lm_ok);
     d->ppp.users = s->users; d->ppp.n_users = (size_t)c->n_users;
     d->ppp.our_ip = c->ppp_local; d->ppp.peer_ip = c->ppp_peer;
     /* the callers' name server: the box (dnsrelay.h), or the servers themselves */

@@ -4484,3 +4484,38 @@ waited for good: "a recording waits: the clock is not set yet (NTP)".
   FUTURE refuses srv-lapsed (2); without the rate limit NTP is asked twice
   (1); waiting for the NTP command fails the timing check (1); the parser
   without "on" fails 3. All restored and rerun.
+
+
+## HT802 V1.6C (9610003716C): owner report, 27 December 2026
+
+Hardware V1.6C, factory part 9610003716C, stock firmware 1.0.65.4.
+The board has a DVF99-marked SoC, a 32260-FM2 dual SLIC and KSZ8081 PHY.
+An unofficial build based on v0.17.3 with only the exact part number
+added was installed by the owner. Subsequent local diagnostic build
+0.17.104 runs v90d from flash. No vendor binary is added here.
+
+PHONE 2, Conexant CX93001 USB modem (0572:1349), local PPP, Dec 20:
+```
+V92 PCM UPSTREAM: LAST RX 50667, LAST TX 29333; LAPM
+PPP_RESULT up=1 elapsed=300.000 sent=1952 exact=1952 missing=0 wrong=0 duplicate=0 bytes_each_way=936960 data_fcs=0
+V90: LAST RX 53333, LAST TX 28800; LAPM
+PPP_RESULT up=1 elapsed=300.010 sent=1884 exact=1884 missing=0 wrong=0 duplicate=0 bytes_each_way=904320 data_fcs=0
+```
+Both calls had Local Rtrn Count 00 and Remote Rtrn Count 00.
+
+Fresh calls on Dec 27 on the existing local firmware, same modem and jack:
+```
+V92 PCM UPSTREAM: LAST RX 49333, LAST TX 26667; LAPM
+V90: LAST RX 50667, LAST TX 28800; LAPM
+```
+Both connected with no reported retrains; no fresh PPP transfer was run.
+PHONE 1 remains unqualified: an Apple USB modem on the other port
+reported no loop current. This is not evidence that both FXS ports work.
+
+The part number is recognized only as an untried HT802; no change to
+LD_BOARDS_TRIED, board probing, the device tree, or flash-writing logic.
+The regression verifies that the exact ID boots, an adjacent unlisted
+ID is refused, a different model's image is rejected without writes,
+and three unconfirmed starts return to the stock set. This is the
+existing untried-board fallback in simulation, not a claim that physical
+power-loss recovery has been tested on this revision.
