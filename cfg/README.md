@@ -71,14 +71,14 @@ daemon's decision.
 | modem | `tx_level` | dBm0, -30..-6; the V.90 and V.92 downstream has `v90_level` instead | `-12` |
 | modem | `v90_level` | dBm0, -16..-6: the most power a V.90 or V.92 caller may choose for what we send it (V.90's INFO0d, bits 33 to 37). More power lets the caller space the levels wider, for a higher rate; too much overloads its receiver or the line circuit | `-12` |
 | modem | `v42` | `on`, `off` | `on` |
-| modem | `v42bis` | `on`, `off` (on needs `v42 = on`) | `on` |
+| modem | `v42bis` | `on`, `off` (on needs `v42 = on`): modem compression as a whole, V.42bis, V.44 and, with `mnp = on`, MNP class 5 | `on` |
 | modem | `v92` | `on`, `off`: offer V.92 PCM upstream to callers whose modem asks for it (has an effect only with `v90` in `modulations` and `v42 = on`; the upstream goes above 33333 bit/s only with `max_upstream` raised, up to 48000; a caller that does not ask gets V.90) | `on` |
 | modem | `x2` | `on`, `off`: offer x2 (U.S. Robotics' 56k of 1997) to a caller whose modem does it; answering, needs `v34` in `modulations` | `off` |
 | modem | `k56` | `on`, `off`: offer K56flex (the 1996 56k) to a caller whose modem does it; answering, needs `v34` in `modulations`. Experimental | `off` |
 | modem | `bell103` | `on`, `off`: answer a Bell 103 caller (300 bit/s, no V.8) | `on` |
 | modem | `bell212a` | `on`, `off`: answer a Bell 212A caller (1200 bit/s); only with `v22` or `v22bis` in `modulations` | `on` |
 | modem | `v23` | `on`, `off`: V.23 (1200 bit/s one way, 75 the other; Minitel, Prestel). Untested against real modems | `off` |
-| modem | `mnp` | `on`, `off`: MNP error control for a caller that asks for it; needs `v42 = on` | `off` |
+| modem | `mnp` | `on`, `off`: MNP error control for a caller that asks for it, with class 5 compression if the caller offers it and `v42bis = on`; needs `v42 = on` | `off` |
 | modem | `hst` | `on`, `off`: U.S. Robotics HST (9600 and up one way, 450 or 300 back, MNP); answering, and calling when the port calls with `v22` on; needs `v42 = on`, turns MNP on for the call | `off` |
 | modem | `v8` | `on`, `off`: answer with V.8; off is a plain answer tone, and needs a modulation that answers without V.8 (`v32bis`, `v22bis`, `v22`, `v21`, `bell103`, `v23` or `hst`) | `on` |
 | modem | `vfc` | `on`, `off`: V.FC (Rockwell's V.Fast Class, 14400 to 28800 bit/s), both roles. Experimental | `off` |
@@ -1189,13 +1189,13 @@ event.
   answered too, which lasts some 0.12 s, so a page read once a second
   catches few of them) and `retrains` (begun in this call, 0 with no
   call), `v42` (`off`, `detect`, `async`, `lapm` or `mnp`),
-  `error_control` (agreed protocol), `modem_compression` (`none`, `v42bis`
-  or `v44`), `dictionary_tx` and `dictionary_rx` (codewords), `max_string`
+  `error_control` (agreed protocol), `modem_compression` (`none`, `v42bis`,
+  `v44` or `mnp5`), `dictionary_tx` and `dictionary_rx` (codewords), `max_string`
   (V.42bis bytes), `retransmits` (resent LAPM I or MNP LT frames), `rate_changes`
   (changes of connected rates). Detailed call logs keep these link fields
   after hangup. A zero dictionary or string size means unavailable.
   The existing fields include
-  `compression` (the modem's: V.42bis or V.44 in use), `ppp` (`phase`,
+  `compression` (the modem's: V.42bis, V.44 or MNP 5 in use), `ppp` (`phase`,
   `peer_name`, `peer_ip`, `local_ip`, and for PPP compression in this call
   `comp_tx` and `comp_rx`: `none`, `deflate`, `mppc`, `mppe` (encryption) or
   `mppc_mppe` (compressed, then encrypted) towards and from the

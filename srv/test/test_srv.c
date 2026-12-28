@@ -3684,14 +3684,21 @@ static void test_legacy_mods(void)
     CHECK((S.dce.cfg.modulations & V90M_MOD_V23) != 0);
     CHECK_EQ_I((int)(S.dce.cfg.modulations & V90M_MOD_HST), 0);
     CHECK_EQ_I(S.dce.cfg.v42.mnp.enable, 1);
+    CHECK_EQ_I(S.dce.cfg.mnp5, 1);
     hang_up();
+    /* compression off: MNP without its class 5 */
+    c.v42bis = 0;
+    mods_call(&c);
+    CHECK_EQ_I(S.dce.cfg.v42.mnp.enable, 1); CHECK_EQ_I(S.dce.cfg.mnp5, 0);
+    hang_up();
+    c.v42bis = 1;
     /* HST: offered, with MNP on for the call even with mnp = off */
     c.v23 = 0; c.mnp = 0; c.hst = 1;
     mods_call(&c);
     CHECK((S.dce.cfg.modulations & V90M_MOD_HST) != 0);
     CHECK((S.dce.cfg.options & V90M_OPT_HST_XID) != 0);    /* the Courier-to-Courier start too */
     CHECK_EQ_I((int)(S.dce.cfg.modulations & 0xFFFF0000u), 0);    /* options in .options only */
-    CHECK_EQ_I(S.dce.cfg.v42.mnp.enable, 1);
+    CHECK_EQ_I(S.dce.cfg.v42.mnp.enable, 1); CHECK_EQ_I(S.dce.cfg.mnp5, 0);
     hang_up();
     /* V.8 on: no option; off: the plain answer tone (in .options, never .modulations) */
     CHECK_EQ_I((int)(S.dce.cfg.options & V90M_OPT_NO_V8), 0);

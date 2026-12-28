@@ -117,6 +117,9 @@ typedef struct {
      * at V.90 rates both stay at their defaults;
      * 1 = use v42.lapm.t401_ms and ppp.restart_ms exactly as given */
     int      fixed_timers;
+    /* 1 = answering, take MNP class 5 compression from a caller that offers
+     * it (an ordinary MNP link; needs v42.mnp.enable). Not for HST */
+    int      mnp5;
     /* PPP: an ordinary ppp_config_t. Its callbacks (ip_rx, phase_cb,
      * secret_cb, pap_cb, check_cb) are called with ppp.ctx as usual. */
     ppp_config_t ppp;
@@ -184,7 +187,7 @@ typedef struct {
     int v42_reason;            /* V90M_EC_R_* once disconnected */
     int error_control;         /* 1 = LAPM connection up, 0 = none / start-stop */
     int comp_tx, comp_rx;      /* compression in force towards / from the caller */
-    int comp_alg;              /* which: V90M_EC_COMP_V42BIS or V90M_EC_COMP_V44; 0 = none */
+    int comp_alg;              /* which: V90M_EC_COMP_V42BIS, _V44 or _MNP5; 0 = none */
     unsigned long lapm_tx_i, lapm_rx_i;      /* I frames */
     unsigned long lapm_retx;                 /* I frames sent again */
     unsigned long lapm_rx_bad;               /* frames discarded by the HDLC receiver */

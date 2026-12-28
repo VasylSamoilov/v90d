@@ -989,6 +989,8 @@ static void log_last_call(int port)
             snprintf(comp, sizeof comp, "V.44 %s/%s %d/%d codewords, string %d/%d, history %d/%d",
                      v.comp_tx ? "on" : "off", v.comp_rx ? "on" : "off", v.v44_n2_tx, v.v44_n2_rx,
                      v.v44_n7_tx, v.v44_n7_rx, v.v44_n8_tx, v.v44_n8_rx);
+        else if (v.comp_alg == V90M_EC_COMP_MNP5)
+            snprintf(comp, sizeof comp, "MNP 5 %s/%s", v.comp_tx ? "on" : "off", v.comp_rx ? "on" : "off");
         else
             snprintf(comp, sizeof comp, "V.42bis %s/%s %d codewords, string %d",
                      v.comp_tx ? "on" : "off", v.comp_rx ? "on" : "off", v.comp_n2, v.comp_n7);

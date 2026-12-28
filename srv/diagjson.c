@@ -185,7 +185,7 @@ static void setup(jw_t *w, const srv_t *s)
     j_int(w, "rx_linear", c->rx_linear);
     j_int(w, "max_tx_code", c->max_tx_code);
     j_int(w, "v42_detect", c->v42.detect); j_int(w, "v42_t400_ms", c->v42.t400_ms);
-    j_bool(w, "mnp", c->v42.mnp.enable);
+    j_bool(w, "mnp", c->v42.mnp.enable); j_bool(w, "mnp5", c->mnp5);
     j_str(w, "libv90modem", v90m_version());
     close_(w, '}');
 }
@@ -443,7 +443,8 @@ static void error_control(jw_t *w, const srv_t *s)
                          : e.protocol == V90M_EC_PROTO_ASYNC ? "async" : "none");
     j_int(w, "state", e.state); j_int(w, "reason", e.reason);
     j_int(w, "k_tx", e.k_tx); j_int(w, "k_rx", e.k_rx); j_int(w, "n401_tx", e.n401_tx); j_int(w, "n401_rx", e.n401_rx);
-    j_str(w, "compression", e.comp_alg == V90M_EC_COMP_V42BIS ? "v42bis" : e.comp_alg == V90M_EC_COMP_V44 ? "v44" : "none");
+    j_str(w, "compression", e.comp_alg == V90M_EC_COMP_V42BIS ? "v42bis" : e.comp_alg == V90M_EC_COMP_V44 ? "v44"
+                            : e.comp_alg == V90M_EC_COMP_MNP5 ? "mnp5" : "none");
     j_int(w, "comp_tx", e.comp_tx); j_int(w, "comp_rx", e.comp_rx); j_int(w, "fcs32", e.fcs32);
     j_int(w, "mnp_framing", e.mnp_framing); j_int(w, "mnp_opt", e.mnp_opt); j_int(w, "mnp_streamlined", e.mnp_streamlined);
     j_int(w, "hst", e.hst); j_hex(w, "hst_rates", (uint64_t)(unsigned)e.hst_rates, 4); j_int(w, "hst_back300", e.hst_back300);
