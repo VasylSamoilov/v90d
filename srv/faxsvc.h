@@ -17,6 +17,8 @@
 void   faxsvc_apply(const cfg_t *c, unsigned long (*available)(void));
 /* the limit for the pages, octets; 0: there is no store */
 size_t faxsvc_size(void);
+/* all the memory the store takes, octets; 0: there is none */
+size_t faxsvc_taken(void);
 /* in each block: a step of the store's row counting */
 void   faxsvc_step(void);
 /* in each block: the faxes sent on ([fax] post_url), see faxpost.h; and once

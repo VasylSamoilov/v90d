@@ -19,10 +19,12 @@ size_t diagcap_budget(unsigned long available_kib)
     return whole_seconds(available_kib > 16384 ? available_kib / 2 : available_kib - 8192);
 }
 
-size_t diagcap_budget_fax(unsigned long available_kib, unsigned long fax_kib)
+size_t diagcap_budget_fax(unsigned long available_kib, unsigned long taken_kib, unsigned long fax_kib)
 {
-    if (available_kib <= 8192 || available_kib / 2 <= fax_kib) return 0;
-    return whole_seconds(available_kib / 2 - fax_kib);
+    unsigned long half = (available_kib + taken_kib) / 2, kib;
+    if (available_kib <= 8192 || half <= fax_kib) return 0;
+    kib = half - fax_kib;
+    return whole_seconds(kib < available_kib - 8192 ? kib : available_kib - 8192);
 }
 
 void diagcap_init(diagcap_t *r, uint8_t *buf)

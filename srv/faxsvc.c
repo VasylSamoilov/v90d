@@ -77,6 +77,7 @@ void faxsvc_apply(const cfg_t *c, unsigned long (*available)(void))
 }
 
 size_t faxsvc_size(void) { return m ? store_size : 0; }
+size_t faxsvc_taken(void) { return m ? m_size : 0; }
 
 void faxsvc_step(void) { if (m) fax_count_step(&m->store); }
 

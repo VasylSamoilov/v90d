@@ -361,7 +361,8 @@ static void rec_apply(void)
         if (rec_retry) { rec_retry--; rec_ports[0] = '\0'; return; }
         rec_shared = fax_memory();
         bytes = !live.diag_full ? DIAGCAP_BYTES :
-                rec_shared ? diagcap_budget_fax(mem_available(), (unsigned long)(faxsvc_size() / 1024)) : diagcap_budget(mem_available());
+                rec_shared ? diagcap_budget_fax(mem_available(), (unsigned long)(faxsvc_taken() / 1024), (unsigned long)(faxsvc_size() / 1024)) :
+                diagcap_budget(mem_available());
         m = bytes ? mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) : MAP_FAILED;
         if (m == MAP_FAILED) {
             rec_ports[0] = '\0';
