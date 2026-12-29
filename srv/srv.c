@@ -686,6 +686,7 @@ void srv_set_login_check(srv_t *s, srv_login_fn fn, void *ctx)
 void srv_set_pair(srv_t *a, srv_t *b, const uint8_t mac[6], void (*swap)(void))
 {
     a->mate = b; b->mate = a;
+    a->line_bit = 1; b->line_bit = 2;
     a->swap = b->swap = swap;
     a->disc_n = 0;
     if (mac) { a->disc_n = 7; a->disc[0] = 3; memcpy(a->disc + 1, mac, 6); }    /* class 3: an IEEE 802.1 address */
@@ -1344,6 +1345,7 @@ static void call_start(srv_t *s)
     s->rec_now = 0; s->rec_call = 0;        /* nor a recording */
     s->call_start = s->clock; s->call_s = 0; s->ppp_up_once = 0; s->ppp_from_s = 0;
     s->fax_call = s->protoweb = s->webtv = 0;
+    s->with_call = 0;
     if (fax_dialed(s)) { fax_start(s); return; }
     /* a WebTV port: every call is the box's, whatever it dialled */
     s->webtv = webtv_here(s);
@@ -1463,6 +1465,7 @@ static void refresh(srv_t *s)
     default: st->line = ST_LINE_RINGING; break;         /* dialling, ringing tone, busy and the like */
     }
     st->can_hang_up = srv_can_hangup(s);
+    st->ml_lines = 0; st->ml_down_bps = st->ml_up_bps = 0;
     if (!s->in_call) {
         st->modulation = ST_MOD_NONE; st->down_bps = st->up_bps = 0;
         memset(&st->link, 0, sizeof st->link);
@@ -1530,6 +1533,12 @@ static void refresh(srv_t *s)
     /* MPPE's key length, and whether its keys came from MS-CHAP v1 (weak) */
     st->ppp_mppe_bits = d->ppp_counters.mppe_keybits;
     st->ppp_mppe_weak = d->ppp_counters.mppe_keybits && d->ppp_counters.mppe_v1;
+    if (joined_links(s) || (s->with_call && s->dce.ppp.b && s->dce.ppp.b->n_links)) {
+        const status_t *o = joined_links(s) ? &s->mate->status : NULL;
+        st->ml_lines = o ? 3 : s->line_bit;
+        st->ml_down_bps = st->down_bps + (o ? o->down_bps : 0);
+        st->ml_up_bps = st->up_bps + (o ? o->up_bps : 0);
+    }
 }
 
 /* how the modem's side of a call ended, for its line of history */
@@ -1593,6 +1602,7 @@ static void episode_end(srv_t *s)
         h.end = ST_END_OPERATOR;
         s->operator_end = 0;
     }
+    h.ml_line = s->tel.answered_this && s->with_call ? 3 - s->line_bit : 0;
     status_add_call(&s->status, &h);
 }
 

@@ -1235,12 +1235,15 @@ event.
   and octets sent for them, `comp_rx_in` / `comp_rx_out`: octets received
   compressed and the IP in them, `mppe_weak`: `true` when the MPPE in use
   was keyed from MS-CHAP v1, the same key both ways, which is weak),
+  `multilink` (`null`, or for a connection that has or had both lines
+  `lines`, those it has now, and `down_bps` and `up_bps`, their speed together),
   `counters` (`rx_octets`, `tx_octets`, `rx_packets`, `tx_packets`,
   `rx_errors`, `tx_errors`), `calls_total` and `calls`, newest first, each
   with `number`, `log` (`true` when the call has a log, above), `start`
   (ISO 8601 UTC or `null` when the clock was not set), `start_unix`, `duration_s`, `dialed`, `tel_result`, `modulation`,
   `down_bps`, `up_bps`, `end`, `retrains` (libv90modem 0.8.15: the
-  retrains the call began, as its log says; `null` when no modem ran).
+  retrains the call began, as its log says; `null` when no modem ran) and,
+  for a call that shared its connection with the other line, `multilink_line`.
   The status page's Line section has the same as "Retraining" and
   "Retrains", and a line's box a "Retraining" row while it retrains.
 - `GET /ppp/status` and `/ppp/status2` show the PPP of line 1 and 2: the

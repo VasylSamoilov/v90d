@@ -136,16 +136,26 @@ static void traffic(int port, int a, int b)
 }
 static ppp_status_t *status(int p) { static ppp_status_t st; ppp_get_status(&S[p].dce.ppp, &st); return &st; }
 
+/* what the page of lines says of port p's part in the connection */
+static void shown(int p, int lines)
+{
+    const status_t *st = &S[p].status;
+    go_ms(1000);    /* the figures are read once a second */
+    CHECK_EQ_I(st->ml_lines, lines);
+    CHECK_EQ_I(st->ml_down_bps, (lines & 1 ? S[0].status.down_bps : 0) + (lines & 2 ? S[1].status.down_bps : 0));
+    CHECK_EQ_I(st->ml_up_bps, (lines & 1 ? S[0].status.up_bps : 0) + (lines & 2 ? S[1].status.up_bps : 0));
+}
+
 static void test_join(unsigned m1, unsigned m2)
 {
     uint32_t t;
     int a, b;
     setup(1);
     call(0, m1);
-    CHECK(L[0].login == 2 && L[0].ip == 0x0a404002u); CHECK_EQ_I(status(0)->links, 1); CHECK_EQ_I(status(0)->multilink, 1);
+    CHECK(L[0].login == 2 && L[0].ip == 0x0a404002u); CHECK_EQ_I(status(0)->links, 1); CHECK_EQ_I(status(0)->multilink, 1); shown(0, 0);
     call(1, m2);
     CHECK(L[1].login == 2 && !L[1].network && !L[1].ended); CHECK_EQ_I(status(0)->links, 2); CHECK_EQ_I(status(1)->links, 2);
-    CHECK_EQ_I(srv_ip_up(&S[1]), 1);
+    CHECK_EQ_I(srv_ip_up(&S[1]), 1); shown(0, 3); shown(1, 3);
     t = loop_ms; traffic(0, 0, 60);
     a = L[0].frags; b = L[1].frags;
     CHECK(net[0].set == 0 && net[1].set == 0);
@@ -162,16 +172,20 @@ static void test_join(unsigned m1, unsigned m2)
     CHECK_EQ_I(swaps, 1); CHECK_EQ_I(status(1)->links, 1);
     CHECK_EQ_I(S[1].cfg.ppp_peer, 0x0a404002u); CHECK_EQ_I(S[0].cfg.ppp_peer, 0x0a404003u);
     traffic(1, 70, 80);
-    CHECK_EQ_I(S[1].with_call, 1);
+    CHECK_EQ_I(S[1].with_call, 1); shown(0, 0); shown(1, 2);
     /* it comes back, then the second goes */
-    call(0, m1); CHECK(S[1].with_call == 2 && S[0].with_call == 1); CHECK_EQ_I(status(0)->links, 2); CHECK(!L[0].network);
+    call(0, m1); CHECK(S[1].with_call == 2 && S[0].with_call == 1); CHECK_EQ_I(status(0)->links, 2); CHECK(!L[0].network); shown(0, 3); shown(1, 3);
     traffic(1, 80, 110); CHECK(L[0].frags > 0);
-    hang_up(1); CHECK_EQ_I(swaps, 2); CHECK_EQ_I(status(0)->links, 1); CHECK_EQ_I(S[0].cfg.ppp_peer, 0x0a404002u);
+    hang_up(1); CHECK_EQ_I(swaps, 2); CHECK_EQ_I(status(0)->links, 1); CHECK_EQ_I(S[0].cfg.ppp_peer, 0x0a404002u); shown(0, 1); shown(1, 0);
     traffic(0, 110, 120);
     /* and the second again, which leaves the first with everything */
     call(1, m2); CHECK_EQ_I(status(1)->links, 2);
     hang_up(1); CHECK_EQ_I(swaps, 2); traffic(0, 120, 130);
     hang_up(0); CHECK_EQ_I(swaps, 2);
+    /* each of the ended calls names the other line, a later one alone does not */
+    CHECK_EQ_I(status_call(&S[0].status, 0)->ml_line, 2); CHECK_EQ_I(status_call(&S[0].status, 1)->ml_line, 2);
+    CHECK_EQ_I(status_call(&S[1].status, 0)->ml_line, 1); CHECK_EQ_I(status_call(&S[1].status, 1)->ml_line, 1);
+    call(0, m1); hang_up(0); CHECK_EQ_I(status_call(&S[0].status, 0)->ml_line, 0);
 }
 
 /* The device of the connection has the client's MRRU from the first line on

@@ -1940,8 +1940,44 @@ static void test_encryption_end(void)
     CHECK(has(html, "encryption required, not agreed"));
 }
 
+/* A connection over both lines is shown at each of them, with the speed of
+ * both together, and at the one that is left when the other has ended. */
+static void test_multilink(void)
+{
+    static status_t p1, p2;
+    const status_t *both[2] = { &p1, &p2 };
+    status_init(&p1); status_init(&p2);
+    p1.line = p2.line = ST_LINE_CONNECTED; p1.modulation = p2.modulation = ST_MOD_V34;
+    p1.down_bps = p1.up_bps = p2.down_bps = 33600; p2.up_bps = 31200;
+    CHECK(status_render_ports(both, 0, html, sizeof html) > 0 && !has(html, "Multilink"));
+    CHECK(status_render_json(&p1, json, sizeof json) > 0 && json_ok(json) && has(json, "\"multilink\":null"));
+    p1.ml_lines = p2.ml_lines = 3; p1.ml_down_bps = p2.ml_down_bps = 67200; p1.ml_up_bps = p2.ml_up_bps = 64800;
+    CHECK(status_render_ports(both, 0, html, sizeof html) > 0);
+    CHECK(has(html, ">Line 1</a></td><td><i class=led></i>Connected, V.34 33600 / 33600<small>"));
+    CHECK(has(html, "<small><a href=/ppp/status>Multilink: lines 1 and 2, 67200 / 64800 together</a></small></td>"));
+    CHECK(has(html, "</i>Connected, V.34 33600 / 31200<small><a href=/ppp/status2>Multilink: lines 1 and 2, 67200 / 64800 together</a></small></td>"));
+    CHECK(status_render_json(&p1, json, sizeof json) > 0 && json_ok(json));
+    CHECK(has(json, "\"multilink\":{\"lines\":[1,2],\"down_bps\":67200,\"up_bps\":64800}"));
+    status_init(&p1);
+    p2.ml_lines = 2; p2.ml_down_bps = 33600; p2.ml_up_bps = 31200;
+    CHECK(status_render_ports(both, 1, html, sizeof html) > 0);
+    CHECK(has(html, "<small><a href=/ppp/status2>Multilink: 1 of 2 lines, 33600 / 31200</a></small></td>") && !has(html, "status>Multilink"));
+    CHECK(status_render_json(&p2, json, sizeof json) > 0 && json_ok(json) && has(json, "\"multilink\":{\"lines\":[2],"));
+    {
+        st_call_t c;
+        const status_t *three[STATUS_PORTS] = { &p1, &p2 };
+        memset(&c, 0, sizeof c);
+        c.neg.valid = 1; c.modulation = ST_MOD_V34; c.ml_line = 1; status_add_call(&p2, &c);
+        CHECK(status_render_json(&p2, json, sizeof json) > 0 && json_ok(json) && has(json, "\"multilink_line\":1"));
+        CHECK(status_render_call_log(three, 2, 1, 0, html, sizeof html) > 0 && has(html, "\nMultilink with line 1\n"));
+        c.ml_line = 0; status_add_call(&p2, &c);
+        CHECK(status_render_call_log(three, 2, 2, 0, html, sizeof html) > 0 && !has(html, "Multilink"));
+    }
+}
+
 int main(void)
 {
+    test_multilink();
     test_hang_up();
     test_encryption_end();
     test_startup_rec();

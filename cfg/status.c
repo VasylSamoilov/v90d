@@ -230,6 +230,12 @@ int status_render_json(const status_t *s, char *buf, size_t cap)
     j_num(&b, "comp_rx_in", s->comp_rx_in, ",");
     j_num(&b, "comp_rx_out", s->comp_rx_out, ",");
     j_key(&b, "mppe_weak"); sb_puts(&b, s->ppp_mppe_weak ? "true}," : "false},");
+    j_key(&b, "multilink");
+    if (s->ml_lines) {
+        sb_puts(&b, s->ml_lines == 3 ? "{\"lines\":[1,2]," : s->ml_lines == 2 ? "{\"lines\":[2]," : "{\"lines\":[1],");
+        j_num(&b, "down_bps", s->ml_down_bps, ",");
+        j_num(&b, "up_bps", s->ml_up_bps, "},");
+    } else sb_puts(&b, "null,");
 
     j_key(&b, "counters"); sb_putc(&b, '{');
     j_num(&b, "rx_octets", s->rx_octets, ",");
@@ -263,6 +269,7 @@ int status_render_json(const status_t *s, char *buf, size_t cap)
         /* (libv90modem 0.8.15) retrains begun; null: no modem ran */
         j_key(&b, "retrains");
         if (c->neg.valid) sb_u64(&b, c->neg.retrains); else sb_puts(&b, "null");
+        if (c->ml_line) { sb_puts(&b, ",\"multilink_line\":"); sb_u64(&b, (unsigned)c->ml_line); }
         sb_putc(&b, '}');
     }
     sb_puts(&b, "]}\n");
@@ -871,6 +878,7 @@ static void call_log_text(sbuf_t *b, const st_call_t *c, int port)
         for (i = 0; i < sizeof c->dialed && c->dialed[i]; i++)
             sb_putc(b, c->dialed[i] >= 0x20 && c->dialed[i] <= 0x7e ? c->dialed[i] : '?');
     } else sb_putc(b, '-');
+    if (c->ml_line) { sb_puts(b, "\nMultilink with line "); sb_u64(b, (unsigned)c->ml_line); }
     sb_puts(b, "\nResult: "); sb_puts(b, name_of(tel_html, COUNT(tel_html), (long)c->tel_result));
     sb_puts(b, "\nEnded: "); sb_puts(b, end_text(c, 0));
     sb_puts(b, " after "); put_hms(b, c->duration_s, 0);
@@ -1090,6 +1098,20 @@ static void line_state(sbuf_t *b, const status_t *s)
     sb_puts(b, name_of(states, COUNT(states), (long)s->line));
 }
 
+/* the part of a line in a connection that has or had both lines */
+static void multilink_text(sbuf_t *b, const status_t *s, int second)
+{
+    if (!s->ml_lines) return;
+    if (s->line == ST_LINE_CONNECTED && s->modulation) {
+        sb_puts(b, ", "); sb_puts(b, status_mod_name(s->modulation, s->down_bps));
+        sb_putc(b, ' '); sb_u64(b, s->down_bps); sb_puts(b, " / "); sb_u64(b, s->up_bps);
+    }
+    sb_puts(b, second ? "<small><a href=/ppp/status2>Multilink: " : "<small><a href=/ppp/status>Multilink: ");
+    sb_puts(b, s->ml_lines == 3 ? "lines 1 and 2, " : "1 of 2 lines, ");
+    sb_u64(b, s->ml_down_bps); sb_puts(b, " / "); sb_u64(b, s->ml_up_bps);
+    sb_puts(b, s->ml_lines == 3 ? " together</a></small>" : "</a></small>");
+}
+
 static void line_row(sbuf_t *b, const status_t *s, int second)
 {
     sb_puts(b, second ? "<tr><td><a href=/port2#statusDetails>Line 2</a>" : "<tr><td><a href=/#statusDetails>Line 1</a>");
@@ -1105,6 +1127,7 @@ static void line_row(sbuf_t *b, const status_t *s, int second)
         sb_puts(b, "\" aria-label=\"Hang up Line "); sb_putc(b, n); sb_puts(b, "\"></form>");
     }
     line_state(b, s);
+    multilink_text(b, s, second);
     sb_puts(b, "</td><td>"); sb_puts(b, service_name(s));
     sb_puts(b, "</td><td>"); sb_u64(b, s->calls_total);
     sb_puts(b, "</td><td>"); status_outcome(b, status_call(s, 0));

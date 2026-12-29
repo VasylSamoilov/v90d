@@ -84,6 +84,7 @@ typedef struct srv {
     int        originate;               /* bench setting: srv_set_originate */
     /* multilink (srv_set_pair) */
     struct srv *mate;           /* the other port */
+    int        line_bit;        /* the port in status_t.ml_lines: 1 or 2 */
     void     (*swap)(void);
     uint8_t    disc[7], disc_n; /* the endpoint discriminator, as in ppp_config_t */
     uint32_t   with_call;       /* the other port's call whose line is or was joined with this one's, 0 = none */
