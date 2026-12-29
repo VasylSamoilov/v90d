@@ -166,7 +166,7 @@ static void fixture(void)
     st_call_t call;
     int i;
     cfg_default(&C);
-    C.auth = CFG_AUTH_CHAP;
+    C.auth = CFG_AUTH_LOGIN;
     C.n_users = 2;
     strcpy(C.users[0].name, "alice"); strcpy(C.users[0].secret, "TOPSECRET-A");
     strcpy(C.users[1].name, "bob");   strcpy(C.users[1].secret, "TOPSECRET-B");
@@ -1033,9 +1033,9 @@ static void test_settings_post(void)
     CHECK(memcmp(&C, &before, sizeof C) == 0);
     CHECK_EQ_I(post("", "busy_chance=101"), 400);
     CHECK(strstr(resp, "Not saved:</b> [line] busy_chance: 101 is out of range 0..100</p>") != NULL);
-    CHECK_EQ_I(post("", "auth=none&user0=&user1=&auth=chap"), 400);       /* (auth twice: malformed) */
+    CHECK_EQ_I(post("", "auth=none&user0=&user1=&auth=login"), 400);       /* (auth twice: malformed) */
     CHECK_EQ_I(post("", "user0=&user1="), 400);
-    CHECK(strstr(resp, "[ppp] auth: chap needs at least one user") != NULL);
+    CHECK(strstr(resp, "[ppp] auth: login needs at least one user") != NULL);
     CHECK(memcmp(&C, &before, sizeof C) == 0);
 
     /* a body that is not a form of ours: plain 400 */
@@ -1275,7 +1275,7 @@ static void test_settings_size(void)
         n = snprintf(big, sizeof big, "number=%%2A%%2A%%2A%%2A%%2A%%2A%%2A%%2A%%2A%%2A%%2A%%2A%%2A%%2A%%2A%%2A%%2A%%2A%%2A%%2A"
                      "&tones=eu&rings=10&busy_chance=100&drop_mean=10080&session_limit=10080"
                      "&idle_timeout=10080&mods=1&mod_v90=1&mod_v22bis=1&mod_v22=1&mod_v21=1"
-                     "&max_downstream=56000&max_upstream=48000&mod_v92=0&auth=chap");
+                     "&max_downstream=56000&max_upstream=48000&mod_v92=0&auth=login");
         for (i = 0; i < CFG_MAX_USERS; i++) {
             n += snprintf(big + n, sizeof big - (size_t)n, "&user%d=%c", i, 'a' + i);
             for (k = 1; k < CFG_NAME_MAX; k++) n += snprintf(big + n, sizeof big - (size_t)n, "%%22");
@@ -3634,7 +3634,7 @@ static void test_settings_fuzz(void)
         "Authorization: Basic YWRtaW46cHc=\r\nContent-Type: application/x-www-form-urlencoded\r\n"
         "Content-Length: 47\r\n\r\nnumber=5551234&user3=dave&pass3=d%20d&mod_v21=0",
         "POST /settings HTTP/1.0\r\nContent-Type: application/x-www-form-urlencoded\r\n"
-        "Content-Length: 40\r\n\r\nauth=pap&user0=&pass0=&admin_password=pw",
+        "Content-Length: 40\r\n\r\nauth=none&user0=&pass0=&admin_password=p",
         "GET /settings?saved=1 HTTP/1.0\r\nAuthorization: Basic YWRtaW46cHc=\r\n\r\n",
         "POST /settings HTTP/1.0\r\nContent-Type: application/x-www-form-urlencoded\r\n"
         "Authorization: Basic YWRtaW46cHc=\r\nContent-Length: 21\r\n\r\nadmin_clear=1&rings=2",

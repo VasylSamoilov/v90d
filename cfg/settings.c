@@ -15,7 +15,9 @@
 enum {
     F_NUMBER, F_TONES, F_RINGS, F_BUSY, F_DROP, F_SESSION, F_IDLE, F_AUTH,
     F_MODS, F_V90, F_V34, F_V32BIS, F_V22BIS, F_V22, F_V21, F_DOWN, F_UP, F_ADMINPW, F_ADMINCLR,
-    F_LAN, F_ADDRESS, F_NETMASK, F_GATEWAY, F_DNS1, F_DNS2, F_PORT, F_SERVICE, F_V92, F_COMPRESSION, F_MSCHAP1LM,
+    F_LAN, F_ADDRESS, F_NETMASK, F_GATEWAY, F_DNS1, F_DNS2, F_PORT, F_SERVICE, F_V92,
+    F_PPPFORM, F_MSCHAPV2, F_MSCHAPV1, F_CHAP, F_PAP, F_MPPE, F_MPPE128, F_MPPE56, F_MPPE40, F_DEFLATE, F_MPPC, F_GIVEDNS,
+    F_VJ, F_FIELDS, F_MSCHAP1LM, F_ECHO, F_MRU,     /* the Internet / PPP page */
     F_DCSERVER, F_DCHOST, F_DCPORT, F_DCPREFIX,
     F_DCNOW, F_DCLAN, F_DCUPNP, F_DCIWANGO, F_SATMATCH, F_UPDATE_CHECK, F_X2, F_K56,
     F_SVCNET, F_ADD, F_SVCMENU, F_DNSRELAY, F_IPV6, F_WTV, F_WTVADDR,
@@ -28,7 +30,7 @@ enum {
     F_FAXNUM, F_FAXID, F_FAXMAX, F_FAXURL, F_FAXUSER, F_FAXSECRET, F_FAXDEL, F_FAXKEEP, F_FAXPAGES,    /* the Fax page */
     F_OPT, F_OPT_LAST = F_OPT + CFG_OPT_COUNT - 1,     /* the Modem page: the further switches, CFG_OPT_* (names: cfg_opt_key) */
     F_COUNT,
-    F_USER = 128, F_PASS = 200,     /* plus the row */
+    F_USER = 160, F_PASS = 200,     /* plus the row */
     F_SVC = 300                     /* plus 100 * the S_ column, plus the row */
 };
 /* the columns of the service rows */
@@ -52,7 +54,10 @@ static const field_t fields[F_COUNT] = {
     FS("admin_password", "status"), FS("admin_clear", "status"),
     FK("lan", K_LAN), FK("address", K_ADDRESS), FK("netmask", K_NETMASK),
     FK("gateway", K_GATEWAY), FK("dns1", K_DNS1), FK("dns2", K_DNS2),
-    FS("port", "line"), FK("service", K_SERVICE), FS("mod_v92", "modem"), FK("compression", K_COMPRESSION), FK("mschap1_lm_ok", K_MSCHAP1LM),
+    FS("port", "line"), FK("service", K_SERVICE), FS("mod_v92", "modem"),
+    FS("ppp_form", "ppp"), FS("login_mschapv2", "ppp"), FS("login_mschapv1", "ppp"), FS("login_chap", "ppp"), FS("login_pap", "ppp"),
+    FK("mppe", K_MPPE), FS("mppe_128", "ppp"), FS("mppe_56", "ppp"), FS("mppe_40", "ppp"), FS("deflate", "ppp"), FS("mppc", "ppp"),
+    FS("give_dns", "ppp"), FS("vj", "ppp"), FS("field_compression", "ppp"), FS("mschap1_lm_ok", "ppp"), FK("echo_interval", K_ECHO), FK("mru", K_MRU),
     FK("dreamcast_server", K_DCSERVER), FS("dreamcast_host", "line"), FK("dreamcast_port", K_DCPORT), FK("dreamcast_prefixes", K_DCPREFIX),
     FK("dreamcast_now", K_DCNOW), FK("dreamcast_lan", K_DCLAN), FK("dreamcast_upnp", K_DCUPNP), FK("dreamcast_iwango", K_DCIWANGO),
     FK("saturn_matchmaking", K_SATMATCH),
@@ -76,7 +81,8 @@ static const field_t fields[F_COUNT] = {
 };
 
 static const char *const t_tones[] = { "North America", "Europe" };
-static const char *const t_auth[]  = { "none", "PAP", "CHAP" };
+static const char *const t_auth[]  = { "Not needed", "Needed" };
+static const char *const t_mppe[]  = { "On request", "Off", "Required" };
 static const char *const t_lan[]   = { "Static address", "DHCP" };
 static const char *const t_service[] = { "Internet: as it is", "Archive: the old web (Protoweb)", "Dreamcast: for the game console",
                                          "Saturn: console to console (NetLink)", "WebTV: for a WebTV or MSN TV box" };
@@ -92,9 +98,6 @@ static const char *const t_v42[] = { "Off", "LAPM when supported" };
 static const char *const t_faxdel[] = { "Off: it stays until its room is needed", "On: once the server has it" };
 static const char *const t_mnp[] = { "Off", "On" };
 static const char *const t_v42bis[] = { "Off", "V.42bis or V.44" };
-static const char *const t_comp[] = { "Off", "Deflate or MPPC" };
-static const char *const t_mschap1lm[] = { "Off",
-    "On: accept Windows 95 Dial-Up Networking (MS-CHAP v1, LM response only); such a login makes no encryption keys" };
 static const char *const t_mods[]  = { "V.90", "V.34", "V.32bis", "V.22bis", "V.22", "V.21" };     /* bit i */
 static const char *const service_labels[] = { "Raw TCP", "Telnet", "Local PPP", "WebTV", "L2TP", "Archive", "RADIUS" };        /* CFG_SVC_* */
 static const char *const t_svcnet[] = { "Off - Local only",
@@ -242,8 +245,8 @@ static void in_check(sbuf_t *b, int f, int on, const char *text)
     sb_puts(b, text); sb_puts(b, "</label>");
 }
 
-static void in_select(sbuf_t *b, const char *label, int f, int v, const char *const *names,
-                      const char *const *texts, int count)
+static void in_select_note(sbuf_t *b, const char *label, int f, int v, const char *const *names,
+                           const char *const *texts, int count, const char *note)
 {
     int i;
     row_open(b, label);
@@ -254,7 +257,13 @@ static void in_select(sbuf_t *b, const char *label, int f, int v, const char *co
         sb_puts(b, texts[i]); sb_puts(b, "</option>");
     }
     sb_puts(b, "</select>");
-    row_close(b, "");
+    row_close(b, note);
+}
+
+static void in_select(sbuf_t *b, const char *label, int f, int v, const char *const *names,
+                      const char *const *texts, int count)
+{
+    in_select_note(b, label, f, v, names, texts, count, "");
 }
 
 /* the further switches on the Modem page: on / off selects, a section of
@@ -505,6 +514,47 @@ int settings_render_page_add(const cfg_t *c, int page, int saved, int add, const
     return r;
 }
 
+/* a row of checkboxes, a field and its label each, on: bit i for item i */
+typedef struct { int f; const char *text; } check_t;
+static void in_checks(sbuf_t *b, const char *label, const check_t *item, int n, int on, const char *note)
+{
+    int i;
+    row_open(b, label);
+    sb_puts(b, "<div class=ck>");
+    for (i = 0; i < n; i++) in_check(b, item[i].f, on >> i & 1, item[i].text);
+    sb_puts(b, "</div>");
+    row_close(b, note);
+}
+
+static const check_t ck_login[] = { { F_MSCHAPV2, "MS-CHAP v2" }, { F_MSCHAPV1, "MS-CHAP v1" }, { F_CHAP, "CHAP" }, { F_PAP, "PAP" } };  /* CFG_LOGIN_* */
+static const check_t ck_bits[] = { { F_MPPE128, "128 bit" }, { F_MPPE56, "56 bit" }, { F_MPPE40, "40 bit" } };                         /* CFG_MPPE_* */
+
+/* the Internet / PPP page; open: with the advanced settings in view */
+static void ppp_form(sbuf_t *b, const cfg_t *c, int open)
+{
+    static const check_t comp[] = { { F_DEFLATE, "Deflate" }, { F_MPPC, "MPPC" } }, dns[] = { { F_GIVEDNS, "Give them to the client" } };
+    static const check_t vj[] = { { F_VJ, "Offer" } }, fc[] = { { F_FIELDS, "Offer" } }, lm[] = { { F_MSCHAP1LM, "Accept" } };
+
+    sb_puts(b, "<input type=\"hidden\" name=\"ppp_form\" value=\"1\"><section id=login><h2>Login<a href=/users>Users</a></h2><table>\n");
+    in_select(b, "Login", F_AUTH, c->auth, cfg_n_auth, t_auth, 2);
+    in_checks(b, "Methods offered", ck_login, 4, c->logins, "Asked for in this order until the client takes one. Windows 98 gets MS-CHAP v1 first.");
+    sb_puts(b, "</table></section>\n<section id=encryption><h2>Encryption and compression</h2><table>\n");
+    in_select_note(b, "Encryption<small>MPPE</small>", F_MPPE, c->mppe, cfg_n_mppe, t_mppe, 3, "Needs MS-CHAP v2 or v1.");
+    in_checks(b, "Compression", comp, 2, (c->deflate == 1) | (c->mppc == 1) << 1, "With encryption only MPPC is possible.");
+    sb_puts(b, "</table></section>\n<section id=internet><h2>Internet<a href=/network>Network</a></h2><table>\n");
+    in_checks(b, "Name servers", dns, 1, c->give_dns == 1, "");
+    in_int(b, "Check the client is there", F_ECHO, c->echo_interval, "Seconds between echo requests, 0 = off");
+    sb_puts(b, "</table></section>\n<details class=adv id=advanced"); sb_puts(b, open ? " open" : "");
+    sb_puts(b, "><summary>Advanced</summary><section><table>\n");
+    in_checks(b, "VJ header<small>TCP header compression</small>", vj, 1, c->vj == 1, "");
+    in_checks(b, "Field compression<small>PFC, ACFC</small>", fc, 1, c->field_compression == 1, "");
+    in_int(b, "MTU (MRU)", F_MRU, c->mru, "Octets, 68 to 1500");
+    in_checks(b, "Encryption keys", ck_bits, 3, c->mppe_bits,
+              "Windows 98 as shipped has 40 bit only. With its Dial-Up Networking 1.4 update it may insist on 128 bit.");
+    in_checks(b, "Windows 95 login", lm, 1, c->mschap1_lm_ok == 1, "Weak, and makes no encryption keys.");
+    sb_puts(b, "</table></section></details>\n");
+}
+
 int settings_render_page(const cfg_t *c, int page, int saved, const char *error, char *buf, size_t cap)
 {
 #define ON(p) (page == SETTINGS_ALL || page == (p))
@@ -585,7 +635,11 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
             help = "<p><b>Remote PPP</b><br>The remote LNS handles login, addressing and routing. Save its IPv4 address, then select L2TP under <a href=/services>Numbers</a>.</p>"
                    "<p><b>Privacy</b><br>L2TP does not encrypt traffic. Use a trusted network or a protected path. The optional shared secret authenticates the tunnel.</p>"; break;
         case SETTINGS_PPP:
-            help = "<p><b>Local PPP</b><br>These settings apply to local Internet logins on both lines. Manage credentials under <a href=/users>Users</a> or configure <a href=/radius>RADIUS</a>.</p>"; break;
+            help = "<p><b>Both lines</b><br>These settings apply to Internet logins on both lines, from the next call on.</p>"
+                   "<p><b>Server and client</b><br>The server is this device, the client the computer that connects.</p>"
+                   "<p><b>Not offered</b><br>A client that asks for it is told no and goes on without it.</p>"
+                   "<p><b>Encryption required</b><br>A client that does not encrypt is disconnected.</p>"
+                   "<p><b>WebTV, consoles, L2TP</b><br>They keep their own PPP settings.</p>"; break;
         case SETTINGS_SERVICES:
             help = "<p><b>Local numbers</b><br>Enter 3 to 15 digits or a pattern. Local entries take priority over Netstalgia. Line and BBS numbers are reserved.</p>"
                    "<p><b>Patterns</b><br>Start with _. X matches any digit, Z matches 1 to 9, N matches 2 to 9. Use [1-5] for a range and a final dot for one or more digits. Exact numbers win.</p>"
@@ -746,7 +800,7 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
     in_select(&b, "V.42", F_V42, c->v42, cfg_n_onoff, t_v42, 2);
     in_select(&b, "MNP", F_MNP, c->mnp, cfg_n_onoff, t_mnp, 2);
     in_select(&b, "Modem compression", F_V42BIS, c->v42bis, cfg_n_onoff, t_v42bis, 2);
-    in_select(&b, "PPP compression", F_COMPRESSION, c->compression, cfg_n_onoff, t_comp, 2);
+    row_open(&b, "PPP compression"); sb_puts(&b, "<a href=/ppp#encryption>Internet / PPP</a>"); row_close(&b, "");
     sb_puts(&b, "</table></section>\n");
     if (page == SETTINGS_MODEM) {
         sb_puts(&b, "</div><div data-pane=repair>");
@@ -776,8 +830,9 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
     }
     if (ON(SETTINGS_USERS)) {
     sb_puts(&b, "<section class=wide><h2>PPP Login</h2>\n<table>\n");
-    in_select(&b, "Authentication", F_AUTH, c->auth, cfg_n_auth, t_auth, 3);
-    in_select(&b, "Windows 95 login", F_MSCHAP1LM, c->mschap1_lm_ok, cfg_n_onoff, t_mschap1lm, 2);
+    row_open(&b, "Login");
+    sb_puts(&b, c->auth == CFG_AUTH_NONE ? "Not needed &middot; " : "Needed &middot; "); sb_puts(&b, "<a href=/ppp>Internet / PPP</a>");
+    row_close(&b, "");
     row_open(&b, "RADIUS");
     if (c->radius_on) { sb_puts(&b, "Enabled &middot; "); sb_ip(&b, c->radius_addr); }
     else sb_puts(&b, "Disabled");
@@ -825,7 +880,7 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
                 " it. It is what keeps a forged answer (BlastRADIUS, CVE-2024-3596) from letting a caller"
                 " in; with it off such an answer can.");
     if (c->auth == CFG_AUTH_NONE)
-        sb_puts(&b, " Authentication on the Users page is none just now: nobody logs in, so the server"
+        sb_puts(&b, " Login under <a href=/ppp>Internet / PPP</a> is not needed just now: nobody logs in, so the RADIUS server"
                     " is not asked.");
     sb_puts(&b, " A change takes effect at the next login.</p></section>\n");
     }
@@ -957,13 +1012,7 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
     sb_puts(&b, "</table><p>Custom destinations apply only to manual start-up reports.</p></section></details>");
     }
     if (page == SETTINGS_PROFILES) profiles(&b, c);
-    if (page == SETTINGS_PPP) {
-        sb_puts(&b, "<section><h2>Internet / PPP</h2><table>");
-        in_select(&b, "Authentication", F_AUTH, c->auth, cfg_n_auth, t_auth, 3);
-        in_select(&b, "Windows 95 login", F_MSCHAP1LM, c->mschap1_lm_ok, cfg_n_onoff, t_mschap1lm, 2);
-        in_select(&b, "PPP compression", F_COMPRESSION, c->compression, cfg_n_onoff, t_comp, 2);
-        sb_puts(&b, "</table><div class=bottom><a href=/users>PPP Users</a> &middot; <a href=/network>Network settings</a></div></section>");
-    }
+    if (ON(SETTINGS_PPP)) ppp_form(&b, c, error != NULL);
     if (page == SETTINGS_L2TP) {
         sb_puts(&b, "<section><h2>L2TP Network Server</h2><table>");
         in_addr(&b, "LNS address", F_LNS, c->lns, "IPv4, UDP port 1701. Leave empty to disable.");
@@ -1080,7 +1129,7 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
 
 typedef struct {
     cfg_t      *out;
-    uint64_t    seen[2];                    /* bit per fixed field (F_COUNT of them: at most 128) */
+    uint64_t    seen[3];                    /* bit per fixed field (F_COUNT of them: at most 160) */
     unsigned    user_seen, pass_seen;       /* bit per row */
     cfg_user_t  row[CFG_MAX_USERS];         /* names and passwords as posted */
     unsigned    svc_seen[S_COLS];           /* bit per service row */
@@ -1645,6 +1694,21 @@ int settings_apply(const cfg_t *cur, const char *body, size_t len, cfg_t *out,
             if (f.sw[F_OPT + i] == 1) out->opts |= CFG_OPT(i);
             else if (f.sw[F_OPT + i] == 0 || f.sw[F_MODS] == 1) out->opts &= ~CFG_OPT(i);
         }
+    }
+
+    {
+        /* the checkboxes of the Internet / PPP page: with ppp_form a box
+         * that is not posted is off, else each as it came */
+        static const struct { int f; size_t off; } one[] = {
+            { F_DEFLATE, offsetof(cfg_t, deflate) }, { F_MPPC, offsetof(cfg_t, mppc) }, { F_GIVEDNS, offsetof(cfg_t, give_dns) },
+            { F_VJ, offsetof(cfg_t, vj) }, { F_FIELDS, offsetof(cfg_t, field_compression) }, { F_MSCHAP1LM, offsetof(cfg_t, mschap1_lm_ok) } };
+        int whole = f.sw[F_PPPFORM] == 1;
+        for (i = 0; i < (int)(sizeof one / sizeof one[0]); i++)
+            if (whole || f.sw[one[i].f] >= 0) *(int *)((char *)out + one[i].off) = f.sw[one[i].f] == 1;
+        for (i = 0; i < 4; i++)
+            if (whole || f.sw[ck_login[i].f] >= 0) out->logins = (out->logins & ~(1 << i)) | (f.sw[ck_login[i].f] == 1) << i;
+        for (i = 0; i < 3; i++)
+            if (whole || f.sw[ck_bits[i].f] >= 0) out->mppe_bits = (out->mppe_bits & ~(1 << i)) | (f.sw[ck_bits[i].f] == 1) << i;
     }
 
     if (f.sw[F_ADMINCLR] == 1 && f.admin_pw[0])

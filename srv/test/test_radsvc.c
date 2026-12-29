@@ -174,7 +174,7 @@ static void test_calls(void)
     F.secret = "testing123"; F.users = users; F.n_users = 2;
     CHECK_EQ_I(radsrv_open(&F), 0);
 
-    base_cfg(&c, CFG_AUTH_PAP);
+    base_cfg(&c, CFG_AUTH_LOGIN); c.logins |= CFG_LOGIN_PAP;
     line_init();
     srv_init(&S, &c, 77, lan_rx, NULL);
     srv_set_clock(&S, 1700000000u);
@@ -262,7 +262,7 @@ static void test_calls(void)
 
     /* 5. CHAP-MD5, accepted there (the port offers CHAP; this caller can
      * do nothing else) */
-    c.auth = CFG_AUTH_CHAP;
+    c.auth = CFG_AUTH_LOGIN;
     srv_reconfigure(&S, &c);
     radsvc_apply(&c);
     ms = call(PPPC_AUTH_CHAP, "zed", "elsewhere");
@@ -389,7 +389,7 @@ static void test_calls(void)
     {
         static const radsrv_user_t numbers[] = { { "5554444", "" } };
         int i;
-        base_cfg(&c, CFG_AUTH_PAP);
+        base_cfg(&c, CFG_AUTH_LOGIN); c.logins |= CFG_LOGIN_PAP;
         c.n_services = 1; strcpy(c.services[0].number, "5554444");
         c.services[0].mode = CFG_SVC_RADIUS;
         F.users = numbers; F.n_users = 1;

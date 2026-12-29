@@ -200,11 +200,17 @@ static void tenths(char *b, size_t n, int v)
     snprintf(b, n, "%s%d.%d", v < 0 ? "-" : "", a / 10, a % 10);
 }
 
+/* a call may be encrypted: the keys come from an MS-CHAP login */
+static int may_encrypt(const cfg_t *c)
+{
+    return c->auth != CFG_AUTH_NONE && c->mppe != CFG_MPPE_OFF && (c->logins & (CFG_LOGIN_MSCHAPV2 | CFG_LOGIN_MSCHAPV1));
+}
+
 /* the IP packet that fits an MRU on this port; not under 68, the least an
  * IPv4 interface may have (RFC 791) */
 static int fit_mtu(const cfg_t *c, int mru)
 {
-    int m = mru - (c->auth != CFG_AUTH_NONE ? PPP_MPPE_OVERHEAD : 0);
+    int m = mru - (may_encrypt(c) ? PPP_MPPE_OVERHEAD : 0);
     return m < 68 ? 68 : m;
 }
 
@@ -536,10 +542,9 @@ static void adopt(srv_t *s, const cfg_t *cfg)
     s->status.service = cfg->service;
     s->status.v92 = (cfg->exact_mode ? cfg->exact_mode == CFG_EXACT_V92 : cfg->v92) && full_options(cfg, 0);
     s->status.startup_rec = CFG_ON(cfg, CFG_OPT_STARTUP_REC);
-    s->status.ppp_compression = cfg->compression && full_options(cfg, 0);
-    /* MPPE for a caller that asks: a login offers MS-CHAP first
-     * (call_start), never on a console or WebTV port */
-    s->status.ppp_encryption = cfg->auth != CFG_AUTH_NONE && full_options(cfg, 0) && cfg->service != CFG_SERVICE_WEBTV;
+    s->status.ppp_compression = (cfg->deflate || cfg->mppc) && full_options(cfg, 0);
+    /* never on a console or WebTV port */
+    s->status.ppp_encryption = may_encrypt(cfg) && full_options(cfg, 0) && cfg->service != CFG_SERVICE_WEBTV;
     for (i = 0; i < CFG_MAX_USERS; i++) {
         s->users[i].name = s->cfg.users[i].name;
         s->users[i].secret = s->cfg.users[i].secret;
@@ -1132,14 +1137,12 @@ static void call_ppp_options(srv_t *s, dce_cfg_t *d, int bbs)
 {
     const cfg_t *c = &s->cfg;
     int enc;
-    /* Encryption on request: with a login (CHAP or PAP), MS-CHAPv2 is
-     * offered first (MS-CHAP v1 first to Windows 98, recognised by its first
-     * LCP request: it logs in with v2 but makes MPPE keys from v1 only), then
-     * the other MS-CHAP, CHAP-MD5 and (a PAP port) PAP, each for a caller
-     * that Naks or Rejects the one before; so a caller that wants
-     * MPPE has the keys for it and gets it (ppp.h, encrypt 0), and one
-     * that does not ask is served in the clear. Never on a console port,
-     * which keeps the port's own login, nor for a WebTV box. */
+    /* The methods of [ppp] logins are asked for from the strongest down
+     * (MS-CHAP v1 first to Windows 98, recognised by its first LCP request:
+     * it logs in with v2 but makes MPPE keys from v1 only), each for a
+     * client that Naks or Rejects the one before. The MS-CHAP methods make
+     * the MPPE keys. A console port asks for one method and has no
+     * encryption, nor has a WebTV box. */
     enc = c->auth != CFG_AUTH_NONE && full_options(c, bbs) && !s->webtv;
     if (s->webtv) {
         /* the box's own PAP login, whoever it says it is; some boxes give
@@ -1150,18 +1153,22 @@ static void call_ppp_options(srv_t *s, dce_cfg_t *d, int bbs)
          * defaults, which WebTV boxes have used for years): on a page of
          * many small images it saves some 40 octets a packet each way */
     } else if (enc)
-        d->ppp.auth = PPP_AUTH_MSCHAPV1 | PPP_AUTH_MSCHAPV2 | PPP_AUTH_CHAP | (c->auth == CFG_AUTH_PAP ? PPP_AUTH_PAP : 0);
+        d->ppp.auth = (c->logins & CFG_LOGIN_MSCHAPV2 ? PPP_AUTH_MSCHAPV2 : 0) | (c->logins & CFG_LOGIN_MSCHAPV1 ? PPP_AUTH_MSCHAPV1 : 0) |
+                      (c->logins & CFG_LOGIN_CHAP ? PPP_AUTH_CHAP : 0) | (c->logins & CFG_LOGIN_PAP ? PPP_AUTH_PAP : 0);
     else
-        d->ppp.auth = c->auth == CFG_AUTH_CHAP ? PPP_AUTH_CHAP : c->auth == CFG_AUTH_PAP ? PPP_AUTH_PAP : PPP_AUTH_NONE;
-    d->ppp.encrypt = 0;              /* on request, never required */
+        d->ppp.auth = c->auth == CFG_AUTH_NONE ? PPP_AUTH_NONE : c->logins & CFG_LOGIN_PAP ? PPP_AUTH_PAP : PPP_AUTH_CHAP;
+    d->ppp.encrypt = enc && c->mppe == CFG_MPPE_REQUIRED;
+    d->ppp.mppe_off = c->mppe == CFG_MPPE_OFF;
+    d->ppp.mppe_lens = (uint8_t)((c->mppe_bits & CFG_MPPE_128 ? PPP_MPPE_LEN_128 : 0) | (c->mppe_bits & CFG_MPPE_56 ? PPP_MPPE_LEN_56 : 0) |
+                                 (c->mppe_bits & CFG_MPPE_40 ? PPP_MPPE_LEN_40 : 0));
     /* Windows 95 Dial-Up Networking sends an MS-CHAP v1 LM-only response;
-     * accept it only where MS-CHAP v1 is offered (the encryption-on-request
-     * path) and the operator asked for it. It makes no MPPE keys. */
-    d->ppp.mschap1_lm_ok = (uint8_t)(enc && c->mschap1_lm_ok);
+     * accept it only where MS-CHAP v1 is offered and the operator asked for it. It makes no MPPE keys. */
+    d->ppp.mschap1_lm_ok = (uint8_t)(enc && (c->logins & CFG_LOGIN_MSCHAPV1) && c->mschap1_lm_ok);
     d->ppp.users = s->users; d->ppp.n_users = (size_t)c->n_users;
     d->ppp.our_ip = c->ppp_local; d->ppp.peer_ip = c->ppp_peer;
     /* the callers' name server: the box (dnsrelay.h), or the servers themselves */
-    if (c->dns_relay) { d->ppp.dns1 = c->ppp_local; d->ppp.dns2 = 0; }
+    if (!c->give_dns) d->ppp.dns1 = d->ppp.dns2 = 0;
+    else if (c->dns_relay) { d->ppp.dns1 = c->ppp_local; d->ppp.dns2 = 0; }
     else { d->ppp.dns1 = c->dns[0]; d->ppp.dns2 = c->dns[1]; }
     d->ppp.mru = (uint16_t)c->mru;
     /* TCP held to what the tunnel takes (srv_tun_mtu): on a port that may
@@ -1170,9 +1177,12 @@ static void call_ppp_options(srv_t *s, dce_cfg_t *d, int bbs)
     /* LCP echo keepalive; never for a WebTV box, which answers no
      * Echo-Request (a lost line still ends the call through the modem) */
     d->ppp.echo_interval_ms = s->webtv ? 0 : (uint32_t)c->echo_interval * 1000u;
-    /* [ppp] compression: CCP with Deflate and MPPC; off, CCP only for a
-     * caller that asks for MPPE */
-    d->ppp.comp = !c->compression ? PPP_COMP_NONE : (PPP_COMP_DEFLATE | PPP_COMP_MPPC);
+    /* with neither, CCP only for a client that asks for MPPE */
+    d->ppp.comp = (c->deflate ? PPP_COMP_DEFLATE : 0) | (c->mppc ? PPP_COMP_MPPC : 0);
+    if (!s->webtv && !for_console(c)) {
+        d->ppp.no_vj = !c->vj;
+        d->ppp.no_pfc = d->ppp.no_acfc = !c->field_compression;
+    }
     if (for_console(c) && !bbs && !s->dc_remote) {
         /* The number and the login are the port's, as for every service.
          * Whatever [ppp] and [network] say: no CCP (one game is known to

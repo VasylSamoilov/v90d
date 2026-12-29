@@ -29,7 +29,7 @@ black box in `srv/test/ns_pppd.c`, and its packet log is the source of the
 
 `ppp_config_t.comp` is a mask of `PPP_COMP_DEFLATE` and `PPP_COMP_MPPC`; 0
 means CCP is not spoken at all and the protocol is rejected as before
-(`[ppp] compression = off`). CCP starts when IPCP may start (after
+(`[ppp] deflate = off`, `mppc = off`). CCP starts when IPCP may start (after
 authentication) and never holds IP up: IP flows uncompressed until CCP
 opens, and again whenever it closes.
 

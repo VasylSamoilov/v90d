@@ -33,22 +33,35 @@
  *   nat = on                  on | off: masquerade the peer behind the LAN
  *
  *   [ppp]
- *   auth = none               none | pap | chap. pap and chap need a user.
+ *   auth = none               none | login. login needs a user. (pap and chap
+ *                             of older files mean login; pap also adds PAP
+ *                             to logins, unless the file has that key.)
+ *   logins = mschapv2, mschapv1, chap
+ *                             the login methods, asked for in this order
+ *                             until the client takes one; pap may be added
  *   mru = 1500                68..1500
  *   echo_interval = 30        seconds between LCP echo requests, 0 = off,
  *                             at most 3600; any frame from the caller
  *                             counts as an answer; none on a WebTV port
- *   compression = on          on | off: PPP compression (CCP) with callers
- *                             that ask for it, Deflate or MPPC
+ *   mppe = request            request | off | required: encryption for a
+ *                             client that asks for it, for nobody, or for
+ *                             everybody (a client that does not encrypt is
+ *                             disconnected). It needs mschapv2 or mschapv1.
+ *   mppe_bits = 128, 56, 40   the key lengths allowed
+ *   deflate = on              on | off: PPP compression with Deflate
+ *   mppc = on                 on | off: PPP compression with MPPC
+ *   give_dns = on             on | off: the client gets the name servers
+ *   vj = on                   on | off: TCP/IP header compression
+ *   field_compression = on    on | off: shorter protocol, address and
+ *                             control fields
  *   mschap1_lm_ok = off       on | off: accept a Windows 95 Dial-Up login
  *                             (MS-CHAP v1 with the LM response only) on the
  *                             right password. Off by default; such a login
- *                             is weak and makes no MPPE keys, so a port that
- *                             requires encryption still turns it away
- *   (no encryption key since 0.14: a caller that asks for MPPE gets it
- *   when it logs in with MS-CHAPv2, which auth = chap offers first; any
- *   other is served in the clear. An older file's encryption and
- *   encryption2 lines are read and ignored.)
+ *                             is weak and makes no MPPE keys, so it cannot
+ *                             go with mppe = required
+ *   (An older file's compression = off turns deflate and mppc off, unless
+ *   the file has these keys; its encryption and encryption2 lines are read
+ *   and set aside.)
  *   user = NAME SECRET        one line per user. NAME is 1..63 octets,
  *                             SECRET 0..64 octets.
  *
@@ -261,7 +274,7 @@
  *   that user (RFC 2548 2.4.4). A WebTV port's built-in login is never
  *   asked about.
  *   enabled = off             on | off. on needs a server and a secret; it
- *                             also lets auth = pap | chap stand with no user
+ *                             also lets auth = login stand with no user
  *   server = none             the server's IPv4 address, or none
  *   port = 1812               1..65535
  *   secret = ""               the shared secret, 0..64 octets written as a
@@ -366,8 +379,8 @@
 #define CFG_ERR_MAX     200    /* an error buffer of this size never truncates
                                   for file names up to 60 characters */
 /* cfg_write output never exceeds these (including the NUL) */
-#define CFG_TEXT_MAX          15360  /* with secrets */
-#define CFG_TEXT_REDACTED_MAX 10496  /* secrets redacted */
+#define CFG_TEXT_MAX          15616  /* with secrets */
+#define CFG_TEXT_REDACTED_MAX 10752  /* secrets redacted */
 
 /* return values */
 #define CFG_OK        0
@@ -438,7 +451,12 @@ enum {
 /* the key of switch i ("vfc", ...); NULL outside 0..CFG_OPT_COUNT-1 */
 const char *cfg_opt_key(int i);
 
-enum { CFG_AUTH_NONE = 0, CFG_AUTH_PAP = 1, CFG_AUTH_CHAP = 2 }; /* = PPP_AUTH_* */
+enum { CFG_AUTH_NONE = 0, CFG_AUTH_LOGIN = 1 };
+/* [ppp] logins, bits: the login methods, in the order they are asked for */
+enum { CFG_LOGIN_MSCHAPV2 = 1, CFG_LOGIN_MSCHAPV1 = 2, CFG_LOGIN_CHAP = 4, CFG_LOGIN_PAP = 8 };
+#define CFG_LOGINS_DEFAULT (CFG_LOGIN_MSCHAPV2 | CFG_LOGIN_MSCHAPV1 | CFG_LOGIN_CHAP)
+enum { CFG_MPPE_REQUEST = 0, CFG_MPPE_OFF, CFG_MPPE_REQUIRED };     /* [ppp] mppe */
+enum { CFG_MPPE_128 = 1, CFG_MPPE_56 = 2, CFG_MPPE_40 = 4 };        /* [ppp] mppe_bits, bits */
 enum { CFG_LAW_ULAW = 0, CFG_LAW_ALAW = 1 };
 enum { CFG_TONES_US = 0, CFG_TONES_EU = 1 };
 /* service: what a caller on the port gets.
@@ -559,11 +577,17 @@ typedef struct {
     int        auth;            /* CFG_AUTH_* */
     int        mru;
     int        echo_interval;   /* seconds, 0 = off */
-    int        compression;     /* 1 = PPP compression (CCP: Deflate, MPPC) is negotiated */
+    int        logins;          /* CFG_LOGIN_* bits: the methods asked for with a login */
+    int        mppe;            /* CFG_MPPE_*: encryption when the client asks, never, or always */
+    int        mppe_bits;       /* CFG_MPPE_* bits: the key lengths allowed */
+    int        deflate, mppc;   /* 1 = PPP compression by that method is offered */
+    int        give_dns;        /* 1 = the client gets the name servers */
+    int        vj;              /* 1 = Van Jacobson's TCP/IP header compression is offered */
+    int        field_compression;   /* 1 = shorter protocol, address and control fields are offered */
     int        mschap1_lm_ok;   /* 1 = accept an MS-CHAP v1 LM-only response (Windows 95
                                    Dial-Up Networking); off by default, no MPPE keys from it */
     int        old_encryption;  /* read only: an older file had encryption or encryption2 = on
-                                   (required), which 0.14 no longer offers; never written */
+                                   (required); never written: [ppp] mppe has its place */
     int        n_users;
     cfg_user_t users[CFG_MAX_USERS];
     /* [modem] */

@@ -21,7 +21,7 @@
 enum {
     K_LAN, K_ADDRESS, K_NETMASK, K_GATEWAY, K_PPP_LOCAL, K_PPP_PEER, K_PPP_PEER2, K_DNS1, K_DNS2,
     K_NAT, K_DNS_RELAY, K_IPV6,                                 /* [network] */
-    K_AUTH, K_MRU, K_ECHO, K_COMPRESSION, K_MSCHAP1LM,          /* [ppp] */
+    K_AUTH, K_LOGINS, K_MRU, K_ECHO, K_MPPE, K_MPPE_BITS, K_DEFLATE, K_MPPC, K_GIVE_DNS, K_VJ, K_FIELDS, K_MSCHAP1LM,      /* [ppp] */
     /* [modem] and [line]: what each port has of its own */
     K_MODS, K_MAXDOWN, K_MAXUP, K_TXLEVEL, K_V90LEVEL, K_V42, K_V42BIS, K_V92, K_X2, K_K56, K_BELL103, K_BELL212A, K_V23, K_MNP, K_HST, K_V8, K_EXACT, K_V34PRE,
     K_OPT, K_OPT_LAST = K_OPT + CFG_OPT_COUNT - 1,     /* the further switches, CFG_OPT_* */
@@ -38,7 +38,7 @@ enum {
     K_FAX_NUMBER, K_FAX_ID, K_FAX_MAX, K_FAX_URL, K_FAX_USER, K_FAX_SECRET,
     K_FAX_DELETE, K_FAX_KEEP, K_FAX_PAGES,                      /* [fax] */
     /* never checked */
-    K_UPDATE_CHECK, K_ARCHIVE, K_ENCRYPTION, K_ENCRYPTION2,
+    K_UPDATE_CHECK, K_ARCHIVE, K_ENCRYPTION, K_ENCRYPTION2, K_COMPRESSION,
     K_ROWS,                                                     /* the rows of cfg_keys[] */
     K_COUNT = K_ROWS + K_SATMATCH + 1 - K_MODS                  /* and port 2's keys */
 };
@@ -50,6 +50,7 @@ enum {
     T_IP,           /* an IPv4 address (uint32_t): checked as a host's */
     T_IPNONE,       /* the same, or none (0) */
     T_OPT,          /* one of the further switches: its bit of opts */
+    T_LIST,         /* an int, a bit for each name of cfg_enums[lo]; none is "none" */
     T_OWN,
     T_MASK = 7,
     C_OWN  = 8
@@ -59,11 +60,12 @@ typedef struct {
     unsigned char  sec;         /* its section: port 1's for the keys of a port */
     unsigned char  type;        /* T_*, and C_OWN */
     unsigned short off;         /* the field: offsetof(cfg_t, ...) */
-    int            lo, hi;      /* T_INT: the range; T_ENUM: lo is the list */
+    int            lo, hi;      /* T_INT: the range; T_ENUM, T_LIST: lo is the list */
 } cfg_key_t;
 extern const cfg_key_t cfg_keys[];          /* K_ROWS of them */
 
-/* the value names of a T_ENUM key: the index is the stored value; list
+/* the value names of a T_ENUM or T_LIST key: the index is the stored value,
+ * or the number of the bit; list
  * is how the messages give them */
 typedef struct {
     const char *const *names;

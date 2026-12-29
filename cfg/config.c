@@ -20,7 +20,10 @@ static const char *const sec_names[S_COUNT] = { "network", "ppp", "modem", "line
 /* value names; the index is the stored value */
 const char *const cfg_n_lan[2]   = { "static", "dhcp" };
 const char *const cfg_n_onoff[2] = { "off", "on" };
-const char *const cfg_n_auth[3]  = { "none", "pap", "chap" };
+const char *const cfg_n_auth[2]  = { "none", "login" };
+const char *const cfg_n_mppe[3]  = { "request", "off", "required" };
+static const char *const n_logins[] = { "mschapv2", "mschapv1", "chap", "pap" };    /* bit i: CFG_LOGIN_* */
+static const char *const n_mppe_bits[] = { "128", "56", "40" };                     /* bit i: CFG_MPPE_* */
 const int cfg_fax_speeds[CFG_FAX_SPEEDS] = { 2400, 4800, 9600, 14400 };
 static const char *const n_law[]    = { "ulaw", "alaw" };
 const char *const cfg_n_tones[2] = { "us", "eu" };
@@ -36,16 +39,17 @@ static const char *const n_mods[]   = { "v90", "v34", "v32bis", "v22bis", "v22",
 /* the same lists in the order the messages and the docs give them */
 static const char l_onoff[]  = "on, off";
 static const char l_mods[]   = "v90, v34, v32bis, v22bis, v22, v21";
-/* the value names of the T_ENUM keys (cfg_key.h) */
-enum { E_ONOFF, E_LAN, E_AUTH, E_LAW, E_TONES, E_SERVICE, E_DC, E_LISTEN, E_LEVEL, E_EXACT, E_V34PRE };
+/* the value names of the T_ENUM and T_LIST keys (cfg_key.h) */
+enum { E_ONOFF, E_LAN, E_AUTH, E_LAW, E_TONES, E_SERVICE, E_DC, E_LISTEN, E_LEVEL, E_EXACT, E_V34PRE, E_MPPE, E_LOGINS, E_MPPE_BITS };
 const cfg_names_t cfg_enums[] = {
-    { cfg_n_onoff, 2, l_onoff }, { cfg_n_lan, 2, "dhcp, static" }, { cfg_n_auth, 3, "none, pap, chap" },
+    { cfg_n_onoff, 2, l_onoff }, { cfg_n_lan, 2, "dhcp, static" }, { cfg_n_auth, 2, "none, login" },
     { n_law, 2, "ulaw, alaw" }, { cfg_n_tones, 2, "us, eu" },
     { cfg_n_service, CFG_SERVICE_COUNT, "internet, archive, dreamcast, saturn, webtv" },
     { cfg_dc_servers, CFG_DC_COUNT, "live, dcnet, other" }, { n_listen, 2, "lan, off" },
     { n_level, 4, "error, warn, info, debug" },
     { cfg_exact_names, CFG_EXACT_COUNT, "auto or a supported answer mode" },
     { cfg_v34pre_names, CFG_V34PRE_COUNT, "on, off, 28800" },
+    { cfg_n_mppe, 3, "request, off, required" }, { n_logins, 4, "mschapv2, mschapv1, chap, pap" }, { n_mppe_bits, 3, "128, 56, 40" },
 };
 
 /* the rows of cfg_keys[]: KEY(section, name, type, field, lo, hi), or
@@ -53,6 +57,7 @@ const cfg_names_t cfg_enums[] = {
 #define KEY(s, n, t, f, lo, hi) { n, s, t, offsetof(cfg_t, f), lo, hi }
 #define INT(s, n, f, lo, hi)    KEY(s, n, T_INT, f, lo, hi)
 #define ENUM(s, n, f, e)        KEY(s, n, T_ENUM, f, e, 0)
+#define LIST(s, n, f, e)        KEY(s, n, T_LIST | C_OWN, f, e, 0)
 #define ONOFF(s, n, f)          KEY(s, n, T_ENUM, f, E_ONOFF, 0)
 #define OWN(s, n)               { n, s, T_OWN, 0, 0, 0 }
 #define OPT(s, n)               KEY(s, n, T_OPT, opts, 0, 0)
@@ -77,9 +82,13 @@ const cfg_key_t cfg_keys[] = {
     ONOFF(S_NETWORK, "nat", nat), ONOFF(S_NETWORK, "dns_relay", dns_relay), ONOFF(S_NETWORK, "ipv6", ipv6),
 
     ENUM(S_PPP, "auth", auth, E_AUTH),
+    LIST(S_PPP, "logins", logins, E_LOGINS),
     INT(S_PPP, "mru", mru, 68, 1500),
     INT(S_PPP, "echo_interval", echo_interval, 0, 3600),
-    ONOFF(S_PPP, "compression", compression),
+    ENUM(S_PPP, "mppe", mppe, E_MPPE),
+    LIST(S_PPP, "mppe_bits", mppe_bits, E_MPPE_BITS),
+    ONOFF(S_PPP, "deflate", deflate), ONOFF(S_PPP, "mppc", mppc),
+    ONOFF(S_PPP, "give_dns", give_dns), ONOFF(S_PPP, "vj", vj), ONOFF(S_PPP, "field_compression", field_compression),
     ONOFF(S_PPP, "mschap1_lm_ok", mschap1_lm_ok),
 
     OWN(S_MODEM, "modulations"),
@@ -154,8 +163,9 @@ const cfg_key_t cfg_keys[] = {
 
     ONOFF(S_SYSTEM, "update_check", update_check),
     OWN(S_NETWORK, "archive"),                  /* read and set aside: see cfg_parse */
-    OWN(S_PPP, "encryption"),                   /* gone in 0.14: read and set aside */
+    OWN(S_PPP, "encryption"),                   /* read and set aside, these two */
     OWN(S_PPP, "encryption2"),
+    OWN(S_PPP, "compression"),                  /* of older files: see cfg_parse */
 };
 typedef char keydefs_whole[sizeof cfg_keys / sizeof cfg_keys[0] == K_ROWS ? 1 : -1];
 typedef char fields_reach[sizeof (cfg_t) <= 65535 ? 1 : -1];
@@ -240,7 +250,14 @@ void cfg_default(cfg_t *c)
     c->auth          = CFG_AUTH_NONE;
     c->mru           = 1500;
     c->echo_interval = 30;
-    c->compression   = 1;
+    c->logins        = CFG_LOGINS_DEFAULT;
+    c->mppe          = CFG_MPPE_REQUEST;
+    c->mppe_bits     = CFG_MPPE_128 | CFG_MPPE_56 | CFG_MPPE_40;
+    c->deflate       = 1;
+    c->mppc          = 1;
+    c->give_dns      = 1;
+    c->vj            = 1;
+    c->field_compression = 1;
     c->modulations   = CFG_MOD_ALL;
     c->max_down      = 56000;
     c->max_up        = 33600;
@@ -639,6 +656,14 @@ static int check_own(const cfg_t *c, int k, int o, char *msg)
     int i, j, mk = k + o;
 
     switch (k) {
+    case K_LOGINS:
+        if (c->logins & ~(CFG_LOGINS_DEFAULT | CFG_LOGIN_PAP)) return kerr(msg, k, "unknown method bits");
+        if (c->auth != CFG_AUTH_NONE && !c->logins) return kerr(msg, k, "a login needs at least one method");
+        return 0;
+    case K_MPPE_BITS:
+        if (c->mppe_bits & ~(CFG_MPPE_128 | CFG_MPPE_56 | CFG_MPPE_40)) return kerr(msg, k, "unknown key lengths");
+        if (c->mppe != CFG_MPPE_OFF && !c->mppe_bits) return kerr(msg, k, "encryption needs at least one key length");
+        return 0;
     case K_NETMASK: {
         char ip[16];
         inv = ~c->lan_netmask;
@@ -931,6 +956,17 @@ static int validate(const cfg_t *c, char *msg, int *k1, int *k2)
         *k1 = K_AUTH; *k2 = K_USER;
         return kerr(msg, K_AUTH, "%s needs at least one user", cfg_n_auth[c->auth]);
     }
+    if (c->mppe == CFG_MPPE_REQUIRED) {
+        /* the keys come from an MS-CHAP login with the NT response */
+        *k1 = K_MPPE; *k2 = K_AUTH;
+        if (c->auth == CFG_AUTH_NONE) return kerr(msg, K_MPPE, "required needs auth = login");
+        *k2 = K_LOGINS;
+        if (!(c->logins & (CFG_LOGIN_MSCHAPV2 | CFG_LOGIN_MSCHAPV1)))
+            return kerr(msg, K_MPPE, "required needs MS-CHAP v2 or MS-CHAP v1 under logins");
+        *k2 = K_MSCHAP1LM;
+        if (c->mschap1_lm_ok) return kerr(msg, K_MPPE, "required cannot go with mschap1_lm_ok, which makes no keys");
+        *k2 = -1;
+    }
     if (modem_rules(c, 0, msg, k1, k2)) return -1;
 
     /* the dial-out modem */
@@ -1111,6 +1147,8 @@ typedef struct {
     int line_of[K_COUNT];               /* line that set each key, 0 = none */
     int user_line[CFG_MAX_USERS];
     int old_archive;                    /* [network] archive = on */
+    int old_pap;                        /* [ppp] auth = pap */
+    int old_comp;                       /* [ppp] compression */
     cfg_t two;                          /* [modem2] and [line2] are read into the
                                            [modem] and [line] fields of this one */
 } pctx_t;
@@ -1213,7 +1251,8 @@ static int set_number(cfg_t *c, int k, const char *v, char *msg)
     return 0;
 }
 
-static int set_mods(cfg_t *c, int k, const char *v, char *msg)
+/* names with commas between them: bit i for names[i] */
+static int set_list(unsigned *field, int k, const char *v, const char *const *names, int count, const char *list, char *msg)
 {
     unsigned mask = 0;
     const char *p = v;
@@ -1226,16 +1265,16 @@ static int set_mods(cfg_t *c, int k, const char *v, char *msg)
         e = p;
         while (e > b && cfg_is_blank(e[-1])) e--;
         if (e == b) return kerr(msg, k, "empty list item");
-        m = pick(b, (size_t)(e - b), n_mods, CFG_MOD_COUNT);
+        m = pick(b, (size_t)(e - b), names, count);
         if (m < 0)
             return kerr(msg, k, "'%.*s' is not one of: %s",
-                        (int)(e - b > 40 ? 40 : e - b), b, l_mods);
-        if (mask & (1u << m)) return kerr(msg, k, "'%s' is listed twice", n_mods[m]);
+                        (int)(e - b > 40 ? 40 : e - b), b, list);
+        if (mask & (1u << m)) return kerr(msg, k, "'%s' is listed twice", names[m]);
         mask |= 1u << m;
         if (*p == '\0') break;
         p++;
     }
-    c->modulations = mask;
+    *field = mask;
     return 0;
 }
 
@@ -1309,8 +1348,8 @@ static int set_own(cfg_t *c, pctx_t *px, int k, int mk, int line, const char *v,
     case K_PPP_PEER2: return set_ip(&px->two.ppp_peer, mk, v, 0, msg);
     /* the switch for the whole box of older settings: see cfg_parse */
     case K_ARCHIVE:   return set_enum(&px->old_archive, mk, v, cfg_n_onoff, 2, l_onoff, msg);
-    /* gone in 0.14 (encryption is given when the caller asks): an older
-     * file's line is read and set aside */
+    /* an older file's lines, read and set aside */
+    case K_COMPRESSION: return set_enum(&px->old_comp, mk, v, cfg_n_onoff, 2, l_onoff, msg);
     case K_ENCRYPTION: case K_ENCRYPTION2: {
         int old = 0, r = set_enum(&old, mk, v, cfg_n_onoff, 2, l_onoff, msg);
         if (r == 0 && old) c->old_encryption = 1;     /* for the daemon to say so */
@@ -1340,7 +1379,7 @@ static int set_own(cfg_t *c, pctx_t *px, int k, int mk, int line, const char *v,
     }
     case K_SVC:       return set_service(c, v, msg);
     case K_SVC_WTV:   return set_wtv(c, mk, v, msg);
-    case K_MODS:      return set_mods(c, mk, v, msg);
+    case K_MODS:      return set_list(&c->modulations, mk, v, n_mods, CFG_MOD_COUNT, l_mods, msg);
     case K_NUMBER:    return set_number(c, mk, v, msg);
     case K_DCHOST:
         if (strlen(v) >= sizeof c->dc.host) return kerr(msg, mk, "server name too long");
@@ -1367,9 +1406,21 @@ static int set_value(cfg_t *c, pctx_t *px, int k, int mk, int line, const char *
     const cfg_key_t *d;
     void *f;
     if (k >= K_ROWS) return set_value(&px->two, px, k - K2_OFF, k, line, v, msg);
+    if (k == K_AUTH && (!strcmp(v, "pap") || !strcmp(v, "chap"))) {
+        /* the names of older files */
+        c->auth = CFG_AUTH_LOGIN;
+        px->old_pap = v[0] == 'p';
+        return 0;
+    }
     d = &cfg_keys[k];
     f = (char *)c + d->off;
     switch (d->type & T_MASK) {
+    case T_LIST: {
+        unsigned mask = 0;
+        if (strcmp(v, "none") && set_list(&mask, mk, v, cfg_enums[d->lo].names, cfg_enums[d->lo].count, cfg_enums[d->lo].list, msg)) return -1;
+        *(int *)f = (int)mask;
+        return 0;
+    }
     case T_INT:    return set_int(f, mk, v, msg);
     case T_ENUM:   return set_enum(f, mk, v, cfg_enums[d->lo].names, cfg_enums[d->lo].count, cfg_enums[d->lo].list, msg);
     case T_IP:     return set_ip(f, mk, v, 0, msg);
@@ -1497,6 +1548,11 @@ int cfg_parse(cfg_t *c, const char *name, const char *text, size_t len,
         if (!px.line_of[K_SERVICE]) c->service = CFG_SERVICE_ARCHIVE;
         if (!px.line_of[K_SERVICE + K2_OFF]) px.two.service = CFG_SERVICE_ARCHIVE;
     }
+    if (px.old_pap && !px.line_of[K_LOGINS]) c->logins |= CFG_LOGIN_PAP;
+    if (px.line_of[K_COMPRESSION] && !px.old_comp) {
+        if (!px.line_of[K_DEFLATE]) c->deflate = 0;
+        if (!px.line_of[K_MPPC]) c->mppc = 0;
+    }
     port_take(&c->port2, &px.two);
     if (validate(c, msg, &k1, &k2)) {
         lineno = px.line_of[k1];
@@ -1591,6 +1647,18 @@ static void w_quoted(sbuf_t *s, const char *z, size_t max)
     sb_putc(s, '"');
 }
 
+/* set_list's names, and the end of the line */
+static void w_list(sbuf_t *s, unsigned mask, const char *const *names, int count)
+{
+    int i, n = 0;
+    for (i = 0; i < count; i++) {
+        if (!(mask >> i & 1u)) continue;
+        if (n++) sb_puts(s, ", ");
+        sb_puts(s, names[i]);
+    }
+    sb_puts(s, n ? "\n" : "none\n");
+}
+
 /* key k of *c by its row, o as for check_key (keys of type T_OWN are
  * written where they come) */
 static void w_value(sbuf_t *s, const cfg_t *c, int k, int o)
@@ -1603,6 +1671,7 @@ static void w_value(sbuf_t *s, const cfg_t *c, int k, int o)
     case T_IP:     w_ip(s, k + o, *(const uint32_t *)f, 0); break;
     case T_IPNONE: w_ip(s, k + o, *(const uint32_t *)f, 1); break;
     case T_OPT:    w_str(s, k + o, nm(cfg_n_onoff, 2, CFG_ON(c, k - K_OPT))); break;
+    case T_LIST:   w_key(s, k + o); w_list(s, (unsigned)*(const int *)f, cfg_enums[d->lo].names, cfg_enums[d->lo].count); break;
     default:       break;
     }
 }
@@ -1618,16 +1687,10 @@ static void w_values(sbuf_t *s, const cfg_t *c, int a, int b, int o)
  * [modem2] and [line2] */
 static void w_port(sbuf_t *s, const cfg_t *c, int o)
 {
-    int i, first = 1;
+    int i;
     sb_puts(s, o ? "\n[modem2]\n" : "\n[modem]\n");
     w_key(s, K_MODS + o);
-    for (i = 0; i < CFG_MOD_COUNT; i++) {
-        if (!(c->modulations & (1u << i))) continue;
-        if (!first) sb_puts(s, ", ");
-        sb_puts(s, n_mods[i]);
-        first = 0;
-    }
-    sb_putc(s, '\n');
+    w_list(s, c->modulations, n_mods, CFG_MOD_COUNT);
     w_values(s, c, K_MAXDOWN, K_V8, o);
     if (c->exact_mode) w_values(s, c, K_EXACT, K_EXACT, o);
     if (c->v34_precoding) w_values(s, c, K_V34PRE, K_V34PRE, o);

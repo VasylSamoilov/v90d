@@ -367,6 +367,9 @@
     "#faxes td form{display:inline;margin-left:6px}#faxes td:nth-child(4){white-space:normal}" \
     "body.c .shell .menu a.sel:hover:not(.nested){color:var(--ink)}" \
     ".c h2 a:hover{color:white}" \
+    ".ck label{display:inline-block;margin-right:16px;white-space:nowrap}" \
+    ".adv>summary{padding:4px 2px 12px;font-weight:bold}" \
+    "main form th small{display:block}" \
     ".c .rail>section h2{background:#ffcf73;color:#302816}"
 
 /* The head and the frame down to the open <main>. title: after the name in

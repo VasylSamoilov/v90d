@@ -650,7 +650,7 @@ static void adopt(const cfg_t *n)
         if (view.dc_lan != S[i].cfg.dc_lan || cfg_dc_live(&view) != cfg_dc_live(&S[i].cfg)) net_dirty = 1;
         if (view.webtv_server != S[i].cfg.webtv_server || view.webtv_addr != S[i].cfg.webtv_addr) net_dirty = 1;   /* a Dreamcast's 10.0.1.129 */
         if (view.ppp_local != S[i].cfg.ppp_local || view.ppp_peer != S[i].cfg.ppp_peer || view.nat != S[i].cfg.nat || view.service != S[i].cfg.service || view.mru != S[i].cfg.mru
-            || (view.auth != CFG_AUTH_NONE) != (S[i].cfg.auth != CFG_AUTH_NONE))  /* the tun MTU follows it: MPPE possible (netsvc.c) */
+            || srv_tun_mtu(&view) != srv_tun_mtu(&S[i].cfg))
             net_dirty = 1;
         srv_reconfigure(&S[i], &view);
     }
@@ -1636,8 +1636,8 @@ int main(int argc, char **argv)
     if (!force_debug) log_level = live.log_level;
     if (r == CFG_DEFAULTS) logf_(CFG_LOG_WARN, "%s not found: running on the defaults", cfg_path);
     if (live.old_encryption)
-        logf_(CFG_LOG_WARN, "%s: encryption = on is no longer a setting (since 0.14): a caller that asks"
-              " for encryption gets it, but one that does not is served in the clear", cfg_path);
+        logf_(CFG_LOG_WARN, "%s: encryption = on is set aside: a client that does not ask for encryption"
+              " is served without it, unless [ppp] mppe = required", cfg_path);
 
     memset(&sa, 0, sizeof sa);
     sa.sa_handler = on_term; sigaction(SIGTERM, &sa, NULL); sigaction(SIGINT, &sa, NULL);
