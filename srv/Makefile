@@ -18,7 +18,7 @@ include ../libv90m.mk
 DAEMON_INC := -I. -I../tel -I../dce -I../cfg -I../ppp -I../term -I../fw/drv $(LIBV90M_INC)
 INC := -I. -I../tel -I../dce -I../dce/test -I../cfg -I../test -I../ppp -I../ppp/test -I../fw/drv $(LIBV90M_DEV_INC)
 PPP_SRC := $(addprefix ../ppp/,ppp_md5.c ppp_crypto.c ppp_hdlc.c ppp_fsm.c ppp_deflate.c ppp_mppc.c ppp_mppe.c ppp_vj.c ppp.c ppp_lcp.c ppp_auth.c ppp_ipcp.c ppp_ccp.c ppp_data.c)
-CFG_SRC := ../cfg/config.c ../cfg/status.c ../cfg/report.c ../cfg/rating.c ../cfg/sbuf.c ../cfg/pagetop.c
+CFG_SRC := ../cfg/config.c ../cfg/status.c ../cfg/report.c ../cfg/rating.c ../cfg/sbuf.c ../cfg/pagetop.c ../cfg/wake.c
 # everything portable that goes into the daemon
 # (the modem and V.42: libv90modem)
 CORE_SRC := srv.c faxstore.c faxcall.c faxlog.c linerep.c diagcap.c dialout.c callspec.c rfc2217.c console.c dclist.c dcnow.c upnp.c saturn.c stun.c bbs.c svc.c bbssig.c ed25519.c telnet.c bbsdial.c line.c ../tel/tel.c ../dce/dce.c $(PPP_SRC) $(CFG_SRC)
@@ -145,7 +145,7 @@ $(BUILD)/v90capup-isrg: $(CAPUP_DEPS) $(MB_HOST)/.built
 $(BUILD):
 	@mkdir -p $@
 
-.PHONY: test test-arm test-ns test-ns-nat test-ns-upnp test-ns-fax test-ns-pppd v90d v90d-arm v90d-obi clean
+.PHONY: test test-arm test-ns test-ns-nat test-ns-upnp test-ns-fax test-ns-idle test-ns-late test-ns-pppd v90d v90d-arm v90d-obi clean
 v90d: $(BUILD)/v90d
 v90d-arm: $(BUILD)/v90d-arm
 $(BUILD)/v90d: $(DAEMON_SRC) $(HDRS) ../fw/VERSION $(LIBV90M_A) $(CAPUP_DEPS) $(MB_HOST)/.built $(PAGE_GZ)
@@ -208,8 +208,20 @@ $(BUILD)/ns_fax: test/ns_fax.c $(CFG_SRC) $(LIBV90M_A) $(HDRS)
 	$(CC) $(CFLAGS) -D_DEFAULT_SOURCE $(INC) -o $@ test/ns_fax.c $(CFG_SRC) $(LIBV90M_A) $(LDLIBS)
 test-ns-fax: $(BUILD)/v90d $(BUILD)/ns_fax
 	unshare -Urn ./$(BUILD)/ns_fax ./$(BUILD)/v90d $(BUILD)
+# the system calls of the daemon while nothing happens
+$(BUILD)/ns_idle: test/ns_idle.c $(CFG_SRC) $(HDRS)
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) -D_DEFAULT_SOURCE $(INC) -o $@ test/ns_idle.c $(CFG_SRC) $(LDLIBS)
+test-ns-idle: $(BUILD)/v90d $(BUILD)/ns_idle
+	unshare -Urn ./$(BUILD)/ns_idle ./$(BUILD)/v90d $(BUILD)
+# the lines' blocks answered in time while the receive filter is looked after
+$(BUILD)/ns_late: test/ns_late.c ../fw/drv/rxband.c $(CFG_SRC) $(HDRS)
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) -D_DEFAULT_SOURCE $(INC) -o $@ test/ns_late.c ../fw/drv/rxband.c $(CFG_SRC) $(LDLIBS)
+test-ns-late: $(BUILD)/v90d $(BUILD)/ns_late
+	unshare -Urnm ./$(BUILD)/ns_late ./$(BUILD)/v90d $(BUILD)
 
-test-ns: $(BUILD)/v90d-nstest $(BUILD)/ns_call test-ns-nat test-ns-upnp test-ns-fax
+test-ns: $(BUILD)/v90d-nstest $(BUILD)/ns_call test-ns-nat test-ns-upnp test-ns-fax test-ns-idle test-ns-late
 	@$(MAKE) -s -C ../fw tools/v90nv.host && python3 ../fw/tools/test_v90nv_boot.py --make-flash $(BUILD)/ns_flash.bin $(BUILD)/ns_new.uimage \
 	  || echo "  (no flash tool or no python3: the Firmware page is not tried)"
 	unshare -Urn ./$(BUILD)/ns_call ./$(BUILD)/v90d-nstest $(BUILD) $$(test -f $(BUILD)/ns_flash.bin && test -x $(FW_NV) && echo $(FW_NV) $(BUILD)/ns_flash.bin $(BUILD)/ns_new.uimage)
@@ -321,7 +333,7 @@ $(BUILD)/arm_test_satlink: test/test_satlink.c satlink.c job.c $(CORE_OBJ_ARM) $
 	@mkdir -p $(BUILD)
 	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_satlink.c job.c $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(LDLIBS)
 # the RADIUS client's packets, and the client against a server on 127.0.0.1
-RAD_SRC := radius.c ../ppp/ppp_md5.c ../ppp/ppp_crypto.c
+RAD_SRC := radius.c ../ppp/ppp_md5.c ../ppp/ppp_crypto.c ../cfg/wake.c
 $(BUILD)/test_radius: test/test_radius.c test/radsrv.h radius.c radius.h $(HDRS) | $(BUILD)
 	$(CC) $(CFLAGS) $(INC) -o $@ test/test_radius.c $(RAD_SRC) $(LDLIBS)
 $(BUILD)/arm_test_radius: test/test_radius.c test/radsrv.h radius.c radius.h $(HDRS) | $(BUILD)
@@ -349,21 +361,21 @@ $(BUILD)/test_webtv: test/test_webtv.c webtv.c webtv.h bbsdial.c bbsdial.h | $(B
 $(BUILD)/arm_test_webtv: test/test_webtv.c webtv.c webtv.h bbsdial.c bbsdial.h | $(BUILD)
 	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_webtv.c webtv.c bbsdial.c $(LDLIBS)
 $(BUILD)/test_wideband: test/test_wideband.c wideband.c wideband.h ../fw/drv/rxband.c ../fw/drv/rxband.h | $(BUILD)
-	$(CC) $(CFLAGS) $(INC) -o $@ test/test_wideband.c wideband.c ../fw/drv/rxband.c $(LDLIBS)
+	$(CC) $(CFLAGS) $(INC) -o $@ test/test_wideband.c wideband.c ../fw/drv/rxband.c ../cfg/wake.c $(LDLIBS)
 $(BUILD)/arm_test_wideband: test/test_wideband.c wideband.c wideband.h ../fw/drv/rxband.c ../fw/drv/rxband.h | $(BUILD)
-	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_wideband.c wideband.c ../fw/drv/rxband.c $(LDLIBS)
+	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_wideband.c wideband.c ../fw/drv/rxband.c ../cfg/wake.c $(LDLIBS)
 $(BUILD)/test_acts: test/test_acts.c acts.c acts.h | $(BUILD)
 	$(CC) $(CFLAGS) $(INC) -o $@ test/test_acts.c acts.c $(LDLIBS)
 $(BUILD)/arm_test_acts: test/test_acts.c acts.c acts.h | $(BUILD)
 	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_acts.c acts.c $(LDLIBS)
 $(BUILD)/test_dnsrelay: test/test_dnsrelay.c dnsrelay.c dnsrelay.h | $(BUILD)
-	$(CC) $(CFLAGS) $(INC) -o $@ test/test_dnsrelay.c dnsrelay.c $(LDLIBS)
+	$(CC) $(CFLAGS) $(INC) -o $@ test/test_dnsrelay.c dnsrelay.c ../cfg/wake.c $(LDLIBS)
 $(BUILD)/arm_test_dnsrelay: test/test_dnsrelay.c dnsrelay.c dnsrelay.h | $(BUILD)
-	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_dnsrelay.c dnsrelay.c $(LDLIBS)
+	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_dnsrelay.c dnsrelay.c ../cfg/wake.c $(LDLIBS)
 $(BUILD)/test_ra6: test/test_ra6.c ra6.c ra6.h | $(BUILD)
-	$(CC) $(CFLAGS) $(INC) -o $@ test/test_ra6.c ra6.c $(LDLIBS)
+	$(CC) $(CFLAGS) $(INC) -o $@ test/test_ra6.c ra6.c ../cfg/wake.c $(LDLIBS)
 $(BUILD)/arm_test_ra6: test/test_ra6.c ra6.c ra6.h | $(BUILD)
-	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_ra6.c ra6.c $(LDLIBS)
+	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_ra6.c ra6.c ../cfg/wake.c $(LDLIBS)
 $(BUILD)/test_xlat: test/test_xlat.c xlat.c xlat.h bbsdial.c bbsdial.h | $(BUILD)
 	$(CC) $(CFLAGS) $(INC) -o $@ test/test_xlat.c xlat.c bbsdial.c $(LDLIBS)
 $(BUILD)/arm_test_xlat: test/test_xlat.c xlat.c xlat.h bbsdial.c bbsdial.h | $(BUILD)
@@ -388,11 +400,14 @@ $(OBJ_REP)/%.o: %.c $(REP_DEPS)
 $(OBJ_REP)/_/%.o: ../%.c $(REP_DEPS)
 	@mkdir -p $(@D)
 	$(CC) $(REP_FLAGS) -c -o $@ $<
+# AddressSanitizer keeps every global it guards, so main.c's unused service
+# table would pull in the whole daemon: the globals of this file are not guarded.
+$(OBJ_REP)/test/test_reports.o: REP_FLAGS += $(if $(findstring fsanitize=address,$(CFLAGS)),--param asan-globals=0)
 $(BUILD)/test_reports: $(REP_OBJ) $(LIBV90M_A)
 	$(CC) $(REP_FLAGS) -Wl,--gc-sections -o $@ $(REP_OBJ) $(LIBV90M_A) $(LDLIBS)
 
 $(BUILD)/test_diagsvc: test/test_diagsvc.c diagsvc.c diagsvc.h job.c ../cfg/config.c ../cfg/sbuf.c $(HDRS) $(BUILD)/v90capup $(BUILD)/v90capup-late $(BUILD)/capup_roots.h $(MB_HOST)/.built $(wildcard test/tls/*.pem)
-	$(CC) $(CFLAGS) $(INC) $(TLS_HOST) $(TEST_FLOOR) -o $@ test/test_diagsvc.c diagsvc.c job.c ../cfg/config.c ../cfg/sbuf.c $(TLS_HOST_LD) $(LDLIBS)
+	$(CC) $(CFLAGS) $(INC) $(TLS_HOST) $(TEST_FLOOR) -o $@ test/test_diagsvc.c diagsvc.c job.c ../cfg/config.c ../cfg/sbuf.c ../cfg/wake.c $(TLS_HOST_LD) $(LDLIBS)
 $(BUILD)/test_logout: test/test_logout.c logout.c logout.h | $(BUILD)
 	$(CC) $(CFLAGS) $(INC) -o $@ test/test_logout.c logout.c $(LDLIBS)
 $(BUILD)/arm_test_logout: test/test_logout.c logout.c logout.h | $(BUILD)
@@ -425,9 +440,9 @@ $(BUILD)/test_nat: test/test_nat.c nat.c nat.h job.c job.h | $(BUILD)
 $(BUILD)/arm_test_nat: test/test_nat.c nat.c nat.h job.c job.h | $(BUILD)
 	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_nat.c job.c $(LDLIBS)
 $(BUILD)/test_update: test/test_update.c update.c update.h job.c $(HDRS) | $(BUILD)
-	$(CC) $(CFLAGS) $(INC) -o $@ test/test_update.c update.c job.c $(LDLIBS)
+	$(CC) $(CFLAGS) $(INC) -o $@ test/test_update.c update.c job.c ../cfg/wake.c $(LDLIBS)
 $(BUILD)/arm_test_update: test/test_update.c update.c update.h job.c $(HDRS) | $(BUILD)
-	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_update.c update.c job.c $(LDLIBS)
+	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_update.c update.c job.c ../cfg/wake.c $(LDLIBS)
 # the store of received faxes
 $(BUILD)/test_faxstore: test/test_faxstore.c faxstore.c $(LIBV90M_DEV) $(HDRS) | $(BUILD)
 	$(CC) $(CFLAGS) $(INC) -o $@ test/test_faxstore.c faxstore.c $(LIBV90M_DEV) $(LDLIBS)
@@ -478,7 +493,7 @@ $(BUILD)/diagtoken.h: check-diag-token mkdiagtoken.py
 	@python3 mkdiagtoken.py
 $(BUILD)/v90d $(BUILD)/v90d-arm $(BUILD)/v90d-obi $(BUILD)/v90d-nstest: $(BUILD)/diagtoken.h
 
-L2TP_TEST := test/test_l2tp.c ../ppp/ppp_hdlc.c ../ppp/ppp_md5.c
+L2TP_TEST := test/test_l2tp.c ../ppp/ppp_hdlc.c ../ppp/ppp_md5.c ../cfg/wake.c
 $(BUILD)/test_l2tp: $(L2TP_TEST) l2tp.c $(HDRS) | $(BUILD)
 	$(CC) $(CFLAGS) $(INC) -o $@ $(L2TP_TEST)
 $(BUILD)/arm_test_l2tp: $(L2TP_TEST) l2tp.c $(HDRS) | $(BUILD)
@@ -486,11 +501,11 @@ $(BUILD)/arm_test_l2tp: $(L2TP_TEST) l2tp.c $(HDRS) | $(BUILD)
 
 # ---- fuzz targets (fuzz/, test/fuzz.mk): make fuzz [FUZZ_SECONDS=60], make fuzz-smoke
 FUZZ_TARGETS         := fz_dnsrelay fz_radius fz_l2tp fz_ra6 fz_stun fz_upnp fz_saturn fz_xlat fz_telnet fz_lists
-FUZZ_SRC_fz_dnsrelay := dnsrelay.c
+FUZZ_SRC_fz_dnsrelay := dnsrelay.c ../cfg/wake.c
 FUZZ_SRC_fz_radius   := $(RAD_SRC)
-FUZZ_SRC_fz_l2tp     := ../ppp/ppp_hdlc.c ../ppp/ppp_md5.c
+FUZZ_SRC_fz_l2tp     := ../ppp/ppp_hdlc.c ../ppp/ppp_md5.c ../cfg/wake.c
 FUZZ_DEP_fz_l2tp     := l2tp.c $(HDRS)
-FUZZ_SRC_fz_ra6      := ra6.c
+FUZZ_SRC_fz_ra6      := ra6.c ../cfg/wake.c
 FUZZ_SRC_fz_stun     := stun.c
 FUZZ_SRC_fz_upnp     := upnp.c
 FUZZ_SRC_fz_saturn   := saturn.c

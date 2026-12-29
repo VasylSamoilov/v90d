@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -266,6 +267,16 @@ static void configure(const cfg_t *c, faxstore_t *s)
     cur = why_id = 0; tries = 0;
     for (i = 0; s && i < FAX_FAXES; i++) s->fax[i].flags &= (uint8_t)~FAX_FAILED;
     if (s) s->seq++;
+}
+
+void faxpost_wait(const faxstore_t *s, int lines_free, wake_t *w)
+{
+    if (!s) return;
+    if (job.pid > 0) {
+        if (!lines_free) { wake_in(w, 0); return; }
+        wake_fd(w, in, POLLOUT); wake_fd(w, out, POLLIN); wake_fd(w, err, POLLIN);
+        wake_in(w, WAKE_CHILD_MS);              /* its end, and the time without progress */
+    } else if (cur && lines_free) wake_at(w, next_ms);
 }
 
 void faxpost_poll(const cfg_t *c, faxstore_t *s, uint32_t now_ms, int lines_free)

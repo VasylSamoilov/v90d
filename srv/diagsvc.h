@@ -54,6 +54,7 @@
 #include <stdint.h>
 #include <time.h>
 #include "config.h"
+#include "wake.h"
 
 #define DIAGSVC_BODY_MAX     (2u * 1024u * 1024u)   /* the server's limit; a 40 s recording's body is some 970 KB */
 #define DIAGSVC_TRIES        3
@@ -86,6 +87,7 @@ void diagsvc_offer_full(const uint8_t *cap, size_t cap_len, const char *json, si
  * way; current_seq is the recorder's diagcap_t.seq: a recording with
  * another is no longer the newest and is dropped. */
 void diagsvc_poll(uint32_t now_ms, int lines_free, uint32_t current_seq);
+void diagsvc_wait(int lines_free, uint32_t current_seq, wake_t *w);
 /* forget the recording, stopping a send under way (the switch turned off) */
 void diagsvc_cancel(void);
 void diagsvc_cancel_for_update(void);

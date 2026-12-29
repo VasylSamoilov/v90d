@@ -11,6 +11,7 @@
 #include <time.h>
 #include <unistd.h>
 #include "test.h"
+#include "waketest.h"
 #include "daemon.h"
 #include "faxpost.h"
 
@@ -69,10 +70,18 @@ static uint32_t put(uint32_t time, size_t octets, v90mfax_end end)
     fax_end(&s, f, 9, end);
     return f->id;
 }
+static int run_free;
+static void post_wait(wake_t *w) { faxpost_wait(&s, run_free, w); }
+/* the first step always: something has changed */
 static void run(uint32_t ms, int is_free)
 {
+    static wake_t w; int first = 1;
     struct timespec nap = { 0, 1000000 };
-    for (; ms >= 10; ms -= 10) { now += 10; faxpost_poll(&c, &s, now, is_free); if (s.busy) nanosleep(&nap, NULL); }
+    for (run_free = is_free; ms >= 10; ms -= 10, first = 0) {
+        now += 10;
+        if (wake_step(&w, post_wait, now) || first) faxpost_poll(&c, &s, now, is_free);
+        if (s.busy) nanosleep(&nap, NULL);
+    }
 }
 /* until nothing is under way; 0 when it never began */
 static int settle(void)

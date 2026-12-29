@@ -12,6 +12,7 @@
 #define V90D_UPDATE_H
 #include <stddef.h>
 #include <stdint.h>
+#include "wake.h"
 
 /* Turn the daily check on or off and tell it the running version (e.g.
  * "0.5.2"); called at startup and whenever the configuration changes. Off
@@ -20,6 +21,7 @@ void update_config(int enabled, const char *running_version);
 
 /* Once per line block. */
 void update_poll(uint32_t now_ms);
+void update_wait(wake_t *w);
 
 /* If a newer release is on offer, put its version (e.g. "0.6.0") in
  * ver[0..cap) and return 1; otherwise ver is "" and it returns 0. Reads the

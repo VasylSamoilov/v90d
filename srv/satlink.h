@@ -11,14 +11,16 @@
 #define V90D_SATLINK_H
 #include <stddef.h>
 #include <stdint.h>
+#include "wake.h"
 
 /* at start-up, before any other of these: no sockets yet (the state is kept
  * out of the initialised data, so it starts zero) */
 void satlink_init(void);
 /* octets from a console's modem, for the far player (an srv_raw_fn) */
 void satlink_from_modem(void *ctx, const uint8_t *oct, size_t n);
-/* once per line block */
+/* the calls, block by block; the lookup of the STUN server */
 void satlink_poll(uint32_t now_ms);
+void satlink_wait(wake_t *w);
 
 /* test overrides (the shipped daemon uses none of them): the STUN server
  * address and port, a command to run instead of wget for a match query

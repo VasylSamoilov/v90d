@@ -1,6 +1,7 @@
 /* The DNS relay for the callers (dnsrelay.h). Ours; written for this project. */
 #define _GNU_SOURCE
 #include <fcntl.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -381,6 +382,23 @@ static void from_servers(void)
                 (void)sendto(R.fd[R.p[k].lis], m, (size_t)r, 0, (struct sockaddr *)(void *)&R.p[k].client, sizeof R.p[k].client);
             drop(k);
         }
+    }
+}
+
+void dnsrelay_wait(wake_t *w)
+{
+    int i;
+    if (!R.on) return;
+    for (i = 0; i < LIS_MAX; i++) {
+        if (i >= R.nlis) { if (R.fd[i] >= 0) wake_in(w, 0); continue; }
+        if (R.fd[i] >= 0 && R.bound[i] == R.lis[i]) wake_fd(w, R.fd[i], POLLIN);
+        else if (R.fd[i] < 0 && R.rebind_at[i]) wake_at(w, R.rebind_at[i] + REBIND_MS);
+        else wake_in(w, 0);
+    }
+    for (i = 0; R.nused && i < DNSRELAY_PENDING; i++) {
+        if (!R.p[i].used) continue;
+        wake_fd(w, R.p[i].fd, POLLIN);
+        wake_at(w, R.p[i].t0 + DNSRELAY_WAIT_MS);
     }
 }
 

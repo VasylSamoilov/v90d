@@ -60,5 +60,6 @@ void job_drop(job_t *j);
 /* a child of the daemon's own (fork) that was sent SIGKILL: reaped the same way */
 void job_bury(pid_t pid);
 void job_reap(void);
+int  job_dying(void);       /* how many are still to be reaped by it */
 
 #endif

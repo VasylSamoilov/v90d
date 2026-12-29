@@ -554,6 +554,28 @@ void bbslink_poll(uint32_t now_ms)
     }
 }
 
+static void lf_wait(const lister_t *L, wake_t *w)
+{
+    if (L->busy) wake_in(w, WAKE_BLOCK_MS);
+    else if (L->taken && !L->builtin_done) wake_in(w, 0);
+    else if (L->pid > 0) wake_in(w, WAKE_CHILD_MS);
+    else if (L->cmd[0] && L->wanted) { if (L->started) wake_at(w, L->next_ms); else wake_in(w, 0); }
+}
+void bbslink_wait(wake_t *w)
+{
+    int k, boards = bbs_list.wanted && info_list.wanted;
+    if (menu_want && !boards) wake_in(w, 0);
+    lf_wait(&bbs_list, w);
+    lf_wait(&svc_list, w);
+    lf_wait(&info_list, w);
+    for (k = 0; k < n_ports; k++) {
+        uint32_t addr; int on, kind = srv_link(&S[k], &addr, &on), op = bbslink_operator(k);
+        if (op && !boards) wake_in(w, 0);
+        if (bl[k].menu || (!op && (kind == SRV_LINK_BBS || kind == SRV_LINK_SVC))) wake_in(w, WAKE_BLOCK_MS);
+        else if (bl[k].st != BL_IDLE) wake_in(w, 0);
+    }
+}
+
 /* ---- the BBS page: the boards as rows of a table ---- */
 static size_t esc(char *out, size_t cap, const char *s)
 {

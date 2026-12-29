@@ -9,6 +9,7 @@
 #include <string.h>
 #include <math.h>
 #include "test.h"
+#include "waketest.h"
 #include "srv.h"
 #include "radsvc.h"
 #include "radsrv.h"
@@ -66,6 +67,8 @@ static void line_init(void)
     hook = 0; modem_on = 0; s_tx = 0xFF; c_tx = 0;
 }
 
+uint32_t loop_ms; int loop_changed;
+static wake_t W;
 /* one sample; every 10 ms the daemon's loop and the RADIUS server get theirs */
 static void step(double tone)
 {
@@ -78,7 +81,12 @@ static void step(double tone)
     else c_tx = tone;
     if (++now % 80 == 0) {
         radsrv_poll(&F);
-        radsvc_poll((uint32_t)(now / 8));
+        loop_ms = (uint32_t)(now / 8);
+        /* asked only after a change, as the daemon's loop does */
+        if (loop_changed || W.n || W.timed || S.tel.hold_answer) {
+            loop_changed = 0;
+            if (wake_step(&W, radsvc_wait, loop_ms)) radsvc_poll(loop_ms);
+        }
     }
 }
 static void run_ms(int ms) { long i; for (i = 0; i < (long)ms * 8; i++) step(0); }

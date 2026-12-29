@@ -10,7 +10,7 @@
 
 typedef char pages_agree[CFG_FAX_PAGES_MAX == FAX_CALL_PAGES ? 1 : -1];
 #define READ_S 60                       /* a fax asked for so lately is being downloaded */
-#define RETRY 3000                      /* blocks of 10 ms until memory is asked for again */
+#define RETRY_MS 30000u                 /* until memory is asked for again */
 
 /* what is mapped: this, then the row counter, a fax machine for each port,
  * and the store */
@@ -22,10 +22,11 @@ static mem_t *m;                        /* NULL: no faxes */
 static size_t m_size, store_size;       /* store_size: the limit for the pages */
 static int    m_shared;                 /* it leaves a full-call recording its part */
 static uint32_t last_id;     /* numbers go on in the next store: the calls of earlier faxes are still listed */
-static int    retry, wanted;
+static int    retry, wanted;            /* retry: there was no memory, asked again at retry_ms */
+static uint32_t retry_ms;
 static fax_totals_t totals;             /* they outlive the memory */
-static uint32_t clock_ms;               /* of the last block */
-static uint32_t up_s = 1, up_ms;        /* whole seconds counted, and clock_ms at the last of them */
+static secs_t  up_c = { 1, 0 };         /* seconds since the start, from 1 */
+static uint32_t up_s(void) { return secs_count(&up_c, loop_ms); }
 
 static size_t up(size_t n) { return (n + 15u) & ~(size_t)15u; }
 
@@ -52,13 +53,14 @@ void faxsvc_apply(const cfg_t *c, unsigned long (*available)(void))
     }
     if (m && m_shared != c->diag_full && !fax_nth(&m->store, 0)) give_back();
     if (m) return;
-    if (retry) { retry--; return; }
+    if (retry && (int32_t)(loop_ms - retry_ms) < 0) return;
+    retry = 0;
     m_shared = c->diag_full;
     store_size = fax_budget(available(), m_shared);
     p = store_size ? mmap(NULL, head + store_size + FAX_SPARE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) : MAP_FAILED;
     if (p == MAP_FAILED) {
         store_size = 0;
-        retry = RETRY;
+        retry = 1; retry_ms = loop_ms + RETRY_MS;
         logf_(CFG_LOG_WARN, "fax: not enough free memory, the fax number does not answer");
         return;
     }
@@ -79,7 +81,20 @@ void faxsvc_apply(const cfg_t *c, unsigned long (*available)(void))
 size_t faxsvc_size(void) { return m ? store_size : 0; }
 size_t faxsvc_taken(void) { return m ? m_size : 0; }
 
+void faxsvc_apply_wait(wake_t *w) { if (retry) wake_at(w, retry_ms); }
+
 void faxsvc_step(void) { if (m) fax_count_step(&m->store); }
+static int receiving(void)
+{
+    int i;
+    for (i = 0; m && i < n_ports; i++) if (m->call[i].running) return 1;
+    return 0;
+}
+void faxsvc_step_wait(wake_t *w)
+{
+    if (m && fax_counting(&m->store)) wake_in(w, WAKE_BLOCK_MS);
+    else if (receiving()) wake_in(w, 100);      /* a page may begin */
+}
 
 static void clean(const cfg_t *c)
 {
@@ -87,9 +102,9 @@ static void clean(const cfg_t *c)
     for (i = 0; i < FAX_FAXES; i++) {
         const fax_t *f = &m->store.fax[i];
         uint32_t id = f->id;
-        int old = c->fax_keep && up_s - f->ended >= (uint32_t)c->fax_keep * 3600u;
+        int old = c->fax_keep && up_s() - f->ended >= (uint32_t)c->fax_keep * 3600u;
         if (f->state != FAX_KEPT || (!old && !(c->fax_post_delete && (f->flags & FAX_POSTED)))) continue;
-        if (f->read && up_s - f->read < READ_S) continue;
+        if (f->read && up_s() - f->read < READ_S) continue;
         if (!fax_delete(&m->store, id))
             logf_(CFG_LOG_INFO, "fax: fax %lu deleted, %s", (unsigned long)id, old ? "it was kept as long as is set" : "the server has it");
     }
@@ -97,12 +112,16 @@ static void clean(const cfg_t *c)
 
 void faxsvc_send(const cfg_t *c, uint32_t now_ms, int lines_free)
 {
-    uint32_t s = (now_ms - up_ms) / 1000u;
-    clock_ms = now_ms;
-    up_ms += s * 1000u; up_s += s;
-    if (m) m->store.now_s = up_s;
+    if (m) m->store.now_s = up_s();
     faxpost_poll(c, m ? &m->store : NULL, now_ms, lines_free);
-    if (m && s) clean(c);
+    if (m) clean(c);
+}
+void faxsvc_send_wait(const cfg_t *c, int lines_free, wake_t *w)
+{
+    if (!m) return;
+    /* the store's seconds go on during a call: its end is noted in them */
+    if (receiving() || ((c->fax_keep || c->fax_post_delete) && fax_nth(&m->store, 0))) wake_in(w, 1000);
+    faxpost_wait(&m->store, lines_free, w);
 }
 void faxsvc_stop(void) { faxpost_stop(m ? &m->store : NULL); }
 int  faxsvc_unfetched(void) { return m ? fax_unfetched(&m->store) : 0; }
@@ -201,7 +220,7 @@ static int data(void *ctx, uint32_t id, int page, uint32_t from, uint8_t *buf, s
     size_t n;
     (void)ctx;
     if (!p) return -1;
-    f->read = up_s;
+    f->read = up_s();
     n = fax_read(&m->store, p, from, buf, cap);
     *end = p->state != FAX_PAGE_OPEN && from + n >= p->octets;
     return (int)n;
@@ -219,7 +238,7 @@ static size_t tiff(void *ctx, uint32_t id, size_t from, uint8_t *buf, size_t cap
     fax_t *f = m ? fax_by_id(&m->store, id) : NULL;
     (void)ctx;
     if (!f) return 0;
-    f->read = up_s;
+    f->read = up_s();
     return buf ? fax_tiff_read(&m->store, f, from, buf, cap) : fax_tiff_size(&m->store, f);
 }
 
@@ -296,7 +315,7 @@ static void row(sbuf_t *b, const fax_t *f)
     }
     if (cut) { sb_puts(b, "<small>Pages without their end mark: "); sb_u64(b, (unsigned)cut); sb_puts(b, "</small>"); }
     if ((f->flags & (FAX_FETCHED | FAX_POSTED)) == FAX_FETCHED) sb_puts(b, "<small>Downloaded</small>");
-    if (faxpost_state(f, clock_ms, sent, sizeof sent)[0]) { sb_puts(b, "<small>"); sb_html(b, sent, sizeof sent, 0); sb_puts(b, "</small>"); }
+    if (faxpost_state(f, loop_ms, sent, sizeof sent)[0]) { sb_puts(b, "<small>"); sb_html(b, sent, sizeof sent, 0); sb_puts(b, "</small>"); }
     sb_puts(b, "</td><td><button type=button data-fax="); sb_u64(b, f->id);
     sb_puts(b, " hidden>View</button> <a data-pop href=\"/fax/log?id="); sb_u64(b, f->id); sb_puts(b, "\">Log</a>");
     if (f->state == FAX_KEPT) {

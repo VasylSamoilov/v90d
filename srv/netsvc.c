@@ -156,11 +156,12 @@ static struct { dcnow_t d; int on; uint32_t next_ms; job_t job; } dn[PORTS];
 /* "Dreamcast Now" (dcnow.h): while the caller of a console port that asks
  * for it has its network up, a report every 15 s, sent by a child process
  * (the image's wget; dn_prog, when set, is run instead as "prog URL BODY"). */
+static int dn_up(int i) { return cfg_dc_live(&S[i].cfg) && S[i].cfg.dc_now && srv_ip_up(&S[i]); }
 static void dn_poll(uint32_t now_ms)
 {
     int i;
     for (i = 0; i < n_ports; i++) {
-        int up = cfg_dc_live(&S[i].cfg) && S[i].cfg.dc_now && srv_ip_up(&S[i]);
+        int up = dn_up(i);
         (void)job_poll(&dn[i].job);
         if (!up) { dn[i].on = 0; continue; }
         if (!dn[i].on) {
@@ -295,6 +296,12 @@ static void upnp_child(int add, uint32_t ip)
  * when it is a host on the network and to this box otherwise (which passes
  * them on). Asked again whenever the addresses change and every half hour;
  * taken back when the switch goes off and when the daemon stops. */
+static int up_wanted(void)
+{
+    int i;
+    for (i = 0; i < n_ports; i++) if (srv_port_dc(&S[i]) && S[i].cfg.dc_upnp) return 1;
+    return 0;
+}
 static void up_poll(uint32_t now_ms)
 {
     uint32_t want = 0; int i;
@@ -361,7 +368,7 @@ static int on_vpn(void *ctx, const char *text, size_t len)
 }
 static void vp_poll(uint32_t now_ms)
 {
-    char remote[48]; int sw = vp_switch(), have = access(vp_path, R_OK) == 0, want = sw && have && vp_prog[0], r;
+    char remote[48]; int sw = vp_switch(), have = sw && access(vp_path, R_OK) == 0, want = sw && have && vp_prog[0], r;
 
     if ((r = job_poll(&vp_job)) != JOB_RUNNING && r != JOB_NONE) {
         if (!vp_stopping) {
@@ -372,7 +379,7 @@ static void vp_poll(uint32_t now_ms)
     }
     if (sw && !have) { if (!vp_said) logf_(CFG_LOG_WARN, "IWANGO games: no VPN profile is stored (it is given on the Dreamcast page)"); vp_said = 1; }
     else vp_said = 0;
-    if (want != vp_on) { vp_on = want; net_dirty = 1; }
+    if (want != vp_on) { vp_on = want; net_dirty = 1; if (vp_job.pid <= 0) vp_next = now_ms; }     /* wanted: at once */
     if (vp_job.pid > 0) {
         if ((!want || vp_dirty) && !vp_stopping) {
             (void)job_signal(&vp_job, SIGTERM);
@@ -383,7 +390,7 @@ static void vp_poll(uint32_t now_ms)
         return;
     }
     vp_dirty = 0;
-    if (!want) { vp_next = now_ms; return; }        /* wanted later: at once */
+    if (!want) return;
     if ((int32_t)(now_ms - vp_next) < 0) return;
     (void)vp_remote(remote, sizeof remote);
     {
@@ -450,8 +457,7 @@ static void arch_poll(uint32_t now_ms)
     if (r < 0) logf_(CFG_LOG_ERROR, "archive mode: cannot start %s: %s", arch_path, strerror(errno));
     else logf_(CFG_LOG_INFO, "archive mode: %s started", arch_path);
 }
-static uint32_t arch_clock;
-static void arch_apply(int on) { arch_want = on; arch_next_ms = arch_clock; arch_poll(arch_clock); }
+static void arch_apply(int on) { arch_want = on; arch_next_ms = loop_ms; arch_poll(loop_ms); }
 /* the NAT plan for the settings and the calls now; 0 = no rules at all */
 static int build_plan(nat_plan *p)
 {
@@ -502,9 +508,17 @@ static void wt_drain(void)
     ssize_t r;
     while (wt_fd >= 0 && wt_len < sizeof wt_got && (r = read(wt_fd, wt_got + wt_len, sizeof wt_got - wt_len)) > 0) wt_len += (size_t)r;
 }
+/* a port sends its callers to the server whose address is looked up */
+static int wt_wanted(void)
+{
+    int i;
+    if (wt_fixed || S[0].cfg.webtv_server != CFG_WTV_REDIALED) return 0;
+    for (i = 0; i < n_ports; i++) if (S[i].cfg.service == CFG_SERVICE_WEBTV || cfg_dc_live(&S[i].cfg)) return 1;
+    return 0;
+}
 static void wt_poll(uint32_t now_ms)
 {
-    int i, st, can = 0;
+    int i, st;
     char a[16];
     if (wt_pid > 0) {
         wt_drain();
@@ -534,10 +548,7 @@ static void wt_poll(uint32_t now_ms)
         }
         return;
     }
-    if (wt_fixed || S[0].cfg.webtv_server != CFG_WTV_REDIALED) return;       /* nothing to look up */
-    for (i = 0; i < n_ports; i++)
-        if (S[i].cfg.service == CFG_SERVICE_WEBTV || cfg_dc_live(&S[i].cfg)) can = 1;
-    if (!can) return;
+    if (!wt_wanted()) return;
     if (wt_started && (int32_t)(now_ms - wt_next_ms) < 0) return;
     wt_started = 1; wt_next_ms = now_ms + WEBTV_EVERY_MS;
     {
@@ -666,17 +677,37 @@ void netsvc_apply(void) { net_apply(); }
 
 void netsvc_poll(uint32_t now_ms)
 {
-    arch_clock = now_ms;
-    /* Deadlines, not "now_ms % N == 0": now_ms wraps after 49.7 days and
-     * 2^32 is no multiple of the 10 ms step, so after the wrap no value of
-     * it is a multiple of 100 again for months, and nothing here would run. */
-    static uint32_t at100, at1000, at2000;
-    if ((int32_t)(now_ms - at100) >= 0) { at100 = now_ms + 100; pw_poll(); }
-    if ((int32_t)(now_ms - at2000) >= 0) { at2000 = now_ms + 2000; arch_poll(now_ms); }
-    if ((int32_t)(now_ms - at1000) >= 0) {
-        at1000 = now_ms + 1000;
-        dc_poll(now_ms); dn_poll(now_ms); la_poll(now_ms); up_poll(now_ms); vp_poll(now_ms); wt_poll(now_ms);
+    pw_poll();
+    arch_poll(now_ms);
+    dc_poll(now_ms); dn_poll(now_ms); la_poll(now_ms); up_poll(now_ms); vp_poll(now_ms); wt_poll(now_ms);
+}
+
+/* a job's next start: at next once it has been started, before that now */
+static void start_at(wake_t *w, int started, uint32_t next) { if (started) wake_at(w, next); else wake_in(w, 0); }
+
+void netsvc_wait(wake_t *w)
+{
+    int i;
+    for (i = 0; i < n_ports; i++) {
+        if (port_archive(i) != arch_on[i] || srv_webtv(&S[i]) != wt_on[i]) wake_in(w, 0);
+        if (dn[i].job.pid > 0) wake_in(w, WAKE_CHILD_MS);
+        if (dn_up(i)) { if (!dn[i].on || dn[i].job.pid <= 0) start_at(w, dn[i].on, dn[i].next_ms); }
+        else if (dn[i].on) wake_in(w, 0);
+        if (la[i].ip && la[i].timed) wake_at(w, la[i].until_ms);
+        if (la[i].job.pid > 0) wake_in(w, WAKE_CHILD_MS);
+        else if (lan_wanted(i)) start_at(w, la[i].started, la[i].next_ms);
+        else if (la[i].ip || la[i].started) wake_in(w, 0);
     }
+    if (natr_pid > 0 || arch_told || dc_job.pid > 0 || up_pid > 0 || vp_stopping || wt_pid > 0) wake_in(w, WAKE_CHILD_MS);
+    /* the gateway and the VPN program are looked after while they run */
+    if (arch_job.pid > 0 && !arch_told) wake_in(w, arch_want ? 2000 : 0);
+    else if (arch_want && arch_path[0]) wake_at(w, arch_next_ms);
+    if (vp_switch()) wake_in(w, vp_dirty ? 0 : 1000);
+    else if (vp_on || vp_dirty || vp_said) wake_in(w, 0);
+    if (dc_job.pid <= 0 && dc_cmd[0] && any_console()) start_at(w, dc_started, dc_next_ms);
+    /* the ports from the router follow this box's address */
+    if (up_pid <= 0) { if (up_wanted()) wake_in(w, 1000); else if (up_ip) wake_in(w, 0); }
+    if (wt_pid <= 0 && wt_wanted()) start_at(w, wt_started, wt_next_ms);
 }
 
 int  netsvc_on_vpn(void *ctx, const char *profile, size_t len) { return on_vpn(ctx, profile, len); }

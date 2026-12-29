@@ -27,6 +27,16 @@ void actsvc_from_modem(void *ctx, const uint8_t *oct, size_t n)
     acts_rx(&A[k].a, oct, n, utc_us());
 }
 
+void actsvc_wait(wake_t *w)
+{
+    int k;
+    for (k = 0; k < n_ports; k++) {
+        uint32_t addr; int online;
+        if (srv_link(&S[k], &addr, &online) == SRV_LINK_ACTS) wake_in(w, WAKE_BLOCK_MS);
+        else if (A[k].on) wake_in(w, 0);
+    }
+}
+
 void actsvc_poll(void)
 {
     int k;

@@ -6,12 +6,14 @@
 #define V90D_NETSVC_H
 #include <stddef.h>
 #include <stdint.h>
+#include "wake.h"
 
 /* install the TUN devices, NAT, proxy ARP and the gateway for the settings
  * now in force (net_dirty is cleared); call when the lines are idle */
 void netsvc_apply(void);
-/* the per-service background work, once per line block */
+/* the per-service background work */
 void netsvc_poll(uint32_t now_ms);
+void netsvc_wait(wake_t *w);
 /* on the way out: stop the gateway and the VPN, drop the NAT and proxy ARP,
  * give the router's ports back */
 void netsvc_stop(void);

@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "test.h"
+#include "waketest.h"
 #include "daemon.h"
 #include "faxsvc.h"
 #include "faxlog.h"
@@ -12,6 +13,7 @@
 srv_t S[PORTS];
 int   n_ports = 2;
 static int warned;
+uint32_t loop_ms;
 void logf_(int level, const char *fmt, ...) { (void)fmt; if (level <= CFG_LOG_WARN) warned++; }
 
 static unsigned long spare_kib = 65536;
@@ -32,14 +34,17 @@ static size_t list(size_t cap)
     return n;
 }
 
+static const cfg_t *pc;                             /* set: the clock runs */
 /* a fax of n pages, octets each, as srv/faxcall.c writes one */
 static uint32_t put(int port, const char *from, int n, size_t octets, v90mfax_end why)
 {
     static uint8_t d[70000];
     v90mfax_page p;
     faxstore_t *s = S[0].fax->store;
-    fax_t *f = fax_begin(s, port, 1767225599u);     /* 2025-12-31 23:59:59 */
+    fax_t *f;
     size_t i;
+    if (pc) faxsvc_send(pc, loop_ms, 0);            /* called every second during a call */
+    f = fax_begin(s, port, 1767225599u);            /* 2025-12-31 23:59:59 */
     if (!f) return 0;
     for (i = 0; i < sizeof d; i++) d[i] = (uint8_t)(i * 5u + 1u);
     memset(&p, 0, sizeof p);
@@ -183,8 +188,12 @@ static void records(void)
 }
 
 /* what goes by itself: too old, or sent; the box's clock plays no part */
-static uint32_t clk;
-static void pass(const cfg_t *c, uint32_t s) { while (s--) { clk += 1000; faxsvc_send(c, clk, 0); } }
+static void send_wait(wake_t *w) { faxsvc_send_wait(pc, 0, w); }
+static void pass(const cfg_t *c, uint32_t s)
+{
+    static wake_t w;
+    for (pc = c; s--;) { loop_ms += 1000; if (wake_step(&w, send_wait, loop_ms)) faxsvc_send(c, loop_ms, 0); }
+}
 static void cleaning(cfg_t *c)
 {
     static uint8_t got[1000];
@@ -192,8 +201,8 @@ static void cleaning(cfg_t *c)
     uint32_t a, b, d;
     int i;
     while (fax_nth(s, 0)) CHECK_EQ_I(fax_delete(s, fax_nth(s, 0)->id), 0);
-    clk = 0xFFFFFFFFu - 1800000u;               /* the milliseconds wrap within the first hour */
-    faxsvc_send(c, clk, 0);
+    loop_ms = 0xFFFFFFFFu - 1800000u;             /* the milliseconds wrap within the first hour */
+    faxsvc_send(c, loop_ms, 0);
     /* no limit: it stays */
     a = put(1, "", 1, 100, V90MFAX_DONE); pass(c, 100 * 3600); CHECK(faxsvc_kept(a));
     fax_delete(s, a);
@@ -252,7 +261,7 @@ int main(void)
     CHECK(!S[0].fax && asked == 1 && warned == 1);
     CHECK(list(sizeof buf) > 0 && has("memory"));
     spare_kib = 65536;
-    for (i = 0; i < 3001; i++) faxsvc_apply(&c, available);
+    for (i = 0; i < 3001; i++) { loop_ms += 10; faxsvc_apply(&c, available); }
     CHECK(S[0].fax && S[1].fax && S[0].fax != S[1].fax && S[0].fax->store == S[1].fax->store);
     if (!S[0].fax) T_REPORT("test_faxsvc");
     CHECK(S[0].fax->port == 1 && S[1].fax->port == 2 && asked == 3);

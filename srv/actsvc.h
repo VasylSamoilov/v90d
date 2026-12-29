@@ -5,10 +5,12 @@
 #define V90D_ACTSVC_H
 #include <stddef.h>
 #include <stdint.h>
+#include "wake.h"
 
 /* octets from the caller of port ctx (an srv_t *) on a time service call */
 void actsvc_from_modem(void *ctx, const uint8_t *oct, size_t n);
-/* every block: the lines, the OTMs, the end of the call */
+/* every block of such a call: the line, the OTMs, the end of the call */
 void actsvc_poll(void);
+void actsvc_wait(wake_t *w);
 
 #endif

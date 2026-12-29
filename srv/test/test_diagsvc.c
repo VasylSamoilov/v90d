@@ -37,6 +37,7 @@
 #include "mbedtls/ssl.h"
 #include "mbedtls/x509_crt.h"
 #include "test.h"
+#include "waketest.h"
 #include "diagsvc.h"
 #include "capup.h"
 #include "capup_roots.h"
@@ -364,12 +365,19 @@ static int stray_children(void)
 /* ---- helpers ---------------------------------------------------------------- */
 
 static uint32_t now;
+static wake_t W; static int w_free; static uint32_t w_seq;
+static void diag_wait(wake_t *w) { diagsvc_wait(w_free, w_seq, w); }
+static void step(int lines_free, uint32_t seq)
+{
+    w_free = lines_free; w_seq = seq;
+    if (wake_step(&W, diag_wait, now)) diagsvc_poll(now, lines_free, seq);
+}
 /* poll until nothing waits or ms run out; 1 if nothing waits */
 static int run_until_idle(int lines_free, uint32_t seq, long ms)
 {
     long t;
     for (t = 0; t < ms; t += 5) {
-        diagsvc_poll(now, lines_free, seq);
+        step(lines_free, seq);
         if (!diagsvc_pending()) return 1;
         nap_ms(5); now += 5;
     }
@@ -378,7 +386,7 @@ static int run_until_idle(int lines_free, uint32_t seq, long ms)
 static void run_ms(int lines_free, uint32_t seq, long ms)
 {
     long t;
-    for (t = 0; t < ms; t += 5) { diagsvc_poll(now, lines_free, seq); nap_ms(5); now += 5; }
+    for (t = 0; t < ms; t += 5) { step(lines_free, seq); nap_ms(5); now += 5; }
 }
 /* poll until the result says what, or ms run out */
 static const char *run_until_says(const char *what, uint32_t seq, long ms)
@@ -386,7 +394,7 @@ static const char *run_until_says(const char *what, uint32_t seq, long ms)
     long t;
     const char *res;
     for (t = 0; t < ms; t += 5) {
-        diagsvc_poll(now, 1, seq);
+        step(1, seq);
         if ((res = diagsvc_result()) && strstr(res, what)) return res;
         nap_ms(5); now += 5;
     }

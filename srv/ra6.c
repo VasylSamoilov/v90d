@@ -1,6 +1,7 @@
 /* What the network's IPv6 router says (ra6.h). Ours; written for this project. */
 #define _GNU_SOURCE
 #include <fcntl.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -76,7 +77,7 @@ int ra6_parse(const uint8_t *m, size_t n, uint32_t now, ra6_info *in)
 #define RESOLV_MS   10000       /* the box's resolv.conf looked at this often */
 
 static struct {
-    int on, fd;
+    int on, fd, fresh;          /* fresh: switched on, not yet run */
     char ifname[IF_NAMESIZE];
     unsigned ifindex;
     ra6_info in;
@@ -91,7 +92,9 @@ void ra6_want(const char *ifname, int on)
 {
     if (!R.inited) { R.inited = 1; R.fd = -1; }
     if (R.fd >= 0 && (!on || !ifname || strcmp(ifname, R.ifname) != 0)) { close(R.fd); R.fd = -1; }
-    R.on = on && ifname && *ifname;
+    on = on && ifname && *ifname;
+    if (on && !R.on) R.fresh = 1;
+    R.on = on;
     if (R.on) snprintf(R.ifname, sizeof R.ifname, "%s", ifname);
     if (!R.on) memset(&R.in, 0, sizeof R.in);
 }
@@ -200,10 +203,31 @@ int ra6_resolv(const char *file, const ra6_info *in)
     return 1;
 }
 
+/* t (seconds) on the loop's clock, an hour ahead at most */
+static void wake_s(wake_t *w, uint32_t t)
+{
+    int32_t left = (int32_t)(t - R.s.s);
+    wake_at(w, R.s.at_ms + (left < 0 ? 0u : left > 3600 ? 3600u : (uint32_t)left) * 1000u);
+}
+
+void ra6_wait(wake_t *w)
+{
+    int i;
+    if (!R.on) return;
+    if (R.fresh) { wake_in(w, 0); return; }
+    if (R.fd < 0) { wake_at(w, R.next_solicit); return; }
+    wake_fd(w, R.fd, POLLIN);
+    wake_at(w, R.next_resolv);
+    if (!R.in.heard) wake_at(w, R.next_solicit);
+    for (i = 0; i < R.in.n_dns; i++) wake_s(w, R.in.dns_until[i]);
+    if (R.in.pref64_len) wake_s(w, R.in.pref64_until);
+}
+
 void ra6_poll(uint32_t now_ms)
 {
     uint32_t now_s = secs_count(&R.s, now_ms);
-    if (!R.on) { R.next_solicit = R.next_resolv = now_ms; return; }    /* switched on later: at once */
+    if (!R.on) return;
+    if (R.fresh) { R.next_solicit = R.next_resolv = now_ms; R.fresh = 0; }
     if (R.fd < 0) {
         if ((int32_t)(now_ms - R.next_solicit) < 0) return;
         open_socket();

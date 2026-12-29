@@ -61,6 +61,8 @@
 #include <sys/socket.h>
 #include <sys/mman.h>
 #include <netinet/in.h>
+#include <linux/netlink.h>
+#include <linux/rtnetlink.h>
 #include "srv.h"
 #include "v90modem.h"
 #include "httpd.h"
@@ -107,11 +109,12 @@ static const char *cfg_path = "/etc/v90d.conf";
 const char     *spec_dir = CALLSPEC_DIR;
 #define RESTART_NOTE "/tmp/v90d.restart"
 const char *lan_if = "eth0";
+uint32_t        loop_ms; int loop_changed;
 char            tun_name[PORTS][16] = { "ppp0", "ppp1" };
 int             tun_fd[PORTS] = { -1, -1 };
 static cfg_t    unsaved; static int have_unsaved;   /* saved from the form during a call */
 static int      log_level = CFG_LOG_INFO, force_debug;
-static volatile sig_atomic_t stop;
+static volatile sig_atomic_t stop, tell_runs;
 
 
 /* The Firmware page (cfg/firmware.h). Both things it can do write the flash,
@@ -202,6 +205,7 @@ static int diag_fill(void *ctx, char *buf, size_t cap)
 }
 
 static void on_term(int sig) { (void)sig; stop = 1; }
+static void on_usr1(int sig) { (void)sig; tell_runs = 1; }
 
 /* an IP packet from the caller: into the kernel */
 static void ip_to_kernel(void *ctx, const uint8_t *pkt, size_t len)
@@ -286,7 +290,7 @@ static unsigned long mem_available(void)
     return kib;
 }
 
-static unsigned rec_retry;
+static int rec_retry; static uint32_t rec_retry_ms;     /* there was no memory: asked again at rec_retry_ms */
 static int rec_shared;              /* a full-call recording's memory leaves the faxes their part */
 
 static int fax_memory(void) { return live.fax_number[0] || faxsvc_size(); }
@@ -335,9 +339,8 @@ static void rec_fit(void)
     if (rec.buf && (!!rec.full_limit != live.diag_full || (rec.full_limit && rec_shared != fax_memory()))) rec_release(0);
 }
 
-/* Runs in every block with all lines free: the recorder's memory as the
- * settings want it. The status text is rebuilt only when it changes (an
- * snprintf per line per block was most of this function's cost). */
+/* With all lines free: the recorder's memory as the settings want it. The
+ * status text is rebuilt only when it changes. */
 static void rec_apply(void)
 {
     int i, mask = 0;
@@ -358,7 +361,8 @@ static void rec_apply(void)
     if (!rec.buf) {
         size_t bytes;
         uint8_t *m;
-        if (rec_retry) { rec_retry--; rec_ports[0] = '\0'; return; }
+        if (rec_retry && (int32_t)(loop_ms - rec_retry_ms) < 0) { rec_ports[0] = '\0'; return; }
+        rec_retry = 0;
         rec_shared = fax_memory();
         bytes = !live.diag_full ? DIAGCAP_BYTES :
                 rec_shared ? diagcap_budget_fax(mem_available(), (unsigned long)(faxsvc_taken() / 1024), (unsigned long)(faxsvc_size() / 1024)) :
@@ -366,7 +370,7 @@ static void rec_apply(void)
         m = bytes ? mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) : MAP_FAILED;
         if (m == MAP_FAILED) {
             rec_ports[0] = '\0';
-            rec_retry = 3000;  /* avoid polling procfs every 10 ms under memory pressure */
+            rec_retry = 1; rec_retry_ms = loop_ms + 30000u;
             logf_(CFG_LOG_WARN, "recording unavailable: insufficient memory");
             return;
         }
@@ -1110,51 +1114,141 @@ static int phone_light(const srv_t *s, int offhook, unsigned *phase)
     return on;
 }
 
-/* main's work once per block of the first line, everything that is not a
- * line: now_ms the loop's clock, *blocks the blocks counted to a second,
- * *listen_addr and *listen_warned the status page's listener */
-static void block_services(uint32_t now_ms, int *blocks, uint32_t *listen_addr, int *listen_warned)
+/* ---- the services: everything that is not a line. Each is called when its
+ * X_wait() says so (wake.h), at most once in a block, and after the lines. */
+
+static void apply_poll(uint32_t now)
+{
+    (void)now;
+    if (!all_onhook()) return;
+    if (have_unsaved) { have_unsaved = 0; (void)store(&unsaved); }
+    if (net_dirty) { netsvc_apply(); loop_changed = 1; }
+}
+static void apply_wait(wake_t *w) { if ((have_unsaved || net_dirty) && all_onhook()) wake_in(w, 0); }
+
+static void reap_poll(uint32_t now) { (void)now; job_reap(); }
+static void reap_wait(wake_t *w) { if (job_dying()) wake_in(w, WAKE_CHILD_MS); }
+
+static void time_poll(uint32_t now) { (void)now; actsvc_poll(); }
+
+/* the packets the kernel has for a port without a call go nowhere */
+static void tun_poll(uint32_t now)
+{
+    static uint8_t pkt[1600];
+    int p, i;
+    (void)now;
+    for (p = 0; p < n_ports; p++)
+        if (tun_fd[p] >= 0 && S[p].tel.state == TEL_ONHOOK) for (i = 0; i < 16 && tun_read(tun_fd[p], pkt, sizeof pkt) > 0; i++) { }
+}
+static void tun_wait(wake_t *w)
+{
+    int p;
+    for (p = 0; p < n_ports; p++) if (S[p].tel.state == TEL_ONHOOK) wake_fd(w, tun_fd[p], POLLIN);
+}
+
+static void ra_poll(uint32_t now) { ra6_poll(now); ra6_log(); }
+
+/* the memory of the faxes and of the recorder, with every line free: the
+ * faxes' first, a full-call recording takes the rest of the half they share */
+static void memory_poll(uint32_t now)
+{
+    (void)now;
+    if (all_onhook()) {
+        if (fw_job.pid <= 0 && !fw_restarting) { rec_fit(); faxsvc_apply(&live, mem_available); }
+        rec_apply();
+    }
+    status_diag(rec_ports, diagsvc_result());
+}
+static void memory_wait(wake_t *w)
+{
+    if (!all_onhook() || fw_job.pid > 0 || fw_restarting) return;
+    faxsvc_apply_wait(w);
+    if (rec_retry) wake_at(w, rec_retry_ms);
+}
+
+static int may_send(void) { return all_onhook() && fw_job.pid <= 0 && !fw_restarting; }
+static void rows_poll(uint32_t now) { (void)now; faxsvc_step(); }
+static void fax_poll(uint32_t now) { faxsvc_send(&live, now, may_send()); }
+static void fax_wait(wake_t *w) { faxsvc_send_wait(&live, may_send(), w); }
+
+/* the v90line boards write the filter here; it is quietly idle where that
+ * driver is absent (the OBi, told over its socket from main) */
+static void band_poll(uint32_t now)
 {
     int i;
-    if (all_onhook()) {
-        if (have_unsaved) { have_unsaved = 0; (void)store(&unsaved); }
-        if (net_dirty) netsvc_apply();
+    for (i = 0; i < n_ports; i++) wideband_poll(i, CFG_ON(&S[i].cfg, CFG_OPT_WIDE_BAND), all_onhook(), now);
+}
+static void band_wait(wake_t *w)
+{
+    int i;
+    for (i = 0; i < n_ports; i++) wideband_wait(i, CFG_ON(&S[i].cfg, CFG_OPT_WIDE_BAND), all_onhook(), w);
+}
+
+static void diag_poll(uint32_t now) { diagsvc_poll(now, all_onhook(), rec.seq); status_diag(rec_ports, diagsvc_result()); }
+static void diag_wait(wake_t *w) { diagsvc_wait(all_onhook(), rec.seq, w); }
+
+static void fw_poll(uint32_t now) { (void)now; if (!fw_busy()) loop_changed = 1; }
+static void fw_wait(wake_t *w) { if (fw_job.pid > 0) wake_in(w, 500); }
+
+/* The box's address on the network (DHCP may change it): the status page's
+ * listener, and NAS-IP-Address for RADIUS. The kernel tells of a change
+ * (rtnetlink); without that, and while the listener cannot be had, it is
+ * looked up every second. */
+static int addr_fd = -1, addr_run, listen_warned;
+static uint32_t listen_addr;
+static int addr_wanted(void) { return live.status_listen == CFG_LISTEN_LAN || live.radius_on; }
+static void addr_poll(uint32_t now)
+{
+    char b[16];
+    uint32_t a;
+    (void)now;
+    addr_run = addr_wanted();
+    if (live.status_listen != CFG_LISTEN_LAN && H.listen_fd >= 0) { httpd_close(&H); listen_addr = 0; loop_changed = 1; }
+    if (!addr_run) { if (addr_fd >= 0) close(addr_fd); addr_fd = -1; return; }
+    if (addr_fd < 0) {
+        struct sockaddr_nl nl;
+        memset(&nl, 0, sizeof nl);
+        nl.nl_family = AF_NETLINK; nl.nl_groups = RTMGRP_IPV4_IFADDR;
+        addr_fd = socket(AF_NETLINK, SOCK_RAW | SOCK_NONBLOCK | SOCK_CLOEXEC, NETLINK_ROUTE);
+        if (addr_fd >= 0 && bind(addr_fd, (struct sockaddr *)(void *)&nl, sizeof nl) < 0) { close(addr_fd); addr_fd = -1; }
+    } else {
+        char m[4096]; int i;
+        for (i = 0; i < 16 && recv(addr_fd, m, sizeof m, 0) > 0; i++) { }
     }
-    job_reap();
-    satlink_poll(now_ms);
-    bbslink_poll(now_ms);
-    termsvc_poll(now_ms);
-    dialsvc_poll(now_ms);
-    actsvc_poll();
-    l2tp_poll(now_ms);
-    dnsrelay_poll(now_ms);
-    radsvc_poll(now_ms);
-    ra6_poll(now_ms);
-    ra6_log();
-    clat_poll(now_ms);
-    update_poll(now_ms);
-    netsvc_poll(now_ms);
-    {
-        /* the start-up recorder: its memory as the settings want it,
-         * and the last recording sent, only with every line free */
-        int free_ = all_onhook();
-        if (free_) {
-            /* the faxes' memory first: a full-call recording takes the rest of the half they share */
-            if (fw_job.pid <= 0 && !fw_restarting) { rec_fit(); faxsvc_apply(&live, mem_available); }
-            rec_apply();
-        }
-        faxsvc_step();
-        faxsvc_send(&live, now_ms, free_ && fw_job.pid <= 0 && !fw_restarting);
-        /* the v90line boards write the filter here; it is quietly idle where
-         * that driver is absent (the OBi, told over its socket from main) */
-        for (i = 0; i < n_ports; i++) wideband_poll(i, CFG_ON(&S[i].cfg, CFG_OPT_WIDE_BAND), free_, now_ms);
-        diagsvc_poll(now_ms, free_, rec.seq);
-        status_diag(rec_ports, diagsvc_result());
+    a = if_address(lan_if);
+    radsvc_set_nas(a);
+    if (live.status_listen != CFG_LISTEN_LAN || (a == listen_addr && H.listen_fd >= 0)) return;
+    httpd_close(&H); listen_addr = a; loop_changed = 1;
+    /* on every address of the LAN interface where the system lets us
+     * tie the socket to it, so also on the image's rescue address, and
+     * so even while the interface has no address of its own (DHCP has
+     * not answered, or cannot): the rescue address is the way in then.
+     * Where the socket cannot be tied, on the interface's address. */
+    if (httpd_listen(&H, 0, (uint16_t)live.status_port, lan_if) == 0 ||
+        (a && httpd_listen(&H, a, (uint16_t)live.status_port, lan_if) == 0)) {
+        listen_warned = 0;
+        if (a) logf_(CFG_LOG_INFO, "status and settings on http://%s:%d/", ip_str(a, b), live.status_port);
+        else logf_(CFG_LOG_INFO, "status and settings on %s (no address yet; the rescue address answers)", lan_if);
+    } else if (a && !listen_warned) {
+        listen_warned = 1;
+        logf_(CFG_LOG_WARN, "cannot listen on %s:%d: %s", ip_str(a, b), live.status_port, strerror(errno));
     }
-    if (fw_job.pid > 0 && *blocks == 50) (void)fw_busy();
+}
+static void addr_wait(wake_t *w)
+{
+    if (addr_wanted() != addr_run || (H.listen_fd >= 0 && live.status_listen != CFG_LISTEN_LAN)) { wake_in(w, 0); return; }
+    if (!addr_run) return;
+    wake_fd(w, addr_fd, POLLIN);
+    if (addr_fd < 0 || (live.status_listen == CFG_LISTEN_LAN && H.listen_fd < 0)) wake_in(w, 1000);
+}
+
+static void web_poll(uint32_t now)
+{
+    int i;
+    httpd_poll(&H, now);
+    loop_changed = 1;                    /* a request may have changed anything */
     /* a line's Hang up button (POST /hangup): that port's call, if it is
-     * still the one the page showed. The settings saved meanwhile are
-     * written above once every line is on hook, as after any call. */
+     * still the one the page showed */
     for (i = 0; i < n_ports; i++)
         if (H.hangup_call[i]) {
             uint32_t want = H.hangup_call[i];
@@ -1174,38 +1268,147 @@ static void block_services(uint32_t now_ms, int *blocks, uint32_t *listen_addr, 
         if (fd >= 0) close(fd);
         else logf_(CFG_LOG_WARN, "cannot write %s: %s", RESTART_NOTE, strerror(errno));
     }
-    /* once a second: wall clock, and the LAN address may have changed (DHCP) */
-    if (++*blocks >= 100) {
-        time_t t = time(NULL);
-        *blocks = 0;
-        for (i = 0; i < n_ports; i++)
-            if (t > 1600000000 && S[i].tel.state == TEL_ONHOOK) srv_set_clock(&S[i], (uint32_t)t);
-        radsvc_set_nas(if_address(lan_if));      /* NAS-IP-Address: DHCP may change it */
-        if (live.status_listen == CFG_LISTEN_LAN) {
-            uint32_t a = if_address(lan_if);
-            if (a != *listen_addr || H.listen_fd < 0) {
-                char b[16];
-                httpd_close(&H); *listen_addr = a;
-                /* on every address of the LAN interface where the system lets us
-                 * tie the socket to it, so also on the image's rescue address, and
-                 * so even while the interface has no address of its own (DHCP has
-                 * not answered, or cannot): the rescue address is the way in then.
-                 * Where the socket cannot be tied, on the interface's address. */
-                if (httpd_listen(&H, 0, (uint16_t)live.status_port, lan_if) == 0 ||
-                    (a && httpd_listen(&H, a, (uint16_t)live.status_port, lan_if) == 0)) {
-                    *listen_warned = 0;
-                    if (a) logf_(CFG_LOG_INFO, "status and settings on http://%s:%d/", ip_str(a, b), live.status_port);
-                    else logf_(CFG_LOG_INFO, "status and settings on %s (no address yet; the rescue address answers)", lan_if);
-                } else if (a && !*listen_warned) {
-                    *listen_warned = 1;
-                    logf_(CFG_LOG_WARN, "cannot listen on %s:%d: %s", ip_str(a, b), live.status_port, strerror(errno));
-                }
-            }
-        } else if (H.listen_fd >= 0) {
-            httpd_close(&H); *listen_addr = 0;
+}
+static void web_wait(wake_t *w) { httpd_wait(&H, w); }
+
+/* In the order they are called in. on_change: called once after every
+ * loop_changed, since what it does depends on settings and lines that its
+ * X_wait() does not compare. tells: another service whose answer a run may
+ * change; 0, the first, none, since that one is asked after every run. */
+enum { SVC_APPLY, SVC_SAT, SVC_BBS, SVC_MENU, SVC_FXO, SVC_TIME, SVC_L2TP, SVC_DNS, SVC_RADIUS, SVC_RA, SVC_CLAT, SVC_UPDATE, SVC_NET,
+       SVC_TUN, SVC_MEMORY, SVC_ROWS, SVC_FAX, SVC_BAND, SVC_DIAG, SVC_FW, SVC_ADDR, SVC_WEB, SVC_REAP, SVC_COUNT };
+static const struct {
+    const char *name;
+    void (*poll)(uint32_t now_ms);
+    void (*wait)(wake_t *w);
+    int on_change, tells;
+} service[SVC_COUNT] = {
+    [SVC_APPLY]  = { "apply",   apply_poll,    apply_wait,       0, 0 },
+    [SVC_SAT]    = { "saturn",  satlink_poll,  satlink_wait,     0, 0 },
+    [SVC_BBS]    = { "bbs",     bbslink_poll,  bbslink_wait,     0, SVC_MENU },
+    [SVC_MENU]   = { "menu",    termsvc_poll,  termsvc_wait,     0, SVC_BBS },
+    [SVC_FXO]    = { "fxo",     dialsvc_poll,  dialsvc_wait,     0, 0 },
+    [SVC_TIME]   = { "time",    time_poll,     actsvc_wait,      0, 0 },
+    [SVC_L2TP]   = { "l2tp",    l2tp_poll,     l2tp_wait,        0, 0 },
+    [SVC_DNS]    = { "dns",     dnsrelay_poll, dnsrelay_wait,    0, 0 },
+    [SVC_RADIUS] = { "radius",  radsvc_poll,   radsvc_wait,      0, 0 },
+    [SVC_RA]     = { "ra",      ra_poll,       ra6_wait,         0, SVC_CLAT },
+    [SVC_CLAT]   = { "clat",    clat_poll,     clat_wait,        0, 0 },
+    [SVC_UPDATE] = { "update",  update_poll,   update_wait,      0, 0 },
+    [SVC_NET]    = { "net",     netsvc_poll,   netsvc_wait,      0, 0 },
+    [SVC_TUN]    = { "tun",     tun_poll,      tun_wait,         0, 0 },
+    [SVC_MEMORY] = { "memory",  memory_poll,   memory_wait,      1, 0 },
+    [SVC_ROWS]   = { "rows",    rows_poll,     faxsvc_step_wait, 0, 0 },
+    [SVC_FAX]    = { "fax",     fax_poll,      fax_wait,         1, 0 },
+    [SVC_BAND]   = { "filter",  band_poll,     band_wait,        0, 0 },
+    [SVC_DIAG]   = { "upload",  diag_poll,     diag_wait,        0, 0 },
+    [SVC_FW]     = { "flash",   fw_poll,       fw_wait,          0, 0 },
+    [SVC_ADDR]   = { "address", addr_poll,     addr_wait,        0, 0 },
+    [SVC_WEB]    = { "web",     web_poll,      web_wait,         0, 0 },
+    [SVC_REAP]   = { "reap",    reap_poll,     reap_wait,        0, 0 },
+};
+static wake_t   wake[SVC_COUNT];
+static uint8_t  ready[SVC_COUNT];       /* a descriptor of it is ready, or it is to be called anyway */
+static unsigned runs[SVC_COUNT];
+static int      any_ready, next_timed, fds_changed = 1;
+static uint32_t next_due;               /* the earliest of all, with next_timed */
+
+/* the poll set: the lines, then the services' descriptors */
+static struct pollfd pfd[PORTS + 1 + SVC_COUNT * WAKE_FDS];
+static uint8_t       pfd_of[PORTS + 1 + SVC_COUNT * WAKE_FDS];
+
+/* ran: 0 when only the answer is asked for again; a time once given is kept
+ * then, or one counted from now would move away with every question */
+static void ask(int i, int ran)
+{
+    wake_t was = wake[i];
+    wake_t *w = &wake[i];
+    int k;
+    w->now = loop_ms; w->timed = 0; w->n = 0;
+    service[i].wait(w);
+    if (!ran && w->timed && was.timed) wake_at(w, was.due);
+    if (w->n != was.n) fds_changed = 1;
+    for (k = 0; k < w->n && !fds_changed; k++) if (w->fd[k].fd != was.fd[k].fd || w->fd[k].events != was.fd[k].events) fds_changed = 1;
+}
+
+/* once per block, after the lines */
+static void services(void)
+{
+    int i;
+    if (loop_changed) {
+        loop_changed = 0;
+        for (i = 0; i < SVC_COUNT; i++) {
+            if (service[i].on_change) ready[i] = 1;
+            ask(i, 0);
         }
+    } else if (!any_ready && !(next_timed && (int32_t)(loop_ms - next_due) >= 0)) return;
+    any_ready = 0;
+    for (i = 0; i < SVC_COUNT; i++) {
+        if (!ready[i] && !(wake[i].timed && (int32_t)(loop_ms - wake[i].due) >= 0)) continue;
+        if (ready[i]) fds_changed = 1;  /* its descriptors are back in the set */
+        ready[i] = 0;
+        service[i].poll(loop_ms);
+        runs[i]++;
+        ask(i, 1);
+        if (service[i].tells) ask(service[i].tells, 0);
     }
-    httpd_poll(&H, now_ms);
+    ask(SVC_APPLY, 0);
+    ask(SVC_REAP, 0);
+    next_timed = 0;
+    for (i = 0; i < SVC_COUNT; i++) {
+        if (!wake[i].timed) continue;
+        if (!next_timed || (int32_t)(wake[i].due - next_due) < 0) next_due = wake[i].due;
+        next_timed = 1;
+    }
+}
+
+/* the services' descriptors behind the first n of the set; the number in all */
+static int poll_set(int n)
+{
+    int i, k;
+    for (i = 0; i < SVC_COUNT; i++)
+        for (k = 0; k < wake[i].n && !ready[i]; k++, n++) {
+            pfd[n].fd = wake[i].fd[k].fd; pfd[n].events = wake[i].fd[k].events; pfd[n].revents = 0;
+            pfd_of[n] = (uint8_t)i;
+        }
+    fds_changed = 0;
+    return n;
+}
+/* What poll() found, from entry n on. A service is called once in a block:
+ * until it was, its descriptors stay out of the set. */
+static void poll_found(int n, int end)
+{
+    for (; n < end; n++) {
+        if (!pfd[n].revents) continue;
+        ready[pfd_of[n]] = 1; any_ready = fds_changed = 1;
+    }
+}
+
+/* What the services see of a port, in one number: they are asked again when
+ * it changes. */
+static uint64_t port_state(const srv_t *s)
+{
+    uint32_t addr;
+    int online, kind = srv_link(s, &addr, &online);
+    uint64_t v = (uint64_t)s->status.calls_total << 32;
+    v |= (uint64_t)((unsigned)s->tel.state & 15u) | (uint64_t)((unsigned)kind & 31u) << 4 | (uint64_t)((unsigned)s->cfg.service & 15u) << 9;
+    v |= (uint64_t)((unsigned)s->lent & 15u) << 13 | (uint64_t)!!online << 17 | (uint64_t)!!s->in_call << 18 | (uint64_t)!!s->have_next << 19;
+    v |= (uint64_t)!!srv_ip_up(s) << 20 | (uint64_t)!!srv_protoweb(s) << 21 | (uint64_t)!!srv_webtv(s) << 22 | (uint64_t)!!s->tel.hold_answer << 23;
+    v |= (uint64_t)(s->fax && s->fax->running) << 24 | (uint64_t)!!s->dc_remote << 25;
+    return v;
+}
+
+/* kill -USR1: how often each service was called since the last time */
+static void log_runs(void)
+{
+    char b[400] = "";
+    int i;
+    for (i = 0; i < SVC_COUNT; i++) {
+        size_t n = strlen(b);
+        if (runs[i]) snprintf(b + n, sizeof b - n, " %s %u", service[i].name, runs[i]);
+        runs[i] = 0;
+    }
+    logf_(CFG_LOG_INFO, "services called:%s", b[0] ? b : " none");
 }
 
 int main(int argc, char **argv)
@@ -1215,15 +1418,15 @@ int main(int argc, char **argv)
     const char *line_spec[PORTS] = { NULL, NULL };
     char err[CFG_ERR_MAX];
     line_t line[PORTS];
-    struct pollfd pfd[PORTS + 1];       /* the lines, then the dial-out modem's FXO line */
     uint8_t rx[LINE_BLOCK], tx[LINE_BLOCK];
     int16_t lin[LINE_BLOCK]; int is_lin = 0, blk_lin[PORTS] = { 0, 0 }, cap_lin = 0, max_tx_code = 0;
     const char *rx_formats = "";        /* -R */
-    uint32_t seed = 0, now_ms = 0, listen_addr = 0, calls_seen[PORTS] = { 0, 0 };
-    int opt, print_net = 0, line_law[PORTS] = { 0, 0 }, line_wide[PORTS] = { -1, -1 }, r, offhook = 0, i, p, blocks = 0, echo_delay = -1, listen_warned = 0, originate = 0;
+    uint32_t seed = 0, calls_seen[PORTS] = { 0, 0 };
+    int opt, print_net = 0, line_law[PORTS] = { 0, 0 }, line_wide[PORTS] = { -1, -1 }, r, offhook = 0, i, p, tick, n_poll = 0, fxo_used = 0, echo_delay = -1, originate = 0;
     struct sigaction sa;
     const char *cap_path = NULL; int cap_fd = -1, cap_port = 0; long cap_n = 0;
-    const char *fxo_path = NULL; int n_fds;      /* -x: the dial-out modem */
+    const char *fxo_path = NULL; int n_fds;      /* -x: the dial-out modem; the lines in the poll set */
+    uint64_t port_was[PORTS] = { 0, 0 };
     /* Each phone light uses sysfs or the OBi line helper. */
     unsigned led_phase[PORTS] = { 0 };
     int led_socket[PORTS] = { 0 };
@@ -1243,7 +1446,7 @@ int main(int argc, char **argv)
     bbslink_init();
     /* tests: the loop's millisecond clock may start anywhere, so that its
      * wrap at 2^32 can be crossed in a test run */
-    { const char *c0 = getenv("V90D_CLOCK0"); if (c0) now_ms = (uint32_t)strtoul(c0, NULL, 0); }
+    { const char *c0 = getenv("V90D_CLOCK0"); if (c0) loop_ms = (uint32_t)strtoul(c0, NULL, 0); }
     while ((opt = getopt(argc, argv, "c:l:d:i:t:vpow:W:L:A:N:R:P:D:G:E:O:V:M:S:XB:b:J:T:u:U:Y:F:f:K:z:Z:Q:x:j:g")) != -1) {
         switch (opt) {
         case 'c': cfg_path = optarg; break;
@@ -1322,6 +1525,7 @@ int main(int argc, char **argv)
 
     memset(&sa, 0, sizeof sa);
     sa.sa_handler = on_term; sigaction(SIGTERM, &sa, NULL); sigaction(SIGINT, &sa, NULL);
+    sa.sa_handler = on_usr1; sigaction(SIGUSR1, &sa, NULL);
     sa.sa_handler = SIG_IGN; sigaction(SIGPIPE, &sa, NULL);
 
     i = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
@@ -1429,14 +1633,20 @@ int main(int argc, char **argv)
         led_fd[p] = open(path, O_WRONLY | O_CLOEXEC);       /* no such light: nothing is shown */
     }
 
+    loop_changed = 1;
     while (!stop) {
-        /* the next block of either line; the first line's blocks count the time */
-        r = poll(pfd, (nfds_t)n_fds, 1000);
+        if (tell_runs) { tell_runs = 0; log_runs(); }
+        /* the next block of either line, or work for a service; the first line's blocks count the time */
+        if (fds_changed) n_poll = poll_set(n_fds);
+        r = poll(pfd, (nfds_t)n_poll, 1000);
         if (r < 0) { if (errno == EINTR) continue; logf_(CFG_LOG_ERROR, "poll: %s", strerror(errno)); break; }
         if (r == 0) continue;
+        poll_found(n_fds, n_poll);
+        tick = 0;
         if (n_fds > n_ports && (pfd[n_ports].revents & (POLLIN | POLLHUP | POLLERR))) {
             dialsvc_block();
-            if (dialsvc_fd() < 0) n_fds = n_ports;      /* the line is gone */
+            if (dialsvc_fd() < 0) { n_fds = n_ports; fds_changed = 1; }     /* the line is gone */
+            if (dialsvc_in_use() != fxo_used) { fxo_used = dialsvc_in_use(); loop_changed = 1; }
         }
         for (p = 0; p < n_ports && !stop; p++) {
             if (!(pfd[p].revents & (POLLIN | POLLHUP | POLLERR))) continue;
@@ -1447,6 +1657,10 @@ int main(int argc, char **argv)
                 blk_lin[p] = is_lin;
                 srv_set_rx_linear(&S[p], is_lin);      /* from the next call on */
                 logf_(CFG_LOG_INFO, "port %d: the line now gives %s samples", p + 1, is_lin ? "16-bit linear" : "companded (G.711)");
+            }
+            if (offhook && S[p].tel.state == TEL_ONHOOK) {
+                time_t t = time(NULL);                 /* the call's; from here it runs on the samples */
+                if (t > 1600000000) srv_set_clock(&S[p], (uint32_t)t);
             }
             if (is_lin) for (i = 0; i < LINE_BLOCK; i++) tx[i] = srv_tick_lin(&S[p], offhook, lin[i]);
             else for (i = 0; i < LINE_BLOCK; i++) tx[i] = srv_tick(&S[p], offhook, rx[i]);
@@ -1485,7 +1699,8 @@ int main(int argc, char **argv)
                 }
             }
             /* packets for the caller; one that does not fit yet is kept */
-            if (tun_fd[p] >= 0) {
+            if (S[p].tel.state == TEL_ONHOOK) pending_n[p] = 0;
+            else if (tun_fd[p] >= 0) {
                 tun_flush(tun_fd[p]);               /* (the rest of a frame to the kernel, the PPP way) */
                 for (i = 0; i < 16; i++) {
                     if (pending_n[p] <= 0) pending_n[p] = tun_read(tun_fd[p], pending[p], sizeof pending[p]);
@@ -1495,7 +1710,7 @@ int main(int argc, char **argv)
                     pending_n[p] = 0;               /* sent, or nobody to send it to */
                 }
             }
-            if (S[p].status.calls_total != calls_seen[p]) { calls_seen[p] = S[p].status.calls_total; log_last_call(p); feed_entropy(p); store_spec(p); rec_save(p, now_ms); }
+            if (S[p].status.calls_total != calls_seen[p]) { calls_seen[p] = S[p].status.calls_total; log_last_call(p); feed_entropy(p); store_spec(p); rec_save(p, loop_ms); }
             /* the law of the settings in force (the port's own, taken on hook):
              * no copy of the whole configuration every block */
             if (S[p].tel.state == TEL_ONHOOK && line_law[p] != (S[p].cfg.law == CFG_LAW_ALAW)) {
@@ -1506,12 +1721,13 @@ int main(int argc, char **argv)
                 line_wide[p] = CFG_ON(&S[p].cfg, CFG_OPT_WIDE_BAND) ? 1 : 0;
                 (void)line_set_wideband(&line[p], line_wide[p]);
             }
-            if (p != 0) continue;
-
-            /* once per block of the first line: everything that is not a line */
-            now_ms += 10;
-            block_services(now_ms, &blocks, &listen_addr, &listen_warned);
+            if (S[p].tel.state != TEL_ONHOOK || (port_was[p] & 15u) != TEL_ONHOOK || S[p].have_next) {
+                uint64_t now = port_state(&S[p]);
+                if (now != port_was[p]) { port_was[p] = now; loop_changed = 1; }
+            }
+            if (p == 0) { loop_ms += WAKE_BLOCK_MS; tick = 1; }
         }
+        if (tick && !stop) services();
     }
 
     httpd_close(&H);

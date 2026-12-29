@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -52,6 +53,7 @@ static struct {
     uint32_t    end_ms;
     char        ended[DIAGSVC_FIELD_MAX + 1];   /* the try's "ended", made when it starts */
     int         no_dates;               /* the try runs the client with -D */
+    int         no_settings;            /* no address or token to send it with */
     int         tries;                  /* finished and failed */
     uint32_t    next_ms;                /* the next try, not before */
     pid_t       pid;                    /* the try under way, 0 none */
@@ -90,6 +92,7 @@ size_t diagsvc_field(char dst[DIAGSVC_FIELD_MAX + 1], const char *src)
 void diagsvc_config(const char *u, const char *h, const char *t)
 {
     snprintf(url, sizeof url, "%s", u ? u : "");
+    q.no_settings = 0;
     snprintf(header, sizeof header, "%s", h && h[0] ? h : CFG_DIAG_HEADER_DEFAULT);
     snprintf(token, sizeof token, "%s", t ? t : "");
 }
@@ -183,7 +186,7 @@ void diagsvc_offer(const uint8_t *cap, size_t cap_len, const char *json, size_t 
 {
     diagsvc_drop();
     delivered = 0;
-    q.full = 0; q.no_dates = 0;
+    q.full = 0; q.no_dates = 0; q.no_settings = 0;
     q.have = 1; q.cap = cap; q.cap_len = cap_len; q.json = json; q.json_len = json_len; q.seq = seq;
     (void)diagsvc_field(q.call, call);
     q.end_ms = end_ms;
@@ -652,6 +655,17 @@ static int clock_waits(uint32_t now_ms, int *no_dates)
     return 1;
 }
 
+void diagsvc_wait(int lines_free, uint32_t current_seq, wake_t *w)
+{
+    if (ntp_job.pid > 0) wake_in(w, WAKE_CHILD_MS);
+    if (!q.have) return;
+    if (current_seq != q.seq) wake_in(w, 0);
+    else if (q.pid > 0) {
+        wake_fd(w, q.err_fd, POLLIN);
+        wake_in(w, lines_free ? WAKE_CHILD_MS : 0);     /* its end; a call stops it */
+    } else if (lines_free && !q.no_settings) wake_at(w, q.next_ms);
+}
+
 void diagsvc_poll(uint32_t now_ms, int lines_free, uint32_t current_seq)
 {
     int no_dates;
@@ -688,18 +702,20 @@ void diagsvc_poll(uint32_t now_ms, int lines_free, uint32_t current_seq)
         if ((uint32_t)(now_ms - q.started_ms) >= DIAGSVC_RUN_MAX_MS) { end_try(); failed("no answer in time", now_ms, 0); }
         return;
     }
-    if (!lines_free || (int32_t)(now_ms - q.next_ms) < 0) return;
+    if (!lines_free || q.no_settings || (int32_t)(now_ms - q.next_ms) < 0) return;
     if (q.full && (strcmp(url, DIAGSVC_FULL_URL) || strcmp(header, CFG_DIAG_HEADER_DEFAULT) ||
                    !token[0] || !q.cap_len || q.cap_len > 33554432u || q.json_len > 65536u - 2048u)) {
         final("Invalid full call upload.");
         return;
     }
+    q.no_settings = 1;                          /* it waits for diagsvc_config() */
     if (!url[0]) { say("a recording waits: no upload address is set (System page)"); return; }
     if (!token[0]) { say("a recording waits: no upload token is set (System page)"); return; }
     if (cfg_diag_url_parts(url, host, sizeof host, &port, &path) != 0) {
         say("a recording waits: the upload address is not https://HOST[:PORT][/PATH]");
         return;
     }
+    q.no_settings = 0;
     if (q.full) {
         if (wall() < CAPUP_CLOCK_FLOOR) { final("Set the clock before sending."); return; }
         no_dates = 0;

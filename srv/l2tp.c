@@ -298,6 +298,16 @@ failed:
     }
 }
 
+void l2tp_wait(wake_t *w)
+{
+    int i;
+    for (i = 0; i < n_ports; i++) {
+        uint32_t addr;
+        int online;
+        if (srv_link(&S[i], &addr, &online) == SRV_LINK_L2TP) wake_in(w, WAKE_BLOCK_MS);
+        else if (lines[i].state != IDLE) wake_in(w, 0);
+    }
+}
 void l2tp_stop(void)
 {
     int i;

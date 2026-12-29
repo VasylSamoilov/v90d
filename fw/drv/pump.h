@@ -26,6 +26,10 @@
  * in its place and counts them, and the late codewords whose place has
  * passed are dropped: the delay never changes during a call (the modem's
  * echo canceller and the V.90 frame alignment both rest on that).
+ * The same holds after a reader has stopped for so long that received blocks
+ * were dropped (more than PUMP_RING samples): the answer to every block it
+ * reads afterwards is on the wire at that block's own place. The latency must
+ * stay under PUMP_RING - 2 * PUMP_BLOCK for that.
  *
  * No allocation, no floating point; builds in the kernel and on the host.
  * The caller serialises: the driver holds its lock (interrupts off) around

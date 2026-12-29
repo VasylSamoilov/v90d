@@ -9,6 +9,7 @@
 #define V90D_BBSLINK_H
 #include <stddef.h>
 #include <stdint.h>
+#include "wake.h"
 
 /* at start-up, before any other of these: no board connections and no list
  * open yet (the state is kept out of the initialised data, so it starts
@@ -20,8 +21,9 @@ void bbslink_from_modem(void *ctx, const uint8_t *oct, size_t n);
  * answer the search q as <tr> rows into buf[0..cap), after the first skip
  * of them and max at most; *shown of them, *left more follow */
 size_t bbslink_rows(void *ctx, const char *q, int skip, int max, char *buf, size_t cap, int *shown, int *left);
-/* once per line block */
+/* the calls, block by block; the lists */
 void bbslink_poll(uint32_t now_ms);
+void bbslink_wait(wake_t *w);
 /* the daemon ends: no child is left behind */
 void bbslink_stop(void);
 

@@ -13,6 +13,7 @@
 #include "dce.h"
 #include "config.h"
 #include "status.h"
+#include "wake.h"
 
 /* Where the calling modem's echo canceller (12 ms long) starts: samples
  * from a codeword handed to the line until its echo can come back
@@ -49,8 +50,9 @@ int  dialsvc_in_use(void);
 int  dialsvc_fd(void);
 /* the line's block is due: read it, run the modem, answer it */
 void dialsvc_block(void);
-/* every block: the TCP side */
+/* the TCP side */
 void dialsvc_poll(uint32_t now_ms);
+void dialsvc_wait(wake_t *w);
 void dialsvc_stop(void);
 /* The line's polarity is reversed: negate what it gives. V.34 and below do
  * not mind; V.90's downstream is the server's codewords, sign and all.

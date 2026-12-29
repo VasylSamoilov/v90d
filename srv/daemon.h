@@ -11,6 +11,7 @@
 #include <sys/mman.h>
 #include "srv.h"
 #include "octets.h"
+#include "wake.h"
 
 #define PORTS CFG_PORTS
 
@@ -19,6 +20,8 @@ extern int         n_ports;         /* how many are in use (1 or 2) */
 extern const char *lan_if;          /* the network interface name */
 extern int         tun_fd[PORTS];   /* each port's TUN device, or -1 */
 extern char        tun_name[PORTS][16];
+extern uint32_t    loop_ms;         /* the loop's clock: milliseconds, 10 a block, wraps */
+extern int         loop_changed;    /* set by whatever may change what a service waits for, outside its own X_poll(): all are asked again */
 extern int         net_dirty;       /* set when addresses or NAT changed; netsvc_apply clears it */
 extern const char *spec_dir;       /* where the calls' start-up pictures go (callspec.h) */
 

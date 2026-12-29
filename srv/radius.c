@@ -1,5 +1,6 @@
 /* A RADIUS client for the PPP logins. See radius.h. */
 #define _GNU_SOURCE
+#include <poll.h>
 #include <errno.h>
 #include <string.h>
 #include <unistd.h>
@@ -546,6 +547,14 @@ int radius_ask(radius_t *r, int owner, const radius_req_t *q, const uint8_t ra[1
     s->method = q->login->method; s->chap_id = q->login->id;
     send_slot(r, s, now_ms);
     return 0;
+}
+
+void radius_wait(const radius_t *r, wake_t *w)
+{
+    int i;
+    if (r->fd < 0) return;
+    wake_fd(w, r->fd, POLLIN);
+    for (i = 0; i < RADIUS_SLOTS; i++) if (r->slot[i].used) wake_at(w, r->slot[i].due);
 }
 
 void radius_poll(radius_t *r, uint32_t now_ms)

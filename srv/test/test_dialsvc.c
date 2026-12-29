@@ -11,6 +11,7 @@
 #include <termios.h>
 #include <unistd.h>
 #include "test.h"
+#include "waketest.h"
 #include "daemon.h"
 #include "dialsvc.h"
 
@@ -25,12 +26,15 @@ int main(void)
     dce_cfg_t dc;
     uint8_t blk[161], tx[80], c;
     int m, s, i, sent = 0;
+    wake_t w;
     const status_t *st;
 
     /* without the FXO line (the HT802, HT801): nothing of it */
     CHECK_EQ_I(dialsvc_fd(), -1);
     CHECK_EQ_I(dialsvc_in_use(), 0);
     CHECK(dialsvc_status() == NULL);
+    memset(&w, 0, sizeof w);
+    CHECK(!wake_step(&w, dialsvc_wait, 0));
     dialsvc_poll(0);                    /* nothing to do, and nothing touched */
 
     m = posix_openpt(O_RDWR | O_NOCTTY);
@@ -62,7 +66,7 @@ int main(void)
         int tries;
         CHECK(write(m, blk, sizeof blk) == (ssize_t)sizeof blk);
         dialsvc_block();
-        dialsvc_poll((uint32_t)i * 10);
+        CHECK(!wake_step(&w, dialsvc_wait, (uint32_t)i * 10));      /* no port set, no computer */
         for (tries = 0; tries < 100 && sent < (i + 1) * 80 + 1; tries++) {
             ssize_t r = read(m, tx, sizeof tx);
             if (r > 0) sent += (int)r;
