@@ -827,4 +827,6 @@ void ppp_get_status(const ppp_t *p, ppp_status_t *st)
     st->counters.rx_runts = p->rx.runts;
     st->counters.rx_overlong = p->rx.overlong;
     st->counters.rx_aborts = p->rx.aborts;
+    st->counters.tx_again = (uint32_t)p->lcp.again + p->ipcp.again + p->ccp.again;
+    st->counters.rx_again = (uint32_t)p->lcp.peer_again + p->ipcp.peer_again + p->ccp.peer_again;
 }

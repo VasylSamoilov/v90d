@@ -462,6 +462,7 @@ static int lcp_ext_code(ppp_fsm_t *f, uint8_t code, uint8_t id,
             put32(m, ours);
             if (dn > room)
                 dn = room;
+            p->cnt.echo_peer++;
             f->ops->send(f, LCP_ECHO_REP, id, m, 4, data + 4, dn);
         }
         return PPP_FSM_EXT_RXR;
@@ -469,8 +470,14 @@ static int lcp_ext_code(ppp_fsm_t *f, uint8_t code, uint8_t id,
         if (f->state == PPP_FSM_OPENED && len >= 4) {
             /* a reply with our own magic number is our request coming
              * back, not a live peer */
-            if (ours == 0 || get32(data) != ours)
+            if (ours == 0 || get32(data) != ours) {
                 p->echo_pending = 0;
+                if (p->echo_open && id == p->echo_id) {
+                    p->echo_open = 0;
+                    p->cnt.echo_rx++;
+                    p->cnt.echo_ms = p->echo_timer;
+                }
+            }
         }
         return PPP_FSM_EXT_RXR;
     case LCP_DISCARD_REQ:
@@ -506,6 +513,9 @@ void keepalive_tick(ppp_t *p, uint32_t ms)
         return;
     }
     p->echo_pending++;
+    p->cnt.echo_tx++;
+    p->echo_open = 1;
+    p->echo_id = ppp_fsm_new_id(&p->lcp);
     put32(m, p->w_magic ? p->magic : 0);
-    tx_cp(p, PPP_PROTO_LCP, LCP_ECHO_REQ, ppp_fsm_new_id(&p->lcp), m, 4, NULL, 0);
+    tx_cp(p, PPP_PROTO_LCP, LCP_ECHO_REQ, p->echo_id, m, 4, NULL, 0);
 }

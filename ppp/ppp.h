@@ -386,6 +386,12 @@ typedef struct {
     uint32_t vj_rx_comp, vj_rx_uncomp;  /* received and rebuilt */
     uint32_t vj_errors;                 /* received and dropped: tossed after a lost
                                            frame, or malformed */
+    uint32_t echo_tx, echo_rx;          /* LCP echoes: ours sent, and answered */
+    uint32_t echo_ms;                   /* what the last answer took */
+    uint32_t echo_peer;                 /* the peer's */
+    uint32_t tx_again, rx_again;        /* requests sent again without an answer, and the
+                                           peer's Configure-Requests that came again */
+    uint32_t ip_up_ms;                  /* ppp_init to the first time IP was up, 0 = not yet */
 } ppp_counters_t;
 #define PPP_MPPE_SEEN_REQ 1u
 #define PPP_MPPE_SEEN_NAK 2u
@@ -436,6 +442,7 @@ typedef struct ppp {
     /* keepalive */
     uint32_t echo_timer;
     uint8_t  echo_pending;
+    uint8_t  echo_id, echo_open;   /* our last Echo-Request; 1 while its answer has not come */
 
     /* authentication */
     uint8_t  auth_proto;       /* PPP_AUTH_* in force */

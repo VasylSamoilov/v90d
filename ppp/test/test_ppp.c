@@ -2297,6 +2297,22 @@ static void test_tx_buffer(void)
     CHECK_EQ_I(status()->counters.tx_dropped, 0);
 }
 
+/* requests that came again, ours by the Restart timer and the peer's */
+static void test_again(void)
+{
+    ppp_config_t c;
+    base_cfg(&c); start(&c); pull();
+    CHECK_EQ_I(status()->counters.tx_again, 0); CHECK_EQ_I(status()->counters.rx_again, 0);
+    ppp_tick(&S, 3000); ppp_tick(&S, 3000);
+    CHECK_EQ_I(status()->counters.tx_again, 2);
+    push_cp(PPP_PROTO_LCP, PPP_CONF_REQ, 0, peer_lcp, sizeof peer_lcp);
+    CHECK_EQ_I(status()->counters.rx_again, 0);
+    push_cp(PPP_PROTO_LCP, PPP_CONF_REQ, 0, peer_lcp, sizeof peer_lcp);
+    CHECK_EQ_I(status()->counters.rx_again, 1);
+    push_cp(PPP_PROTO_LCP, PPP_CONF_REQ, 1, peer_lcp, sizeof peer_lcp);
+    CHECK_EQ_I(status()->counters.rx_again, 1);
+}
+
 static void test_keepalive(void)
 {
     ppp_config_t c;
@@ -2323,9 +2339,17 @@ static void test_keepalive(void)
         if (f) {
             const uint8_t r[] = { 0x11, 0x22, 0x33, 0x44 };
             CHECK(f->n == 8 && be32(f->d + 4) == magic);
+            CHECK_EQ_I(status()->counters.echo_tx, i + 1); CHECK_EQ_I(status()->counters.echo_rx, i);
+            ppp_tick(&S, 180);
             push_cp(PPP_PROTO_LCP, 10, f->d[1], r, 4);
+            CHECK_EQ_I(status()->counters.echo_rx, i + 1); CHECK_EQ_I(status()->counters.echo_ms, 180);
+            push_cp(PPP_PROTO_LCP, 10, f->d[1], r, 4);          /* a copy counts once */
+            CHECK_EQ_I(status()->counters.echo_rx, i + 1);
+            push_cp(PPP_PROTO_LCP, 9, (uint8_t)i, r, 4); CHECK_EQ_I(status()->counters.echo_peer, i + 1);
+            ppp_tick(&S, 0); S.echo_timer = 0;
         }
     }
+    CHECK(status()->counters.ip_up_ms > 0 && status()->counters.ip_up_ms < 5000);
     CHECK_EQ_I(status()->phase, PPP_PHASE_NETWORK);
     /* three unanswered echoes, then the peer is declared dead */
     for (i = 0; i < 3; i++) {
@@ -3030,6 +3054,7 @@ int main(void)
     test_mss_cap();
     test_tx_buffer();
     test_keepalive();
+    test_again();
     test_set_timers();
     test_no_peer_and_loopback();
     test_reply_fits_mru();

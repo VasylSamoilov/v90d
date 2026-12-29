@@ -164,6 +164,8 @@ static void ipcp_up(ppp_fsm_t *f)
     ppp_t *p = (ppp_t *)f->ctx;
 
     p->peer_ip = p->pend_peer_ip;
+    if (!p->cnt.ip_up_ms)
+        p->cnt.ip_up_ms = p->uptime_ms ? p->uptime_ms : 1;
     /* header compression as each request was Acked: towards the peer as it
      * asked, from it as we did; every slot empty */
     ppp_vj_tx_init(&p->vj, p->pend_vj_slots, p->pend_vj_cid);
