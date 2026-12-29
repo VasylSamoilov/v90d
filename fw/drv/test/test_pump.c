@@ -266,12 +266,37 @@ static void test_meter(void)
     CHECK_EQ_I(m.last_peak, 32768); CHECK_EQ_I(m.ms, 1073741824L); CHECK_EQ_I(m.dc, -32768);
 }
 
+/* samples of value v offered to the meter in chunks of 8; how many it took */
+static unsigned offer(pump_meter *m, unsigned samples, int16_t v)
+{
+    unsigned i, k, took = 0;
+    for (i = 0; i < samples; i += 8) if (pump_meter_on(m, 8)) for (k = 0; k < 8; k++, took++) pump_meter_add(m, v);
+    return took;
+}
+/* the meter runs only while somebody reads it */
+static void test_meter_rest(void)
+{
+    pump_meter m;
+    memset(&m, 0, sizeof m);
+    CHECK_EQ_I(offer(&m, 100000, 500), 0);
+    pump_meter_ask(&m);
+    CHECK_EQ_I(offer(&m, PUMP_METER - 8, 500), PUMP_METER - 8); CHECK_EQ_I(m.valid, 0);
+    CHECK_EQ_I(offer(&m, 8, 500), 8); CHECK_EQ_I(m.valid, 1); CHECK_EQ_I(m.dc, 500);
+    /* asked again while it runs: nothing is lost, and it runs on */
+    pump_meter_ask(&m); CHECK_EQ_I(m.valid, 1); CHECK_EQ_I(m.dc, 500);
+    CHECK_EQ_I(offer(&m, 2 * PUMP_METER_RUN * PUMP_METER, 7), PUMP_METER_RUN * PUMP_METER);
+    /* at rest, then asked: no old value is shown */
+    pump_meter_ask(&m); CHECK_EQ_I(m.valid, 0); CHECK_EQ_I(m.dc, 0); CHECK_EQ_I(m.ms, 0); CHECK_EQ_I(m.last_peak, 0);
+    CHECK_EQ_I(offer(&m, PUMP_METER, -7), PUMP_METER); CHECK_EQ_I(m.dc, -7);
+}
+
 int main(void)
 {
     test_lin16_table();
     test_words();
     test_block_formats();
     test_meter();
+    test_meter_rest();
     test_blocks_in_order();
     constant_delay(160, 16);
     constant_delay(160, 1);

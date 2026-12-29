@@ -89,12 +89,23 @@ unsigned pump_block_out(int hook, int linear, const int16_t s[PUMP_BLOCK], uint8
 /* A level meter on the received samples as linear values (the caller
  * converts codewords first), for the driver's statistics: mean, peak and
  * mean square over the last PUMP_METER samples (1.024 s). It is how the
- * two formats are compared on the unit. */
-#define PUMP_METER 8192
+ * two formats are compared on the unit.
+ *
+ * The driver measures only for somebody who reads: pump_meter_ask, at each
+ * reading of the statistics, starts a meter at rest from nothing and keeps
+ * it going for PUMP_METER_RUN periods more; pump_meter_on, asked with the
+ * number of samples about to come, says whether they are to be added. The
+ * caller serialises the two like the pump. valid: a whole period has been
+ * measured since the start. */
+#define PUMP_METER     8192
+#define PUMP_METER_RUN 30
 typedef struct {
     long     acc; unsigned long long pow; unsigned peak, n;
     long     dc; unsigned long ms; unsigned last_peak;  /* of the last whole period */
+    int      valid; unsigned left;                      /* left: samples until it rests */
 } pump_meter;
+void pump_meter_ask(pump_meter *m);
+int  pump_meter_on(pump_meter *m, unsigned n);
 void pump_meter_add(pump_meter *m, int16_t v);
 
 #endif

@@ -26,9 +26,10 @@
  *     transmitter no longer drags the receive quantiser's steps up.
  * A change of law or format restarts the port's pump (do it on hook). The
  * statistics carry a level meter of the received samples as linear values
- * in either format, and the attributes slic / slic2 give the bench access
- * to the part's registers and RAM through the port's own thread
- * (HARDWARE.md, "Linear PCM and the gain knobs"). An interrupt every
+ * in either format, which runs only while they are read (the first reading
+ * starts it and says "rx_meter starting"), and the attributes slic / slic2
+ * give the bench access to the part's registers and RAM through the port's
+ * own thread (HARDWARE.md, "Linear PCM and the gain knobs"). An interrupt every
  * 8 frames moves codewords between the FIFOs and each port's pump
  * (fw/drv/pump.c); one thread per port brings its SLIC up without any vendor
  * patch (fw/drv/slic.c) and watches the hook. The ports share the SPI block
@@ -467,7 +468,7 @@ static irqreturn_t line_irq(int irq, void *data)
 	u8 tx[PORTS][CHUNK];
 	const s16 *tab[PORTS];
 	u32 st = readl(l->tdm + T_INT_STATUS);
-	int i, j, ready[PORTS];
+	int i, j, metered, ready[PORTS];
 
 	if (st & (T_ST_TX_UNDER | T_ST_RX_OVER)) {
 		if (st & T_ST_TX_UNDER)
@@ -489,9 +490,11 @@ static irqreturn_t line_irq(int irq, void *data)
 
 		/* format and law change only under this lock */
 		tab[j] = p->lin ? l->lin16[p->law] : NULL;
+		metered = pump_meter_on(&p->meter, CHUNK);
 		for (i = 0; i < CHUNK; i++) {
 			rx[i] = pump_rx_sample(p->lin, raw[j][i]);
-			pump_meter_add(&p->meter, p->lin ? rx[i] : l->lin16[p->law][rx[i] & 0xff]);
+			if (metered)
+				pump_meter_add(&p->meter, p->lin ? rx[i] : l->lin16[p->law][rx[i] & 0xff]);
 		}
 		pump_tick(&p->pump, rx, tx[j], CHUNK);
 		ready[j] = pump_ready(&p->pump);
@@ -998,20 +1001,35 @@ static const struct file_operations line_fops = {
 	.llseek = no_llseek,
 };
 
+/* a reading of the port's level: a copy of its meter, which runs on for a while */
+static pump_meter meter_read(struct v90port *p)
+{
+	unsigned long flags;
+	pump_meter m;
+
+	spin_lock_irqsave(&p->l->lock, flags);
+	pump_meter_ask(&p->meter);
+	m = p->meter;
+	spin_unlock_irqrestore(&p->l->lock, flags);
+	return m;
+}
+
 static ssize_t port_stats(struct device *dev, char *buf, int idx)
 {
 	struct v90line *l = dev_get_drvdata(dev);
 	struct v90port *p = &l->port[idx];
+	pump_meter m = meter_read(p);
 
 	return sysfs_emit(buf,
 		"frames %lu\nbit_clock_divider %u\nslic_up %d\nslic_inits %lu\nslic_last_error %d\n"
 		"slic_last_stage %d\nbattery_mv %ld\nhook %d\nlaw %s\ntdm_underruns %lu\ntdm_overruns %lu\n"
 		"pump_underruns %lu\npump_overruns %lu\nstale_writes %lu\nspi_errors %lu\n"
-		"rx_format %s\nrx_dc %ld\nrx_peak %u\nrx_mean_square %lu\n",
+		"rx_format %s\nrx_dc %ld\nrx_peak %u\nrx_mean_square %lu\nrx_meter %s\n",
 		l->frames, l->tdm_div, p->up, p->inits, p->last_err, p->last_stage, p->vbat_mv,
 		p->hook, p->law ? "alaw" : "ulaw", l->tdm_under, l->tdm_over,
 		p->pump.underruns, p->pump.overruns, p->stale, l->spi_errors,
-		p->lin ? "linear" : "companded", p->meter.dc, p->meter.last_peak, p->meter.ms);
+		p->lin ? "linear" : "companded", m.dc, m.last_peak, m.ms,
+		m.valid ? "on" : "starting");
 }
 
 /*
@@ -1262,13 +1280,16 @@ static ssize_t fxo_show(struct device *dev, struct device_attribute *attr, char 
 {
 	struct v90line *l = dev_get_drvdata(dev);
 	struct v90port *p = &l->port[1];
+	pump_meter m;
 
 	if (!p->fxo)
 		return sysfs_emit(buf, "none\n");
+	m = meter_read(p);
 	return sysfs_emit(buf, "up %d\ninits %lu\nlast_error %d\nrevisions %02x\nline_v %d\nloop %d\n"
-			  "bits %02x\nhook_wanted %d\nrx_peak %u\nrx_mean_square %lu\n",
+			  "bits %02x\nhook_wanted %d\nrx_peak %u\nrx_mean_square %lu\nrx_meter %s\n",
 			  p->up, p->inits, p->last_err, p->fxo_st.rev, p->fxo_st.line_v, p->fxo_st.loop,
-			  READ_ONCE(p->fxo_bits), READ_ONCE(p->fxo_want), p->meter.last_peak, p->meter.ms);
+			  READ_ONCE(p->fxo_bits), READ_ONCE(p->fxo_want), m.last_peak, m.ms,
+			  m.valid ? "on" : "starting");
 }
 
 static ssize_t fxo_store(struct device *dev, struct device_attribute *attr, const char *buf, size_t n)

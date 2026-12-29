@@ -96,6 +96,22 @@ unsigned pump_block_out(int hook, int linear, const int16_t s[PUMP_BLOCK], uint8
     return PUMP_READ_LINEAR;
 }
 
+void pump_meter_ask(pump_meter *m)
+{
+    if (!m->left) {
+        m->acc = 0; m->pow = 0; m->peak = m->n = 0;
+        m->dc = 0; m->ms = 0; m->last_peak = 0; m->valid = 0;
+    }
+    m->left = PUMP_METER_RUN * PUMP_METER;
+}
+
+int pump_meter_on(pump_meter *m, unsigned n)
+{
+    if (!m->left) return 0;
+    m->left -= n < m->left ? n : m->left;
+    return 1;
+}
+
 void pump_meter_add(pump_meter *m, int16_t v)
 {
     unsigned a = v < 0 ? (unsigned)-(int)v : (unsigned)v;
@@ -107,6 +123,7 @@ void pump_meter_add(pump_meter *m, int16_t v)
         m->dc = m->acc >= 0 ? m->acc >> 13 : -((-m->acc + 8191) >> 13);
         m->ms = (unsigned long)(m->pow >> 13);
         m->last_peak = m->peak;
+        m->valid = 1;
         m->acc = 0; m->pow = 0; m->peak = 0; m->n = 0;
     }
 }
