@@ -3456,6 +3456,75 @@ static void test_client_growth(void)
     }
 }
 
+/* What a client may send on CCP while packets are encrypted, without the
+ * call or the packets suffering: its Configure-Request again (a copy that
+ * waited in its modem, which gets the same Ack), Reset-Acks nobody waits
+ * for, Reset-Requests in a row and with data, codes we do not have. */
+static void test_ccp_while_open(void)
+{
+    static const uint32_t asks[] = { 0x41, 0x20, 0x01000041, 0x01000080 };
+    static uint8_t p[1500];
+    static const uint8_t junk[5] = { 1, 2, 3, 4, 5 };
+    unsigned m, i, k;
+    uint8_t req[6] = { 18, 6 };
+    frame_t *f;
+    gen_t g;
+
+    for (m = 0; m < 4; m++) {
+        int pack = asks[m] & 1;
+        both_up(asks[m], BOTH, 0);
+        gen_init(&g, 77 + m);
+        req[2] = (uint8_t)(asks[m] >> 24); req[5] = (uint8_t)asks[m];
+        for (i = 0; i < 60; i++) {
+            mk(&g, i % 3 ? GEN_TEXT : GEN_RANDOM, p, 300); p[0] = 0x45;
+            CHECK(both_to_caller(p, 300, 0) > 0);
+            CHECK_EQ_I(both_from_caller(p, 300, pack, 0), 1);
+            pull();
+            switch (i % 6) {
+            case 0:
+                push_cp(P_CCP, PPP_CONF_REQ, 5, req, 6);
+                pull();
+                CHECK_EQ_I(n_out, 1);
+                f = find(P_CCP, PPP_CONF_ACK);
+                CHECK(f && f->d[1] == 5 && same(f, req, 6));
+                break;
+            case 1:
+                push_cp(P_CCP, RESET_ACK, (uint8_t)i, i & 8 ? junk : NULL, i & 8 ? 5 : 0);
+                pull();
+                CHECK_EQ_I(n_out, 0);
+                break;
+            case 2:
+                for (k = 0; k < 5; k++) push_cp(P_CCP, RESET_REQ, (uint8_t)(i + k / 2), junk, k);
+                pull();
+                CHECK_EQ_I(n_out, 5);
+                for (k = 0; k < 5; k++) CHECK(out[k].d[0] == RESET_ACK && out[k].d[1] == (uint8_t)(i + k / 2) && out[k].n == 4);
+                far_rx.asked = 1;
+                break;
+            case 3:
+                push_cp(P_CCP, 99, 3, junk, 5);
+                pull();
+                CHECK(find(P_CCP, PPP_CODE_REJ) != NULL);
+                break;
+            case 4:             /* our Reset-Ack is not known there */
+                push_cp(P_CCP, PPP_CODE_REJ, 9, (const uint8_t *)"\17\1\0\4", 4);
+                push_cp(P_CCP, RESET_REQ, 200, NULL, 0);
+                far_rx.asked = 1;
+                pull();
+                CHECK_EQ_I(n_out, 0);
+                S.ccp.rejected_codes = 0;
+                break;
+            default:            /* a Length beyond the packet */
+                push(P_CCP, (const uint8_t *)"\1\11\1\0\22\6\0\0\0\100", 10);
+                pull();
+                CHECK_EQ_I(n_out, 0);
+                break;
+            }
+            CHECK_EQ_I(status()->ccp_state, PPP_FSM_OPENED);
+            CHECK_EQ_I(status()->end_reason, PPP_END_NONE);
+        }
+    }
+}
+
 /* ---- the receiver that keeps in step in a simpler way (far_step.h) ---- */
 
 static far_step_t stp;
@@ -3662,6 +3731,7 @@ int main(void)
     test_both_data();
     test_both_growth();
     test_client_growth();
+    test_ccp_while_open();
     test_both_garbage();
     test_step_receiver();
     test_deflate_data();

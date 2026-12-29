@@ -726,6 +726,21 @@ void ccp_start(ppp_t *p)
     ppp_fsm_up(&p->ccp);
 }
 
+/* While packets are encrypted: a copy of the Configure-Request that was
+ * Acked, sent again before the Ack arrived. It gets the same Ack and changes
+ * nothing. Taken as a new negotiation it would end the call, since MPPE is
+ * keyed once in a call. */
+int ccp_repeated(ppp_t *p, const uint8_t *info, size_t n)
+{
+    uint32_t v = p->cpend_mppe_key | (p->cpend_mppe_h ? MPPE_BIT_H : 0) | (p->cpend_mppc ? MPPC_BIT : 0);
+
+    if (p->tx_alg != PPP_COMP_MPPE || n < 10 || info[0] != PPP_CONF_REQ || info[1] != p->ccp.acked_id ||
+        info[2] != 0 || info[3] != 10 || info[4] != CCP_OPT_MPPC || info[5] != 6 || get32(info + 6) != v)
+        return 0;
+    p->ccp.ops->send(&p->ccp, PPP_CONF_ACK, info[1], info + 4, 6, NULL, 0);
+    return 1;
+}
+
 /* While CCP waits for the caller (encryption on request): what its first
  * request says about MPPE, before ours is built from it */
 void ccp_prescan(ppp_t *p, const uint8_t *info, size_t n)

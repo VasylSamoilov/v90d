@@ -146,6 +146,7 @@ void encrypt_tick(ppp_t *p, uint32_t ms);
 void ccp_tick(ppp_t *p, uint32_t ms);
 extern const ppp_fsm_ops_t ccp_ops;
 void ccp_start(ppp_t *p);
+int ccp_repeated(ppp_t *p, const uint8_t *info, size_t n);
 void ccp_prescan(ppp_t *p, const uint8_t *info, size_t n);
 
 /* ppp_data.c */

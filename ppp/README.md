@@ -450,7 +450,9 @@ RFC 2759 / 3078 / 3079 (MS-CHAPv2 and MPPE):
     much lower.
 32. A CCP re-open does not re-key. Starting the schedule again from the
     master key would reuse the keystream, so MPPE is keyed once per
-    authentication; a CCP re-open after it has run ends the link. A bad or
+    authentication; a CCP re-open after it has run ends the link. A copy of
+    the peer's last Configure-Request (same identifier, same option), sent
+    before our Ack arrived, is not a re-open: it gets its Ack again. A bad or
     short MPPE frame is dropped and counted; stateless, never answered with a
     Reset-Request; stateful, only out of step (30a), and a Reset-Request
     never leads to a CCP renegotiation. The keys of a login are wiped when

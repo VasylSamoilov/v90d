@@ -564,6 +564,8 @@ static void handle_frame(ppp_t *p)
                 ccp_prescan(p, info, n);
                 ccp_start(p);
             }
+            if (ccp_repeated(p, info, n))
+                break;
             ppp_fsm_input(&p->ccp, info, n);
             if (p->ccp_redo) {
                 p->ccp_redo = 0;

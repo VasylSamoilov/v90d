@@ -86,6 +86,7 @@ struct ppp_fsm {
     uint8_t   timer_on;
     uint32_t  timer_left;     /* ms until the Restart timer expires */
     uint16_t  rejected_codes; /* bit n set: peer Code-Rejected code n (8..15) */
+    uint8_t   acked_id;       /* identifier of the last Configure-Request we Acked */
     uint8_t   answered;       /* our last Configure-Request has had its Ack,
                                  Nak or Reject: a copy of that answer (to a
                                  copy of the request) is discarded, not a

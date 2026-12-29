@@ -310,6 +310,7 @@ static void rcr(ppp_fsm_t *f, uint8_t id, const uint8_t *opts, size_t len)
     verdict = f->ops->recv_cr(f, opts, len, f->scratch, f->scratch_size, &outlen);
     if (verdict == PPP_CONF_ACK) {
         f->failures = 0;
+        f->acked_id = id;
         f->ops->send(f, PPP_CONF_ACK, id, opts, len, NULL, 0);
         if (was_ack_rcvd) {
             set_state(f, PPP_FSM_OPENED);
