@@ -12,7 +12,11 @@
  *   write  80 codewords: the answer to the block just read (in both
  *          formats: V.90 and V.92 need exact G.711 levels on the line)
  *   write  1 octet: 'u' or 'a', the law of the codewords from now on;
- *          'l' or 'c', linear or companded receive from now on
+ *          'l' or 'c', linear or companded receive from now on;
+ *          'z', no more blocks (a line that waits on hook), until the hook,
+ *          the law or the format changes, or 's' is written; -EAGAIN when
+ *          one of these has just changed: read on and ask again later. After
+ *          's' a block of silence can be read at once
  *
  * The SoC's TDM block is master of the PCM highway (4 slots of 16 bits at
  * 8 kHz); each port has its own SLIC, a Si3217x, port 1 on slot 0 and port 2
@@ -491,6 +495,11 @@ static irqreturn_t line_irq(int irq, void *data)
 		/* format and law change only under this lock */
 		tab[j] = p->lin ? l->lin16[p->law] : NULL;
 		metered = pump_meter_on(&p->meter, CHUNK);
+		if (p->pump.asleep && !metered) {
+			pump_tick(&p->pump, NULL, tx[j], CHUNK);
+			ready[j] = 0;
+			continue;
+		}
 		for (i = 0; i < CHUNK; i++) {
 			rx[i] = pump_rx_sample(p->lin, raw[j][i]);
 			if (metered)
@@ -899,12 +908,38 @@ static struct v90port *line_of(struct file *f)
 	return container_of(f->private_data, struct v90port, misc);
 }
 
+static int line_sleep(struct v90port *p)
+{
+	unsigned long flags;
+	int r = -EAGAIN;
+
+	spin_lock_irqsave(&p->l->lock, flags);
+	if (p->up && !p->hook && !p->fresh && p->want_law == p->law && p->want_lin == p->lin) {
+		pump_sleep(&p->pump);
+		r = 0;
+	}
+	spin_unlock_irqrestore(&p->l->lock, flags);
+	return r;
+}
+
+static void line_stream(struct v90port *p)
+{
+	unsigned long flags;
+
+	spin_lock_irqsave(&p->l->lock, flags);
+	pump_wake(&p->pump, p->lin ? 0 : idle_of(p->law), LATENCY);
+	spin_unlock_irqrestore(&p->l->lock, flags);
+	if (pump_ready(&p->pump))
+		wake_up_interruptible(&p->wq);
+}
+
 static int line_open(struct inode *inode, struct file *f)
 {
 	struct v90port *p = line_of(f);
 
 	if (test_and_set_bit(0, &p->busy))
 		return -EBUSY;
+	line_stream(p);		/* the last reader may have left it asleep */
 	return stream_open(inode, f);
 }
 
@@ -970,6 +1005,10 @@ static ssize_t line_write(struct file *f, const char __user *buf, size_t n, loff
 			WRITE_ONCE(p->want_lin, blk[0] == 'l');
 		else if ((blk[0] == 'H' || blk[0] == 'h') && p->fxo)
 			WRITE_ONCE(p->fxo_want, blk[0] == 'H');
+		else if (blk[0] == 'z' && !p->fxo)
+			return line_sleep(p) ? -EAGAIN : 1;
+		else if (blk[0] == 's' && !p->fxo)
+			line_stream(p);
 		else
 			return -EINVAL;
 		return 1;
@@ -1024,12 +1063,12 @@ static ssize_t port_stats(struct device *dev, char *buf, int idx)
 		"frames %lu\nbit_clock_divider %u\nslic_up %d\nslic_inits %lu\nslic_last_error %d\n"
 		"slic_last_stage %d\nbattery_mv %ld\nhook %d\nlaw %s\ntdm_underruns %lu\ntdm_overruns %lu\n"
 		"pump_underruns %lu\npump_overruns %lu\nstale_writes %lu\nspi_errors %lu\n"
-		"rx_format %s\nrx_dc %ld\nrx_peak %u\nrx_mean_square %lu\nrx_meter %s\n",
+		"rx_format %s\nrx_dc %ld\nrx_peak %u\nrx_mean_square %lu\nrx_meter %s\nasleep %d\n",
 		l->frames, l->tdm_div, p->up, p->inits, p->last_err, p->last_stage, p->vbat_mv,
 		p->hook, p->law ? "alaw" : "ulaw", l->tdm_under, l->tdm_over,
 		p->pump.underruns, p->pump.overruns, p->stale, l->spi_errors,
 		p->lin ? "linear" : "companded", m.dc, m.last_peak, m.ms,
-		m.valid ? "on" : "starting");
+		m.valid ? "on" : "starting", p->pump.asleep);
 }
 
 /*

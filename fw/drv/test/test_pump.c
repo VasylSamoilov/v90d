@@ -146,6 +146,42 @@ static void test_overrun(void)
     CHECK_EQ_I((int)((P.overruns) % PUMP_BLOCK), 0);
 }
 
+/* asleep: silence goes out, no block becomes ready. Woken: a silent block at
+ * once, its answer PUMP_BLOCK earlier than one a new start would give, and
+ * from then on the delay of a pump that never slept */
+static void test_sleep(void)
+{
+    int16_t b[PUMP_BLOCK], r[8]; uint8_t a[PUMP_BLOCK], t[8]; unsigned i, k, n, first = 0;
+    reset(240);
+    for (k = 0; k < 5; k++) { line(80, 8); CHECK(pump_read(&P, b) == 1); memset(a, 1, sizeof a); CHECK(pump_write(&P, a) == 0); }
+    pump_sleep(&P);
+    for (i = 0; i < 8; i++) r[i] = 77;
+    for (k = 0; k < 5000; k++) {
+        pump_tick(&P, r, t, 8);
+        CHECK_EQ_I(pump_ready(&P), 0);
+        for (i = 0; i < 8; i++) if (t[i] != P.idle) first = 1;
+    }
+    CHECK_EQ_I((int)first, 0);
+    CHECK_EQ_I((int)P.underruns, 0); CHECK_EQ_I((int)P.overruns, 0);
+    pump_wake(&P, 5, 240);
+    CHECK_EQ_I(pump_read(&P, b), 1); CHECK_EQ_I(b[0], 5); CHECK_EQ_I(b[79], 5);
+    CHECK_EQ_I(pump_read(&P, b), 0);
+    memset(a, 9, sizeof a); CHECK(pump_write(&P, a) == 0);
+    for (n = 0, first = 0; n < 480; n += 8) {
+        for (i = 0; i < 8; i++) r[i] = (int16_t)(n + i);
+        pump_tick(&P, r, t, 8);
+        for (i = 0; i < 8; i++) {
+            if (t[i] == 9 && !first) first = n + i;
+            if (n + i >= 240) CHECK_EQ_I(t[i], (n + i - 240) & 0x7F);    /* sample k, answered at k + 240 */
+        }
+        while (pump_read(&P, b)) { for (i = 0; i < PUMP_BLOCK; i++) a[i] = (uint8_t)(b[i] & 0x7F); CHECK(pump_write(&P, a) == 0); }
+    }
+    CHECK_EQ_I((int)first, 240 - PUMP_BLOCK);
+    CHECK_EQ_I((int)P.underruns, 0);
+    pump_wake(&P, 5, 240); CHECK_EQ_I(pump_ready(&P), 0);               /* awake: nothing */
+    pump_sleep(&P); pump_start(&P, 0xFF, 240); CHECK_EQ_I(P.asleep, 0);
+}
+
 /* a reader that stops for ms and then goes on, answering block k with block
  * k: once it has caught up every answer is on the wire at the place it has
  * without a stop, whatever was dropped in between */
@@ -306,6 +342,7 @@ int main(void)
     test_underrun();
     test_overrun();
     test_stop();
+    test_sleep();
     test_write_full();
     T_REPORT("pump");
 }
