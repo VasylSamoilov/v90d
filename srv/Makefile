@@ -61,8 +61,8 @@ VERSION := $(shell cat ../fw/VERSION 2>/dev/null || echo dev)
 DAEMON_DEF := -DV90D_VERSION='"$(VERSION)"'
 NS_IN := test/ns_call.c tun.c $(filter-out $(call src2obj,$(OBJ),srv.c linerep.c dialout.c ../tel/tel.c ../dce/dce.c),$(CORE_OBJ)) $(SIM_OBJ)
 
-RIG_IN := ../rig/pppcall.c $(filter-out $(call src2obj,$(OBJ),srv.c faxcall.c faxlog.c linerep.c svc.c dialout.c ../tel/tel.c $(CFG_SRC)),$(CORE_OBJ)) $(SIM_OBJ)
-RIG_IN_ARM := ../rig/pppcall.c $(filter-out $(call src2obj,$(OBJ_ARM),srv.c faxcall.c faxlog.c linerep.c svc.c dialout.c ../tel/tel.c $(CFG_SRC)),$(CORE_OBJ_ARM)) $(SIM_OBJ_ARM)
+RIG_IN := ../rig/pppcall.c $(filter-out $(call src2obj,$(OBJ),srv.c faxcall.c faxlog.c linerep.c svc.c ppptext.c dialout.c ../tel/tel.c $(CFG_SRC)),$(CORE_OBJ)) $(SIM_OBJ)
+RIG_IN_ARM := ../rig/pppcall.c $(filter-out $(call src2obj,$(OBJ_ARM),srv.c faxcall.c faxlog.c linerep.c svc.c ppptext.c dialout.c ../tel/tel.c $(CFG_SRC)),$(CORE_OBJ_ARM)) $(SIM_OBJ_ARM)
 $(BUILD)/test_rig: test/test_rig.c $(RIG_IN) $(HDRS) ../rig/pppcall.h
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(INC) -I../rig -o $@ test/test_rig.c $(RIG_IN) $(LDLIBS)
