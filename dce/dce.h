@@ -417,6 +417,13 @@ int dce_tick_pcm(dce_t *d, uint8_t rx, uint8_t *tx);
  * dce_tick_pcm. Everything works through it, V.90 and V.92 included; set
  * cfg.rx_linear so that the V.92 design leaves the G.711 quantiser out. */
 int dce_tick_lin(dce_t *d, int16_t rx, uint8_t *tx);
+/* The same for several samples in one call of the modem's. dce_run_len: how
+ * many samples may go in now, up to the end of the call's millisecond; 0
+ * outside data mode or while an event of the modem's is unread: then the
+ * samples go through dce_tick_lin one by one. dce_run_lin takes at most
+ * that many and returns 1 while the call is alive. */
+int dce_run_len(const dce_t *d);
+int dce_run_lin(dce_t *d, const int16_t *rx, uint8_t *tx, int n);
 
 /* Where the call's start-up stands, for the start-up recorder
  * (srv/diagcap.h), read after every sample:

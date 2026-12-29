@@ -294,6 +294,13 @@ static void call_second(tel_t *t)
     }
 }
 
+int tel_run(tel_t *t, int offhook, int n)
+{
+    if (t->state != TEL_ANSWERED || !offhook || !t->hook || t->hook_n || t->pulses || t->sec + n >= TEL_FS) return 0;
+    t->sec += n;
+    return 1;
+}
+
 int16_t tel_tick(tel_t *t, int offhook, int16_t rx)
 {
     const tone_t *tn = tones[t->cfg.tones == TEL_TONES_EU ? 1 : 0];

@@ -1023,6 +1023,31 @@ int dce_tick_lin(dce_t *d, int16_t rx, uint8_t *tx)
     return 0;
 }
 
+int dce_run_len(const dce_t *d)
+{
+    if (d->state == DCE_ENDED || d->state == DCE_TRAINING || !d->moving || d->retraining || d->modem_ev) return 0;
+    return SAMPLES_PER_MS - d->sub;
+}
+
+int dce_run_lin(dce_t *d, const int16_t *rx, uint8_t *tx, int n)
+{
+    int alive = 1;
+    v90m_process_lin_rx(d->modem, rx, tx, (size_t)n);
+    if (d->modem_ev) {
+        d->modem_ev = 0;
+        alive = modem_state(d);
+    }
+    if (alive && (d->sub += n) == SAMPLES_PER_MS) {
+        d->sub = 0;
+        ms_step(d, d->retraining);
+        alive = d->state != DCE_ENDED;
+        /* every 8 ms the modem's state is read without an event too */
+        if (alive && !d->modem_ev && !(d->call_ms & 7)) alive = modem_state(d);
+    }
+    if (!alive) tx[n - 1] = v90m_g711_encode(d->cfg.alaw, 0);
+    return alive;
+}
+
 int dce_rec_phase(const dce_t *d)
 {
     int vs;

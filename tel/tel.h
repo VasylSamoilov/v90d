@@ -117,6 +117,9 @@ typedef struct {
 void    tel_init(tel_t *t, const tel_cfg *cfg);
 /* offhook: raw loop state from the SLIC (1 = loop closed). rx: the line. */
 int16_t tel_tick(tel_t *t, int offhook, int16_t rx);
+/* n samples of an answered call with the loop closed: 1 if tel_tick would only
+ * count them, and they are counted; 0 if not, and nothing is done. */
+int tel_run(tel_t *t, int offhook, int n);
 /* The owner's call is over (carrier lost, PPP closed, modem never trained). */
 void    tel_call_ended(tel_t *t);
 /* The owner ends a call before it is answered (dial tone, dialling,

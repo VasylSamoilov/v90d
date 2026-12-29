@@ -47,7 +47,7 @@ its own SLIC, line device (`/dev/v90line`, `/dev/v90line2`), `srv_t`
 (`ppp_peer`, `ppp_peer2`). The daemon is still one process and one thread: it
 waits in `poll()` on both line devices and serves whichever has a 10 ms block
 ready (read 80 codewords or, from a codec in linear format, 80 samples; 80
-`srv_tick`s or `srv_tick_lin`s; write 80 codewords). Shared between the
+`srv_tick`s or one `srv_run_lin`; write 80 codewords). Shared between the
 ports: the network settings, the PPP user table, the web pages, the log, the
 NAT table (one masquerade rule per peer address). Per port: number, tones and
 line behaviour (`[line]`, `[line2]`), modulations and rate ceilings
@@ -95,6 +95,11 @@ for both directions, so the line driver can run the part in 16-bit linear:
   `dce_tick_lin` and `srv_tick_lin` likewise; `srv_tick` (rig, simulations,
   companded lines) decodes and calls `srv_tick_lin`. One code path, two
   doors.
+* `srv_run_lin` takes a whole block. In data mode it hands the modem up to 8
+  samples at once, never past the end of the call's millisecond, where V.42
+  and PPP have their timers; everywhere else, and where something is due at
+  one sample (a hang-up, the end of the telephone's or the server's second,
+  an event of the modem's still unread), it calls `srv_tick_lin` for each.
 * one thing in the modem modelled the receive quantiser explicitly: the
   V.92 upstream design (`v92/v92_design.c`), which spaces the constellation
   points by the G.711 step at the point's amplitude plus 1.5 times the echo

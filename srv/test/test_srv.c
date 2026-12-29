@@ -113,14 +113,31 @@ static void tap(int16_t fed, uint8_t out)
 }
 static void tap_start(void) { tap_on = 1; tap_n = 0; tap_data = tap_ec = tap_plain = -1; }
 
+/* The block path's tests (test_blocks): what the server was given and what it
+ * sent, sample by sample, and where in its millisecond data stopped */
+#define BLK_MAX (110L * FS)
+static int blk_on;
+static long blk_n;
+static int16_t blk_rx[BLK_MAX];
+static uint8_t blk_tx[BLK_MAX], blk_hook[BLK_MAX];
+static unsigned blk_stops[8];
+static void blk_note(int16_t fed, int moved)
+{
+    if (!blk_on || blk_n >= BLK_MAX) return;
+    if (moved && !S.dce.moving) blk_stops[(S.dce.sub + 7) & 7]++;
+    blk_rx[blk_n] = fed; blk_hook[blk_n] = (uint8_t)hook; blk_tx[blk_n++] = s_tx;
+}
+
 static void step(double tone)
 {
+    int moved = S.in_call && S.dce.moving;
     double crx; uint8_t srv_rx; int16_t x, fed;
     /* a V.92 caller brings its own line (sim/v92call): octets both ways */
     if (modem_on && C.cfg.v92) {
         fed = lin_mode ? c_lin : v90m_g711_decode(S.cfg.law == CFG_LAW_ALAW, c_oct);
         s_tx = lin_mode ? srv_tick_lin(&S, hook, c_lin) : srv_tick(&S, hook, c_oct);
         tap(fed, s_tx);
+        blk_note(fed, moved);
         c_oct = caller_tick_v92(&C, s_tx);
         c_lin = C.vc.rx_lin;
         now++;
@@ -132,6 +149,7 @@ static void step(double tone)
     if (lin_mode) { srv_set_rx_linear(&S, 1); fed = hook ? CH.us_lin : 0; s_tx = srv_tick_lin(&S, hook, fed); }
     else { fed = v90m_g711_decode(S.cfg.law == CFG_LAW_ALAW, srv_rx); s_tx = srv_tick(&S, hook, srv_rx); }
     tap(fed, s_tx);
+    blk_note(fed, moved);
     x = (int16_t)lround(crx);
     c_rx_pw += ((double)x * x - c_rx_pw) / 400.0;
     if (modem_on) c_tx = caller_tick_pcm(&C, x, s_tx);
@@ -4565,8 +4583,165 @@ static void test_startup_rec_cap(void)
     tap_on = 0;
 }
 
-int main(void)
+/* srv_run_lin against srv_tick_lin: one call run sample by sample with the
+ * simulated caller, then the same input given to a fresh server in the
+ * daemon's blocks. The owner acts between blocks only, as the daemon does;
+ * the caller at any sample. */
+enum { BLK_SEND, BLK_HANGUP, BLK_RETRAIN, BLK_RENEG };
+typedef struct { long at; int act, rc; } blk_act_t;
+typedef struct { dce_end_t end; int stops; uint32_t rec_n, rec_data; int rec_cut; st_call_t call; long lan; uint32_t lan_sum; dce_stop_t log[DCE_STOP_LOG]; } blk_res_t;
+static blk_act_t blk_act[200];
+static int blk_acts;
+static uint32_t blk_lan_sum; static long blk_lan;
+static diagcap_t blk_rec;           /* a full-call recorder on every call */
+static uint8_t blk_mem[2][DIAGCAP_HDR + 3 * BLK_MAX];
+static void blk_lan_rx(void *ctx, const uint8_t *p, size_t n)
 {
+    (void)ctx; blk_lan++;
+    while (n--) blk_lan_sum = blk_lan_sum * 31u + *p++;
+}
+static void blk_server(const cfg_t *c, uint8_t *mem)
+{
+    blk_lan = 0; blk_lan_sum = 0;
+    memset(&S, 0, sizeof S);
+    srv_init(&S, c, 31, blk_lan_rx, NULL); srv_set_rx_linear(&S, 1);
+    memset(mem, 0, sizeof blk_mem[0]);
+    diagcap_init(&blk_rec, mem); blk_rec.full_limit = BLK_MAX;
+    srv_set_recorder(&S, &blk_rec);
+}
+
+static int blk_do(int act, int seq)
+{
+    uint8_t p[40];
+    switch (act) {
+    case BLK_SEND:    mkpkt(p, seq, 0xA5); return srv_send_ip(&S, p, 40);
+    case BLK_HANGUP:  srv_hangup(&S); return 0;
+    case BLK_RETRAIN: return v90m_retrain(S.dce.modem);
+    default:          return v90m_renegotiate(S.dce.modem);
+    }
+}
+static void blk_owner(int act)
+{
+    while (blk_n % 80) step(0);
+    CHECK(blk_acts < 200);
+    blk_act[blk_acts].at = blk_n; blk_act[blk_acts].act = act;
+    blk_act[blk_acts].rc = blk_do(act, blk_acts);
+    blk_acts++;
+}
+/* packets both ways for ms */
+static void blk_traffic(int ms)
+{
+    uint8_t p[40]; int i;
+    for (i = 0; i < ms / 100; i++) {
+        blk_owner(BLK_SEND);
+        mkpkt(p, i, 0x5A); (void)caller_send_ip(&C, p, 40);
+        run_ms(100);
+    }
+}
+static void blk_result(blk_res_t *r)
+{
+    const st_call_t *h = status_call(&S.status, 0);
+    unsigned total;
+    memset(r, 0, sizeof *r);
+    r->end = S.ds.end_reason;
+    (void)dce_stop_log(&S.dce, r->log, DCE_STOP_LOG, &total);
+    r->stops = (int)total;
+    if (h) r->call = *h;
+    r->rec_n = blk_rec.n; r->rec_data = blk_rec.data_at; r->rec_cut = (int)blk_rec.cut;
+    r->lan = blk_lan; r->lan_sum = blk_lan_sum;
+}
+
+/* ev: what happens in data mode; shift: samples it comes later */
+enum { EV_NONE, EV_FAR_RETRAIN, EV_FAR_RENEG, EV_FAR_CLEARDOWN, EV_OUR_RETRAIN, EV_OUR_RENEG, EV_OUR_HANGUP, EV_FAR_HOOK };
+static void blk_call(const char *what, int kind, int ev, int shift)
+{
+    static blk_res_t one, two;
+    static uint8_t tx[80];
+    cfg_t c; long i, bad = 0, first = -1; int k, a = 0, ok = -1;
+    base_cfg(&c); c.modulations = CFG_MOD_ALL; c.rings = 0; c.diag_full = 1;
+    c.opts |= CFG_OPT(CFG_OPT_STARTUP_REC);
+    lin_mode = 1; line_init();
+    memset(blk_stops, 0, sizeof blk_stops); blk_n = 0; blk_acts = 0;
+    blk_server(&c, blk_mem[0]);
+    blk_on = 1;
+    place_call("5551234", 6000);
+    start_modem(kind, "alice", "wonderland");
+    CHECK(wait_ip(40000) > 0);
+    blk_traffic(1500);
+    for (k = 0; k < shift; k++) step(0);
+    switch (ev) {
+    case EV_FAR_RETRAIN:
+        if (kind == 2) ok = v34dx_retrain(&C.v34.dx);
+        else if (kind == 3) ok = v32call_retrain(&C.v32);
+        else { caller_retrain(&C); ok = 0; }
+        break;
+    case EV_FAR_RENEG:     ok = kind == 2 ? v34dx_renegotiate(&C.v34.dx, 0) : p34a_renegotiate(&C.p34, C.p34.cfg.Kd - 2, 0); break;
+    case EV_FAR_CLEARDOWN: ok = kind == 2 ? v34dx_cleardown(&C.v34.dx) : p34a_renegotiate(&C.p34, 0, 1); break;
+    case EV_OUR_RETRAIN:   blk_owner(BLK_RETRAIN); ok = blk_act[blk_acts - 1].rc; break;
+    case EV_OUR_RENEG:     blk_owner(BLK_RENEG); ok = blk_act[blk_acts - 1].rc; break;
+    case EV_OUR_HANGUP:    blk_owner(BLK_HANGUP); ok = 0; break;
+    default:               ok = 0; break;
+    }
+    CHECK_EQ_I(ok, 0);
+    if (ev == EV_FAR_RETRAIN || ev == EV_OUR_RETRAIN) {
+        for (i = 0; i < 25L * FS && !S.dce.stops; i++) step(0);
+        CHECK(S.dce.stops > 0);
+    }
+    if (ev != EV_FAR_HOOK) blk_traffic(2500);
+    while (blk_n % 80) step(0);
+    caller_hangup(&C); modem_on = 0; hook = 0; c_tx = 0;
+    run_ms(2000);
+    while (blk_n % 80) step(0);
+    blk_on = 0;
+    CHECK(blk_n < BLK_MAX);
+    blk_result(&one);
+
+    blk_server(&c, blk_mem[1]);
+    for (i = 0; i < blk_n; i += 80) {
+        while (a < blk_acts && blk_act[a].at == i) { CHECK_EQ_I(blk_do(blk_act[a].act, a), blk_act[a].rc); a++; }
+        srv_run_lin(&S, blk_hook[i], &blk_rx[i], tx, 80);
+        for (k = 0; k < 80; k++) if (tx[k] != blk_tx[i + k]) { if (first < 0) first = i + k; bad++; }
+    }
+    blk_result(&two);
+    printf("  blocks, %s: %.1f s, %ld octets differ (first at %ld), %ld packets in, %d stops, data stopped at sample",
+           what, blk_n / (double)FS, bad, first, one.lan, one.stops);
+    for (k = 0; k < 8; k++) if (blk_stops[k]) printf(" %d", k);
+    printf(" of 0..7\n");
+    CHECK_EQ_I(bad, 0);
+    CHECK_EQ_I(a, blk_acts);
+    CHECK(one.lan > 0 && one.lan == two.lan && one.lan_sum == two.lan_sum);
+    CHECK_EQ_I(two.end, one.end);
+    CHECK_EQ_I(two.stops, one.stops);
+    CHECK(memcmp(one.log, two.log, sizeof one.log) == 0);
+    CHECK(memcmp(&one.call, &two.call, sizeof one.call) == 0);
+    /* the recording: the same up to the call's end, which the block path
+     * finds at the end of a millisecond */
+    CHECK(one.rec_n > 8000 && one.rec_data == two.rec_data && one.rec_cut == two.rec_cut);
+    CHECK(two.rec_n >= one.rec_n && two.rec_n - one.rec_n <= 8);
+    CHECK(memcmp(blk_mem[0], blk_mem[1], DIAGCAP_HDR + one.rec_n / 80 * 240) == 0);
+    lin_mode = 0;
+}
+static void test_blocks(void)
+{
+    int k;
+    for (k = 0; k < 8; k++) blk_call("V.34, the caller retrains", 2, EV_FAR_RETRAIN, k * 83);
+    for (k = 0; k < 16; k++) blk_call("V.34, the caller renegotiates", 2, EV_FAR_RENEG, k * 83);
+    blk_call("V.34, the caller clears down", 2, EV_FAR_CLEARDOWN, 3);
+    blk_call("V.34, we retrain", 2, EV_OUR_RETRAIN, 0);
+    blk_call("V.34, we renegotiate", 2, EV_OUR_RENEG, 0);
+    blk_call("V.34, we hang up", 2, EV_OUR_HANGUP, 0);
+    blk_call("V.34, the caller goes on hook", 2, EV_FAR_HOOK, 0);
+    blk_call("V.90, the caller retrains", 1, EV_FAR_RETRAIN, 5);
+    blk_call("V.90, the caller renegotiates", 1, EV_FAR_RENEG, 2);
+    blk_call("V.90, the caller clears down", 1, EV_FAR_CLEARDOWN, 6);
+    blk_call("V.92, we hang up", 4, EV_OUR_HANGUP, 0);
+    blk_call("V.32bis, the caller retrains", 3, EV_FAR_RETRAIN, 1);
+    blk_call("V.22bis, we hang up", 0, EV_OUR_HANGUP, 0);
+}
+
+int main(int argc, char **argv)
+{
+    if (argc > 1 && !strcmp(argv[1], "blocks")) { test_blocks(); T_REPORT("srv blocks"); }
     test_startup_rec_unit();
     test_startup_rec_off();
     test_startup_rec_v34_ec();
@@ -4645,5 +4820,6 @@ int main(void)
     test_v34_call();
     test_v32bis_call();
     lin_mode = 0;
+    test_blocks();
     T_REPORT("srv");
 }
