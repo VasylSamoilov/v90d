@@ -16,7 +16,11 @@
  *          'z', no more blocks (a line that waits on hook), until the hook,
  *          the law or the format changes, or 's' is written; -EAGAIN when
  *          one of these has just changed: read on and ask again later. After
- *          's' a block of silence can be read at once
+ *          's' a block of silence can be read at once;
+ *          'R' or 'r', ring the port or stop, 'T' or 't', the audio path
+ *          open on hook or not: only on a dual-channel SLIC with a ringing
+ *          voltage set (attributes ring and ring2). The first octet of a
+ *          read then also has the LINE_* bits
  *
  * The SoC's TDM block is master of the PCM highway (4 slots of 16 bits at
  * 8 kHz); each port has its own SLIC, a Si3217x, port 1 on slot 0 and port 2
@@ -70,6 +74,7 @@
 
 #include "pump.h"
 #include "slic.h"
+#include "slicring.h"
 #include "daa.h"
 
 /* TDM block */
@@ -196,6 +201,16 @@ struct v90port {
 	u8 fxo_bits;			/* the status octet of a read (FXO_*) */
 	daa_status fxo_st;		/* the line, as last polled */
 	unsigned long fxo_ring_until;	/* jiffies: ringing is reported until then */
+
+	/* ringing (slicring.h): what the reader asks for, bits RING_*, and
+	 * what the port's thread has made of it */
+	unsigned long ring_want;
+	int ringing, ring_fault;
+	unsigned long line_is;		/* RING_OHT as the part has it */
+	unsigned long ring_end, trip_end, fault_end;	/* jiffies */
+	u8 ring_bits;			/* for the first octet of a read (LINE_*) */
+	int ring_v;			/* ringing voltage, peak; 0: the port does not ring (ring_store) */
+	int standby_v, standby_is;	/* the voltage on hook: asked for, and in the part */
 
 	/* for the stats attribute */
 	unsigned long inits, stale;
@@ -697,6 +712,95 @@ static bool port_there(struct v90port *p)
 	return r;
 }
 
+/* bits of ring_want: 'R' 'T' written set them, 'r' 't' clear them */
+enum { RING_ON = 0, RING_OHT = 1 };
+/* the first octet of a read, beside the hook in bit 0 */
+#define LINE_CAN_RING	0x10
+#define LINE_RINGS	0x20
+#define LINE_ANSWERED	0x40	/* ring trip, until the hook is believed */
+#define LINE_FAULT	0x80	/* an alarm while ringing: no more ringing until the voltage is written */
+
+static void line_stream(struct v90port *p);
+
+static void ring_failed(struct v90port *p, const char *what)
+{
+	clear_bit(RING_ON, &p->ring_want);
+	p->ring_fault = 1;
+	p->fault_end = jiffies + 5 * HZ;
+	dev_warn(p->l->dev, "port %d: %s, ringing is off\n", p->idx + 1, what);
+}
+
+/* The voltage on hook, when it is not the one asked for: on hook only, once. */
+static void standby_step(struct v90port *p)
+{
+	int volts = READ_ONCE(p->standby_v), r;
+
+	if (volts == p->standby_is || p->hook || p->ringing)
+		return;
+	r = slic_standby(&p->bus, volts);
+	if (r == SLIC_E_STATE)
+		return;			/* just taken off hook: later */
+	p->standby_is = volts;
+	if (r)
+		dev_warn(p->l->dev, "port %d: the SLIC does not take %d V on hook\n", p->idx + 1, volts);
+}
+
+/* every 10 ms, by the port's thread, with the part in service */
+static void ring_step(struct v90port *p)
+{
+	struct v90port *o = &p->l->port[!p->idx];
+	unsigned long want = READ_ONCE(p->ring_want), line;
+	int volts = READ_ONCE(p->ring_v), st;
+	u8 bits;
+
+	if (!p->l->dual || (!volts && !p->ringing && !p->line_is && !p->fault_end)) {
+		WRITE_ONCE(p->ring_bits, 0);
+		return;
+	}
+	if (p->ringing) {
+		st = slic_ring_poll(&p->bus);
+		if (st || !test_bit(RING_ON, &want) || time_after(jiffies, p->ring_end)) {
+			clear_bit(RING_ON, &p->ring_want);
+			if (slic_ring(&p->bus, 0))
+				st |= SLIC_RING_FAULT;
+			WRITE_ONCE(p->ringing, 0);
+			if (st & SLIC_RING_TRIP)
+				p->trip_end = jiffies + msecs_to_jiffies(300);
+			if (st & SLIC_RING_FAULT)
+				ring_failed(p, "power alarm while ringing");
+		}
+	} else if (p->fault_end) {
+		/* the part may have opened the line: put it in service again,
+		 * also when the fault has been forgotten in the meantime */
+		if (time_after(jiffies, p->fault_end)) {
+			p->fault_end = 0;
+			if (!(ps_rd(&p->bus, PS_LINEFEED) & 7))
+				slic_service(&p->bus);
+		}
+	} else if (test_bit(RING_ON, &want) && volts && !p->hook && !p->ring_fault && !READ_ONCE(o->ringing)) {
+		if (slic_ring_setup(&p->bus, slic_family(&p->bus), volts) || slic_ring(&p->bus, 1)) {
+			ring_failed(p, "the SLIC does not ring");
+		} else {
+			WRITE_ONCE(p->ringing, 1);
+			p->line_is = 0;
+			p->ring_end = jiffies + msecs_to_jiffies(SLIC_RING_MAX_MS);
+		}
+	}
+	line = volts ? want & BIT(RING_OHT) : 0;
+	if (!p->ringing && !p->ring_fault && !p->fault_end && line != p->line_is &&
+	    !slic_line_state(&p->bus, !!(line & BIT(RING_OHT))))
+		p->line_is = line;
+	bits = (volts ? LINE_CAN_RING : 0) | (p->ringing ? LINE_RINGS : 0) | (p->ring_fault ? LINE_FAULT : 0);
+	if (p->trip_end && !p->hook && time_before(jiffies, p->trip_end))
+		bits |= LINE_ANSWERED;
+	else
+		p->trip_end = 0;
+	if (bits != p->ring_bits) {
+		WRITE_ONCE(p->ring_bits, bits);
+		line_stream(p);		/* a reader asleep is told */
+	}
+}
+
 static int line_thread(void *data)
 {
 	struct v90port *p = data;
@@ -704,6 +808,13 @@ static int line_thread(void *data)
 
 	while (!kthread_should_stop()) {
 		int h, want, want_lin;
+
+		if (!p->up) {
+			WRITE_ONCE(p->ringing, 0);
+			WRITE_ONCE(p->ring_bits, 0);
+			p->line_is = 0;
+			p->standby_is = SLIC_STANDBY_MAX_V;	/* slic_init's */
+		}
 
 		/* The second channel of a dual part does not reset or start the
 		 * part: its owner (port 1's thread) brings both channels up
@@ -772,7 +883,7 @@ static int line_thread(void *data)
 		if (p->dbg_op)
 			slic_debug(p);
 		/* the hook, believed when it reads the same three times running */
-		h = slic_offhook(&p->bus);
+		h = p->ringing ? 0 : slic_offhook(&p->bus);
 		if (h == seen) {
 			if (run < 3 && ++run == 3 && h != p->hook)
 				pump_restart(p, h);
@@ -780,6 +891,8 @@ static int line_thread(void *data)
 			seen = h;
 			run = 1;
 		}
+		standby_step(p);
+		ring_step(p);
 		if (++tick >= 100) {
 			tick = 0;
 			p->vbat_mv = slic_vbat_mv(&p->bus);
@@ -797,6 +910,8 @@ static int line_thread(void *data)
 		}
 		schedule_timeout_idle(msecs_to_jiffies(10));	/* idle: not in the load average */
 	}
+	if (p->ringing)
+		slic_ring(&p->bus, 0);
 	return 0;
 }
 
@@ -945,6 +1060,7 @@ static int line_open(struct inode *inode, struct file *f)
 
 static int line_release(struct inode *inode, struct file *f)
 {
+	WRITE_ONCE(line_of(f)->ring_want, 0);
 	clear_bit(0, &line_of(f)->busy);
 	return 0;
 }
@@ -973,6 +1089,8 @@ static ssize_t line_read(struct file *f, char __user *buf, size_t n, loff_t *off
 			len = pump_block_out(p->hook, p->lin, smp, blk);
 			if (p->fxo)
 				blk[0] = READ_ONCE(p->fxo_bits);
+			else
+				blk[0] |= READ_ONCE(p->ring_bits);
 			p->fresh = 0;
 		}
 		spin_unlock_irqrestore(&p->l->lock, flags);
@@ -1009,6 +1127,14 @@ static ssize_t line_write(struct file *f, const char __user *buf, size_t n, loff
 			return line_sleep(p) ? -EAGAIN : 1;
 		else if (blk[0] == 's' && !p->fxo)
 			line_stream(p);
+		else if (!p->fxo && READ_ONCE(p->ring_v) && blk[0] == 'R')
+			set_bit(RING_ON, &p->ring_want);
+		else if (!p->fxo && READ_ONCE(p->ring_v) && blk[0] == 'T')
+			set_bit(RING_OHT, &p->ring_want);
+		else if (!p->fxo && blk[0] == 'r')
+			clear_bit(RING_ON, &p->ring_want);
+		else if (!p->fxo && blk[0] == 't')
+			clear_bit(RING_OHT, &p->ring_want);
 		else
 			return -EINVAL;
 		return 1;
@@ -1390,10 +1516,115 @@ static ssize_t fxo_store(struct device *dev, struct device_attribute *attr, cons
 }
 static DEVICE_ATTR_ADMIN_RW(fxo);
 
+/* a port with a line of ours: not the FXO's place, nor a port the board lacks */
+static bool port_ours(struct v90port *p)
+{
+	return p->thr && !p->fxo;
+}
+
+/*
+ * The ringing voltage of port 1 (ring) and port 2 (ring2) in volts peak,
+ * SLIC_RING_MIN_V to SLIC_RING_MAX_V, or 0 (the default): the port does not
+ * ring. Writing it also forgets a fault.
+ */
+static ssize_t ring_store_port(struct device *dev, const char *buf, size_t n, int i)
+{
+	struct v90line *l = dev_get_drvdata(dev);
+	struct v90port *p = &l->port[i];
+	int v, r = kstrtoint(buf, 10, &v);
+
+	if (r)
+		return r;
+	if (v && (v < SLIC_RING_MIN_V || v > SLIC_RING_MAX_V))
+		return -ERANGE;
+	if (!port_ours(p))
+		return -ENODEV;
+	if (v && !l->dual)
+		return -EOPNOTSUPP;
+	WRITE_ONCE(p->ring_v, v);
+	WRITE_ONCE(p->ring_want, 0);
+	WRITE_ONCE(p->ring_fault, 0);
+	return n;
+}
+
+static ssize_t ring_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct v90line *l = dev_get_drvdata(dev);
+
+	return sysfs_emit(buf, "%d\n", l->port[0].ring_v);
+}
+
+static ssize_t ring_store(struct device *dev, struct device_attribute *attr, const char *buf, size_t n)
+{
+	return ring_store_port(dev, buf, n, 0);
+}
+static DEVICE_ATTR_ADMIN_RW(ring);
+
+static ssize_t ring2_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct v90line *l = dev_get_drvdata(dev);
+
+	return sysfs_emit(buf, "%d\n", l->port[1].ring_v);
+}
+
+static ssize_t ring2_store(struct device *dev, struct device_attribute *attr, const char *buf, size_t n)
+{
+	return ring_store_port(dev, buf, n, 1);
+}
+static DEVICE_ATTR_ADMIN_RW(ring2);
+
+/*
+ * The voltage between the wires on hook of port 1 (standby) and port 2
+ * (standby2), SLIC_STANDBY_MIN_V to SLIC_STANDBY_MAX_V (the default). The
+ * port's thread loads it when the line is on hook, and again after each start
+ * of the part.
+ */
+static ssize_t standby_store_port(struct device *dev, const char *buf, size_t n, int i)
+{
+	struct v90line *l = dev_get_drvdata(dev);
+	int v, r = kstrtoint(buf, 10, &v);
+
+	if (r)
+		return r;
+	if (v < SLIC_STANDBY_MIN_V || v > SLIC_STANDBY_MAX_V)
+		return -ERANGE;
+	if (!port_ours(&l->port[i]))
+		return -ENODEV;
+	WRITE_ONCE(l->port[i].standby_v, v);
+	return n;
+}
+
+static ssize_t standby_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct v90line *l = dev_get_drvdata(dev);
+
+	return sysfs_emit(buf, "%d\n", l->port[0].standby_v);
+}
+
+static ssize_t standby_store(struct device *dev, struct device_attribute *attr, const char *buf, size_t n)
+{
+	return standby_store_port(dev, buf, n, 0);
+}
+static DEVICE_ATTR_ADMIN_RW(standby);
+
+static ssize_t standby2_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct v90line *l = dev_get_drvdata(dev);
+
+	return sysfs_emit(buf, "%d\n", l->port[1].standby_v);
+}
+
+static ssize_t standby2_store(struct device *dev, struct device_attribute *attr, const char *buf, size_t n)
+{
+	return standby_store_port(dev, buf, n, 1);
+}
+static DEVICE_ATTR_ADMIN_RW(standby2);
+
 static struct attribute *line_attrs[] = {
 	&dev_attr_stats.attr, &dev_attr_stats2.attr, &dev_attr_slic.attr, &dev_attr_slic2.attr,
 	&dev_attr_relay.attr, &dev_attr_spi.attr, &dev_attr_fxo_reset.attr, &dev_attr_fxo.attr,
-	&dev_attr_echo_delay.attr, NULL
+	&dev_attr_echo_delay.attr, &dev_attr_ring.attr, &dev_attr_ring2.attr,
+	&dev_attr_standby.attr, &dev_attr_standby2.attr, NULL
 };
 ATTRIBUTE_GROUPS(line);
 
@@ -1489,6 +1720,7 @@ static int line_probe(struct platform_device *pdev)
 		p->bus.xfer = line_xfer;
 		p->bus.msleep = line_msleep;
 		p->bus.ctx = p;
+		p->standby_v = p->standby_is = SLIC_STANDBY_MAX_V;
 		pump_start(&p->pump, idle_of(0), LATENCY);
 	}
 

@@ -42,8 +42,14 @@ enum {
     SLIC_E_BUS = -2,            /* a register did not read back / RAM never ready */
     SLIC_E_CAL = -3,            /* a calibration did not finish */
     SLIC_E_SHORT = -4,          /* battery under half its target 50 ms after start: converter stopped */
-    SLIC_E_VBAT = -5            /* battery did not come up in 2 s: converter stopped */
+    SLIC_E_VBAT = -5,           /* battery did not come up in 2 s: converter stopped */
+    SLIC_E_STATE = -7           /* the line is off hook or rings, or the voltage is out of range */
 };
+
+/* The voltage between the wires on hook: the least that the DC feed of this
+ * part is specified for, and the value that slic_init loads. */
+#define SLIC_STANDBY_MIN_V 30
+#define SLIC_STANDBY_MAX_V 48
 
 typedef struct {
     uint8_t id;                 /* register 0 */
@@ -87,6 +93,12 @@ void slic_service(const ps_bus *b);
 void slic_dual_init(const ps_bus *b0, const ps_bus *b1, const slic_cfg *c0, const slic_cfg *c1,
                     slic_info *i0, slic_info *i1, int r[2]);
 int  slic_offhook(const ps_bus *b);             /* 1 off hook, 0 on hook */
+/* Set the voltage on hook, SLIC_STANDBY_MIN_V to SLIC_STANDBY_MAX_V. Only on
+ * hook and not ringing; the line is open for the few milliseconds that it
+ * takes. The current off hook stays 35 mA at most, and is reached up to 14 V
+ * less than this voltage at the terminals. The battery is not changed.
+ * 0, SLIC_E_STATE or SLIC_E_BUS. */
+int  slic_standby(const ps_bus *b, int volts);
 
 /* Load the receive band filter (the TX path, RAM 518..530): wide != 0 for the
  * 3800 Hz edge, else the 3400 Hz edge the part has after its reset. For a part

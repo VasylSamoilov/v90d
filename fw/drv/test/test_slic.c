@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "test.h"
 #include "../slic.h"
@@ -453,9 +454,53 @@ static void test_converter_bus_error(void)
     CHECK_EQ_I(D[0].c.reg[PS_LINEFEED], 0);
 }
 
+/* The voltage on hook: the table of slic_init at 48 V, and the same curve
+ * moved down by as many volts below that. */
+static int fed_open, fed;
+static void on_feed(chipsim *c, unsigned a, uint32_t v) { (void)v; if (a >= 640 && a <= 645) { fed++; fed_open += (c->reg[30] & 7) == 0; } on_ram(c, a, v); }
+static void test_standby(void)
+{
+    static const unsigned at[6] = { 640, 641, 642, 643, 644, 645 };
+    uint32_t was[6], all[2048]; slic_info i; int v, k;
+    fresh(); CHECK_EQ_I(slic_init(&B, &CFG, &i), SLIC_OK);
+    for (k = 0; k < 6; k++) was[k] = C.ram[at[k]];
+    CHECK_EQ_I((long)was[0], 0x05A38633); CHECK_EQ_I((long)was[3], 0x00FABF7F);
+    memcpy(all, C.ram, sizeof all);
+    C.on_ram = on_feed;
+    for (v = 30; v <= 48; v++) {
+        double volts, knee, bend, konst, ilim;
+        fed = fed_open = 0; C.reg[30] = v & 1 ? 1 : 6;
+        CHECK_EQ_I(slic_standby(&B, v), 0);
+        CHECK_EQ_I(fed, 5); CHECK_EQ_I(fed_open, 5); CHECK_EQ_I(C.reg[30], v & 1 ? 1 : 6);
+        volts = C.ram[640] / 1970892.0; knee = C.ram[641] / 1970892.0; bend = C.ram[642] / 1970892.0;
+        konst = C.ram[643] / 304942.0; ilim = C.ram[644] / 304942.0;
+        CHECK(volts > v - 0.01 && volts < v + 0.01 && knee > v - 5.01 && knee < v - 4.99 && bend > v - 14.01 && bend < v - 13.99);
+        /* the slope between the two points meets them: 30 mA and 35 mA */
+        CHECK(ilim > 34.99 && ilim < 35.01);
+        CHECK(konst - bend / 1.8 > 34.98 && konst - bend / 1.8 < 35.02 && konst - knee / 1.8 > 29.98 && konst - knee / 1.8 < 30.02);
+        CHECK(C.ram[645] / 304942.0 * 4.903 > v - 0.02 && C.ram[645] / 304942.0 * 4.903 < v + 0.02);
+    }
+    for (k = 0; k < 6; k++) CHECK_EQ_I((long)C.ram[at[k]], (long)was[k]);
+    /* 35 V in the public feed table: 0x041C91DB and 0x0021373D */
+    CHECK_EQ_I(slic_standby(&B, 35), 0);
+    CHECK(labs((long)C.ram[640] - 0x041C91DBL) < 2000 && labs((long)C.ram[645] - 0x0021373DL) < 100);
+    CHECK_EQ_I(slic_standby(&B, 48), 0); C.ram[3] = all[3]; CHECK(memcmp(all, C.ram, sizeof all) == 0);
+    /* refused, and nothing written: out of range, off hook, ringing */
+    fed = 0;
+    CHECK_EQ_I(slic_standby(&B, 29), SLIC_E_STATE); CHECK_EQ_I(slic_standby(&B, 49), SLIC_E_STATE); CHECK_EQ_I(slic_standby(&B, 0), SLIC_E_STATE);
+    C.reg[34] = 2; CHECK_EQ_I(slic_standby(&B, 40), SLIC_E_STATE); C.reg[34] = 0;
+    C.reg[30] = 4; CHECK_EQ_I(slic_standby(&B, 40), SLIC_E_STATE); CHECK_EQ_I(C.reg[30], 4); CHECK_EQ_I(fed, 0);
+    /* a line that is open stays open */
+    C.reg[30] = 0; CHECK_EQ_I(slic_standby(&B, 40), 0); CHECK_EQ_I(C.reg[30], 0);
+    /* a part that does not answer: the line is given its state back */
+    C.reg[30] = 1; C.dead = 1; CHECK_EQ_I(slic_standby(&B, 40), SLIC_E_BUS); CHECK_EQ_I(C.reg[30], 1); C.dead = 0;
+    CHECK_EQ_I(C.bad, 0);
+}
+
 int main(void)
 {
     test_gain_helpers();
+    test_standby();
     test_healthy();
     test_companded_second_port();
     test_wrong_part();

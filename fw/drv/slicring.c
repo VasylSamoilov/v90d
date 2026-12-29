@@ -1,0 +1,115 @@
+/* See slicring.h. */
+#include "slicring.h"
+
+/* LINEFEED states (data sheet, linefeed states) */
+enum { LF_OPEN = 0, LF_ACTIVE = 1, LF_ONHOOK = 2, LF_RINGING = 4 };
+
+/* Event bits: set only while the same bit of the enable register is, cleared
+ * by reading. */
+#define PS_IRQ2   19
+#define TRIP      0x01          /* ring trip: the phone has answered */
+#define PS_IRQ3   20
+#define ALARMS    0x03          /* power and thermal alarm */
+#define PS_IRQEN2 23
+#define PS_IRQEN3 24
+#define PS_USERSTAT 66
+#define AUTO_OPEN 0x01          /* PS_AUTO: the line opens on an alarm */
+
+#define AMP_PER_V 25301ul       /* RINGAMP for one volt of peak at 20 Hz */
+#define BAT_PER_V 1073741ul     /* VBATR_EXPECT for one volt */
+#define HEADROOM_V 12           /* battery above the peak (VOV_RING_BAT) */
+#define TALK_BAT_V 60
+#define OVTHRESH 1547           /* DCDC_OVTHRESH: 71 V and 3 V for each 0x00100000 */
+#define OVTHRESH_MAX 0x00500000ul   /* 86 V, as slic_init sets it; the Si32260 takes 110 V at most */
+#define LIMIT_V(ram) (71 + 3 * (int)((ram) >> 20))
+#define LIMIT_MARGIN_V 8        /* the converter's limit above the battery */
+
+/* 66 V is the most that leaves the margin under the 86 V limit */
+typedef char ring_battery_fits[SLIC_RING_MAX_V + HEADROOM_V + LIMIT_MARGIN_V <= 86 ? 1 : -1];
+
+static const struct { uint16_t addr; uint32_t val; } preset[] = {
+    { 755, 0x00050000 },        /* RTPER: ring trip averaging */
+    { 844, 0x07EFE000 },        /* RINGFR: 20 Hz */
+    { 846, 0 }, { 843, 0 },     /* RINGPHAS, RINGOF: no DC offset */
+    { 637, 0x15E5200E },        /* SLOPE_RING: 100 ohms */
+    { 860, 0x00A2DB71 },        /* IRING_LIM: 70 mA */
+    { 848, 0x0030DCB5 },        /* RTACTH: ring trip at 27 mA AC */
+    { 847, 0x0FFFFFFF },        /* RTDCTH: DC ring trip not used */
+    { 850, 0x00006000 }, { 849, 0x00006000 },   /* RTACDB, RTDCDB: 75 ms */
+    { 753, 0x00C49BA0 }, { 896, 0 },            /* VOV_RING_BAT 12 V, VOV_RING_GND */
+    { 920, 0x01893740 },        /* VBAT_TRACK_MIN_RNG */
+    { 483, 0x003126E8 },        /* DELTA_VCM */
+    { 1560, 0 },                /* DCDC_RNGTYPE: 0, a fixed battery while ringing (VBATR_EXPECT) */
+};
+
+static int state(const ps_bus *b) { return ps_rd(b, PS_LINEFEED) & 0x07; }
+
+static int go(const ps_bus *b, int s)
+{
+    ps_wr(b, PS_LINEFEED, (uint8_t)s);
+    return state(b) == s ? 0 : SLIC_E_BUS;
+}
+
+int slic_ring_setup(const ps_bus *b, int family, int peak_v)
+{
+    uint32_t bat, amp, limit; unsigned i; int bat_v;
+    if (family != SLIC_FAM_3226X || peak_v < SLIC_RING_MIN_V || peak_v > SLIC_RING_MAX_V) return SLIC_E_RING;
+    if (state(b) == LF_RINGING || slic_offhook(b)) return SLIC_E_RING;
+    bat_v = peak_v + HEADROOM_V < TALK_BAT_V ? TALK_BAT_V : peak_v + HEADROOM_V;
+    if (ps_ram_rd(b, OVTHRESH, &limit)) return SLIC_E_BUS;
+    if (limit > OVTHRESH_MAX || bat_v + LIMIT_MARGIN_V > LIMIT_V(limit)) return SLIC_E_RING;
+    amp = AMP_PER_V * (uint32_t)peak_v;
+    bat = BAT_PER_V * (uint32_t)bat_v;
+    for (i = 0; i < sizeof preset / sizeof preset[0]; i++)
+        if (ps_ram_wr(b, preset[i].addr, preset[i].val)) return SLIC_E_BUS;
+    if (ps_ram_wr(b, 845, amp) || ps_ram_wr(b, 768, bat) ||         /* RINGAMP, VBATR_EXPECT */
+        ps_ram_wr(b, 749, bat / 2) || ps_ram_wr(b, 482, bat / 2))   /* VCM_RING, VCM_RING_FIXED: half the battery */
+        return SLIC_E_BUS;
+    ps_wr(b, PS_RINGCON, 0x80);     /* sine; no cadence timers of the part's */
+    ps_wr(b, PS_USERSTAT, 0);
+    return ps_rd(b, PS_RINGCON) == 0x80 ? 0 : SLIC_E_BUS;
+}
+
+static void events(const ps_bus *b, int on)
+{
+    ps_wr(b, PS_IRQEN2, on ? TRIP : 0);
+    ps_wr(b, PS_IRQEN3, on ? ALARMS : 0);
+    (void)ps_rd(b, PS_IRQ2);        /* those from before */
+    (void)ps_rd(b, PS_IRQ3);
+}
+
+int slic_ring(const ps_bus *b, int on)
+{
+    int s = state(b), r;
+    if (!on) {
+        r = s == LF_RINGING ? go(b, LF_ACTIVE) : 0;
+        ps_wr(b, PS_AUTO, (uint8_t)(ps_rd(b, PS_AUTO) & ~AUTO_OPEN));
+        events(b, 0);
+        return r;
+    }
+    if (s == LF_OPEN || s == LF_RINGING || slic_offhook(b)) return SLIC_E_RING;
+    events(b, 1);
+    ps_wr(b, PS_AUTO, (uint8_t)(ps_rd(b, PS_AUTO) | AUTO_OPEN));
+    if ((ps_rd(b, PS_AUTO) & AUTO_OPEN) && go(b, LF_RINGING) == 0) return 0;
+    ps_wr(b, PS_LINEFEED, LF_ACTIVE);
+    ps_wr(b, PS_AUTO, (uint8_t)(ps_rd(b, PS_AUTO) & ~AUTO_OPEN));
+    events(b, 0);
+    return SLIC_E_BUS;
+}
+
+int slic_ring_poll(const ps_bus *b)
+{
+    int r = 0;
+    /* not the ring trip bit of PS_LCRRTP: it stays set after an answer */
+    if (ps_rd(b, PS_IRQ2) & TRIP) r |= SLIC_RING_TRIP;
+    if (ps_rd(b, PS_IRQ3) & ALARMS) r |= SLIC_RING_FAULT;
+    if (!r && state(b) != LF_RINGING) r |= SLIC_RING_FAULT;
+    return r;
+}
+
+int slic_line_state(const ps_bus *b, int onhook_audio)
+{
+    int s = state(b);
+    if (s == LF_OPEN || s == LF_RINGING) return SLIC_E_RING;
+    return go(b, onhook_audio ? LF_ONHOOK : LF_ACTIVE);
+}
