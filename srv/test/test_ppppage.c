@@ -101,6 +101,44 @@ static void test_words(void)
     CHECK_EQ_I(ppppage_render(NULL, HTTPD_PPP_STATUS, 3, 0, 0, h, sizeof h), STATUS_NO_CALL);
 }
 
+/* a connection of both lines, seen from line 2: line 1 is in its call 12, line 2 in its call 4 */
+static void test_links(void)
+{
+    ppp_config_t c; ppp_t *p = begin(&c), *q = &line[1].dce.ppp;
+    c.multilink = 1; p->cfg.multilink = 1; p->mp_mrru = 1500;
+    PAGE(0); CHECK(!strstr(h, "<h2>Links") && strstr(h, "Line 1 &middot; Session"));
+    ppp_init(q, &c);
+    q->phase = PPP_PHASE_NETWORK; q->lcp.state = PPP_FSM_OPENED; q->auth_ok = q->auth_done = 1; q->mp_mrru = 1500;
+    strcpy(q->peer_name, "guest"); q->uptime_ms = 200000; q->cnt.ip_up_ms = 3000; q->cnt.our_mru = q->cnt.peer_mru = 1500; q->cnt.auth_result = 1;
+    q->b = p->b; p->b->links[1] = q; p->b->n_links = 2;
+    line[1].in_call = 1; line[1].clock = line[0].clock; line[1].status.calls_total = 3; line[1].status.down_bps = 14400; line[1].status.up_bps = 12000;
+    line[0].with_call = 4; line[1].with_call = 12;
+    p->tx_octets = 3000; p->rx_octets = 700; q->tx_octets = 1000; q->rx_octets = 300; q->rx.bad_fcs = 2; q->older_ms = 53000;
+    p->b->cnt.mp_rx = 98; p->b->cnt.mp_lost = 2;
+    PAGE(1);
+    IS("Line 1", "Since 14:21:18 UTC|28800 / 26400|3000 (75 %)|700 (70 %)|0|"); IS("Line 2", "Since 14:22:11 UTC|14400 / 12000|1000 (25 %)|300 (30 %)|2|");
+    CHECK(strstr(h, "Lines 1 and 2 &middot; Session") && strstr(h, "guest, local list accepted on each link"));
+    CHECK(strstr(h, "Connected since 14:21:18 UTC, for 04:10") != NULL);
+    IS("Links", "2 of 2 allowed|"); IS("Speed together", "43200 / 38400 bit/s|"); IS("Fragments lost", "2 of 100 from the client|");
+    CHECK(strstr(h, "Both modems carry parts") != NULL); save("links.html");
+    /* line 1 has gone */
+    p->b->n_links = 1; p->b->links[0] = q; line[0].in_call = 0; line[0].status.calls_total = 12;
+    p->b->link = q;
+    line[0].status.n_calls = line[0].status.call_next = 1; line[0].status.calls[0].number = 12; line[0].status.calls[0].start_time = 1798554066u;
+    line[0].status.calls[0].duration_s = 300; line[0].status.calls[0].end = ST_END_CALLER_HANGUP;
+    line[0].status.calls[0].down_bps = 28800; line[0].status.calls[0].up_bps = 26400;
+    PAGE(1);
+    IS("Links", "1 of 2 allowed|"); IS("Speed together", "14400 / 12000 bit/s|");
+    IS("Line 1", "Ended 14:26:06 UTC: the client hung up|28800 / 26400|3000 (75 %)|700 (70 %)|0|");
+    save("links-one.html");
+    /* the line is made ready for its next call: the figures are being cleared */
+    line[0].dce_clean = 4096; PAGE(1); IS("Line 1", "Ended 14:26:06 UTC: the client hung up|28800 / 26400|&mdash;|&mdash;|&mdash;|");
+    line[0].dce_clean = 0;
+    /* its line is in another call: what it carried is no longer known */
+    line[0].in_call = 1; PAGE(1); IS("Line 1", "Ended 14:26:06 UTC: the client hung up|28800 / 26400|&mdash;|&mdash;|&mdash;|");
+    IS("Line 2", "Since 14:22:11 UTC|14400 / 12000|1000 (100 %)|300 (100 %)|2|");
+}
+
 static void test_counters(void)
 {
     ppp_config_t c; ppp_t *p = begin(&c); ppp_counters_t *k = &p->cnt, *b = &p->b->cnt;
@@ -188,7 +226,7 @@ static void test_result(void)
     add(14, 0, 10, 0xc021, 1, 5, "0206000a0000 0408c02500000064 0702 0802 0304c023 0d0306 1104064e 1202 0903ff");
     add(14, 1, 10, 0xc021, 4, 5, "0408c02500000064 0702 0304c023 0d0306 1104064e 1202 0903ff");
     CHECK(row(14, "Link quality (LQR)", "yes", "-", "Refused, by server: not supported")); CHECK(row(14, "Callback (CBCP)", "CBCP", "-", "Refused, by server: not supported"));
-    CHECK(row(14, "Multilink (MRRU)", "1614", "-", "Refused, by server: not supported")); CHECK(row(14, "Option 9", "1 octets", "-", "Refused, by server: not supported"));
+    CHECK(row(14, "Multilink (MRRU)", "1614", "-", "Refused, by server: multilink is off")); CHECK(row(14, "Option 9", "1 octets", "-", "Refused, by server: not supported"));
     CHECK(row(14, "PFC", "yes", "-", "Refused, by server: turned off")); CHECK(row(14, "ACFC", "yes", "-", "No answer")); CHECK(row(14, "Login of the server", "PAP", "-", "Refused, by server: not supported"));
     add(14, 0, 10, 0xc021, 1, 6, "0206000a0000 0802"); add(14, 1, 10, 0xc021, 2, 6, "0206000a0000 0802"); CHECK(row(14, "ACFC", "yes", "-", "Granted, to client only"));
     CHECK(row(14, "ACCM", "000a0000", "-", "Granted, 000a0000 to client only"));
@@ -364,6 +402,6 @@ int main(int argc, char **argv)
     const srv_t *both[2] = { &line[0], &line[1] };
     if (argc > 1) dir = argv[1];
     ppppage_init(both, 2); ppplog_init(NULL);
-    test_words(); test_counters(); test_result(); test_version(); test_past(); test_log(); pages();
+    test_words(); test_counters(); test_links(); test_result(); test_version(); test_past(); test_log(); pages();
     T_REPORT("test_ppppage");
 }

@@ -527,6 +527,7 @@ static const char *why(int port, uint32_t call, const row_t *r, const found_t *c
     const uint8_t type = r->type;
     char pr[8];
     if (proto == PPP_PROTO_LCP) {
+        if (type >= 17 && type <= 19) return "multilink is off";
         if (type == 7 || type == 8) return "turned off";
         return type == 1 || type == 2 || type == 5 ? NULL : "not supported";
     }
