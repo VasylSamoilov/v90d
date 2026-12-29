@@ -32,6 +32,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "ppp.h"
+#include "wake.h"
 
 #define RADIUS_CALL_CHECK 256u  /* Service-Type Call-Check for a dialed route */
 #define RADIUS_PORT        1812
@@ -159,7 +160,8 @@ int  radius_ask(radius_t *r, int owner, const radius_req_t *q, const uint8_t ra[
 /* forget owner's request in flight, if any, without an answer */
 void radius_cancel(radius_t *r, int owner);
 /* Read what came, resend what is due, give up on what has had its tries.
- * Every few milliseconds. */
+ * Called as radius_wait says. */
 void radius_poll(radius_t *r, uint32_t now_ms);
+void radius_wait(const radius_t *r, wake_t *w);
 
 #endif

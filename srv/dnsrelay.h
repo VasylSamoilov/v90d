@@ -10,6 +10,7 @@
 #define V90D_DNSRELAY_H
 #include <stddef.h>
 #include <stdint.h>
+#include "wake.h"
 
 #define DNSRELAY_UP_MAX   2         /* the settings' name servers (IPv4) */
 #define DNSRELAY_SRV_MAX  5         /* with the system's: asked in turn */
@@ -25,8 +26,9 @@
 #define DNSRELAY_PEERS_MAX 4
 void dnsrelay_set(int on, const uint32_t listen[], int n_listen, const uint32_t peers[], int n_peers,
                   const uint32_t up[DNSRELAY_UP_MAX]);
-/* every block */
+/* questions, answers, what is due */
 void dnsrelay_poll(uint32_t now_ms);
+void dnsrelay_wait(wake_t *w);
 
 /* --- the message handling (pure) --- */
 #define DNS_T_A    1

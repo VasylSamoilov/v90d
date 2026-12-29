@@ -186,8 +186,9 @@ void    fax_flag(faxstore_t *s, uint32_t id, unsigned flags);
 /* octets of a page from `from` on, at most cap; how many */
 size_t  fax_read(const faxstore_t *s, const fax_page_t *p, uint32_t from, uint8_t *out, size_t cap);
 
-/* a step of the row counting, for once in a 10 ms block */
+/* a step of the row counting, for once in a 10 ms block, while a page is to be counted */
 void    fax_count_step(faxstore_t *s);
+int     fax_counting(const faxstore_t *s);
 /* The fax as one TIFF file with its coded octets unchanged: its length, 0
  * while rows are being counted or the fax is still coming; and its octets from
  * `from` on */

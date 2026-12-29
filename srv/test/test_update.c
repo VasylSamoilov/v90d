@@ -7,12 +7,16 @@
 #include <time.h>
 #include <unistd.h>
 #include "test.h"
+#include "waketest.h"
 #include "update.h"
 
 static void nap_ms(long ms) { struct timespec ts = { ms / 1000, (ms % 1000) * 1000000L }; nanosleep(&ts, NULL); }
 
 /* update.c logs through the daemon's logger; the test does not need it */
 void logf_(int level, const char *fmt, ...) { (void)level; (void)fmt; }
+
+static wake_t W;
+static void step(uint32_t now) { if (wake_step(&W, update_wait, now)) update_poll(now); }
 
 /* run the check with a stand-in command, let the state machine settle, then
  * report whether an update is on offer (and which). */
@@ -21,7 +25,7 @@ static int run_check(const char *cmd, const char *running, char *ver, size_t cap
     int i;
     update_set_cmd(cmd);
     update_config(1, running);
-    for (i = 0; i < 80; i++) { update_poll((uint32_t)(i * 10)); nap_ms(5); }
+    for (i = 0; i < 80; i++) { step((uint32_t)(i * 10)); nap_ms(5); }
     return update_available(ver, cap);
 }
 
@@ -66,9 +70,9 @@ int main(void)
         int i;
         update_set_cmd("sleep 0.1; printf 'version=9.9.9\\n'");
         update_config(0, "0.5.2"); update_config(1, "0.5.2");
-        update_poll(10);
+        step(10);
         update_config(0, "0.5.2");
-        for (i = 0; i < 60; i++) { update_poll(20u + (uint32_t)i * 10u); nap_ms(5); }
+        for (i = 0; i < 60; i++) { step(20u + (uint32_t)i * 10u); nap_ms(5); }
         CHECK(!update_available(ver, sizeof ver));
     }
 

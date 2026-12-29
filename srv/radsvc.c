@@ -10,7 +10,7 @@
 
 static radius_t R;
 static int inited, on, rnd_fd = -1;
-static uint32_t now, nas_ip;
+static uint32_t nas_ip;
 static cfg_t was;                       /* the [radius] in force, for the log */
 static struct {
     srv_t   *s;
@@ -129,11 +129,12 @@ static int on_login(void *ctx, srv_t *s, const ppp_login_t *l)
         logf_(CFG_LOG_WARN, "%sRADIUS: no random numbers for the request: the local list decides", who(port, w));
         return PPP_CHECK_LOCAL;
     }
-    if (radius_ask(&R, port, &q, ra, now) < 0) {
+    if (radius_ask(&R, port, &q, ra, loop_ms) < 0) {
         logf_(CFG_LOG_WARN, "%sRADIUS: this %s login cannot be sent (no socket, or too long):"
               " the local list decides", who(port, w), method_name(l->method));
         return PPP_CHECK_LOCAL;
     }
+    loop_changed = 1;           /* its answer is waited for */
     P[port].serial = l->serial;
     P[port].method = l->method;
     logf_(CFG_LOG_DEBUG, "%sRADIUS: a %s login sent", who(port, w), method_name(l->method));
@@ -193,15 +194,23 @@ void radsvc_apply(const cfg_t *c)
 
 void radsvc_set_nas(uint32_t lan_addr) { nas_ip = lan_addr; }
 
+static int call_check(int i) { return P[i].s && P[i].s->tel.hold_answer && P[i].s->tel.state == TEL_CONNECTING; }
+
+void radsvc_wait(wake_t *w)
+{
+    int i;
+    for (i = 0; i < CFG_PORTS; i++) if (call_check(i) != P[i].checking) wake_in(w, 0);
+    if (inited) radius_wait(&R, w);
+}
+
 void radsvc_poll(uint32_t now_ms)
 {
     int i;
-    now = now_ms;
     for (i = 0; i < CFG_PORTS; i++) {
         srv_t *s = P[i].s;
         int owner = CFG_PORTS+i;
         if (!s) continue;
-        if (!s->tel.hold_answer || s->tel.state != TEL_CONNECTING) {
+        if (!call_check(i)) {
             if (P[i].checking) radius_cancel(&R, owner);
             P[i].checking = 0;
         } else if (!P[i].checking) {
@@ -211,7 +220,7 @@ void radsvc_poll(uint32_t now_ms)
             l.method = RADIUS_CALL_CHECK;
             l.user = (const uint8_t *)s->tel.dialed; l.ulen = strlen(s->tel.dialed);
             l.value = (const uint8_t *)"";
-            if (!on || !R.require_ma || random16(ra) < 0 || radius_ask(&R, owner, &q, ra, now) < 0) {
+            if (!on || !R.require_ma || random16(ra) < 0 || radius_ask(&R, owner, &q, ra, now_ms) < 0) {
                 s->tel.hold_answer = 0; s->tel.will_busy = 1;
             } else P[i].checking = 1;
         }

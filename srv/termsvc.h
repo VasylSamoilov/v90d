@@ -9,13 +9,15 @@
 #define V90D_TERMSVC_H
 #include <stddef.h>
 #include <stdint.h>
+#include "wake.h"
 
 /* any port has the menu ([services] menu, on a PPP service) */
 void termsvc_want(int on);
 /* octets from the caller of port ctx (an srv_t *) while it is in the menu */
 void termsvc_from_modem(void *ctx, const uint8_t *oct, size_t n);
-/* every block: the menus, the directory's loading */
+/* the menus, block by block; the directory's loading */
 void termsvc_poll(uint32_t now_ms);
+void termsvc_wait(wake_t *w);
 /* Who's online on the status page and the menu: what port k's call is doing */
 const char *termsvc_where(int k);
 

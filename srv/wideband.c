@@ -35,7 +35,7 @@ int wideband_should_write(int cur, int target) { return cur >= 0 && cur != targe
 enum { CHECK = 0, WRITE, VERIFY, REST };
 static struct {
     char     path[200];
-    int      state, word, now, target, failed, known;
+    int      state, word, now, target, failed, known, none;     /* none: no driver */
     uint32_t rest_ms;
     int      asked;             /* the word's request is with the driver */
     int      begun; uint32_t from_ms;   /* the word is being dealt with, since when */
@@ -108,6 +108,15 @@ static int answer(const char *path, unsigned addr, uint32_t *val)
     return 0;
 }
 
+void wideband_wait(int port, int want, int idle, wake_t *w)
+{
+    if (port < 0 || port > 1 || P[port].none || (!idle && P[port].state != WRITE)) return;
+    if (P[port].state != REST) wake_in(w, WAKE_BLOCK_MS);
+    else if (P[port].now != !!want) wake_in(w, 0);
+    /* the standard filter, once read back, needs no second look: a restart of the part loads it */
+    else if (want || P[port].failed) wake_at(w, P[port].rest_ms + RECHECK_MS);
+}
+
 void wideband_poll(int port, int want, int idle, uint32_t now_ms)
 {
     char req[40];
@@ -121,7 +130,8 @@ void wideband_poll(int port, int want, int idle, uint32_t now_ms)
         P[port].state = CHECK;
         P[port].word = 0;
     }
-    if (find(port)) { give_up(port, want, now_ms, "no line driver"); return; }
+    P[port].none = find(port) != 0;
+    if (P[port].none) { give_up(port, want, now_ms, "no line driver"); return; }
     if (P[port].word == 0) {
         P[port].match = 3;
         if (P[port].state == CHECK) P[port].target = want;

@@ -193,6 +193,8 @@ int job_kill(job_t *j)
 static pid_t dying[16];
 static int n_dying;
 
+int job_dying(void) { return n_dying; }
+
 void job_reap(void)
 {
     int i, st;

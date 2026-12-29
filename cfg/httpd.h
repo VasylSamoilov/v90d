@@ -130,6 +130,7 @@
 #include "status.h"
 #include "settings.h"
 #include "firmware.h"
+#include "wake.h"
 
 #define HTTPD_MAX_CONN     4
 #define HTTPD_SESSIONS     4      /* logins at a time; one more replaces the one unused the longest */
@@ -422,6 +423,8 @@ int httpd_adopt_from(httpd_t *h, int fd, uint32_t peer, uint32_t now_ms);
 /* One step: accept what is waiting, move every connection along as far as
  * it goes without blocking, enforce the deadlines. */
 void httpd_poll(httpd_t *h, uint32_t now_ms);
+/* When httpd_poll() has something to do: a connection, or a time limit. */
+void httpd_wait(const httpd_t *h, wake_t *w);
 
 /* Number of connections in the table. */
 int httpd_active(const httpd_t *h);

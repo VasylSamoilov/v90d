@@ -9,11 +9,13 @@
 #include <stdarg.h>
 #include <time.h>
 #include "test.h"
+#include "waketest.h"
 
 srv_t S[PORTS];
 int n_ports = 1;
 const char *lan_if = "lo", *spec_dir = "/tmp";
 int tun_fd[PORTS] = { -1, -1 }, net_dirty;
+uint32_t loop_ms;
 char tun_name[PORTS][16] = { "ppp0", "ppp1" };
 static char last[256];                          /* the last line logged */
 void logf_(int level, const char *fmt, ...)
@@ -24,11 +26,13 @@ void logf_(int level, const char *fmt, ...)
 }
 
 static uint32_t now;
+static wake_t W;
+static void step(uint32_t ms) { loop_ms = now += ms; if (wake_step(&W, netsvc_wait, now)) netsvc_poll(now); }
 static void nap(void) { struct timespec t = { 0, 10 * 1000000L }; nanosleep(&t, NULL); }
 /* n seconds of the daemon's clock, with a little real time for the children */
-static void run(int n) { while (n--) { now += 1000; netsvc_poll(now); nap(); } }
+static void run(int n) { while (n--) { step(1000); nap(); } }
 /* days of the daemon's clock, an hour a poll */
-static void days(int n) { int h; for (h = 0; h < 24 * n; h++) { now += 3600000u; netsvc_poll(now); } }
+static void days(int n) { int h; for (h = 0; h < 24 * n; h++) step(3600000u); }
 
 int main(void)
 {

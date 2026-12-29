@@ -264,6 +264,18 @@ void termsvc_from_modem(void *ctx, const uint8_t *oct, size_t n)
     t->key_at = t->m.now;
 }
 
+void termsvc_wait(wake_t *w)
+{
+    int k;
+    if (ld.phase) wake_in(w, WAKE_BLOCK_MS);
+    else if (ld.want && bbslink_lists_gen() != ld.loaded_gen && !any_menu()) wake_in(w, 0);
+    for (k = 0; k < n_ports; k++) {
+        uint32_t a; int online;
+        if (srv_link(&S[k], &a, &online) == SRV_LINK_MENU || bbslink_operator(k)) wake_in(w, WAKE_BLOCK_MS);
+        else if (T[k].on) wake_in(w, 0);
+    }
+}
+
 void termsvc_poll(uint32_t now)
 {
     int k;

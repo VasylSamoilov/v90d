@@ -9,6 +9,7 @@
 #define V90D_RADSVC_H
 #include <stdint.h>
 #include "srv.h"
+#include "wake.h"
 
 /* port (0 or 1)'s logins go through here from its next call on */
 void radsvc_attach(srv_t *s, int port);
@@ -17,8 +18,9 @@ void radsvc_attach(srv_t *s, int port);
 void radsvc_apply(const cfg_t *c);
 /* the box's LAN address for NAS-IP-Address, 0 = not known (not sent) */
 void radsvc_set_nas(uint32_t lan_addr);
-/* every block: what came from the server, what is due again, what is over */
+/* what came from the server, what is due again, what is over */
 void radsvc_poll(uint32_t now_ms);
+void radsvc_wait(wake_t *w);
 /* at the end */
 void radsvc_stop(void);
 

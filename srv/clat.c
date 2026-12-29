@@ -1,5 +1,6 @@
 /* The callers' IPv4 over IPv6 on the box (clat.h). Ours; written for this project. */
 #include <errno.h>
+#include <poll.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -19,9 +20,9 @@
 static const uint8_t CLAT96[16] = { 0xfd, 0x00, 0x09, 0x0d, 0xc1, 0xa7, 0, 0, 0, 0, 0, 0 };
 
 static struct {
-    int want, up, fd, v4;
+    int want, up, fd, v4, run;  /* run: the times below hold */
     char lan[16];
-    uint32_t next_route, next_try, now_s;
+    uint32_t next_route, next_try;
     secs_t   s;
     uint8_t pref64[16]; int pref64_len;
     xlat_t x;
@@ -33,12 +34,14 @@ static struct {
 
 void clat_init(void) { C.fd = -1; C.v4 = 1; }
 
+static uint32_t now_s(void) { return secs_count(&C.s, loop_ms); }
+
 xlat_t *clat_xlat(void) { return C.up ? &C.x : NULL; }
 
 uint32_t clat_standin(const uint8_t v6[16])
 {
     if (!C.up || bbsdial_is_self6(v6) || !bbsdial_is_public6(v6)) return 0;
-    return xlat_pool_get(&C.x, v6, C.now_s);
+    return xlat_pool_get(&C.x, v6, now_s());
 }
 int clat_up(void) { return C.up; }
 int clat_v4_route(void) { return C.v4; }
@@ -101,12 +104,22 @@ static void bring_up(uint32_t now)
     C.up = 1;
 }
 
+void clat_wait(wake_t *w)
+{
+    const ra6_info *r = ra6_now();
+    if (!C.want || (!C.up && !r->pref64_len)) { if (C.run) wake_in(w, 0); return; }
+    if (!C.run || r->pref64_len != C.pref64_len || memcmp(r->pref64, C.pref64, 16) != 0) { wake_in(w, 0); return; }
+    wake_at(w, C.next_route);
+    if (!C.up) wake_at(w, C.next_try);
+    wake_fd(w, C.fd, POLLIN);
+}
+
 void clat_poll(uint32_t now)
 {
     const ra6_info *r = ra6_now();
     int i;
-    C.now_s = secs_count(&C.s, now);
-    if (!C.want) { C.next_route = C.next_try = C.next_log = now; return; }          /* wanted later: at once */
+    if (!C.want || (!C.up && !r->pref64_len)) { C.run = 0; C.pref64_len = 0; return; }     /* nothing to translate to */
+    if (!C.run) { C.run = 1; C.next_route = C.next_try = C.next_log = now; }                /* at once */
     if ((int32_t)(now - C.next_route) >= 0) {
         int v4 = v4_route();
         C.next_route = now + ROUTE_MS;
@@ -148,7 +161,7 @@ void clat_poll(uint32_t now)
         int p;
         ssize_t r6 = tun_read(C.fd, in, sizeof in);
         if (r6 <= 0) break;
-        if (xlat_6to4(&C.x, in, (size_t)r6, C.out, sizeof C.out, &n, C.now_s) != XLAT_OUT) { C.n_drop++; continue; }
+        if (xlat_6to4(&C.x, in, (size_t)r6, C.out, sizeof C.out, &n, now_s()) != XLAT_OUT) { C.n_drop++; continue; }
         C.n_back++;
         dst = (uint32_t)C.out[16] << 24 | (uint32_t)C.out[17] << 16 | (uint32_t)C.out[18] << 8 | C.out[19];
         for (p = 0; p < n_ports; p++)
@@ -170,7 +183,7 @@ int clat_from_caller(int p, const uint8_t *pkt, size_t len)
         if (C.v4) return 0;                                 /* the box has IPv4 out: as IPv4 */
         if (!bbsdial_is_public(dst)) return 0;              /* the box itself, the LAN: as IPv4, never NAT64 */
     }
-    r = xlat_4to6(&C.x, pkt, len, C.out, sizeof C.out, &n, C.now_s);
+    r = xlat_4to6(&C.x, pkt, len, C.out, sizeof C.out, &n, now_s());
     if (r == XLAT_OUT) {
         C.n_out++;
         if (tun_write(C.fd, C.out, n) < 0) { C.n_werr++; S[p].status.rx_errors++; }

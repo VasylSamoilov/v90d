@@ -198,9 +198,16 @@ static void sl_stun_send(struct sat_link *l)
  * matchmaking on, and hands the address back over a pipe; the loop never
  * waits for it. A call that comes before it is known is ended. */
 static pid_t stun_pid; static int stun_fd = -1; static uint32_t stun_next;
+static int stun_timed;                          /* stun_next holds: not before it */
+static int stun_wanted(void)
+{
+    int k;
+    for (k = 0; k < n_ports; k++) if (S[k].cfg.service == CFG_SERVICE_SATURN && S[k].cfg.sat_match) return 1;
+    return 0;
+}
 static void sl_stun_poll(uint32_t now_ms)
 {
-    int k, want = 0, pp[2];
+    int pp[2];
     if (stun_pid > 0) {
         uint8_t a[4]; ssize_t r = read(stun_fd, a, sizeof a);
         if (r == 4) stun_ip = (uint32_t)a[0] << 24 | (uint32_t)a[1] << 16 | (uint32_t)a[2] << 8 | a[3];
@@ -211,10 +218,9 @@ static void sl_stun_poll(uint32_t now_ms)
         }
         return;
     }
-    if (stun_ip) return;
-    for (k = 0; k < n_ports; k++) if (S[k].cfg.service == CFG_SERVICE_SATURN && S[k].cfg.sat_match) want = 1;
-    if (!want) { stun_next = now_ms; return; }  /* wanted later: at once */
-    if ((int32_t)(now_ms - stun_next) < 0) return;
+    if (stun_ip || !stun_wanted()) { stun_timed = 0; return; }     /* wanted later: at once */
+    if (stun_timed && (int32_t)(now_ms - stun_next) < 0) return;
+    stun_timed = 1;
     stun_next = now_ms + 60000;                 /* not found: again in a minute */
     if (pipe2(pp, O_CLOEXEC | O_NONBLOCK) < 0) return;
     stun_pid = fork();
@@ -418,6 +424,12 @@ static void sl_relay(int k, uint32_t now_ms)
     if (now_ms - l->heard >= SL_SILENT_MS) sl_over(k, "the other player is gone");
 }
 
+static int sl_kind(int k)
+{
+    uint32_t addr; int on, kind = srv_link(&S[k], &addr, &on);
+    return kind == SATURN_WAIT || kind == SATURN_CALL || kind == SATURN_MATCH_WAIT || kind == SATURN_MATCH_CALL;
+}
+
 void satlink_poll(uint32_t now_ms)
 {
     int k;
@@ -427,7 +439,7 @@ void satlink_poll(uint32_t now_ms)
         struct sat_link *l = &sl[k]; uint32_t addr = 0; int on = 0, kind = srv_link(&S[k], &addr, &on);
         struct sockaddr_in sa; socklen_t sl_n; ssize_t r;
 
-        if (kind != SATURN_WAIT && kind != SATURN_CALL && kind != SATURN_MATCH_WAIT && kind != SATURN_MATCH_CALL) {
+        if (!sl_kind(k)) {
             /* a bulletin board or service call is bbslink.c's */
             if (l->st != SL_IDLE) { sl_close(l); l->st = SL_IDLE; }
             continue;
@@ -496,6 +508,19 @@ void satlink_poll(uint32_t now_ms)
         default:        /* SL_OVER: until the call has ended */
             break;
         }
+    }
+}
+
+void satlink_wait(wake_t *w)
+{
+    int k;
+    if (stun_pid > 0) wake_fd(w, stun_fd, POLLIN);
+    else if (!stun_ip && stun_wanted()) { if (stun_timed) wake_at(w, stun_next); else wake_in(w, 0); }
+    else if (stun_timed) wake_in(w, 0);
+    for (k = 0; k < 2; k++) if (bye_job[k].pid > 0) wake_in(w, WAKE_CHILD_MS);
+    for (k = 0; k < n_ports; k++) {
+        if (sl_kind(k)) wake_in(w, WAKE_BLOCK_MS);
+        else if (sl[k].st != SL_IDLE) wake_in(w, 0);
     }
 }
 

@@ -28,12 +28,14 @@
 #include <stdint.h>
 #include "config.h"
 #include "faxstore.h"
+#include "wake.h"
 
 #define FAXPOST_FIRST_MS  5000u
 #define FAXPOST_STALL_MS  90000u        /* nothing taken and nothing said for so long: given up */
 
-/* in each block; s NULL: there is no store */
+/* s NULL: there is no store */
 void faxpost_poll(const cfg_t *c, faxstore_t *s, uint32_t now_ms, int lines_free);
+void faxpost_wait(const faxstore_t *s, int lines_free, wake_t *w);
 /* what the list says of a fax: "Sent", ... into buf; "" while nothing is
  * sent anywhere */
 const char *faxpost_state(const fax_t *f, uint32_t now_ms, char *buf, size_t cap);

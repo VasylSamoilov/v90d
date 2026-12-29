@@ -15,6 +15,7 @@
 #include <unistd.h>
 #include "test.h"
 #include "httpd.h"
+#include "../../srv/test/waketest.h"
 #include "vpn.h"
 #include "settings.h"
 #include "page.h"
@@ -27,7 +28,14 @@ static int      got_eof;
 
 /* ---- client side ----------------------------------------------------------- */
 
-static void step_h(httpd_t *h, int n) { while (n-- > 0) { httpd_poll(h, now); now++; } }
+static httpd_t *wh;
+static void web_wait(wake_t *w) { httpd_wait(wh, w); }
+static void step_h(httpd_t *h, int n)
+{
+    static wake_t w;
+    if (wh != h) memset(&w, 0, sizeof w);
+    for (wh = h; n-- > 0; now++) if (wake_step(&w, web_wait, now)) httpd_poll(h, now);
+}
 static void step(int n) { step_h(&H, n); }
 
 static int count_fds(void)

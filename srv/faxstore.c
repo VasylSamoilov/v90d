@@ -275,13 +275,26 @@ static void one_row(void *user, const uint8_t *row, int bad)
     ((faxstore_t *)user)->c_rows++;
 }
 
+/* the first page whose rows are to be counted, FAX_PAGES: none */
+static uint16_t uncounted(const faxstore_t *s)
+{
+    uint16_t k;
+    for (k = 0; k < FAX_PAGES; k++) if (s->page[k].state != FAX_PAGE_FREE && s->page[k].rows < 0 && s->page[k].octets) break;
+    return k;
+}
+
+int fax_counting(const faxstore_t *s)
+{
+    return s->mem && s->dec && (s->c_page != FAX_NONE || uncounted(s) != FAX_PAGES);
+}
+
 void fax_count_step(faxstore_t *s)
 {
     fax_page_t *p; uint32_t left = COUNT_OCTETS; uint16_t k;
     s->c_rows = 0;
     if (!s->mem || !s->dec) return;
     if (s->c_page == FAX_NONE) {
-        for (k = 0; k < FAX_PAGES; k++) if (s->page[k].state != FAX_PAGE_FREE && s->page[k].rows < 0 && s->page[k].octets) break;
+        k = uncounted(s);
         if (k == FAX_PAGES || v90mfax_dec_init(s->dec, s->page[k].coding, s->page[k].width, one_row, s)) return;
         s->c_page = k; s->c_pos = 0; s->c_piece = s->page[k].first;
     }

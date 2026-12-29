@@ -9,8 +9,10 @@
 #ifndef V90D_WIDEBAND_H
 #define V90D_WIDEBAND_H
 #include <stdint.h>
-/* once per block; want: 1 for the wide filter; idle: every line on hook */
+#include "wake.h"
+/* one word a call; want: 1 for the wide filter; idle: every line on hook */
 void wideband_poll(int port, int want, int idle, uint32_t now_ms);
+void wideband_wait(int port, int want, int idle, wake_t *w);
 /* tests: the attribute file of a port instead of the driver's */
 void wideband_set_path(int port, const char *path);
 

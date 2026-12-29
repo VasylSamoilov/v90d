@@ -8,6 +8,7 @@
 #include <unistd.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <time.h>
 #include <sys/mman.h>
@@ -38,7 +39,7 @@ static uint16_t lport[2];           /* 0: that service is off (cfg [dialout]) */
 static const char *const KIND[2] = { "telnet, RFC 2217", "raw" };
 static size_t out_n;
 static int out_lost;
-static uint32_t listen_retry_ms;
+static uint32_t listen_retry_ms; static int listen_retry;    /* a listener is missing: tried again at listen_retry_ms */
 static const char *cap_path; static int cap_fd = -1; static long cap_n;
 static int invert;                  /* dialsvc_invert: the line's samples negated */
 
@@ -242,6 +243,19 @@ static void client_gone(const char *why)
     dialout_host_gone(&F->d);
 }
 
+static int listener_missing(void) { return (lport[0] && lst[0] < 0) || (lport[1] && lst[1] < 0); }
+
+void dialsvc_wait(wake_t *w)
+{
+    if (lfd < 0) return;
+    if (!listener_missing()) { if (listen_retry) wake_in(w, 0); }
+    else if (listen_retry) wake_at(w, listen_retry_ms);
+    else wake_in(w, 0);
+    wake_fd(w, lst[0], POLLIN);
+    wake_fd(w, lst[1], POLLIN);
+    if (cfd >= 0) wake_in(w, WAKE_BLOCK_MS);
+}
+
 void dialsvc_poll(uint32_t now_ms)
 {
     uint8_t in[512], data[512], rep[512 * 4];
@@ -249,13 +263,12 @@ void dialsvc_poll(uint32_t now_ms)
     int fd, ch, k;
 
     if (lfd < 0) return;
-    if (((lport[0] && lst[0] < 0) || (lport[1] && lst[1] < 0)) && (int32_t)(now_ms - listen_retry_ms) >= 0) {
-        listen_retry_ms = now_ms + 10000;   /* the LAN may come up later */
+    if (!listener_missing()) listen_retry = 0;
+    else if (!listen_retry || (int32_t)(now_ms - listen_retry_ms) >= 0) {
+        listen_retry = 1; listen_retry_ms = now_ms + 10000;     /* the LAN may come up later */
         for (k = 0; k < 2; k++)
             if (lport[k] && lst[k] < 0 && (lst[k] = listen_lan(lport[k])) >= 0)
                 logf_(CFG_LOG_INFO, "dial-out modem: TCP port %u on %s (%s)", lport[k], lan_if, KIND[k]);
-    } else if (!(lport[0] && lst[0] < 0) && !(lport[1] && lst[1] < 0)) {
-        listen_retry_ms = now_ms;           /* none to try again: the next one that fails, at once */
     }
     /* a host connecting, on either port */
     for (k = 0; k < 2; k++) {

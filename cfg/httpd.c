@@ -1809,6 +1809,19 @@ int httpd_adopt_from(httpd_t *h, int fd, uint32_t peer, uint32_t now_ms)
     return i;
 }
 
+void httpd_wait(const httpd_t *h, wake_t *w)
+{
+    int i;
+    wake_fd(w, h->listen_fd, POLLIN);
+    for (i = 0; i < HTTPD_MAX_CONN; i++) {
+        const httpd_conn_t *c = &h->conn[i];
+        if (c->state == HC_FREE) continue;
+        if (c->state == HC_WAIT) { wake_in(w, WAKE_BLOCK_MS); continue; }
+        wake_fd(w, c->fd, (short)(c->state == HC_SEND ? POLLOUT : POLLIN));
+        wake_at(w, c->deadline);
+    }
+}
+
 void httpd_poll(httpd_t *h, uint32_t now_ms)
 {
     struct pollfd p[HTTPD_MAX_CONN + 1];

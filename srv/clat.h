@@ -13,6 +13,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "xlat.h"
+#include "wake.h"
 
 #define CLAT_IF "clat0"
 
@@ -22,8 +23,9 @@
 void clat_init(void);
 /* [network] ipv6 and the LAN interface */
 void clat_want(int on, const char *lan_if);
-/* every block: coming up, the IPv4 route, packets for the callers */
+/* coming up, the IPv4 route, packets for the callers */
 void clat_poll(uint32_t now_ms);
+void clat_wait(wake_t *w);
 /* a caller's IPv4 packet on port p: 1 if the translator took it (sent on,
  * answered, or dropped), 0 if it goes out as IPv4 */
 int  clat_from_caller(int p, const uint8_t *pkt, size_t len);

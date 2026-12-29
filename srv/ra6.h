@@ -11,6 +11,7 @@
 #define V90D_RA6_H
 #include <stddef.h>
 #include <stdint.h>
+#include "wake.h"
 
 #define RA6_DNS_MAX 3
 
@@ -35,8 +36,9 @@ void ra6_expire(ra6_info *in, uint32_t now_s);
 /* --- the daemon's side --- */
 /* listen on ifname (NULL or off: stop) */
 void ra6_want(const char *ifname, int on);
-/* every block: the advertisements, a solicitation now and then, the box's resolv.conf */
+/* the advertisements, a solicitation now and then, the box's resolv.conf */
 void ra6_poll(uint32_t now_ms);
+void ra6_wait(wake_t *w);
 const ra6_info *ra6_now(void);
 /* Bring the resolv.conf at file (or the file it links to) up to date with
  * in's name servers: DHCP's lines, then RA6_MARK and ours. It is written

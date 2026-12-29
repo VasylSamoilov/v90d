@@ -147,6 +147,12 @@ void update_poll(uint32_t now_ms)
     close(fd);
 }
 
+void update_wait(wake_t *w)
+{
+    if (ud.job.pid > 0) wake_in(w, WAKE_CHILD_MS);
+    else if (enabled && check_cmd[0] && running[0]) { if (ud.started) wake_at(w, ud.next_ms); else wake_in(w, 0); }
+}
+
 void update_config(int on, const char *running_version)
 {
     int was = enabled;
