@@ -22,6 +22,7 @@ static ppp_t S;
 /* MPPE keys injected after ppp_init (this harness authenticates with PAP,
  * which does not derive them; MS-CHAPv2 would). inject_mppe turns it on. */
 static int inject_mppe;
+static uint8_t inj_must, inj_lens;   /* with them: what the login says of encryption */
 static int peer_vj;          /* the peer asks for VJ header compression in IPCP */
 static uint8_t inj_s[16], inj_r[16];
 
@@ -164,6 +165,8 @@ static void up_mru(const ppp_config_t *c, unsigned mru)
         memcpy(S.mppe_recv, inj_r, 16);
         memcpy(S.mppe_short_send, inj_s, 8);     /* as MS-CHAPv2 has them (RFC 3079 3.3) */
         memcpy(S.mppe_short_recv, inj_r, 8);
+        S.login_mppe = inj_must;
+        S.login_lens = inj_lens;
     }
     ppp_hdlc_rx_init(&dec, PPP_HDLC_BUF);
     dec.rx_accm = 0;
@@ -2120,11 +2123,9 @@ static void test_mppe_on_request(void)
     CHECK_EQ_I(status()->comp_tx, PPP_COMP_MPPE);
     CHECK_EQ_I(status()->comp_rx, PPP_COMP_MPPE);
 
-    /* (e) MPPE and MPPC asked in one request: Windows XP with "Require data
-     * encryption" and software compression on asks 0xe1, Windows 98 0x21,
-     * and both hang up (error 742) on a Nak toward MPPC alone; XP does not
-     * ask twice. We do not do both at once: a caller that asks for MPPE at
-     * all gets MPPE (Windows' optional encryption asks for MPPC only) */
+    /* (e) MPPE and MPPC asked in one request, by a client that hangs up on
+     * a Nak toward MPPC alone. We do not do both at once: a client that asks
+     * for MPPE at all gets MPPE */
     {
         static const uint8_t xp_e1[6] = { 18, 6, 0, 0, 0, 0xe1 };
         base_cfg(&cfg);
@@ -2864,9 +2865,194 @@ static void test_mppe_required(void)
     CHECK_EQ_I(ppp_send_ip(&S, (const uint8_t *)"abcd", 4), PPP_ERR_DOWN);
 }
 
+static uint32_t opt18(const uint8_t *o)
+{
+    return (uint32_t)o[2] << 24 | (uint32_t)o[3] << 16 | (uint32_t)o[4] << 8 | o[5];
+}
+
+/* a session whose login brought keys, a requirement and the key lengths
+ * allowed; the settings are those of a port that encrypts on request */
+static void up_login(int must, unsigned lens)
+{
+    ppp_config_t cfg;
+    unsigned i;
+
+    for (i = 0; i < 16; i++) { inj_s[i] = (uint8_t)(i + 1); inj_r[i] = (uint8_t)(i + 101); }
+    base_cfg(&cfg);
+    cfg.comp = BOTH;
+    inject_mppe = 1;
+    inj_must = (uint8_t)must; inj_lens = (uint8_t)lens;
+    up(&cfg);
+    inject_mppe = 0;
+    inj_must = inj_lens = 0;
+}
+
+/* The login itself requires encryption, or allows only some key lengths */
+static void test_mppe_by_login(void)
+{
+    static const uint8_t h128[6] = { 18, 6, 0x01, 0, 0, 0x40 }, h40[6] = { 18, 6, 0x01, 0, 0, 0x20 };
+    static const uint8_t l40[6] = { 18, 6, 0, 0, 0, 0x20 }, all[6] = { 18, 6, 0x01, 0, 0, 0xe0 };
+    static const uint8_t s128[6] = { 18, 6, 0, 0, 0, 0x40 }, h56[6] = { 18, 6, 0x01, 0, 0, 0x80 }, w98[6] = { 18, 6, 0, 0, 0, 0x71 };
+    static const uint8_t d15[4] = { O26(15) }, mppc[6] = { OMPPC };
+    static const uint8_t ip[40] = { 0x45, 0x00, 0x00, 0x28 };
+    frame_t *f;
+    unsigned k, sent;
+
+    /* required: our request is MPPE from the first, nothing goes in the
+     * clear, compression alone is refused, and MPPE comes up */
+    up_login(1, 0);
+    CHECK(scr_new && same(&scr, h128, 6));
+    CHECK_EQ_I(ppp_send_ip(&S, ip, sizeof ip), PPP_ERR_DOWN);
+    ip_count = 0;
+    push(PPP_PROTO_IP, ip, sizeof ip);
+    CHECK_EQ_I(ip_count, 0);
+    push_cp(P_CCP, PPP_CONF_REQ, 5, d15, 4);
+    pull();
+    CHECK(find(P_CCP, PPP_CONF_REJ) != NULL);
+    push_cp(P_CCP, PPP_CONF_REQ, 6, mppc, 6);
+    pull();
+    f = find(P_CCP, PPP_CONF_NAK);
+    CHECK(f && same(f, s128, 6));
+    push_cp(P_CCP, PPP_CONF_REQ, 7, h128, 6);
+    push_cp(P_CCP, PPP_CONF_ACK, scr.d[1], scr.d + 4, scr.n - 4);
+    pull();
+    ppp_tick(&S, 10);
+    pull();
+    CHECK_EQ_I(status()->end_reason, PPP_END_NONE);
+    CHECK_EQ_I(status()->comp_tx, PPP_COMP_MPPE);
+    CHECK_EQ_I(status()->comp_rx, PPP_COMP_MPPE);
+
+    /* required, and the caller will not: it has no CCP, it rejects the
+     * option, or it never answers. The link ends each time, with nothing
+     * sent in the clear */
+    for (k = 0; k < 3; k++) {
+        up_login(1, 0);
+        sent = status()->counters.tx_ip;
+        CHECK(scr_new);
+        if (k == 0) {
+            uint8_t rej[2 + 10] = { 0x80, 0xfd };
+            memcpy(rej + 2, scr.d, 10);
+            push_cp(PPP_PROTO_LCP, 8, 9, rej, sizeof rej);
+        } else if (k == 1) {
+            push_cp(P_CCP, PPP_CONF_REJ, scr.d[1], scr.d + 4, scr.n - 4);
+            pull();
+            push_cp(P_CCP, PPP_CONF_ACK, scr.d[1], scr.d + 4, scr.n - 4);
+            push_cp(P_CCP, PPP_CONF_REQ, 30, NULL, 0);
+        } else {
+            unsigned ms;
+            for (ms = 0; ms < 3000u * 12u && status()->end_reason == PPP_END_NONE; ms += 100) {
+                (void)ppp_send_ip(&S, ip, sizeof ip);
+                ppp_tick(&S, 100);
+                pull();
+                CHECK(find(PPP_PROTO_IP, 0) == NULL);
+            }
+        }
+        pull();
+        ppp_tick(&S, 10);
+        pull();
+        CHECK_EQ_I(status()->end_reason, PPP_END_ENCRYPT_REQUIRED);
+        CHECK_EQ_I(status()->counters.tx_ip, sent);
+    }
+
+    /* 40-bit keys only: ours asks for them, and a caller that offers all
+     * three lengths gets them */
+    up_login(1, PPP_MPPE_LEN_40);
+    CHECK(scr_new && same(&scr, h40, 6));
+    push_cp(P_CCP, PPP_CONF_REQ, 5, all, 6);
+    pull();
+    f = find(P_CCP, PPP_CONF_NAK);
+    CHECK(f && same(f, h40, 6));
+    push_cp(P_CCP, PPP_CONF_REQ, 6, h40, 6);
+    push_cp(P_CCP, PPP_CONF_ACK, scr.d[1], scr.d + 4, scr.n - 4);
+    pull();
+    ppp_tick(&S, 10);
+    pull();
+    CHECK_EQ_I(status()->end_reason, PPP_END_NONE);
+    CHECK_EQ_I(status()->comp_tx, PPP_COMP_MPPE);
+    CHECK_EQ_I(status()->counters.mppe_keybits, 40);
+
+    /* 56-bit keys are named only to a caller that has asked for them. 40 and
+     * 56 allowed: ours asks for 40 */
+    up_login(1, PPP_MPPE_LEN_40 | PPP_MPPE_LEN_56);
+    CHECK(scr_new && same(&scr, h40, 6));
+    push_cp(P_CCP, PPP_CONF_REQ, 5, all, 6);
+    pull();
+    f = find(P_CCP, PPP_CONF_NAK);
+    CHECK(f && same(f, h56, 6));
+    /* only 56 allowed, and a caller that has none: the option is rejected and
+     * the link ends; k 1: a caller that never sends a request */
+    for (k = 0; k < 2; k++) {
+        unsigned ms;
+        up_login(1, PPP_MPPE_LEN_56);
+        CHECK(!scr_new);
+        if (k == 0) {
+            push_cp(P_CCP, PPP_CONF_REQ, 5, w98, 6);
+            pull();
+            CHECK(find(P_CCP, PPP_CONF_REJ) != NULL && find(P_CCP, PPP_CONF_NAK) == NULL);
+        }
+        for (ms = 0; ms < 3000u * 12u && status()->end_reason == PPP_END_NONE; ms += 100) {
+            if (scr_new) CHECK_EQ_I((long)scr.n, 4);
+            CHECK(ppp_send_ip(&S, ip, sizeof ip) != 0);
+            ppp_tick(&S, 100);
+            pull();
+        }
+        CHECK_EQ_I(status()->end_reason, PPP_END_ENCRYPT_REQUIRED);
+    }
+    /* and one that has them, at once or in its second request */
+    for (k = 0; k < 2; k++) {
+        up_login(1, PPP_MPPE_LEN_56);
+        if (k) { push_cp(P_CCP, PPP_CONF_REQ, 4, w98, 6); pull(); }
+        push_cp(P_CCP, PPP_CONF_REQ, 5, all, 6);
+        pull();
+        f = find(P_CCP, PPP_CONF_NAK);
+        CHECK(f && same(f, h56, 6));
+        CHECK(scr_new && scr.n == 10 && (opt18(scr.d + 4) & 0xe0) == 0x80);
+        push_cp(P_CCP, PPP_CONF_REQ, 6, h56, 6);
+        push_cp(P_CCP, PPP_CONF_ACK, scr.d[1], scr.d + 4, scr.n - 4);
+        pull();
+        ppp_tick(&S, 10);
+        CHECK_EQ_I(status()->comp_tx, PPP_COMP_MPPE);
+        CHECK_EQ_I(status()->counters.mppe_keybits, 56);
+    }
+
+    /* encryption on request, 128-bit keys only: a caller that asks for
+     * 40-bit gets a Nak to 128, and if it has no more than 40 the link ends
+     * and is never in the clear */
+    up_login(0, PPP_MPPE_LEN_128);
+    push_cp(P_CCP, PPP_CONF_REQ, 5, l40, 6);
+    pull();
+    f = find(P_CCP, PPP_CONF_NAK);
+    CHECK(f && same(f, s128, 6));
+    CHECK(scr_new && same(&scr, s128, 6));
+    CHECK_EQ_I(ppp_send_ip(&S, ip, sizeof ip), PPP_ERR_DOWN);
+    for (k = 0; k < 400 && status()->end_reason == PPP_END_NONE; k++) {
+        if (scr_new) {
+            scr_new = 0;
+            if (scr.n > 4) push_cp(P_CCP, PPP_CONF_NAK, scr.d[1], l40, 6);
+            else push_cp(P_CCP, PPP_CONF_ACK, scr.d[1], NULL, 0);
+        }
+        push_cp(P_CCP, PPP_CONF_REQ, (uint8_t)(k + 6), l40, 6);
+        ppp_tick(&S, 100);
+        pull();
+        CHECK(find(P_CCP, PPP_CONF_ACK) == NULL);
+        CHECK(ppp_send_ip(&S, ip, sizeof ip) != 0);
+    }
+    CHECK_EQ_I(status()->end_reason, PPP_END_ENCRYPT_REQUIRED);
+
+    /* a caller that asks for no encryption is served as before */
+    up_login(0, PPP_MPPE_LEN_128);
+    push_cp(P_CCP, PPP_CONF_REQ, 5, d15, 4);
+    pull();
+    push_cp(P_CCP, PPP_CONF_ACK, scr.d[1], scr.d + 4, scr.n - 4);
+    pull();
+    CHECK_EQ_I(status()->comp_tx, PPP_COMP_DEFLATE);
+    CHECK_EQ_I(ppp_send_ip(&S, ip, sizeof ip), 0);
+}
+
 int main(void)
 {
     test_negotiation();
+    test_mppe_by_login();
     test_mppe();
     test_mppe_required();
     test_mppe_edges();

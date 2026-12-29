@@ -367,6 +367,7 @@ static void lcp_down(ppp_fsm_t *f)
     ppp_wipe(p->login_val, sizeof p->login_val);
     p->mppe_have = 0;
     p->mppe_v1 = 0;
+    p->login_mppe = p->login_lens = 0;
     p->mppe_started = 0;
     p->enc_wait_ms = 0;
     /* the keys of this login do not outlive it */
@@ -435,7 +436,7 @@ static int lcp_ext_code(ppp_fsm_t *f, uint8_t code, uint8_t id,
             /* the peer has no CCP: the link goes on uncompressed -- unless
              * we require encryption, which only CCP can bring */
             ppp_fsm_protocol_rejected(&p->ccp);
-            if (p->cfg.encrypt)
+            if (mppe_need(p))
                 request_close(p, PPP_END_ENCRYPT_REQUIRED);
         } else if (proto == PPP_PROTO_COMP) {
             /* it will not take compressed datagrams after all */

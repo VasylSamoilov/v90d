@@ -50,8 +50,8 @@ the caller Acks governs what we send.
   login was MS-CHAP (v1 or v2, so the keys are in hand), gets MPPE, MPPC's
   bit asked as well or not: we do not do both at once, and Windows XP with
   "Require data encryption" and software compression on asks 0xe1,
-  Windows 98 0x21 (or 0x31), and both hang up (error 742) on a Nak toward
-  MPPC alone (0.14.0 did that, taking such a request for "optional").
+  Windows 98 0x71 (0x31 with the 40-bit driver), and XP hangs up (error 742)
+  on a Nak toward MPPC alone.
   Windows' unticked "Require data encryption" asks MPPC only (0x01), with
   or without "Require encrypted password", and keeps compression. That
   request ranks above any compression in it. With the keys in hand CCP waits (a
@@ -378,6 +378,10 @@ RFC 2759 / 3078 / 3079 (MS-CHAPv2 and MPPE):
     test_short_vectors; its 40-bit initial key is RFC 3079 3.5's), and
     `srv/test/ns_pppd.c` runs a `require-mppe-40` call against the
     kernel's `ppp_mppe`.
+    56-bit alone is never named, in a request or a Nak, to a peer that has
+    not named it itself (Windows 98 has no such keys). Where a login allows
+    40 and 56 we ask for 40 first; where it allows only 56 our request waits
+    for the peer's, and the option of a peer without them is Rejected.
 30a. Stateful MPPE (H clear; RFC 3078 7.2, 8.2), per direction, which is
     the only mode a Windows client does on a modem or PPPoE link (issue #6;
     Windows does stateless on its VPN links only). We ask for stateless
@@ -480,7 +484,7 @@ and the behaviour described in it:
 - with encryption, it authenticates with MS-CHAP (v1 on Windows 98),
   requests option 18 with stateful MPPE (H clear; 0x60 for "require",
   0x40 for "maximum strength"; with software compression on XP asks 0xe1,
-  Windows 98 0x21), Naks our stateless request down to
+  Windows 98 0x71, or 0x31 with the 40-bit driver), Naks our stateless request down to
   stateful, derives the same keys, and sends every IP packet encrypted with
   the ENCRYPT bit and a rising coherency count (30a). This was learnt the
   hard way: 0.8.0 offered stateless only and no Windows caller could

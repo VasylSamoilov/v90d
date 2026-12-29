@@ -396,7 +396,7 @@ int negotiate(ppp_t *p, ppp_fsm_t *f, judge_fn judge,
 
 void network_start(ppp_t *p)
 {
-    if (p->cfg.encrypt && !p->mppe_have) {
+    if (mppe_need(p) && !p->mppe_have) {
         /* encryption required, but the login gave no MPPE keys (it was not
          * MS-CHAPv2): nothing could ever be carried, so do not open IPCP */
         request_close(p, PPP_END_ENCRYPT_REQUIRED);
@@ -408,7 +408,7 @@ void network_start(ppp_t *p)
     /* RFC 1962 section 2: CCP belongs to the Network-Layer Protocol phase */
     p->cw_tried = 0;
     p->cw_want_h = 1;           /* stateless first, as pppd asks */
-    p->mppe_key = MPPE_BIT_S;   /* 128-bit until the peer shows it has less */
+    p->mppe_key = mppe_first(p);    /* 128-bit until the peer shows it has less */
     p->mppe_floor = 0;          /* no request from the peer yet */
     p->mppe_asked = 0;
     p->ccp_switch = 0;
@@ -417,11 +417,12 @@ void network_start(ppp_t *p)
     p->enc_wait_ms = 0;
     p->ccp_wait_ms = 0;
     if (ccp_wanted(p)) {
-        if (p->mppe_have && !p->cfg.encrypt)
+        if (p->mppe_have && (!mppe_need(p) || !p->mppe_key))
             /* encryption on request: wait (a Restart period at most) for
              * the caller's request, so that ours can be MPPE if it asks
              * for it -- pppd with require-mppe ends the link on a server
-             * whose first request is anything else */
+             * whose first request is anything else. The same where only
+             * 56-bit keys are allowed (mppe_first). */
             p->ccp_wait_ms = p->ccp.restart_ms ? p->ccp.restart_ms : 3000;
         else
             ccp_start(p);

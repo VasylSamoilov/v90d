@@ -37,6 +37,37 @@ static uint32_t mppe_best(uint32_t v)
     return v & MPPE_BIT_S ? MPPE_BIT_S : v & MPPE_BIT_M ? MPPE_BIT_M : v & MPPE_BIT_L ? MPPE_BIT_L : 0;
 }
 
+/* encryption required: by the settings, or by this login */
+int mppe_need(const ppp_t *p)
+{
+    return p->cfg.encrypt || p->login_mppe;
+}
+
+/* the key length bits this login may use */
+static uint32_t mppe_allowed(const ppp_t *p)
+{
+    unsigned l = p->login_lens;
+
+    return !l ? MPPE_KEYS : (l & PPP_MPPE_LEN_128 ? MPPE_BIT_S : 0) |
+                            (l & PPP_MPPE_LEN_56 ? MPPE_BIT_M : 0) |
+                            (l & PPP_MPPE_LEN_40 ? MPPE_BIT_L : 0);
+}
+
+/* the length we ask for until the peer shows what it has. 56-bit keys are
+ * named only to a peer that has named them, since some have no such keys:
+ * where nothing else is allowed it is 0, and nothing is asked for yet. */
+uint32_t mppe_first(const ppp_t *p)
+{
+    return mppe_best(mppe_allowed(p) & ~MPPE_BIT_M);
+}
+
+/* the compressors that may be agreed: none where encryption is required,
+ * since compression alone would leave the packets in the clear */
+static unsigned comp_allowed(const ppp_t *p)
+{
+    return mppe_need(p) ? 0 : p->cfg.comp;
+}
+
 /* The peer has shown which key lengths it has. Its own Configure-Request
  * says so with authority: the length becomes the strongest it offers (and
  * that is the floor from then on). A Nak (one frame anyone on the line
@@ -45,9 +76,9 @@ static uint32_t mppe_best(uint32_t v)
  * for 128-bit is not talked down to 40. */
 static void mppe_settle(ppp_t *p, uint32_t v, int request)
 {
-    uint32_t best = mppe_best(v & MPPE_KEYS);
+    uint32_t best = mppe_best(v & mppe_allowed(p));
     if (!best)
-        return;
+        return;                 /* nothing in it that this login may use */
     if (request) {
         /* the floor only ever rises: a later request that claims less
          * than an earlier one offered (one injected, say) changes nothing */
@@ -71,10 +102,9 @@ int ccp_wanted(const ppp_t *p)
 
 /* On request: does this option-18 value ask for encryption? It names an
  * MPPE key length, and the keys are in hand. MPPC asked as well does not
- * change that: Windows XP with "Require data encryption" and software
- * compression asks 0xe1, Windows 98 0x21, and both hang up (error 742) when
- * Nak'd toward MPPC alone; Windows' optional encryption asks for MPPC only.
- * We do not do both at once, so such a caller gets MPPE. */
+ * change that: a client may ask for both at once and hang up when it is
+ * Nak'd toward MPPC alone, and one that leaves encryption to us asks for
+ * MPPC only. We do not do both at once, so such a client gets MPPE. */
 static int mppe_asks(const ppp_t *p, uint32_t v)
 {
     return (v & MPPE_KEYS) && p->mppe_have;
@@ -85,14 +115,14 @@ static int mppe_asks(const ppp_t *p, uint32_t v)
  * of an MS-CHAPv2 login either way */
 static int mppe_want(const ppp_t *p)
 {
-    return p->mppe_have && (p->cfg.encrypt || p->mppe_asked);
+    return p->mppe_have && (mppe_need(p) || p->mppe_asked);
 }
 
 /* nothing in the clear: encryption required, a caller that has asked for
  * it, or MPPE that has run (a CCP gone down must not leave the clear) */
 int mppe_hold(const ppp_t *p)
 {
-    return p->cfg.encrypt || (p->mppe_asked && p->mppe_have) || p->mppe_started;
+    return mppe_need(p) || (p->mppe_asked && p->mppe_have) || p->mppe_started;
 }
 
 unsigned cw_bit(unsigned opt)
@@ -114,13 +144,13 @@ static void ccp_pick(ppp_t *p)
     if (p->cfg.comp_no_rx && !mppe_want(p))
         return;
     /* MPPE, when it is wanted, before any compression: the caller asked */
-    if (mppe_want(p) && !(p->cw_tried & cw_bit(CCP_OPT_MPPC))) {
+    if (mppe_want(p) && p->mppe_key && !(p->cw_tried & cw_bit(CCP_OPT_MPPC))) {
         p->cw_opt = CCP_OPT_MPPC;
         return;
     }
     for (i = 0; i < 3; i++) {
         unsigned opt = order[i];
-        int want = (p->cfg.comp & comp_of(opt)) != 0;
+        int want = (comp_allowed(p) & comp_of(opt)) != 0;
         if (mppe_want(p))
             want = 0;               /* MPPE or nothing */
         if (want && !(p->cw_tried & cw_bit(opt))) {
@@ -211,8 +241,14 @@ static int ccp_judge(ppp_t *p, uint8_t type, const uint8_t *val, size_t vlen,
                  * link) gets asked for the same from now on: it would Nak
                  * stateless down to it anyway */
                 p->cw_want_h = 0;
-            if (vlen == 4)
+            if (vlen == 4) {
+                uint32_t before = p->mppe_key;
                 mppe_settle(p, v, 1);
+                if (!before && p->mppe_key)
+                    p->ccp_switch = 1;      /* now ours can ask for it */
+            }
+            if (!p->mppe_key)
+                return PPP_CONF_REJ;        /* no length to name in a Nak */
             if (vlen == 4 && (v & ~MPPE_BIT_H) == p->mppe_key) {
                 p->cpend_opt = type;
                 p->cpend_wbits = 0;
@@ -230,7 +266,7 @@ static int ccp_judge(ppp_t *p, uint8_t type, const uint8_t *val, size_t vlen,
         }
         /* plain MPPC is a downgrade when encryption is required: only when
          * we are not encrypting do we accept compression alone */
-        if (!p->cfg.encrypt && (p->cfg.comp & PPP_COMP_MPPC) && v == MPPC_BIT) {
+        if ((comp_allowed(p) & PPP_COMP_MPPC) && v == MPPC_BIT) {
             p->cpend_opt = type;
             p->cpend_wbits = 0;
             p->cpend_mppe = 0;
@@ -272,11 +308,11 @@ static int ccp_recv_cr(ppp_fsm_t *f, const uint8_t *opts, size_t len,
     while (ppp_fsm_next_option(opts, len, &pos, &type, &val, &vlen)) {
         int r = 0;
 
-        if (type == CCP_OPT_DEFLATE && (p->cfg.comp & PPP_COMP_DEFLATE)) r = 3;
-        else if (type == CCP_OPT_DEFLATE_DRAFT && (p->cfg.comp & PPP_COMP_DEFLATE)) r = 2;
+        if (type == CCP_OPT_DEFLATE && (comp_allowed(p) & PPP_COMP_DEFLATE)) r = 3;
+        else if (type == CCP_OPT_DEFLATE_DRAFT && (comp_allowed(p) & PPP_COMP_DEFLATE)) r = 2;
         else if (type == CCP_OPT_MPPC && vlen == 4 && mppe_asks(p, get32(val))) r = 4;  /* encryption first */
         else if (type == CCP_OPT_MPPC && vlen == 4 &&
-                 ((p->cfg.comp & PPP_COMP_MPPC) || mppe_want(p))) r = 1;
+                 ((comp_allowed(p) & PPP_COMP_MPPC) || mppe_want(p))) r = 1;
         if (r > rank) {
             rank = r;
             p->cchosen = type;
@@ -401,7 +437,7 @@ static void ccp_up(ppp_fsm_t *f)
         p->cnt.comp_tx_wbits = p->cnt.comp_rx_wbits = 0;
         return;
     }
-    if (p->cfg.encrypt) {
+    if (mppe_need(p)) {
         /* encryption is required but MPPE was not agreed both ways: fail
          * closed. Never fall back to compression or cleartext -- end the
          * link instead of carrying the caller's traffic unencrypted. */

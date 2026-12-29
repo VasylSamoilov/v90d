@@ -1573,6 +1573,69 @@ static void test_pending_chap(void)
     CHECK_EQ_I(status()->counters.auth_why, PPP_AUTH_WHY_FORMAT);
 }
 
+/* an accept from elsewhere that requires encryption: refused where the
+ * login makes no keys, held to MPPE where it does, and gone with the login */
+static void test_pending_mppe_required(void)
+{
+    static const uint8_t ip[20] = { 0x45, 0, 0, 20 };
+    ppp_config_t c;
+    ppp_login_keys_t k;
+    frame_t *ch;
+    int i;
+
+    for (i = 0; i < 4; i++) {
+        memset(&k, 0, sizeof k);
+        k.mppe_required = 1;
+        k.mppe_lens = PPP_MPPE_LEN_40 | PPP_MPPE_LEN_128;
+        pending_cfg(&c, i == 0 ? PPP_AUTH_PAP : i == 1 ? PPP_AUTH_CHAP : PPP_AUTH_MSCHAPV2);
+        start(&c);
+        lcp_up(peer_lcp, sizeof peer_lcp);
+        ch = find(PPP_PROTO_CHAP, 1);
+        if (i == 0) {
+            pap_request(7, "zed", "elsewhere");
+        } else {
+            CHECK(ch != NULL);
+            if (!ch) return;
+            if (i == 1) chap_answer(ch, "zed", "elsewhere");
+            else mschap2_answer_as(ch, "zed", "zed", "elsewhere");
+            k.has_resp = 1;
+            memcpy(k.auth_resp, "S=0123456789ABCDEF0123456789ABCDEF01234567", 42);
+            k.has_keys = i == 3;
+        }
+        ppp_auth_done(&S, asked.serial, PPP_LOGIN_ACCEPT, &k);
+        ppp_tick(&S, 10);
+        pull();
+        if (i < 3) {                                /* no keys: PAP, CHAP, MS-CHAPv2 without them */
+            CHECK_EQ_I(status()->end_reason, PPP_END_ENCRYPT_REQUIRED);
+            CHECK(find(PPP_PROTO_IPCP, 0) == NULL);
+        } else {
+            CHECK_EQ_I(status()->end_reason, PPP_END_NONE);
+            CHECK_EQ_I(status()->phase, PPP_PHASE_NETWORK);
+            ipcp_up();
+            CHECK_EQ_I(ppp_send_ip(&S, ip, sizeof ip), PPP_ERR_DOWN);
+            CHECK_EQ_I(S.login_mppe, 1);
+            CHECK_EQ_I(S.login_lens, PPP_MPPE_LEN_40 | PPP_MPPE_LEN_128);
+        }
+    }
+    /* the caller negotiates LCP again: the next login starts without it */
+    push_cp(PPP_PROTO_LCP, PPP_CONF_REQ, 9, peer_lcp, sizeof peer_lcp);
+    pull();
+    CHECK_EQ_I(S.login_mppe, 0);
+    CHECK_EQ_I(S.login_lens, 0);
+    /* a reject leaves the login to the user table, and nothing required */
+    memset(&k, 0, sizeof k);
+    k.mppe_required = 1;
+    pending_cfg(&c, PPP_AUTH_PAP);
+    start(&c);
+    lcp_up(peer_lcp, sizeof peer_lcp);
+    pap_request(7, "alice", "wonderland");
+    ppp_auth_done(&S, asked.serial, PPP_LOGIN_REJECT, &k);
+    ppp_tick(&S, 10);
+    pull();
+    CHECK_EQ_I(status()->end_reason, PPP_END_NONE);
+    CHECK_EQ_I(status()->phase, PPP_PHASE_NETWORK);
+}
+
 static void test_encrypt_needs_keys(void)
 {
     ppp_config_t c;
@@ -2957,6 +3020,7 @@ int main(void)
     test_pap();
     test_pending_pap();
     test_pending_chap();
+    test_pending_mppe_required();
     test_ipcp();
     test_data_and_lcp_codes();
     test_bare_control_octets();

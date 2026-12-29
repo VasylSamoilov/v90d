@@ -134,6 +134,8 @@ extern const ppp_fsm_ops_t ipcp_ops;
 
 /* ppp_ccp.c */
 int ccp_wanted(const ppp_t *p);
+int mppe_need(const ppp_t *p);
+uint32_t mppe_first(const ppp_t *p);
 int mppe_hold(const ppp_t *p);
 unsigned cw_bit(unsigned opt);
 void ccp_renegotiate(ppp_t *p);

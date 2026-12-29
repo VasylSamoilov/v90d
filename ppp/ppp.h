@@ -164,7 +164,15 @@ typedef struct {
     uint8_t lm_key[8], nt_key[16];   /* MS-CHAP v1: the LAN Manager hash's first 8
                                         octets and the NT hash's hash (RFC 2548
                                         MS-CHAP-MPPE-Keys) */
+    /* what the check says of this user's encryption, with or without keys */
+    uint8_t mppe_required;     /* the link must run MPPE or end, as with
+                                  ppp_config_t.encrypt (RFC 2548 2.4.4) */
+    uint8_t mppe_lens;         /* the key lengths allowed, PPP_MPPE_LEN_*;
+                                  0 = any (RFC 2548 2.4.5) */
 } ppp_login_keys_t;
+#define PPP_MPPE_LEN_40   1u
+#define PPP_MPPE_LEN_56   2u
+#define PPP_MPPE_LEN_128  4u
 /* the verdicts of ppp_auth_done, and ppp_counters_t.auth_via */
 #define PPP_LOGIN_LOCAL     0  /* (auth_via) checked here alone */
 #define PPP_LOGIN_ACCEPT    1  /* accepted elsewhere: keys as given. For
@@ -251,7 +259,9 @@ typedef struct {
                                   strongest of 56 and 40 a peer without them
                                   has (Windows 9x/ME); stateless asked for
                                   first, stateful taken when the peer wants it
-                                  (a Windows client on a modem). Default off. */
+                                  (a Windows client on a modem). Default off.
+                                  A login checked elsewhere can require MPPE
+                                  for its caller alone (ppp_login_keys_t). */
     uint8_t  comp_no_rx;       /* nonzero: compress what we send only; ask
                                   the peer for nothing */
     uint8_t  deflate_wbits;    /* Deflate window we ask the peer to use
@@ -435,6 +445,8 @@ typedef struct ppp {
                                   is the send key (RFC 3079), so both directions
                                   run the same RC4 keystream, which is weak
                                   (Windows 98 has nothing better) */
+    uint8_t  login_mppe;       /* this login must encrypt (ppp_login_keys_t) */
+    uint8_t  login_lens;       /* the MPPE key lengths it may use, 0 = any */
     /* a login with check_cb (ppp_login_t): its answer is awaited */
     uint8_t  login_wait;
     uint8_t  login_id;         /* the identifier our answer will carry */
