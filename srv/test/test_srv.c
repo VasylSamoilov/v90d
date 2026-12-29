@@ -2112,6 +2112,19 @@ static const st_call_t *operator_ended(uint32_t number, int answered)
     return h;
 }
 
+/* the PPP trace of a call: the packets, those of the end (LCP Terminate-Request
+ * and Terminate-Ack), and how many came with another number of finished calls
+ * than the call began with */
+static uint32_t traced_call;
+static int traced, traced_ends, traced_astray;
+static void count_trace(void *ctx, int out, uint32_t ms, uint16_t proto, const uint8_t *pkt, size_t pn, size_t len)
+{
+    (void)out; (void)ms; (void)len;
+    traced++;
+    if (proto == PPP_PROTO_LCP && pn && (pkt[0] == 5 || pkt[0] == 6)) traced_ends++;
+    if (ctx != &S || S.status.calls_total != traced_call) traced_astray++;
+}
+
 /* The Hang up button of Status > Lines (srv_operator_hangup): a call with
  * PPP up, one still training, one in the terminal menu, one ringing and one
  * at dial tone. Nothing to end on hook, and another port's srv_t is not
@@ -2133,6 +2146,8 @@ static void test_operator_hangup(void)
     CHECK_EQ_I(S.status.can_hang_up, 0);
 
     /* PPP up; settings saved meanwhile wait for on hook, as after any call */
+    srv_set_ppp_trace(&S, count_trace);
+    traced_call = S.status.calls_total; traced = traced_ends = traced_astray = 0;
     place_call("5551234", 6000);
     start_modem(0, "alice", "wonderland");
     CHECK(wait_ip(20000) > 0);
@@ -2149,6 +2164,9 @@ static void test_operator_hangup(void)
     CHECK_EQ_I(S.cfg.rings, 0);                         /* still the call's settings */
     h = operator_ended(1, 1);
     CHECK(h && h->modulation == ST_MOD_V22BIS && h->down_bps == 2400);
+    /* every PPP packet, the last too, is traced before the call is counted */
+    CHECK(traced > 10 && traced_ends >= 2); CHECK_EQ_I(traced_astray, 0);
+    CHECK(h && h->number == traced_call + 1u);
     CHECK_EQ_I(S.cfg.rings, 4);                         /* on hook: the saved ones */
     srv_reconfigure(&S, &c);
 

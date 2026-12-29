@@ -1226,6 +1226,13 @@ event.
   retrains the call began, as its log says; `null` when no modem ran).
   The status page's Line section has the same as "Retraining" and
   "Retrains", and a line's box a "Retraining" row while it retrains.
+- `GET /ppp/status` and `/ppp/status2` show the PPP of line 1 and 2: the
+  session, a table of what each side asked for and what came of it, and the
+  counters. After the call it shows the last call. `GET
+  /ppp/log?port=P&call=N` has that table for a listed call and its control
+  packets (`&group=G` one protocol's), and `/ppp/log.txt?port=P&call=N` is the
+  same as a file. The log is held in memory, without passwords, challenges or
+  keys; it has the name of a user whose login was accepted.
 - `GET /config` is the redacted canonical config as plain text.
 
 A call record (`st_call_t`) carries, next to what the modem and PPP made of
@@ -1340,6 +1347,7 @@ included.
 |---|---|
 | `GET` or `HEAD` on `/`, `/calls`, `/status.json`, `/config` (query string ignored) | 200 |
 | `GET` or `HEAD` on `/calls/log`, `/calls/log.json` with `port=N&call=M` | 200, or 404 when there is no such log |
+| `GET` or `HEAD` on `/ppp/log`, `/ppp/log.txt` with `port=P&call=N` | 200, or 404 when there is no such log |
 | `GET` or `HEAD` on `/live.json`, `/live.txt` with `port=N` | 200, or 404 when there is no such line; `/live.txt` also 404 while no call has its values |
 | `GET` or `HEAD` on `/calls/spec` with `port=N&call=M` | 200 with the call's start-up picture, 404 when none is kept, 400 when the address names no call |
 | `GET` or `HEAD` on `/settings` | 200, or 401 (below) |

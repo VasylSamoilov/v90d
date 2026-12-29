@@ -19,6 +19,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include "sbuf.h"
 
 #define STATUS_NAME_MAX   63
 #define STATUS_MAX_CALLS  20
@@ -430,6 +431,9 @@ void status_add_call(status_t *s, const st_call_t *call);
 /* i-th most recent call (0 = newest), NULL when i >= number kept */
 const st_call_t *status_call(const status_t *s, unsigned i);
 
+/* how a call ended, for people (HTML) */
+void status_outcome(sbuf_t *b, const st_call_t *c);
+
 int status_render_html(const status_t *s, char *buf, size_t cap);
 /* The same page for a box with two ports: both ports' state at a glance,
  * links between the two views (/ and /port2), then everything else about
@@ -445,6 +449,8 @@ void status_model(const char *model);
 /* says whether a received fax is still kept: its call then links to its log.
  * NULL, the default: no such links. */
 void status_faxes(int (*kept)(uint32_t id));
+/* the same for the PPP log of call `number` of port 1 or 2 (/ppp/log) */
+void status_ppp_logs(int (*kept)(int port, uint32_t number));
 /* The page of the last calls: the newest STATUS_HISTORY finished calls of
  * both ports in one table, newest first (by the time they began; port 1
  * first when two began in the same second), each with the port it came in

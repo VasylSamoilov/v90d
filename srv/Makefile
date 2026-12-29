@@ -55,7 +55,7 @@ $(OBJ_ARM)/_/%.o: ../%.c $(HDRS)
 	@mkdir -p $(@D)
 	$(ARM_CC) $(CFLAGS) $(INC) -c -o $@ $<
 
-DAEMON_SRC := main.c wideband.c ../fw/drv/rxband.c job.c faxsvc.c faxpost.c dcnowsvc.c logout.c diagjson.c diagsvc.c radius.c radsvc.c webtv.c satlink.c bbslink.c lfile.c ppplog.c termsvc.c dialsvc.c acts.c actsvc.c l2tp.c dnsrelay.c ra6.c xlat.c clat.c update.c netsvc.c tun.c nat.c ../cfg/httpd.c ../cfg/settings.c ../cfg/firmware.c ../cfg/vpn.c ../cfg/dcprof.c $(CORE_SRC) $(TERM_SRC)
+DAEMON_SRC := main.c wideband.c ../fw/drv/rxband.c job.c faxsvc.c faxpost.c dcnowsvc.c logout.c diagjson.c diagsvc.c radius.c radsvc.c webtv.c satlink.c bbslink.c lfile.c ppplog.c ppppage.c termsvc.c dialsvc.c acts.c actsvc.c l2tp.c dnsrelay.c ra6.c xlat.c clat.c update.c netsvc.c tun.c nat.c ../cfg/httpd.c ../cfg/settings.c ../cfg/firmware.c ../cfg/vpn.c ../cfg/dcprof.c $(CORE_SRC) $(TERM_SRC)
 # the firmware's version, shown on the pages: one place, fw/VERSION
 VERSION := $(shell cat ../fw/VERSION 2>/dev/null || echo dev)
 DAEMON_DEF := -DV90D_VERSION='"$(VERSION)"'
@@ -234,7 +234,7 @@ test-ns: $(BUILD)/v90d-nstest $(BUILD)/ns_call test-ns-nat test-ns-upnp test-ns-
 	@rm -f $(BUILD)/ns_flash.bin
 	@$(MAKE) -s test-ns-pppd
 
-test: $(BUILD)/test_l2tp $(BUILD)/test_reports $(BUILD)/test_srv $(BUILD)/test_tickwork $(BUILD)/test_rig $(BUILD)/test_orig $(BUILD)/test_dialout $(BUILD)/test_rfc2217 $(BUILD)/test_update $(BUILD)/test_acts $(BUILD)/test_dnsrelay $(BUILD)/test_ra6 $(BUILD)/test_xlat $(BUILD)/test_webtv $(BUILD)/test_wideband $(BUILD)/test_radius $(BUILD)/test_radsvc $(DIAGSVC_TEST) $(BUILD)/test_logout $(BUILD)/test_job $(BUILD)/test_dcnowsvc $(BUILD)/test_tun $(BUILD)/test_nat $(BUILD)/test_dialsvc $(BUILD)/test_ppplog $(BUILD)/test_lfile $(BUILD)/test_netsvc $(BUILD)/test_satlink $(BUILD)/test_faxstore $(BUILD)/test_faxsvc $(BUILD)/test_faxpost $(BUILD)/test_faxdec $(BUILD)/test_fax
+test: $(BUILD)/test_l2tp $(BUILD)/test_reports $(BUILD)/test_srv $(BUILD)/test_tickwork $(BUILD)/test_rig $(BUILD)/test_orig $(BUILD)/test_dialout $(BUILD)/test_rfc2217 $(BUILD)/test_update $(BUILD)/test_acts $(BUILD)/test_dnsrelay $(BUILD)/test_ra6 $(BUILD)/test_xlat $(BUILD)/test_webtv $(BUILD)/test_wideband $(BUILD)/test_radius $(BUILD)/test_radsvc $(DIAGSVC_TEST) $(BUILD)/test_logout $(BUILD)/test_job $(BUILD)/test_dcnowsvc $(BUILD)/test_tun $(BUILD)/test_nat $(BUILD)/test_dialsvc $(BUILD)/test_ppplog $(BUILD)/test_ppppage $(BUILD)/test_lfile $(BUILD)/test_netsvc $(BUILD)/test_satlink $(BUILD)/test_faxstore $(BUILD)/test_faxsvc $(BUILD)/test_faxpost $(BUILD)/test_faxdec $(BUILD)/test_fax
 	./$(BUILD)/test_l2tp
 	./$(BUILD)/test_faxstore
 	./$(BUILD)/test_faxsvc
@@ -270,6 +270,7 @@ endif
 	./$(BUILD)/test_dialout
 	./$(BUILD)/test_dialsvc
 	./$(BUILD)/test_ppplog
+	./$(BUILD)/test_ppppage
 	./$(BUILD)/test_radius
 	./$(BUILD)/test_radsvc
 # the same tests under AddressSanitizer and UndefinedBehaviorSanitizer, in a
@@ -282,7 +283,7 @@ ASAN_FLAGS ?= -fsanitize=address,undefined -fno-omit-frame-pointer -O1 -g -Wno-e
 test-asan:
 	@UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 $(MAKE) BUILD=build-asan CFLAGS="$(CFLAGS) $(ASAN_FLAGS)" test
 
-test-arm: $(BUILD)/arm_test_l2tp $(BUILD)/arm_test_srv $(BUILD)/arm_test_tickwork $(BUILD)/arm_test_rig $(BUILD)/arm_test_orig $(BUILD)/arm_test_dialout $(BUILD)/arm_test_rfc2217 $(BUILD)/arm_test_update $(BUILD)/arm_test_acts $(BUILD)/arm_test_dnsrelay $(BUILD)/arm_test_ra6 $(BUILD)/arm_test_xlat $(BUILD)/arm_test_webtv $(BUILD)/arm_test_wideband $(BUILD)/arm_test_radius $(BUILD)/arm_test_radsvc $(BUILD)/arm_test_logout $(BUILD)/arm_test_job $(BUILD)/arm_test_dcnowsvc $(BUILD)/arm_test_tun $(BUILD)/arm_test_nat $(BUILD)/arm_test_dialsvc $(BUILD)/arm_test_ppplog $(BUILD)/arm_test_lfile $(BUILD)/arm_test_netsvc $(BUILD)/arm_test_satlink $(BUILD)/arm_test_faxstore $(BUILD)/arm_test_faxsvc $(BUILD)/arm_test_fax
+test-arm: $(BUILD)/arm_test_l2tp $(BUILD)/arm_test_srv $(BUILD)/arm_test_tickwork $(BUILD)/arm_test_rig $(BUILD)/arm_test_orig $(BUILD)/arm_test_dialout $(BUILD)/arm_test_rfc2217 $(BUILD)/arm_test_update $(BUILD)/arm_test_acts $(BUILD)/arm_test_dnsrelay $(BUILD)/arm_test_ra6 $(BUILD)/arm_test_xlat $(BUILD)/arm_test_webtv $(BUILD)/arm_test_wideband $(BUILD)/arm_test_radius $(BUILD)/arm_test_radsvc $(BUILD)/arm_test_logout $(BUILD)/arm_test_job $(BUILD)/arm_test_dcnowsvc $(BUILD)/arm_test_tun $(BUILD)/arm_test_nat $(BUILD)/arm_test_dialsvc $(BUILD)/arm_test_ppplog $(BUILD)/arm_test_ppppage $(BUILD)/arm_test_lfile $(BUILD)/arm_test_netsvc $(BUILD)/arm_test_satlink $(BUILD)/arm_test_faxstore $(BUILD)/arm_test_faxsvc $(BUILD)/arm_test_fax
 	$(QEMU) ./$(BUILD)/arm_test_l2tp
 	$(QEMU) ./$(BUILD)/arm_test_faxstore
 	$(QEMU) ./$(BUILD)/arm_test_faxsvc
@@ -310,6 +311,7 @@ test-arm: $(BUILD)/arm_test_l2tp $(BUILD)/arm_test_srv $(BUILD)/arm_test_tickwor
 	$(QEMU) ./$(BUILD)/arm_test_dialout
 	$(QEMU) ./$(BUILD)/arm_test_dialsvc
 	$(QEMU) ./$(BUILD)/arm_test_ppplog
+	$(QEMU) ./$(BUILD)/arm_test_ppppage
 	$(QEMU) ./$(BUILD)/arm_test_radius
 	$(QEMU) ./$(BUILD)/arm_test_radsvc
 $(BUILD)/test_dialout: test/test_dialout.c $(CORE_OBJ) $(SIM_OBJ) $(HDRS)
@@ -332,6 +334,13 @@ $(BUILD)/test_ppplog: test/test_ppplog.c ppplog.c ppptext.c ../cfg/sbuf.c $(HDRS
 $(BUILD)/arm_test_ppplog: test/test_ppplog.c ppplog.c ppptext.c ../cfg/sbuf.c $(HDRS)
 	@mkdir -p $(BUILD)
 	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_ppplog.c ppptext.c ../cfg/sbuf.c $(LDLIBS)
+# the PPP pages
+$(BUILD)/test_ppppage: test/test_ppppage.c ppppage.c ppplog.c $(CORE_OBJ) $(SIM_OBJ) $(HDRS)
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) $(INC) -o $@ test/test_ppppage.c $(CORE_OBJ) $(SIM_OBJ) $(LDLIBS)
+$(BUILD)/arm_test_ppppage: test/test_ppppage.c ppppage.c ppplog.c $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(HDRS)
+	@mkdir -p $(BUILD)
+	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_ppppage.c $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(LDLIBS)
 # the network services and the match server's side, their programs stood in
 # for (each test includes its .c and looks at its state)
 NETSVC_SRC := nat.c job.c tun.c webtv.c ../cfg/vpn.c

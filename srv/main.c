@@ -81,6 +81,8 @@
 #include "bbslink.h"
 #include "termsvc.h"
 #include "dialsvc.h"
+#include "ppplog.h"
+#include "ppppage.h"
 #include "actsvc.h"
 #include "l2tp.h"
 #include "dnsrelay.h"
@@ -696,12 +698,24 @@ static const char *const tel_name[] = { "answered", "busy", "wrong number", "aba
 static const char *const mod_name[] = { "no carrier", "V.90", "V.34", "V.32bis", "V.22bis", "V.22", "V.21", "V.92", "Bell 103", "Bell 212A", "x2", "K56flex", "V.23", "HST", "V.FC", "V.32terbo", "V.32", "fax" };
 typedef char mod_names_whole[sizeof mod_name / sizeof mod_name[0] == ST_MOD_COUNT ? 1 : -1];
 
-/* each PPP control packet of a call, at debug level (set the log level to
- * debug to see a call's LCP, authentication, IPCP and CCP exchange) */
+/* memory for one more block of the PPP log: none is taken from the last megabyte */
+static int ppplog_spare(void)
+{
+    unsigned long kib = mem_available();
+    return !kib || kib >= 1024;
+}
+static int ppplog_kept(int port, uint32_t call)
+{
+    return ppplog_count(port - 1, call) != NULL;
+}
+
+/* each PPP control packet of a call: for the PPP log, and at debug level (set
+ * the log level to debug) for the system log */
 static void ppp_trace_log(void *ctx, int out, uint32_t ms, uint16_t proto, const uint8_t *pkt, size_t pn, size_t len)
 {
     char who[12] = "", t[300];
     unsigned port = (unsigned)((srv_t *)ctx - S) + 1u;
+    ppplog_add((int)port - 1, S[port - 1].status.calls_total + 1u, out, ms, proto, pkt, pn);
     if (log_level < CFG_LOG_DEBUG) return;
     if (n_ports > 1) snprintf(who, sizeof who, "port %u: ", port % 10u);
     srv_ppp_trace_text(out, ms, proto, pkt, pn, len, t, sizeof t);
@@ -1648,6 +1662,7 @@ int main(int argc, char **argv)
     if (i >= 0) { if (read(i, &seed, sizeof seed) != (ssize_t)sizeof seed) seed = 0; close(i); }
     if (!seed) seed = (uint32_t)time(NULL) ^ ((uint32_t)getpid() << 16);
 
+    ppplog_init(ppplog_spare);
     for (p = 0; p < n_ports; p++) {
         if (line_open(&line[p], line_spec[p]) < 0) { logf_(CFG_LOG_ERROR, "line %s: %s", line_spec[p], strerror(errno)); return 1; }
         cfg_for_port(&live, p, &view);
@@ -1702,6 +1717,13 @@ int main(int argc, char **argv)
     httpd_on_vpn(&H, netsvc_on_vpn, NULL);
     httpd_on_bbs(&H, bbslink_rows, NULL);
     httpd_on_diag(&H, diag_fill, NULL);
+    {
+        const srv_t *port[PORTS];
+        for (p = 0; p < PORTS; p++) port[p] = &S[p];
+        ppppage_init(port, n_ports);
+        httpd_on_ppp(&H, ppppage_render, NULL);
+        status_ppp_logs(ppplog_kept);
+    }
     { const char *sd = getenv("V90D_SPEC_DIR"); if (sd && sd[0]) spec_dir = sd; }
     callspec_clear(spec_dir);           /* the numbers begin again at 1 */
     httpd_spec_dir(&H, spec_dir);
@@ -1836,7 +1858,7 @@ int main(int argc, char **argv)
             }
             i = tun_busy[p] ? -1 : tun_fd[p];
             if (tun_watch[p] != i) { tun_watch[p] = i; fds_changed = 1; }
-            if (S[p].status.calls_total != calls_seen[p]) { calls_seen[p] = S[p].status.calls_total; log_last_call(p); feed_entropy(p); store_spec(p); rec_save(p, loop_ms); }
+            if (S[p].status.calls_total != calls_seen[p]) { calls_seen[p] = S[p].status.calls_total; ppppage_ended(p); log_last_call(p); feed_entropy(p); store_spec(p); rec_save(p, loop_ms); }
             line_settings(p);
             if (S[p].tel.state != TEL_ONHOOK || (port_was[p] & 15u) != TEL_ONHOOK || S[p].have_next) {
                 uint64_t now = port_state(&S[p]);

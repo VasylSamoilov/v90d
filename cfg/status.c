@@ -340,6 +340,8 @@ static void put_port(sbuf_t *b, int port)
 
 static int (*fax_kept)(uint32_t id);
 void status_faxes(int (*f)(uint32_t id)) { fax_kept = f; }
+static int (*ppp_kept)(int port, uint32_t number);
+void status_ppp_logs(int (*f)(int port, uint32_t number)) { ppp_kept = f; }
 
 static int has_log(const st_call_t *c)
 {
@@ -356,7 +358,7 @@ static void log_link(sbuf_t *b, const st_call_t *c, int port)
     sb_puts(b, "&amp;call="); sb_u64(b, c->number); sb_puts(b, "\" data-pop>");
 }
 
-static void outcome(sbuf_t *b, const st_call_t *c)
+void status_outcome(sbuf_t *b, const st_call_t *c)
 {
     if (!c) sb_puts(b, "&mdash;");
     else if (c->tel_result != ST_TEL_ANSWERED && !c->outgoing) sb_puts(b, name_of(tel_html, COUNT(tel_html), (long)c->tel_result));
@@ -389,10 +391,14 @@ static void put_call(sbuf_t *b, const st_call_t *c, int port)
     sb_puts(b, " bit/s\">");
     sb_puts(b, status_mod_name(c->modulation, c->down_bps));
     sb_puts(b, "</td><td>"); length_text(b, c->duration_s);
-    sb_puts(b, "</td><td>"); outcome(b, c);
+    sb_puts(b, "</td><td>"); status_outcome(b, c);
     sb_puts(b, "</td><td></td><td>");
     if (has_log(c)) { log_link(b, c, port); sb_puts(b, "Log</a>"); }
     else sb_putc(b, '-');
+    if (port != STATUS_PORT_FXO && ppp_kept && ppp_kept(port, c->number)) {
+        sb_puts(b, " &middot; <a href=\"/ppp/log?port="); sb_u64(b, (uint64_t)port);
+        sb_puts(b, "&amp;call="); sb_u64(b, c->number); sb_puts(b, "\">PPP</a>");
+    }
     sb_puts(b, "</td></tr>\n");
 }
 
@@ -1101,7 +1107,7 @@ static void line_row(sbuf_t *b, const status_t *s, int second)
     line_state(b, s);
     sb_puts(b, "</td><td>"); sb_puts(b, service_name(s));
     sb_puts(b, "</td><td>"); sb_u64(b, s->calls_total);
-    sb_puts(b, "</td><td>"); outcome(b, status_call(s, 0));
+    sb_puts(b, "</td><td>"); status_outcome(b, status_call(s, 0));
     sb_puts(b, "</td></tr>");
 }
 
@@ -1137,7 +1143,7 @@ static void recent(sbuf_t *b, const status_t *const *ports, const status_t *s)
         if (c->down_bps || c->up_bps) rates_text(b, c);
         else sb_puts(b, "&mdash;");
         sb_puts(b, "</td><td>"); length_text(b, c->duration_s);
-        sb_puts(b, "</td><td>"); outcome(b, c);
+        sb_puts(b, "</td><td>"); status_outcome(b, c);
         sb_puts(b, "</td></tr>\n");
     }
     if (rows == 0) sb_puts(b, "<tr><td colspan=\"6\">none yet</td></tr>\n");

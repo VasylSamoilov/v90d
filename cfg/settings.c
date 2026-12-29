@@ -639,7 +639,8 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
                    "<p><b>Server and client</b><br>The server is this device, the client the computer that connects.</p>"
                    "<p><b>Not offered</b><br>A client that asks for it is told no and goes on without it.</p>"
                    "<p><b>Encryption required</b><br>A client that does not encrypt is disconnected.</p>"
-                   "<p><b>WebTV, consoles, L2TP</b><br>They keep their own PPP settings.</p>"; break;
+                   "<p><b>WebTV, consoles, L2TP</b><br>They keep their own PPP settings.</p>"
+                   "<p><a href=/ppp/status>PPP status</a></p>"; break;
         case SETTINGS_SERVICES:
             help = "<p><b>Local numbers</b><br>Enter 3 to 15 digits or a pattern. Local entries take priority over Netstalgia. Line and BBS numbers are reserved.</p>"
                    "<p><b>Patterns</b><br>Start with _. X matches any digit, Z matches 1 to 9, N matches 2 to 9. Use [1-5] for a range and a final dot for one or more digits. Exact numbers win.</p>"

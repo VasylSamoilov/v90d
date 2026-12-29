@@ -161,6 +161,22 @@ static int code_of_n(const void *req, size_t n)
 }
 static int code_of(const char *req) { return code_of_n(req, strlen(req)); }
 
+/* the body of a page, empty if its answer is not 200 */
+static const char *got(const char *uri)
+{
+    char q[120]; const char *b;
+    snprintf(q, sizeof q, "GET %s HTTP/1.0\r\n\r\n", uri);
+    if (code_of(q) != 200 || !(b = strstr(resp, "\r\n\r\n"))) return "";
+    return b + 4;
+}
+/* a PPP page: what it was asked for; there is no log of call 9 */
+static int ppp_stub(void *ctx, int what, int port, uint32_t call, int group, char *buf, size_t cap)
+{
+    (void)ctx;
+    if (call == 9) return STATUS_NO_CALL;
+    return snprintf(buf, cap, "ppp %d %d %u %d", what, port, (unsigned)call, group);
+}
+
 static void fixture(void)
 {
     st_call_t call;
@@ -1489,8 +1505,29 @@ static void test_settings_origin(void)
     CHECK_EQ_I(code_of("GET /log HTTP/1.1\r\nHost: 10.0.0.7\r\n\r\n"), 200);
     CHECK_EQ_I(code_of("GET / HTTP/1.1\r\nHost: evil.example\r\n\r\n"), 200);     /* the status page tells no secrets */
     CHECK_EQ_I(sv.calls, calls);
+    /* the PPP pages: not there without their function; they name users */
+    CHECK_EQ_I(code_of("GET /ppp/status HTTP/1.0\r\n\r\n"), 404);
+    httpd_on_ppp(&H, ppp_stub, NULL);
+    {
+        static const char *const page[] = { "/ppp/status", "/ppp/status2", "/ppp/log?port=1&call=5", "/ppp/log.txt?port=1&call=5" };
+        char q[120]; int k;
+        for (k = 0; k < 4; k++) {
+            snprintf(q, sizeof q, "GET %s HTTP/1.1\r\nHost: evil.example\r\n\r\n", page[k]); CHECK_EQ_I(code_of(q), 403);
+            snprintf(q, sizeof q, "GET %s HTTP/1.1\r\nHost: 10.0.0.7\r\n\r\n", page[k]); CHECK_EQ_I(code_of(q), 200);
+        }
+    }
+    CHECK(!strcmp(got("/ppp/status"), "ppp 0 1 0 0")); CHECK(!strcmp(got("/ppp/status2"), "ppp 0 2 0 0"));
+    CHECK(!strcmp(got("/ppp/log?port=2&call=5"), "ppp 1 2 5 0")); CHECK(!strcmp(got("/ppp/log?group=3&call=5&port=1"), "ppp 1 1 5 3"));
+    CHECK(!strcmp(got("/ppp/log.txt?port=1&call=7"), "ppp 2 1 7 0")); CHECK(strstr(resp, "text/plain") != NULL);
+    CHECK_EQ_I(code_of("GET /ppp/log?port=1&call=9 HTTP/1.0\r\n\r\n"), 404);     /* the stub has none */
+    CHECK_EQ_I(code_of("GET /ppp/log HTTP/1.0\r\n\r\n"), 404); CHECK_EQ_I(code_of("GET /ppp/log?port=1 HTTP/1.0\r\n\r\n"), 404);
+    CHECK_EQ_I(code_of("GET /ppp/log?port=1&call=5&group=x HTTP/1.0\r\n\r\n"), 404); CHECK_EQ_I(code_of("GET /ppp/log?port=1&call=5&a=1 HTTP/1.0\r\n\r\n"), 404);
+    CHECK_EQ_I(code_of("POST /ppp/status HTTP/1.0\r\nContent-Length: 0\r\n\r\n"), 405);
     /* with an admin password a name is fine: the hostile page has no credentials */
     strcpy(C.admin_password, "pw");
+    CHECK(code_of("GET /ppp/log.txt?port=1&call=5 HTTP/1.1\r\nHost: 10.0.0.7\r\n\r\n") != 200);
+    CHECK(code_of("GET /ppp/status HTTP/1.1\r\nHost: 10.0.0.7\r\n\r\n") != 200);
+    httpd_on_ppp(&H, NULL, NULL);
     CHECK_EQ_I(post("Host: v90d.lan\r\nOrigin: http://v90d.lan\r\nAuthorization: Basic YWRtaW46cHc=\r\n", "rings=2"), 303);
     CHECK_EQ_I(post("Host: v90d.lan\r\n", "rings=2"), 401);
     C = before;

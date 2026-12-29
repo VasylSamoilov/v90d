@@ -367,8 +367,30 @@
     "#faxes td form{display:inline;margin-left:6px}#faxes td:nth-child(4){white-space:normal}" \
     "body.c .shell .menu a.sel:hover:not(.nested){color:var(--ink)}" \
     ".c h2 a:hover{color:white}" \
+    "main table.ft tr>th:only-of-type{width:19%;text-align:left;white-space:normal;background:var(--pale)}" \
+    ".ft th+th.g,.ft td.g{border-left:2px solid var(--edge)}" \
+    ".pl{table-layout:fixed}.pl th:first-child{width:74px}.pl th:nth-child(2){width:44%}" \
+    ".pl td{padding:4px 11px 4px 85px;border-bottom:0;vertical-align:top;overflow-wrap:anywhere}" \
+    ".pl tr:not(.d) td>b:first-child{display:inline-block;min-width:70px;margin-left:-74px}" \
+    ".pl td:first-child,.pl th:first-child{text-align:right;padding-left:4px;font-variant-numeric:tabular-nums}" \
+    ".pl td:first-child,.pl .d td,main .pr tr>th{color:var(--mut)}.pl .d td{padding-left:11px}" \
+    ".pl .g td,.po .g td,.pr .g td{text-align:left;padding:5px 11px;background:var(--head);color:var(--ink);font-weight:bold}" \
+    ".ack{color:#1f7a3f}.nak{color:#9a5b00}.rej{color:var(--warning)}[data-theme=dark] .ack{color:#86e597}[data-theme=dark] .nak{color:#f0b868}" \
+    "@media(prefers-color-scheme:dark){:root:not([data-theme]) .ack{color:#86e597}:root:not([data-theme]) .nak{color:#f0b868}}" \
+    ".no{color:var(--mut)}main .pr tr>th{width:23%;background:none;font-weight:normal;text-align:left;border-left:0}.pr td{width:27%;font-weight:bold;border-left:0}" \
+    ".b{display:inline-block;min-width:72px;padding:1px 7px;margin-right:6px;border-radius:3px;font-size:11.5px;font-weight:bold;text-align:center;background:color-mix(in srgb,currentColor 15%,transparent)}" \
+    ".po{table-layout:fixed}main .po tr>th,main .po tr>th:only-of-type{width:auto;background:none;font-weight:normal;text-align:left}main .po tr.h>th{font-weight:bold}.po .h th:nth-child(4){width:42%}.po td{overflow-wrap:anywhere}" \
+    ".cols{columns:3 230px}.cols p{break-inside:avoid}" \
+    ".plbar{padding:9px 11px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}" \
     ".ck label{display:inline-block;margin-right:16px;white-space:nowrap}" \
     ".adv>summary{padding:4px 2px 12px;font-weight:bold}" \
+    "@media(max-width:700px){.ft,.ft tbody{display:block}.ft tr{display:grid;grid-template-columns:1fr 1fr;border-top:1px solid var(--edge);padding:0 0 5px}.ft tr.h{display:none}" \
+    ".ft td,.ft td.g,main table.ft tr>th:only-of-type{border:none;display:block;width:auto;padding:4px 9px}" \
+    "main table.ft tr>th:only-of-type{grid-column:1/-1;margin-bottom:3px}" \
+    ".ft td:before{content:attr(data-l);display:block;font-size:10.5px;color:var(--mut)}" \
+    ".pl th:first-child{width:50px}.pl th:nth-child(2){width:auto}.pl td{padding:3px 6px}.pl .d td{padding-left:6px}.pl tr:not(.d) td>b:first-child{display:block;margin:0}" \
+    ".pr,.pr tbody{display:block}.pr tr{display:grid;grid-template-columns:150px 1fr}main .pr tr>th,.pr td{width:auto}.pr .g td{grid-column:1/-1}" \
+    ".po td,main .po tr>th{padding:5px 6px}.po .b{display:table;margin-bottom:3px}.plbar .b{min-width:0}}" \
     "main form th small{display:block}" \
     ".c .rail>section h2{background:#ffcf73;color:#302816}"
 
@@ -390,6 +412,7 @@
 #define PAGE_TAB_PPP 17
 #define PAGE_TAB_L2TP 18
 #define PAGE_TAB_FAX 19
+#define PAGE_TAB_PPPSTATUS 20
 /* The box has an FXO line (the HT813): its dial-out modem gets a page, Modem
  * (FXO), and the page of the phone ports' modem is called Modem (FXS).
  * Set once at start (settings_set_fxo); defined in status.c. */
@@ -821,7 +844,7 @@ void page_rail(sbuf_t *b, const char *help);
     "}\n" \
     "if(d.querySelector&&d.addEventListener){\n" \
     " var here=location.pathname;\n" \
-    " if(/^\\/(port2|modem2|line2|dreamcast2)$/.test(here)){\n" \
+    " if(/^\\/(port2|modem2|line2|dreamcast2|ppp\\/status2)$/.test(here)){\n" \
     "  var back=d.querySelectorAll('header a[href^=\"/theme\"]');\n" \
     "  for(var j=0;j<back.length;j++)back[j].href=back[j].href.split('&r=')[0]+'&r='+here;\n" \
     "  d.querySelector('.rf').href=here;\n" \
