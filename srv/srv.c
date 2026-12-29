@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "srv.h"
+#include "ppptext.h"
 
 /* RMS of a tone of 0 dBm0 in 16-bit sample units (mu-law: a sine of
  * +3.17 dBm0 just reaches the top codeword, 32124) */
@@ -116,42 +117,24 @@ void srv_set_ppp_trace(srv_t *s, srv_ppp_trace_fn fn) { s->ppp_trace = fn; }
 void srv_ppp_trace_text(int out, uint32_t ms, uint16_t proto, const uint8_t *pkt,
                         size_t pn, size_t len, char *buf, size_t n)
 {
-    static const char *const cp[16] = { "", "Configure-Request", "Configure-Ack", "Configure-Nak",
-        "Configure-Reject", "Terminate-Request", "Terminate-Ack", "Code-Reject", "Protocol-Reject",
-        "Echo-Request", "Echo-Reply", "Discard-Request", "Identification", "Time-Remaining",
-        "Reset-Request", "Reset-Ack" };
-    static const char *const pap[4] = { "", "Authenticate-Request", "Authenticate-Ack", "Authenticate-Nak" };
-    static const char *const chap[5] = { "", "Challenge", "Response", "Success", "Failure" };
-    const char *pn_ = proto == PPP_PROTO_LCP ? "LCP" : proto == PPP_PROTO_PAP ? "PAP"
-                    : proto == PPP_PROTO_CHAP ? "CHAP" : proto == PPP_PROTO_IPCP ? "IPCP"
-                    : proto == PPP_PROTO_CCP ? "CCP" : NULL;
-    const char *cn = NULL;
-    char pbuf[8], cbuf[16];
-    size_t at, i;
-    int r;
+    char pbuf[8];
+    const char *name;
+    size_t i;
+    sbuf_t b;
 
     if (!buf || !n) return;
-    if (!pn_) { snprintf(pbuf, sizeof pbuf, "%04x", (unsigned)proto); pn_ = pbuf; }
-    r = snprintf(buf, n, "PPP +%lu.%03lu s %s %s", (unsigned long)(ms / 1000u), (unsigned long)(ms % 1000u),
-                 out ? "out" : "in ", pn_);
-    at = r < 0 ? 0 : (size_t)r < n ? (size_t)r : n - 1;
-    if (pn < 4) {
-        snprintf(buf + at, n - at, " %lu octet%s", (unsigned long)len, len == 1 ? "" : "s");
-        return;
+    sb_init(&b, buf, n);
+    ppp_put(&b, "PPP +%m s %s %s ", ms, out ? "out" : "in ", ppp_proto_name(proto, pbuf));
+    if (pn >= 4) {
+        name = ppp_code_name(proto, pkt[0]);
+        ppp_put(&b, name ? "%s" : "code ", name);
+        if (!name) sb_u64(&b, pkt[0]);
+        ppp_put(&b, " id %u, ", pkt[1]);
     }
-    if (proto == PPP_PROTO_PAP) cn = pkt[0] < 4 ? pap[pkt[0]] : NULL;
-    else if (proto == PPP_PROTO_CHAP) cn = pkt[0] < 5 ? chap[pkt[0]] : NULL;
-    else if (proto == PPP_PROTO_LCP || proto == PPP_PROTO_IPCP || proto == PPP_PROTO_CCP)
-        cn = pkt[0] < 16 && pkt[0] && (proto == PPP_PROTO_CCP || pkt[0] < 14) ? cp[pkt[0]] : NULL;
-    if (!cn || !*cn) { snprintf(cbuf, sizeof cbuf, "code %u", (unsigned)pkt[0]); cn = cbuf; }
-    r = snprintf(buf + at, n - at, " %s id %u, %lu octets", cn, (unsigned)pkt[1], (unsigned long)len);
-    at += r < 0 ? 0 : (size_t)r < n - at ? (size_t)r : n - at - 1;
-    for (i = 4; i < pn && at + 4 < n; i++) {
-        r = snprintf(buf + at, n - at, "%s%02x", i == 4 ? ": " : " ", (unsigned)pkt[i]);
-        at += r < 0 ? 0 : (size_t)r < n - at ? (size_t)r : n - at - 1;
-    }
-    if (pn < len && pn > 4 && at + 4 < n)
-        snprintf(buf + at, n - at, " ...");
+    ppp_put(&b, len == 1 ? "%u octet" : "%u octets", (uint32_t)len);
+    for (i = 4; i < pn; i++) { sb_puts(&b, i == 4 ? ": " : " "); sb_hex2(&b, pkt[i]); }
+    if (pn < len && pn > 4) sb_puts(&b, " ...");
+    sb_end(&b);
 }
 
 int srv_ppp_comp(const ppp_counters_t *k, unsigned alg, int rx)

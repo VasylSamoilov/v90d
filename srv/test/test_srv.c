@@ -3356,7 +3356,7 @@ static void test_ppp_trace_text(void)
     srv_ppp_trace_text(1, 0, PPP_PROTO_LCP, odd, sizeof odd, 80, b, sizeof b);
     CHECK(strcmp(b, "PPP +0.000 s out LCP Echo-Request id 1, 80 octets: de ad ...") == 0);
     srv_ppp_trace_text(0, 0, 0x8057, odd, sizeof odd, sizeof odd, b, sizeof b);
-    CHECK(strcmp(b, "PPP +0.000 s in  8057 code 9 id 1, 6 octets: de ad") == 0);
+    CHECK(strcmp(b, "PPP +0.000 s in  IPv6CP code 9 id 1, 6 octets: de ad") == 0);
     srv_ppp_trace_text(0, 0, PPP_PROTO_CCP, odd, 1, 1, b, sizeof b);   /* too short for a header */
     CHECK(strcmp(b, "PPP +0.000 s in  CCP 1 octet") == 0);
     srv_ppp_trace_text(0, 0, PPP_PROTO_CCP, ccp, sizeof ccp, sizeof ccp, b, 20);
