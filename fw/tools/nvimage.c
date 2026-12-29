@@ -227,7 +227,7 @@ static int has_nocase(const char *s, size_t n, const char *word)
 const char *nv_container_open(uint8_t *p, size_t n, const uint8_t **hdr, const uint8_t **img, size_t *len)
 {
     /* either model's file: the system is the same */
-    static const char *const models[] = NV_MODELS;
+    static const char *const models[] = NV_FILE_NAMES;
     char want[16]; const char *model = 0;
     uint8_t key[16], *f = 0; size_t at = DIR_LEN, fsize = 0, used; int i; unsigned m; const char *why;
     if (n < DIR_LEN || nv_le32(p) != NV_GS_MAGIC) return "this is not a firmware file";

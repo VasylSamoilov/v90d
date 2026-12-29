@@ -96,6 +96,12 @@
  * its model, so the flash tool can check a file is for this box's model.
  * The loader uses only the part number; the model names are in NV_MODELS. */
 struct ld_board { const char *part, *model; };
+/* the HT812 boards: only in the HT812's own file (make release-ht812) */
+#ifdef V90D_HT812
+#define LD_BOARDS_HT812 , { "9610005015B", "ht812" }, { "9610005015A", "ht812" }
+#else
+#define LD_BOARDS_HT812
+#endif
 #define LD_BOARDS     { { "9610003725A", "ht802" },  /* HT802 V2.5A: the unit this was made on */ \
                         { "9611003610A", "ht801" },  /* HT801 V1.0A: from a flash dump, not tried on a unit */ \
                         { "9610003611C", "ht801" },  /* HT801 V1.1C: the same */ \
@@ -109,7 +115,8 @@ struct ld_board { const char *part, *model; };
                         { "9610003715B", "ht802" },  /* HT802 V1.5B: issue #131, confirmed by its owner */ \
                         { "9610006311A", "ht813" },  /* HT813: the bench unit, label 961-00063-11A004, factory text read on it; runs v90d from flash, still under the untried rule */ \
                         { "9610006311E", "ht813" },  /* HT813 V1.1E: issue #139, starts v90d on its owner's unit, no call tried; under the untried rule */ \
-                        { "9610003630A", "ht801" } } /* HT801 V3.0A: issue #75, confirmed by its owner on v0.17.3-rc1 (calls through its port); still under the untried rule */
+                        { "9610003630A", "ht801" } /* HT801 V3.0A: issue #75, confirmed by its owner on v0.17.3-rc1 (calls through its port); still under the untried rule */ \
+                        LD_BOARDS_HT812 }
 /* how many at the head of LD_BOARDS a unit has run: on the others a start
  * is confirmed only once the network has been heard (fw/rcS) */
 #define LD_BOARDS_TRIED 1
@@ -163,6 +170,18 @@ uint32_t ld_image_hdr(const uint8_t *h);
  * the new length, or 0 if the image is not a zImage with one tree appended
  * or the result does not fit (e->dtb 0: n, nothing done) */
 uint32_t ld_dtb_swap(const ld_env *e, uint32_t n);
+#endif
+
+#if defined(V90D_HT812) && LD_DTB_SWAP
+/* The HT812 has one tree for each mode of its Ethernet MAC. The boot loader
+ * takes the mode from the factory data and writes it to bits 7:5 of the
+ * register at LD_ETH_MODE_REG before it starts anything: 1 is RGMII, 4 is
+ * RMII. */
+#define LD_ETH_MODE_REG 0x05200004ul
+/* Put the tree for the mode in `reg` into e->dtb. For any other mode the tree
+ * is left without a length: ld_run then starts nothing and hands the box back
+ * to the original firmware. */
+void ld_pick_tree(ld_env *e, uint32_t reg, const uint8_t *rmii, uint32_t rmii_len, const uint8_t *rgmii, uint32_t rgmii_len);
 #endif
 
 static inline uint32_t ld_core_of(int set) { return set ? LD_CORE_B : LD_CORE_A; }

@@ -5,6 +5,8 @@
 #                      for the HT801's stock upgrade page (BOARDS.md)
 #   v90d-ht813fw.bin   the Grandstream HT813: its own device tree and model
 #                      key, the FXS port plus the FXO dial-out modem
+#   v90d-ht812fw.bin   the Grandstream HT812: its own device trees, loader and
+#                      flash tool, renamed to ht81xfw.bin for its stock page
 #   v90d-obi200.fw     the Obihai OBi200, built from the community firmware
 #                      (fw/obi/getbase.sh fetches it, checked by SHA-256)
 #   SHA256SUMS
@@ -91,12 +93,17 @@ jobs:
           t=${TAG%-rc[0-9]*}; t=${t%-debug[0-9]*}
           [ "v$v" = "$t" ] || { echo "fw/VERSION says $v, the tag is $TAG"; exit 1; }
 
-      - name: HT801 / HT802 / HT813 images
+      - name: HT801 / HT802 / HT812 / HT813 images
         env:
           V90D_UPLOAD_TOKEN: ${{ secrets.V90D_UPLOAD_TOKEN }}
         run: |
           make -C fw release DVF9919=1
           cp fw/build/release/v90d-ht802fw.bin fw/build/release/v90d-ht801fw.bin fw/build/release/v90d-ht813fw.bin .
+          # sources without this target have no HT812 file
+          if grep -q '^release-ht812:' fw/Makefile; then
+            make -C fw release-ht812
+            cp fw/build/release/v90d-ht812fw.bin .
+          fi
 
       - name: OBi200 image (and its tests)
         env:
@@ -123,9 +130,11 @@ jobs:
       - name: Attach to the release
         if: env.TAG != ''
         run: |
-          sha256sum v90d-ht802fw.bin v90d-ht801fw.bin v90d-ht813fw.bin v90d-obi200.fw > SHA256SUMS
+          files="v90d-ht802fw.bin v90d-ht801fw.bin v90d-ht813fw.bin v90d-obi200.fw"
+          if [ -e v90d-ht812fw.bin ]; then files="$files v90d-ht812fw.bin"; fi
+          sha256sum $files > SHA256SUMS
           cat SHA256SUMS
-          gh release upload "$TAG" v90d-ht802fw.bin v90d-ht801fw.bin v90d-ht813fw.bin v90d-obi200.fw SHA256SUMS --clobber
+          gh release upload "$TAG" $files SHA256SUMS --clobber
 
       - name: Download links in the release notes
         if: env.TAG != ''
@@ -140,8 +149,10 @@ jobs:
           rows = [("v90d-ht802fw.bin", "Grandstream HT802 (V1.5A, V1.5B, V1.6A, V2.1A, V2.5A and untested V3.0A)"),
                   ("v90d-ht801fw.bin", "Grandstream HT801 (V1.0A confirmed, V1.1A boots; BOARDS.md)"),
                   ("v90d-ht813fw.bin", "Grandstream HT813 (bring-up: FXS port and FXO dial-out modem; BOARDS.md)"),
+                  ("v90d-ht812fw.bin", "Grandstream HT812 (V1.5B and untested V1.5A; rename to ht81xfw.bin for the stock page; BOARDS.md)"),
                   ("v90d-obi200.fw", "Obihai OBi200 on the community firmware (fw/obi/README.md)"),
                   ("SHA256SUMS", "the checksums")]
+          rows = [r for r in rows if r[0] in sums or r[0] == "SHA256SUMS"]
           block = ["<!-- downloads -->", "### Downloads", "", "| file | for | sha256 |", "|---|---|---|"]
           block += ["| [`%s`](%s/%s) | %s | %s |" % (f, u, f, what, "`%s`" % sums[f] if f in sums else "")
                     for f, what in rows]

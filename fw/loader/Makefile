@@ -11,6 +11,9 @@
 #                    (ht802core.dvf9919.bin), its RAM at 0x40000000, the
 #                    board's device tree built in (boot.h, LD_DTB_SWAP;
 #                    refs/dvf9919-facts.md)
+#   make SOC=dvf9919 HT812=1 DTB=rmii.dtb DTB_RGMII=rgmii.dtb
+#                    build/ht812/loader.uimage: the loader of the HT812, with
+#                    a tree for each mode of its Ethernet (boot.h, ld_pick_tree)
 CC      ?= cc
 CFLAGS  ?= -std=c99 -O2 -Wall -Wextra -Werror
 CROSS   := $(patsubst %gcc,%,$(wildcard $(CURDIR)/../../toolchain/*/bin/arm-linux-gcc))
@@ -37,6 +40,10 @@ BUILD   := build/dvf9919
 LD_LINK := 0x41800000
 SOC_SRC := dtb.S
 SOC_DEF := -DLD_SOC_DVF9919 -DLD_DTB_FILE='"$(abspath $(DTB))"'
+ifneq ($(HT812),)
+BUILD   := build/ht812
+SOC_DEF += -DV90D_HT812 -DLD_DTB_RGMII_FILE='"$(abspath $(DTB_RGMII))"'
+endif
 else
 $(error SOC=$(SOC): dvf9918 or dvf9919)
 endif
@@ -53,20 +60,24 @@ build/test_boot: test/test_boot.c $(SRC) $(HDR) $(DRV)/test/qspisim.c
 build/test_boot_dvf9919: test/test_boot.c $(SRC) $(HDR) $(DRV)/test/qspisim.c
 	@mkdir -p build
 	$(CC) $(CFLAGS) -DLD_SOC_DVF9919 -I../../test -I$(DRV) -I$(DRV)/test -o $@ test/test_boot.c $(SRC) $(DRV)/test/qspisim.c
+build/test_boot_ht812: test/test_boot.c $(SRC) $(HDR) $(DRV)/test/qspisim.c
+	@mkdir -p build
+	$(CC) $(CFLAGS) -DLD_SOC_DVF9919 -DV90D_HT812 -I../../test -I$(DRV) -I$(DRV)/test -o $@ test/test_boot.c $(SRC) $(DRV)/test/qspisim.c
 build/arm_test_boot: test/test_boot.c $(SRC) $(HDR) $(DRV)/test/qspisim.c
 	@mkdir -p build
 	$(CROSS)gcc $(CFLAGS) -static -I../../test -I$(DRV) -I$(DRV)/test -o $@ test/test_boot.c $(SRC) $(DRV)/test/qspisim.c
 build/arm_test_boot_dvf9919: test/test_boot.c $(SRC) $(HDR) $(DRV)/test/qspisim.c
 	@mkdir -p build
 	$(CROSS)gcc $(CFLAGS) -DLD_SOC_DVF9919 -static -I../../test -I$(DRV) -I$(DRV)/test -o $@ test/test_boot.c $(SRC) $(DRV)/test/qspisim.c
-test: build/test_boot build/test_boot_dvf9919
+test: build/test_boot build/test_boot_dvf9919 build/test_boot_ht812
 	@./build/test_boot
 	@./build/test_boot_dvf9919
+	@./build/test_boot_ht812
 test-arm: build/arm_test_boot build/arm_test_boot_dvf9919
 	@$(QEMU) ./build/arm_test_boot
 	@$(QEMU) ./build/arm_test_boot_dvf9919
 
-$(BUILD)/loader.elf: start.S hw.c $(SOC_SRC) $(SRC) $(HDR) loader.lds $(if $(SOC_SRC),$(DTB)) | $(BUILD)
+$(BUILD)/loader.elf: start.S hw.c $(SOC_SRC) $(SRC) $(HDR) loader.lds $(if $(SOC_SRC),$(DTB)) $(if $(HT812),$(DTB_RGMII)) | $(BUILD)
 	@$(if $(SOC_SRC),test -f "$(DTB)" || { echo "loader: SOC=$(SOC) needs DTB=the board's device tree"; exit 1; })
 	$(CROSS)gcc $(BARE) $(LD_EXTRA) $(SOC_DEF) -I$(DRV) -Wl,-T,loader.lds -Wl,--defsym=LD_LINK=$(LD_LINK) -Wl,--gc-sections -Wl,--build-id=none -Wl,--no-warn-rwx-segments -static \
 	    -o $@ start.S hw.c $(SOC_SRC) $(SRC) -lgcc
@@ -90,7 +101,7 @@ $(BUILD)/loader.uimage: $(BUILD)/loader.bin ../tools/mkgsfw.py
 # deciding part: make release-test CORE=... BASE=... ZIMAGE=...
 # (SOC=dvf9919: DTB=... as well, the tree the board must end up with)
 $(BUILD)/test_release: test/test_release.c $(SRC) $(HDR) $(DRV)/test/qspisim.c | $(BUILD)
-	$(CC) $(CFLAGS) $(if $(SOC_SRC),-DLD_SOC_DVF9919) -I../../test -I$(DRV) -I$(DRV)/test -o $@ test/test_release.c $(SRC) $(DRV)/test/qspisim.c
+	$(CC) $(CFLAGS) $(if $(SOC_SRC),-DLD_SOC_DVF9919) $(if $(HT812),-DV90D_HT812) -I../../test -I$(DRV) -I$(DRV)/test -o $@ test/test_release.c $(SRC) $(DRV)/test/qspisim.c
 release-test: $(BUILD)/test_release
 	@./$(BUILD)/test_release $(CORE) $(BASE) $(ZIMAGE) $(if $(SOC_SRC),$(DTB))
 # the loader's decision on a whole flash image in a file (for fw/tools/test_v90nv_boot.py)
@@ -100,5 +111,8 @@ build/flash_decide: test/flash_decide.c $(SRC) $(HDR) $(DRV)/test/qspisim.c
 build/flash_decide_dvf9919: test/flash_decide.c $(SRC) $(HDR) $(DRV)/test/qspisim.c
 	@mkdir -p build
 	$(CC) $(CFLAGS) -DLD_SOC_DVF9919 -I$(DRV) -I$(DRV)/test -o $@ test/flash_decide.c $(SRC) $(DRV)/test/qspisim.c
+build/flash_decide_ht812: test/flash_decide.c $(SRC) $(HDR) $(DRV)/test/qspisim.c
+	@mkdir -p build
+	$(CC) $(CFLAGS) -DLD_SOC_DVF9919 -DV90D_HT812 -I$(DRV) -I$(DRV)/test -o $@ test/flash_decide.c $(SRC) $(DRV)/test/qspisim.c
 clean:
 	rm -rf build

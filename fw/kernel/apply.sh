@@ -109,6 +109,10 @@ add "$tree/drivers/mtd/devices/Kconfig" 'config MTD_DVF99_QSPI
 	bool "HT802 serial flash on the DSPG DVF99 QSPI controller"
 	depends on ARCH_DVF99
 ' '^endmenu'
+add "$tree/drivers/mtd/devices/Kconfig" 'config MTD_DVF99_QSPI_MX25
+	bool "Macronix MX25L12833F on the DSPG DVF99 QSPI controller"
+	depends on MTD_DVF99_QSPI
+' '^endmenu'
 add "$tree/drivers/mtd/devices/Makefile" 'obj-$(CONFIG_MTD_DVF99_QSPI)	+= dvf99-qspi.o dvf99-qspi-core.o'
 # xz's settings for the image: ARM code is words of four octets, which the
 # literal coder follows with lc=2 and lp=2 (xz's own are 3 and 0); the kernel's

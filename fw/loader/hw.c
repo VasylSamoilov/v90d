@@ -17,6 +17,10 @@
 #define RAM_HI      0x48000000ul
 /* the board's device tree, built into the loader (dtb.S) */
 extern const uint8_t ld_dtb[], ld_dtb_end[];
+#ifdef V90D_HT812
+/* the tree for the Ethernet in RGMII mode (ld_pick_tree) */
+extern const uint8_t ld_dtb_rgmii[], ld_dtb_rgmii_end[];
+#endif
 #else
 #define RAM_LO      0xC8000000ul
 #define RAM_HI      0xCA000000ul
@@ -102,7 +106,10 @@ void ld_main(uint32_t r2, uint32_t moved)
     }
     e.ram = (uint8_t *)LD_RUN;
     e.ram_max = (uint32_t)(uintptr_t)_start - LD_RUN;        /* the image must end below us */
-#if LD_DTB_SWAP
+#if defined(V90D_HT812) && LD_DTB_SWAP
+    ld_pick_tree(&e, REG32(LD_ETH_MODE_REG), ld_dtb, (uint32_t)(ld_dtb_end - ld_dtb),
+                 ld_dtb_rgmii, (uint32_t)(ld_dtb_rgmii_end - ld_dtb_rgmii));
+#elif LD_DTB_SWAP
     e.dtb = ld_dtb; e.dtb_len = (uint32_t)(ld_dtb_end - ld_dtb);
 #endif
 

@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * HT812 with its Ethernet in RGMII mode: the link to the switch runs at
+ * 1000 Mbit/s. The boot loader has set the pins, the clocks and the mode.
+ * With the phy-mode "gmii" the driver does not use the in-band link status
+ * that a MAC in RGMII mode can receive.
+ */
+#include "dvf99-ht812.dts"
+
+&gmac {
+	phy-mode = "gmii";
+
+	fixed-link {
+		speed = <1000>;
+	};
+};

@@ -128,6 +128,16 @@ uint32_t ld_dtb_swap(const ld_env *e, uint32_t n) { return dtb_swap(e, n); }
 #endif
 #endif
 
+#if defined(V90D_HT812) && LD_DTB_SWAP
+void ld_pick_tree(ld_env *e, uint32_t reg, const uint8_t *rmii, uint32_t rmii_len, const uint8_t *rgmii, uint32_t rgmii_len)
+{
+    uint32_t mode = (reg >> 5) & 7;
+    e->dtb = rmii; e->dtb_len = 0;
+    if (mode == 4) e->dtb_len = rmii_len;
+    else if (mode == 1) { e->dtb = rgmii; e->dtb_len = rgmii_len; }
+}
+#endif
+
 /* our system image at flash offset `at`: copied to RAM and checked there */
 static int load_image(qspi_t *q, uint32_t at, const ld_env *e, uint32_t *size)
 {

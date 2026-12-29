@@ -32,7 +32,7 @@ else
     # the release file for this box's model (`v90nv where`); HT802 if it does not say
     model=$("$v90nv" where 2>/dev/null | sed -n 's/^model=//p')
     case "$model" in
-        ht801 | ht802 | ht813) ;;
+        ht801 | ht802 | ht812 | ht813) ;;
         *) model=ht802 ;;
     esac
     url="$rel/v90d-${model}fw.bin"

@@ -1,6 +1,6 @@
 # Putting v90d on a Grandstream box, and taking it off again
 
-This covers the Grandstream HT801, HT802 and HT813. The Obihai OBi200 goes a
+This covers the Grandstream HT801, HT802, HT812 and HT813. The Obihai OBi200 goes a
 different way: see [The Obihai OBi200](#the-obihai-obi200) at the end.
 
 Each board takes its own file:
@@ -9,6 +9,7 @@ Each board takes its own file:
 |---|---|---|
 | HT801 | `v90d-ht801fw.bin` | 1 |
 | HT802 | `v90d-ht802fw.bin` | 2 |
+| HT812 | `v90d-ht812fw.bin` | 2 |
 | HT813 | `v90d-ht813fw.bin` | 1, and an FXO line for dial-out (see below) |
 
 Tried on: HT802 hardware V2.5A (part number 9610003725A) with stock firmware
@@ -62,7 +63,7 @@ are not kept across that).
 ## Upgrading v90d
 
 On the v90d pages: Firmware, upload the new file for your box (`v90d-ht801fw.bin`,
-`v90d-ht802fw.bin` or `v90d-ht813fw.bin`). Settings are kept.
+`v90d-ht802fw.bin`, `v90d-ht812fw.bin` or `v90d-ht813fw.bin`). Settings are kept.
 
 The box can also tell you when there is a newer release and fetch it for
 you. On the Settings page, under System, turn "Check for updates" on (it is
@@ -99,6 +100,11 @@ file from the releases page and uploading it yourself.
   its Firmware page takes only the file for that box (the HT802 file is
   refused on an HT801, for example), and the update check fetches that file
   by itself. Please open an issue and say how it went.
+- **An HT812.** The same install as above, with `v90d-ht812fw.bin` renamed to
+  `ht81xfw.bin`: its stock page takes a file of that name only. The box may
+  get another address than before, because v90d can use another of its
+  hardware addresses than the stock firmware does. Look for the host name
+  `v90d` in your router's list of clients.
 - **An HT813.** The same install as above. Its LINE (FXO) jack is a dial-out
   modem, and it stays off until you turn it on under Phone Lines > Modem
   (FXO); the README has the details ("The dial-out modem (HT813)"). Its phone

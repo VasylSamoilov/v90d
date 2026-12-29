@@ -57,6 +57,16 @@ write-status, 9 = other; dir bit 13 = read, bit 14 = write.
 2. read Volatile Config `0x85`; set dummy = 6 (`(v & ~0xf0) | (6<<4)`); WREN; write VCR `0x81` (write); wait
 3. read Enhanced Volatile Config `0x65`; clear bit 7 (quad enable) and set bit 6 (disable dual); WREN; write EVCR `0x61` (write); wait
 
+**Macronix MX25L12833F `c22018`** (in the HT812's file only; values from its
+datasheet PM2517 rev. 1.0 and from the setup the HT812's boot loader makes):
+1. read SR `0x05`; if QE (bit 6) is clear or a protect bit (5 to 2) is set:
+   WREN `0x06`, write SR `0x01` with one byte = `0x40`, wait. These bits keep
+   their value without power.
+2. enter QPI: opcode `0x35`, type 9 (`0x38` is another command on this chip)
+3. in QPI the id is read with `0xAF` (not `0x9F`), and the window reads with
+   `0xEB` (not `0x0B`), 6 clocks, RDTRSTP = `0x0008362A`
+4. back to one line: `0x66`, then `0x99`
+
 Smaller/larger Winbond (`ef4015` 16Mb, `ef4017` 64Mb, `ef4019` 256Mb), SST26VF,
 Atmel AT25DQ321 exist in the vendor table but do not match the 16 MB A/B
 partition layout, so they are not relevant to booting v90d on an HT80x.
@@ -65,5 +75,7 @@ partition layout, so they are not relevant to booting v90d on an HT80x.
 
 - EON: the reference unit (tested).
 - Winbond W25Q128FV: issue #4 reporter's board (a Zoom-less HT802 V1.6A,
-  `9610003716A`); to be confirmed by that unit.
+  `9610003716A`); to be confirmed by that unit. Seen on an HT812
+  (`9610005015B`): identified, read, and written for the confirmed start.
 - GD25Q128, N25Q128: added from these vendor facts, NOT yet seen on a unit.
+- MX25L12833F: NOT yet seen on a unit.

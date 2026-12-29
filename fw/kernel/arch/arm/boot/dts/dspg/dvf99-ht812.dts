@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: GPL-2.0
+/*
+ * HT812 (boards 9610005015A and 9610005015B) with its Ethernet in RMII mode.
+ * Processor, memory, clocks and the line part are those of the HT802 on the
+ * DVF9919; the lights are on other pins (BOARDS.md, "The HT812").
+ *
+ * The MAC goes to a switch that drives both jacks. The boot loader resets the
+ * switch and sets it up on every start, so the link to it is fixed and the
+ * switch is not touched here.
+ *
+ * The loader puts this tree in place of the one in the system image when the
+ * boot loader has set the MAC to RMII, and dvf99-ht812-gmii.dts when it has
+ * set it to RGMII.
+ */
+#include "dvf99-ht802-dvf9919.dts"
+
+/ {
+	model = "Grandstream HT812 (v90d)";
+	compatible = "grandstream,ht812", "dspg,dvf9919", "dspg,dvf99";
+
+	leds {
+		led-phone1 {
+			gpios = <&gpio 151 1>;		/* EGPIO23 */
+		};
+		led-phone2 {
+			gpios = <&gpio 152 1>;		/* EGPIO24 */
+		};
+		led-wan {
+			gpios = <&gpio 153 1>;		/* EGPIO25 */
+		};
+		led-rj45 {
+			gpios = <&gpio 154 1>;		/* EGPIO26 */
+		};
+	};
+};
+
+&gmac {
+	fixed-link {
+		speed = <100>;
+		full-duplex;
+	};
+};

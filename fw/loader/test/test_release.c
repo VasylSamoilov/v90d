@@ -61,7 +61,9 @@ int main(int argc, char **argv)
     for (set = 0; set < 2; set++) {
         uint32_t c = set ? LD_CORE_B : LD_CORE_A, b = set ? LD_BASE_B : LD_BASE_A;
         qspisim_init(&S); qspisim_after_uboot(&S);
-#if LD_DTB_SWAP
+#ifdef V90D_HT812
+        memcpy(S.mem + LD_BOARD_OFF, "9610005015B", 12);
+#elif LD_DTB_SWAP
         memcpy(S.mem + LD_BOARD_OFF, "9610003730A", 12);     /* the HT802 V3.0A (issue #115) */
 #else
         memcpy(S.mem + LD_BOARD_OFF, "9610003725A", 12);
