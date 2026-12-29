@@ -557,7 +557,7 @@ static void slic_debug(struct v90port *p)
 	if (p->fxo && (p->dbg_op == 'r' || p->dbg_op == 'w')) {
 		snprintf(p->dbg_text, sizeof(p->dbg_text), "the FXO has no RAM\n");
 		p->dbg_res = -EINVAL;
-		p->dbg_op = 0;
+		smp_store_release(&p->dbg_op, 0);	/* the text is whole: slic_text */
 		complete(&p->dbg_done);
 		return;
 	}
