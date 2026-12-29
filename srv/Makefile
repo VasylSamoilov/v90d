@@ -400,6 +400,9 @@ $(OBJ_REP)/%.o: %.c $(REP_DEPS)
 $(OBJ_REP)/_/%.o: ../%.c $(REP_DEPS)
 	@mkdir -p $(@D)
 	$(CC) $(REP_FLAGS) -c -o $@ $<
+# AddressSanitizer keeps every global it guards, so main.c's unused service
+# table would pull in the whole daemon: the globals of this file are not guarded.
+$(OBJ_REP)/test/test_reports.o: REP_FLAGS += $(if $(findstring fsanitize=address,$(CFLAGS)),--param asan-globals=0)
 $(BUILD)/test_reports: $(REP_OBJ) $(LIBV90M_A)
 	$(CC) $(REP_FLAGS) -Wl,--gc-sections -o $@ $(REP_OBJ) $(LIBV90M_A) $(LDLIBS)
 
