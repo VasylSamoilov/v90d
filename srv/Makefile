@@ -234,7 +234,7 @@ test-ns: $(BUILD)/v90d-nstest $(BUILD)/ns_call test-ns-nat test-ns-upnp test-ns-
 	@rm -f $(BUILD)/ns_flash.bin
 	@$(MAKE) -s test-ns-pppd
 
-test: $(BUILD)/test_l2tp $(BUILD)/test_reports $(BUILD)/test_srv $(BUILD)/test_tickwork $(BUILD)/test_rig $(BUILD)/test_orig $(BUILD)/test_dialout $(BUILD)/test_rfc2217 $(BUILD)/test_update $(BUILD)/test_acts $(BUILD)/test_dnsrelay $(BUILD)/test_ra6 $(BUILD)/test_xlat $(BUILD)/test_webtv $(BUILD)/test_wideband $(BUILD)/test_radius $(BUILD)/test_radsvc $(DIAGSVC_TEST) $(BUILD)/test_logout $(BUILD)/test_job $(BUILD)/test_dcnowsvc $(BUILD)/test_tun $(BUILD)/test_nat $(BUILD)/test_dialsvc $(BUILD)/test_ppplog $(BUILD)/test_ppppage $(BUILD)/test_lfile $(BUILD)/test_netsvc $(BUILD)/test_satlink $(BUILD)/test_faxstore $(BUILD)/test_faxsvc $(BUILD)/test_faxpost $(BUILD)/test_faxdec $(BUILD)/test_fax
+test: $(BUILD)/test_l2tp $(BUILD)/test_reports $(BUILD)/test_srv $(BUILD)/test_tickwork $(BUILD)/test_rig $(BUILD)/test_orig $(BUILD)/test_multilink $(BUILD)/test_dialout $(BUILD)/test_rfc2217 $(BUILD)/test_update $(BUILD)/test_acts $(BUILD)/test_dnsrelay $(BUILD)/test_ra6 $(BUILD)/test_xlat $(BUILD)/test_webtv $(BUILD)/test_wideband $(BUILD)/test_radius $(BUILD)/test_radsvc $(DIAGSVC_TEST) $(BUILD)/test_logout $(BUILD)/test_job $(BUILD)/test_dcnowsvc $(BUILD)/test_tun $(BUILD)/test_nat $(BUILD)/test_dialsvc $(BUILD)/test_ppplog $(BUILD)/test_ppppage $(BUILD)/test_lfile $(BUILD)/test_netsvc $(BUILD)/test_satlink $(BUILD)/test_faxstore $(BUILD)/test_faxsvc $(BUILD)/test_faxpost $(BUILD)/test_faxdec $(BUILD)/test_fax
 	./$(BUILD)/test_l2tp
 	./$(BUILD)/test_faxstore
 	./$(BUILD)/test_faxsvc
@@ -266,6 +266,7 @@ else
 endif
 	./$(BUILD)/test_rig
 	./$(BUILD)/test_orig
+	./$(BUILD)/test_multilink
 	./$(BUILD)/test_rfc2217
 	./$(BUILD)/test_dialout
 	./$(BUILD)/test_dialsvc
@@ -283,7 +284,7 @@ ASAN_FLAGS ?= -fsanitize=address,undefined -fno-omit-frame-pointer -O1 -g -Wno-e
 test-asan:
 	@UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 $(MAKE) BUILD=build-asan CFLAGS="$(CFLAGS) $(ASAN_FLAGS)" test
 
-test-arm: $(BUILD)/arm_test_l2tp $(BUILD)/arm_test_srv $(BUILD)/arm_test_tickwork $(BUILD)/arm_test_rig $(BUILD)/arm_test_orig $(BUILD)/arm_test_dialout $(BUILD)/arm_test_rfc2217 $(BUILD)/arm_test_update $(BUILD)/arm_test_acts $(BUILD)/arm_test_dnsrelay $(BUILD)/arm_test_ra6 $(BUILD)/arm_test_xlat $(BUILD)/arm_test_webtv $(BUILD)/arm_test_wideband $(BUILD)/arm_test_radius $(BUILD)/arm_test_radsvc $(BUILD)/arm_test_logout $(BUILD)/arm_test_job $(BUILD)/arm_test_dcnowsvc $(BUILD)/arm_test_tun $(BUILD)/arm_test_nat $(BUILD)/arm_test_dialsvc $(BUILD)/arm_test_ppplog $(BUILD)/arm_test_ppppage $(BUILD)/arm_test_lfile $(BUILD)/arm_test_netsvc $(BUILD)/arm_test_satlink $(BUILD)/arm_test_faxstore $(BUILD)/arm_test_faxsvc $(BUILD)/arm_test_fax
+test-arm: $(BUILD)/arm_test_l2tp $(BUILD)/arm_test_srv $(BUILD)/arm_test_tickwork $(BUILD)/arm_test_rig $(BUILD)/arm_test_orig $(BUILD)/arm_test_multilink $(BUILD)/arm_test_dialout $(BUILD)/arm_test_rfc2217 $(BUILD)/arm_test_update $(BUILD)/arm_test_acts $(BUILD)/arm_test_dnsrelay $(BUILD)/arm_test_ra6 $(BUILD)/arm_test_xlat $(BUILD)/arm_test_webtv $(BUILD)/arm_test_wideband $(BUILD)/arm_test_radius $(BUILD)/arm_test_radsvc $(BUILD)/arm_test_logout $(BUILD)/arm_test_job $(BUILD)/arm_test_dcnowsvc $(BUILD)/arm_test_tun $(BUILD)/arm_test_nat $(BUILD)/arm_test_dialsvc $(BUILD)/arm_test_ppplog $(BUILD)/arm_test_ppppage $(BUILD)/arm_test_lfile $(BUILD)/arm_test_netsvc $(BUILD)/arm_test_satlink $(BUILD)/arm_test_faxstore $(BUILD)/arm_test_faxsvc $(BUILD)/arm_test_fax
 	$(QEMU) ./$(BUILD)/arm_test_l2tp
 	$(QEMU) ./$(BUILD)/arm_test_faxstore
 	$(QEMU) ./$(BUILD)/arm_test_faxsvc
@@ -307,6 +308,7 @@ test-arm: $(BUILD)/arm_test_l2tp $(BUILD)/arm_test_srv $(BUILD)/arm_test_tickwor
 	$(QEMU) ./$(BUILD)/arm_test_nat
 	$(QEMU) ./$(BUILD)/arm_test_rig
 	$(QEMU) ./$(BUILD)/arm_test_orig
+	$(QEMU) ./$(BUILD)/arm_test_multilink
 	$(QEMU) ./$(BUILD)/arm_test_rfc2217
 	$(QEMU) ./$(BUILD)/arm_test_dialout
 	$(QEMU) ./$(BUILD)/arm_test_dialsvc
@@ -373,6 +375,12 @@ $(BUILD)/test_rfc2217: test/test_rfc2217.c rfc2217.c rfc2217.h | $(BUILD)
 	$(CC) $(CFLAGS) $(INC) -o $@ test/test_rfc2217.c rfc2217.c $(LDLIBS)
 $(BUILD)/arm_test_rfc2217: test/test_rfc2217.c rfc2217.c rfc2217.h | $(BUILD)
 	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_rfc2217.c rfc2217.c $(LDLIBS)
+$(BUILD)/test_multilink: test/test_multilink.c test/mlclient.h $(CORE_OBJ) $(SIM_OBJ) $(HDRS)
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) $(INC) -o $@ test/test_multilink.c $(CORE_OBJ) $(SIM_OBJ) $(LDLIBS)
+$(BUILD)/arm_test_multilink: test/test_multilink.c test/mlclient.h $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(HDRS)
+	@mkdir -p $(BUILD)
+	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_multilink.c $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(LDLIBS)
 $(BUILD)/test_orig: test/test_orig.c $(CORE_OBJ) $(SIM_OBJ) $(HDRS)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(INC) -o $@ test/test_orig.c $(CORE_OBJ) $(SIM_OBJ) $(LDLIBS)

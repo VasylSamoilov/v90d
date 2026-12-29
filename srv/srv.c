@@ -1,6 +1,7 @@
 /* The dial-up server without its operating system: see srv.h. */
 #include <stddef.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "srv.h"
 #include "ppptext.h"
@@ -52,6 +53,7 @@ static int for_link(const cfg_t *c) { return c->service == CFG_SERVICE_SATURN; }
  * (no V.92, x2, K56flex, PPP compression or encryption) whatever is set. */
 static int full_options(const cfg_t *c, int bbs) { return bbs || (!for_console(c) && !for_link(c)); }
 
+static void ip_activity(srv_t *s);
 static void raw_from_caller(void *ctx, const uint8_t *oct, size_t n)
 {
     srv_t *s = (srv_t *)ctx;
@@ -218,7 +220,8 @@ int srv_tun_mtu(const cfg_t *c) { return fit_mtu(c, c->mru); }
 
 int srv_call_mtu(const srv_t *s)
 {
-    int peer = s->in_call && s->dce.ppp.phase == PPP_PHASE_NETWORK ? s->dce.ppp.peer_mru : PPP_MAX_MRU;
+    const ppp_t *p = &s->dce.ppp;
+    int peer = s->in_call && p->phase == PPP_PHASE_NETWORK && p->b->link == p ? (int)ppp_session_mru(p) : PPP_MAX_MRU;
     return fit_mtu(&s->cfg, peer < s->cfg.mru ? peer : s->cfg.mru);
 }
 
@@ -500,7 +503,7 @@ int srv_operator_hangup(srv_t *s)
 static void ip_from_caller(void *ctx, const uint8_t *pkt, size_t len)
 {
     srv_t *s = (srv_t *)ctx;
-    tel_activity(&s->tel);
+    ip_activity(s);
     s->status.rx_packets++; s->status.rx_octets += len;
     if (for_console(&s->cfg) && len <= sizeof s->pkt) {
         memcpy(s->pkt, pkt, len);
@@ -680,6 +683,47 @@ void srv_set_login_check(srv_t *s, srv_login_fn fn, void *ctx)
     s->login_fn = fn; s->login_ctx = ctx;
 }
 
+void srv_set_pair(srv_t *a, srv_t *b, const uint8_t mac[6], void (*swap)(void))
+{
+    a->mate = b; b->mate = a;
+    a->swap = b->swap = swap;
+    a->disc_n = 0;
+    if (mac) { a->disc_n = 7; a->disc[0] = 3; memcpy(a->disc + 1, mac, 6); }    /* class 3: an IEEE 802.1 address */
+    memcpy(b->disc, a->disc, sizeof b->disc); b->disc_n = a->disc_n;
+}
+
+void srv_swap_address(srv_t *a, srv_t *b)
+{
+    uint32_t t = a->cfg.ppp_peer;
+    a->cfg.ppp_peer = b->cfg.ppp_peer; b->cfg.ppp_peer = t;
+    if (a->have_next && b->have_next) {
+        t = a->next.ppp_peer; a->next.ppp_peer = b->next.ppp_peer; b->next.ppp_peer = t;
+    } else {
+        a->next.ppp_peer = a->cfg.ppp_peer; b->next.ppp_peer = b->cfg.ppp_peer;
+    }
+}
+
+/* the other port's link and how many lines this one's user may join (ppp_config_t.other_link) */
+static struct ppp *mate_link(void *ctx, unsigned *max)
+{
+    const srv_t *s = ctx;
+    int i;
+    *max = s->rad_links ? (unsigned)s->rad_links : 1;
+    for (i = 0; !s->rad_links && i < s->cfg.n_users; i++)
+        if (strcmp(s->cfg.users[i].name, s->dce.ppp.peer_name) == 0) *max += s->cfg.users[i].two_links;
+    return s->mate->in_call ? &s->mate->dce.ppp : NULL;
+}
+/* the line that a connection of both lines began on has gone */
+static void mate_gone(void *ctx, void *from) { (void)from; ((srv_t *)ctx)->swap(); }
+
+static int joined_links(const srv_t *s) { return s->dce.ppp.b && s->dce.ppp.b->n_links > 1; }
+/* IP went over the port's connection, which may have both lines */
+static void ip_activity(srv_t *s)
+{
+    tel_activity(&s->tel);
+    if (joined_links(s)) tel_activity(&s->mate->tel);
+}
+
 void srv_login_done(srv_t *s, uint32_t serial, int verdict, const ppp_login_keys_t *k)
 {
     if (s->in_call) ppp_auth_done(&s->dce.ppp, serial, verdict, k);
@@ -706,9 +750,10 @@ int srv_login_how(const srv_t *s)
 int srv_send_ip(srv_t *s, const uint8_t *pkt, size_t len)
 {
     int r;
-    if (!s->in_call) return PPP_ERR_DOWN;
+    /* a line that joined the other port's connection has no client of its own */
+    if (!s->in_call || (joined_links(s) && s->dce.ppp.b->link != &s->dce.ppp)) return PPP_ERR_DOWN;
     r = dce_send_ip(&s->dce, pkt, len);
-    if (r == 0) { tel_activity(&s->tel); s->status.tx_packets++; s->status.tx_octets += len; }
+    if (r == 0) { ip_activity(s); s->status.tx_packets++; s->status.tx_octets += len; }
     else if (r != PPP_ERR_FULL) s->status.tx_errors++;
     return r;
 }
@@ -1204,6 +1249,13 @@ static void call_ppp_options(srv_t *s, dce_cfg_t *d, int bbs)
     /* the owner's check of each login first (RADIUS), but never of a WebTV
      * box's built-in one, which any name and password pass */
     if (!s->webtv) d->ppp.check_cb = login_check;
+    s->rad_links = 0; s->with_call = 0;
+    if (c->multilink && enc && s->mate) {
+        d->ppp.multilink = 1;
+        d->ppp.disc_n = s->disc_n; memcpy(d->ppp.disc, s->disc, s->disc_n);
+        d->ppp.other_link = mate_link; d->ppp.took_over = mate_gone;
+        d->ppp.mp_get = malloc; d->ppp.mp_put = free;
+    }
     d->ppp.trace = s->ppp_trace;
 }
 
@@ -1242,6 +1294,8 @@ static void call_init(srv_t *s, const dce_cfg_t *d)
 static void call_over(srv_t *s)
 {
     dce_get_status(&s->dce, &s->ds);
+    /* the other line goes on with the connection, or its memory is given back */
+    if (joined_links(s) || (s->dce.ppp.b && s->dce.ppp.b->mp.kept)) ppp_lower_down(&s->dce.ppp);
     linerep_end(&s->linerep, &s->report, &s->status, &s->dce, &s->ds);
     heavy_release(s);
     callspec_end(&s->spec);
@@ -1658,6 +1712,7 @@ uint8_t srv_tick_lin(srv_t *s, int offhook, int16_t lin)
         if (s->clock) s->clock++;
         if (s->in_call) {
             s->call_s++; dce_get_status(&s->dce, &s->ds);
+            if (joined_links(s)) s->with_call = s->mate->status.calls_total + 1u;
             linerep_second(&s->linerep, &s->report, &s->status, &s->dce, &s->ds,
                            s->rx_pow_last > 0 ? db10(s->rx_pow_last, (int64_t)RMS_0DBM0 * RMS_0DBM0) : ST_NO_FIGURE,
                            srv_mod_of(s->ds.conn));
