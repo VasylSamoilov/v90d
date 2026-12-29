@@ -80,6 +80,57 @@ static int through(int in, int out, const uint8_t *pkt, size_t len, uint32_t *sr
     return 0;
 }
 
+/* A UDP datagram of n octets from the network for the client, with DF or
+ * not. What the client's side gets of it is counted (packets, their largest
+ * size, octets of data); the MTU told to the sender is returned, 0 = none. */
+static unsigned big(size_t n, int df, int *pieces, size_t *largest, size_t *data)
+{
+    static uint8_t p[1600], b[2000];
+    struct pollfd pf[2] = { { .fd = ppp_fd, .events = POLLIN }, { .fd = wan_fd, .events = POLLIN } };
+    unsigned c, told = 0;
+    ssize_t r;
+
+    while (poll(pf, 2, 0) > 0) { if (pf[0].revents) (void)!read(ppp_fd, b, sizeof b); if (pf[1].revents) (void)!read(wan_fd, b, sizeof b); }
+    memset(p, 0, sizeof p);
+    (void)mkpkt(p, 17, IP4(198, 51, 100, 99), 5600, WAN_US, 7980);
+    p[2] = (uint8_t)(n >> 8); p[3] = (uint8_t)n; p[24] = (uint8_t)((n - 20) >> 8); p[25] = (uint8_t)(n - 20);
+    p[6] = df ? 0x40 : 0;
+    p[10] = p[11] = 0; c = 0xffff - sum16(p, 20, 0); p[10] = (uint8_t)(c >> 8); p[11] = (uint8_t)c;
+    *pieces = 0; *largest = *data = 0;
+    CHECK(write(wan_fd, p, n) == (ssize_t)n);
+    while (poll(pf, 2, 300) > 0) {
+        if (pf[0].revents && (r = read(ppp_fd, b, sizeof b)) >= 20 && b[9] == 17) {
+            ++*pieces; *data += (size_t)r - 20;
+            if ((size_t)r > *largest) *largest = (size_t)r;
+        }
+        if (pf[1].revents && (r = read(wan_fd, b, sizeof b)) >= 28 && b[9] == 1 && b[20] == 3 && b[21] == 4)
+            told = (unsigned)b[26] << 8 | b[27];
+    }
+    return told;
+}
+
+/* The same for the callers' IPv6 (clat.c): a packet of n octets for the
+ * translator's prefix, its device at some MTU. The MTU of the "packet too
+ * big" that came back, 0 when the packet went through, -1 for neither. */
+static int big6(int net, int clat, size_t n)
+{
+    static uint8_t p[1600], b[2000];
+    struct pollfd pf[2] = { { .fd = clat, .events = POLLIN }, { .fd = net, .events = POLLIN } };
+    ssize_t r;
+
+    memset(p, 0, sizeof p);
+    p[0] = 0x60; p[4] = (uint8_t)((n - 40) >> 8); p[5] = (uint8_t)(n - 40); p[6] = 17; p[7] = 64;
+    p[8] = 0xfd; p[9] = 0xb; p[23] = 1;         /* from fd0b::1 */
+    p[24] = 0xfd; p[25] = 0xa; p[39] = 2;       /* to fd0a::2 */
+    p[44] = p[4]; p[45] = p[5]; p[46] = 1;
+    CHECK(write(net, p, n) == (ssize_t)n);
+    while (poll(pf, 2, 500) > 0) {
+        if (pf[0].revents && (r = read(clat, b, sizeof b)) == (ssize_t)n && b[6] == 17) return 0;
+        if (pf[1].revents && (r = read(net, b, sizeof b)) >= 48 && b[6] == 58 && b[40] == 2) return (int)rd32(b + 44);
+    }
+    return -1;
+}
+
 int main(void)
 {
     static const nat_rewrite rw[] = {
@@ -145,6 +196,24 @@ int main(void)
     CHECK(!through(wan_fd, ppp_fd, pkt, n, &s, &d, &dp));
     n = mkpkt(pkt, 17, IP4(198, 51, 100, 99), 5558, WAN_US, 7981);
     CHECK(!through(wan_fd, ppp_fd, pkt, n, &s, &d, &dp));
+
+    /* a packet larger than the client takes: in pieces, or with DF its
+     * sender is told the size, and again after the size has changed */
+    {
+        static const int mtu[] = { 1496, 572, 1496, 1500 };
+        unsigned i;
+        for (i = 0; i < sizeof mtu / sizeof mtu[0]; i++) {
+            int pieces; size_t largest, data;
+            CHECK_EQ_I(tun_set_mtu("ppp7", mtu[i]), 0);
+            CHECK_EQ_I(big((size_t)mtu[i], 1, &pieces, &largest, &data), 0);
+            CHECK(pieces == 1 && largest == (size_t)mtu[i]);
+            if (mtu[i] == 1500) continue;
+            CHECK_EQ_I(big(1500, 0, &pieces, &largest, &data), 0);
+            CHECK(pieces > 1 && largest <= (size_t)mtu[i] && data == 1480);
+            CHECK_EQ_I(big(1500, 1, &pieces, &largest, &data), mtu[i]);
+            CHECK_EQ_I(pieces, 0);
+        }
+    }
 
     /* a port that is not a console's gets none of this */
     p.console[0] = 0;
@@ -250,6 +319,22 @@ int main(void)
         CHECK_EQ_I(nat_apply(&p), 0);
         n = mkpkt(pkt, 17, IP4(198, 51, 100, 99), 5561, WAN_US, (uint16_t)(20000 + NAT_OPEN_MAX - 1));
         CHECK(through(wan_fd, ppp_fd, pkt, n, &s, &d, &dp)); CHECK(d == CALLER);
+    }
+    /* IPv6: the sender of a packet larger than the translator's device is
+     * told the size */
+    {
+        static const uint8_t near[16] = { 0xfd, 0x0a }, far[16] = { 0xfd, 0x0b };
+        int c6 = tun_open6("clat7", 1500, near, 96), n6 = tun_open6("wan67", 1500, far, 96);
+        if (c6 < 0 || n6 < 0) printf("ns_nat: no IPv6 here (%s): not tried\n", strerror(errno));
+        else {
+            put_file("/proc/sys/net/ipv6/conf/all/forwarding", "1");
+            CHECK_EQ_I(big6(n6, c6, 1500), 0);
+            CHECK_EQ_I(tun_set_mtu("clat7", 1416), 0);
+            CHECK_EQ_I(big6(n6, c6, 1416), 0);
+            CHECK_EQ_I(big6(n6, c6, 1500), 1416);
+            CHECK_EQ_I(tun_set_mtu("clat7", 1500), 0);
+            CHECK_EQ_I(big6(n6, c6, 1500), 0);
+        }
     }
     CHECK_EQ_I(nat_remove(), 0);
     T_REPORT("ns_nat");

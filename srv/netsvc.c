@@ -597,6 +597,17 @@ static void pw_poll(void)
     if (arch) arch_apply(any_archive());
 }
 
+static int tun_mtu[PORTS];                 /* what each port's device was last given */
+
+void netsvc_mtu(int port)
+{
+    int m = srv_call_mtu(&S[port]);
+    if (m == tun_mtu[port]) return;
+    tun_mtu[port] = m;
+    if (tun_set_mtu(tun_name[port], m) < 0)
+        logf_(CFG_LOG_WARN, "%s: cannot set the packet size to %d: %s", tun_name[port], m, strerror(errno));
+}
+
 static void net_apply(void)
 {
     char a[16], b[16];
@@ -619,12 +630,13 @@ static void net_apply(void)
                 srv_reconfigure(&S[i], &v);
             }
         }
+        tun_mtu[i] = srv_call_mtu(&S[i]);
         /* the device there already gets its new addresses in place; only
          * when that fails is it made again. Closing and opening it anew
          * left a window: a child just forked (a lease script, say) holds
          * the old descriptor until it execs, and the new device is "busy" */
         if (tun_fd[i] >= 0 && tun_readdress(tun_name[i], c->ppp_local, c->ppp_peer,
-                                            srv_tun_mtu(c)) == 0) {
+                                            tun_mtu[i]) == 0) {
             logf_(CFG_LOG_INFO, "%s up: %s -> %s", tun_name[i], ip_str(c->ppp_local, a), ip_str(c->ppp_peer, b));
             continue;
         }
@@ -635,7 +647,7 @@ static void net_apply(void)
          * smaller MTU the kernel answers "fragmentation needed" instead of
          * the PPP layer dropping a full-size packet */
         tun_fd[i] = tun_open(tun_name[i], c->ppp_local, c->ppp_peer,
-                             srv_tun_mtu(c));
+                             tun_mtu[i]);
         if (tun_fd[i] < 0) logf_(CFG_LOG_ERROR, "cannot set up %s: %s (callers will get PPP but no network)", tun_name[i], strerror(errno));
         else logf_(CFG_LOG_INFO, "%s up: %s -> %s", tun_name[i], ip_str(c->ppp_local, a), ip_str(c->ppp_peer, b));
     }

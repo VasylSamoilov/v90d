@@ -309,6 +309,10 @@ void        srv_stop_mods(int modulation, int conn, const dce_stop_t *k, st_mod_
  * an encrypted frame always fits. Every call's TCP MSS is held to it less
  * 40, so no server sends a segment the tunnel would turn away. */
 int     srv_tun_mtu(const cfg_t *c);
+/* The MTU for the call there is: srv_tun_mtu's, or less when the client's
+ * MRU is smaller, less MPPE's 4 octets in the same way. srv_tun_mtu's while
+ * no call carries IP. */
+int     srv_call_mtu(const srv_t *s);
 /* the packet sizes of a call for its log: each side's MRU, the TCP SYNs
  * clamped to fit (ppp_mss_clamp) and the packets too big for the caller;
  * "" (0) when both took 1500 and nothing was clamped or dropped */

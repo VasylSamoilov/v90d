@@ -10,6 +10,9 @@
 /* install the TUN devices, NAT, proxy ARP and the gateway for the settings
  * now in force (net_dirty is cleared); call when the lines are idle */
 void netsvc_apply(void);
+/* the MTU of a port's TUN device follows its call (srv_call_mtu); once per
+ * line block, before packets are read from the device */
+void netsvc_mtu(int port);
 /* the per-service background work, once per line block */
 void netsvc_poll(uint32_t now_ms);
 /* on the way out: stop the gateway and the VPN, drop the NAT and proxy ARP,

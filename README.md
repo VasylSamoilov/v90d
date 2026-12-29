@@ -201,7 +201,8 @@ settings is the fix. On every call, WebTV or not, the MSS of each TCP
 connection's opening packets is lowered to fit the smaller of the two
 sides' packet sizes (MRU), so a caller that takes packets under 1500 octets
 still gets whole pages and images (up to 0.14.5 the full-size packets of a
-download were dropped and it stalled); the log line `packet size: ...`
+download were dropped and it stalled). Other packets too large for it go in
+pieces, or their sender is told the size. The log line `packet size: ...`
 after the call shows both sizes, the connections held and any packet still
 too big. The box answers no PPP echo request, so a WebTV port
 sends it none (up to 0.14.1 a busy box was cut off after about 2 minutes,

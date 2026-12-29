@@ -217,9 +217,20 @@ static void tenths(char *b, size_t n, int v)
     snprintf(b, n, "%s%d.%d", v < 0 ? "-" : "", a / 10, a % 10);
 }
 
-int srv_tun_mtu(const cfg_t *c)
+/* the IP packet that fits an MRU on this port; not under 68, the least an
+ * IPv4 interface may have (RFC 791) */
+static int fit_mtu(const cfg_t *c, int mru)
 {
-    return c->mru - (c->auth != CFG_AUTH_NONE ? PPP_MPPE_OVERHEAD : 0);
+    int m = mru - (c->auth != CFG_AUTH_NONE ? PPP_MPPE_OVERHEAD : 0);
+    return m < 68 ? 68 : m;
+}
+
+int srv_tun_mtu(const cfg_t *c) { return fit_mtu(c, c->mru); }
+
+int srv_call_mtu(const srv_t *s)
+{
+    int peer = srv_ip_up(s) ? s->dce.ppp.peer_mru : PPP_MAX_MRU;
+    return fit_mtu(&s->cfg, peer < s->cfg.mru ? peer : s->cfg.mru);
 }
 
 const char *srv_retrain_whose(int cause)

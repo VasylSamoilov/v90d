@@ -598,8 +598,8 @@ void ppp_set_timers(ppp_t *p, uint32_t restart_ms, uint32_t comp_reset_ms);
 int ppp_send_ip(ppp_t *p, const uint8_t *pkt, size_t len);
 
 /* TCP MSS clamping. Every caller's IP shares one tunnel whose MTU is our
- * configured MRU, so a caller that agreed a smaller MRU would never get a
- * full-size segment (ppp_send_ip refuses it, and nothing tells the sender).
+ * configured MRU, or the caller's where that is smaller; ppp_send_ip refuses
+ * a packet over the MRU, and a sender may never see the ICMP that names it.
  * The MSS option of every TCP SYN, either way, is therefore lowered to
  * ppp_link_mss: the smaller MRU of the two ends, less the 4 octets of MPPE
  * or MPPC when one is on, less 40 for the IPv4 and TCP headers.

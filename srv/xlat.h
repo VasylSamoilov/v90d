@@ -47,6 +47,9 @@ typedef struct {
     uint32_t next;              /* the next stand-in to hand out */
 } xlat_t;
 
+/* the MTU on the IPv6 side for a caller that takes IPv4 packets of mtu4:
+ * 1280 at least, as IPv6 has it, and 1500 at most */
+int xlat_mtu6(int mtu4);
 void xlat_init(xlat_t *x, const uint8_t clat96[16]);
 /* the NAT64 prefix (32, 40, 48, 56, 64 or 96 bits; 0 = none) */
 void xlat_set_pref64(xlat_t *x, const uint8_t p[16], int len);

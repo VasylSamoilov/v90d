@@ -447,7 +447,8 @@ RFC 2759 / 3078 / 3079 (MS-CHAPv2 and MPPE):
     holds until LCP goes down. An IP packet
     must fit the peer's MRU with the 4 octets MPPE adds
     (`PPP_MPPE_OVERHEAD`); the daemon sets an encrypting port's TUN MTU that
-    much lower.
+    much below the smaller MRU of the two, so that the kernel fragments a
+    larger packet or tells its sender.
 32. A CCP re-open does not re-key. Starting the schedule again from the
     master key would reuse the keystream, so MPPE is keyed once per
     authentication. The RFCs do not say what a new CCP negotiation means for

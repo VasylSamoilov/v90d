@@ -1491,6 +1491,7 @@ int main(int argc, char **argv)
             }
             /* packets for the caller; one that does not fit yet is kept */
             if (tun_fd[p] >= 0) {
+                netsvc_mtu(p);
                 tun_flush(tun_fd[p]);               /* (the rest of a frame to the kernel, the PPP way) */
                 for (i = 0; i < 16; i++) {
                     if (pending_n[p] <= 0) pending_n[p] = tun_read(tun_fd[p], pending[p], sizeof pending[p]);

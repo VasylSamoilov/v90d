@@ -3445,6 +3445,39 @@ static void test_tun_mss(void)
     hang_up();
 }
 
+/* The MTU of the interface follows the call: no IP packet that the client's
+ * MRU cannot take, with the 4 octets of the header off where the port may
+ * encrypt. The kernel then fragments a packet or tells its sender. */
+static void test_call_mtu(void)
+{
+    static const struct { int auth, mru, peer, up, want; } t[] = {
+        { CFG_AUTH_CHAP, 1500, 1500, 1, 1496 },
+        { CFG_AUTH_CHAP, 1500, 1500, 0, 1496 },
+        { CFG_AUTH_CHAP, 1500, 1400, 1, 1396 },
+        { CFG_AUTH_CHAP, 1500, 576, 1, 572 },
+        { CFG_AUTH_CHAP, 1500, 576, 0, 1496 },          /* not agreed yet, or the call has ended */
+        { CFG_AUTH_CHAP, 576, 1500, 1, 572 },           /* the port's own setting is the smaller */
+        { CFG_AUTH_CHAP, 1500, 68, 1, 68 },             /* IPv4 has no smaller one (RFC 791) */
+        { CFG_AUTH_NONE, 1500, 1500, 1, 1500 },
+        { CFG_AUTH_NONE, 1500, 576, 1, 576 },
+    };
+    unsigned i;
+    cfg_t c;
+
+    for (i = 0; i < sizeof t / sizeof t[0]; i++) {
+        base_cfg(&c);
+        c.auth = t[i].auth;
+        c.mru = t[i].mru;
+        line_init();
+        srv_init(&S, &c, 31, lan_rx, NULL);
+        S.in_call = t[i].up;
+        S.dce.state = DCE_ONLINE;
+        S.ds.ip_up = t[i].up;
+        S.dce.ppp.peer_mru = (uint16_t)t[i].peer;
+        CHECK_EQ_I(srv_call_mtu(&S), t[i].want);
+    }
+}
+
 /* what a decision's log line adds: the rate asked for, under the name of
  * the direction it holds, and (libv90modem 0.10.1) an unreadable B1's share
  * of wrong bits */
@@ -4645,6 +4678,7 @@ int main(void)
     test_decision_text();
     test_tun_mss();
     test_mtu_note();
+    test_call_mtu();
     test_data_end_text();
     test_vj_text();
     test_mppe_note();

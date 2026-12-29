@@ -16,6 +16,8 @@ int tun_open(const char *name, uint32_t local, uint32_t peer, int mtu);
  * would (a child between fork and exec still holds the old descriptor).
  * 0, or -1 with errno. */
 int tun_readdress(const char *name, uint32_t local, uint32_t peer, int mtu);
+/* Another MTU for it, in place. 0, or -1 with errno. */
+int tun_set_mtu(const char *name, int mtu);
 /* Without a TUN driver (/dev/net/tun missing: the OBi200's Linux 2.6.30)
  * tun_open makes the device the PPP way: the kernel's PPP unit pppN over an
  * asynchronous PPP channel on a pseudo-terminal, `name` then being "ppp"
