@@ -78,9 +78,11 @@ size_t ppp_mppc_compress(ppp_mppc_enc_t *e,
         ppp_mppc_enc_flush(e);
         return 0;
     }
-    /* 3.1, bit B: no room behind the pointer, so to the front. After an
-     * initialisation the packet is at the front as well, and says so. */
-    if (e->flushed || e->hp + n > PPP_MPPC_HIST) {
+    /* 3.1, bit B: no room behind the pointer, so to the front. The last
+     * octets stay unused: some receivers refuse a packet that ends on the
+     * very last one. After an initialisation the packet is at the front as
+     * well, and says so. */
+    if (e->hp == 0 || e->hp + n >= PPP_MPPC_HIST - 2) {
         e->hp = 0;
         flags |= PPP_MPPC_AT_FRONT;
     }
@@ -154,7 +156,7 @@ size_t ppp_mppc_compress(ppp_mppc_enc_t *e,
         ppp_mppc_enc_flush(e);
         return 0;
     }
-    e->hp = (uint16_t)end;             /* 8192: the next packet goes to the front */
+    e->hp = (uint16_t)end;
     e->flushed = 0;
     *bits = flags;
     return w.n;

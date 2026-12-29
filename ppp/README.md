@@ -246,8 +246,9 @@ RFC 2118 (MPPC):
     (0x2000) compressed, D (0x1000) is MPPE and must be zero; a packet with
     D set is a decode error. The low 12 bits count every packet we send
     with the header, wrapping at 4095.
-22. Wrap of the history: when a packet does not fit in what is left of the
-    8192 octets, the compressor goes back to the front and sets B; the old
+22. Wrap of the history: when a packet would end at octet 8190 or later of
+    the 8192, the compressor goes back to the front and sets B (Windows does
+    the same, and XP refuses a packet that ends on the last octet); the old
     contents behind the new packet stay usable for copies. After a flush
     the packet is at the front too, and A and B are set together. The
     compressor never codes a copy that reaches across the front. The
