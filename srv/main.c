@@ -1119,6 +1119,13 @@ static int phone_light(const srv_t *s, int offhook, unsigned *phase)
     return on;
 }
 
+/* what the port's caller takes may have changed */
+static void call_mtu(void *port)
+{
+    netsvc_mtu(port);
+    clat_mtu();
+}
+
 /* ---- the services: everything that is not a line. Each is called when its
  * X_wait() says so (wake.h), at most once in a block, and after the lines. */
 
@@ -1127,7 +1134,7 @@ static void apply_poll(uint32_t now)
     (void)now;
     if (!all_onhook()) return;
     if (have_unsaved) { have_unsaved = 0; (void)store(&unsaved); }
-    if (net_dirty) { netsvc_apply(); loop_changed = 1; }
+    if (net_dirty) { netsvc_apply(); clat_mtu(); loop_changed = 1; }
 }
 static void apply_wait(wake_t *w) { if ((have_unsaved || net_dirty) && all_onhook()) wake_in(w, 0); }
 
@@ -1656,6 +1663,7 @@ int main(int argc, char **argv)
         srv_set_originate(&S[p], originate);
         srv_set_ppp_trace(&S[p], ppp_trace_log);
         srv_set_heavy_slot(&S[p], &heavy_inflight);   /* one heavy call (x2 or K56flex) at a time across the ports */
+        srv_set_mtu_fn(&S[p], call_mtu, &S[p]);
         radsvc_attach(&S[p], p);                     /* [radius]: each login to the server first */
         if ((size_t)p < strlen(rx_formats)) {
             if (line_set_linear(&line[p], rx_formats[p] == 'l') < 0)
@@ -1817,7 +1825,6 @@ int main(int argc, char **argv)
             /* packets for the caller; one that does not fit yet is kept */
             if (S[p].tel.state == TEL_ONHOOK) { pending_n[p] = 0; tun_busy[p] = 1; }
             else if (tun_fd[p] >= 0) {
-                netsvc_mtu(p);
                 tun_flush(tun_fd[p]);               /* (the rest of a frame to the kernel, the PPP way) */
                 for (i = 0; i < 16 && tun_busy[p]; i++) {
                     if (pending_n[p] <= 0) pending_n[p] = tun_read(tun_fd[p], pending[p], sizeof pending[p]);

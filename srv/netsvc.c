@@ -610,13 +610,14 @@ static void pw_poll(void)
 
 static int tun_mtu[PORTS];                 /* what each port's device was last given */
 
-void netsvc_mtu(int port)
+void netsvc_mtu(void *port)
 {
-    int m = srv_call_mtu(&S[port]);
-    if (m == tun_mtu[port]) return;
-    tun_mtu[port] = m;
-    if (tun_set_mtu(tun_name[port], m) < 0)
-        logf_(CFG_LOG_WARN, "%s: cannot set the packet size to %d: %s", tun_name[port], m, strerror(errno));
+    const srv_t *s = port;
+    int i = (int)(s - S), m = srv_call_mtu(s);
+    if (tun_fd[i] < 0 || m == tun_mtu[i]) return;
+    tun_mtu[i] = m;
+    if (tun_set_mtu(tun_name[i], m) < 0)
+        logf_(CFG_LOG_WARN, "%s: cannot set the packet size to %d: %s", tun_name[i], m, strerror(errno));
 }
 
 static void net_apply(void)

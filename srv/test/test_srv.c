@@ -195,6 +195,7 @@ static void place_call(const char *num, int wait_ms)
 
 /* how the caller's PPP speaks CCP: like pppd (Deflate) unless a test says otherwise */
 static int caller_ccp = PPPC_CCP_PPPD;
+static uint16_t caller_mru;                             /* the MRU it asks for, 0 = its default */
 
 /* kind: 0 V.22bis, 1 V.90, 2 V.34, 3 V.32bis, 4 V.92 */
 static void start_modem(int kind, const char *user, const char *pass)
@@ -205,6 +206,7 @@ static void start_modem(int kind, const char *user, const char *pass)
     c_oct = 0xFF; c_lin = 0; cc.v92_rx_linear = lin_mode;
     cc.ppp.user = user; cc.ppp.pass = pass;
     cc.ppp.ccp = caller_ccp;
+    if (caller_mru) cc.ppp.mru = caller_mru;
     cc.ppp.want_dns = 1;
     cc.ip_rx = cli_rx;
     caller_init(&C, &cc);
@@ -3489,11 +3491,43 @@ static void test_call_mtu(void)
         line_init();
         srv_init(&S, &c, 31, lan_rx, NULL);
         S.in_call = t[i].up;
-        S.dce.state = DCE_ONLINE;
-        S.ds.ip_up = t[i].up;
+        S.dce.ppp.phase = t[i].up ? PPP_PHASE_NETWORK : PPP_PHASE_ESTABLISH;
         S.dce.ppp.peer_mru = (uint16_t)t[i].peer;
         CHECK_EQ_I(srv_call_mtu(&S), t[i].want);
     }
+}
+
+static int mtu_told, mtu_last;
+static void mtu_is(void *ctx) { mtu_told++; mtu_last = srv_call_mtu(ctx); }
+
+/* The owner is told of the size in a whole call: when IP begins and when the
+ * call has ended, and not in between */
+static void test_mtu_event(void)
+{
+    cfg_t c;
+    int told;
+
+    base_cfg(&c);
+    line_init();
+    srv_init(&S, &c, 31, lan_rx, NULL);
+    srv_set_clock(&S, 1000000000u);
+    srv_set_mtu_fn(&S, mtu_is, &S);
+    mtu_told = mtu_last = 0;
+    caller_mru = 576;
+    run_ms(300);
+    place_call("5551234", 9000);
+    start_modem(0, "alice", "wonderland");
+    CHECK(wait_ip(40000) >= 0);
+    caller_mru = 0;
+    CHECK_EQ_I(mtu_last, 572);
+    CHECK(mtu_told > 0);
+    told = mtu_told;
+    run_ms(3000);
+    CHECK_EQ_I(mtu_told, told);
+    hang_up();
+    run_ms(3000);
+    CHECK_EQ_I(mtu_last, 1496);
+    CHECK_EQ_I(srv_call_mtu(&S), 1496);
 }
 
 /* what a decision's log line adds: the rate asked for, under the name of
@@ -4854,6 +4888,7 @@ int main(int argc, char **argv)
     test_tun_mss();
     test_mtu_note();
     test_call_mtu();
+    test_mtu_event();
     test_data_end_text();
     test_vj_text();
     test_mppe_note();

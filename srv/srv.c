@@ -229,8 +229,19 @@ int srv_tun_mtu(const cfg_t *c) { return fit_mtu(c, c->mru); }
 
 int srv_call_mtu(const srv_t *s)
 {
-    int peer = srv_ip_up(s) ? s->dce.ppp.peer_mru : PPP_MAX_MRU;
+    int peer = s->in_call && s->dce.ppp.phase == PPP_PHASE_NETWORK ? s->dce.ppp.peer_mru : PPP_MAX_MRU;
     return fit_mtu(&s->cfg, peer < s->cfg.mru ? peer : s->cfg.mru);
+}
+
+void srv_set_mtu_fn(srv_t *s, void (*fn)(void *ctx), void *ctx)
+{
+    s->mtu_fn = fn; s->mtu_ctx = ctx;
+}
+
+static void ppp_phase(void *ctx, ppp_phase_t ph)
+{
+    srv_t *s = ctx;
+    if (s->mtu_fn && (ph == PPP_PHASE_NETWORK || ph == PPP_PHASE_ESTABLISH)) s->mtu_fn(s->mtu_ctx);
 }
 
 const char *srv_retrain_whose(int cause)
@@ -1194,7 +1205,7 @@ static void call_ppp_options(srv_t *s, dce_cfg_t *d, int bbs)
     s->seed = s->seed * 1664525u + 1013904223u;
     d->ppp.seed = s->seed ^ s->clock;
     if (s->entropy_n) { d->ppp.entropy = s->entropy; d->ppp.entropy_n = s->entropy_n; }
-    d->ppp.ctx = s; d->ppp.ip_rx = ip_from_caller;
+    d->ppp.ctx = s; d->ppp.ip_rx = ip_from_caller; d->ppp.phase_cb = ppp_phase;
     /* the owner's check of each login first (RADIUS), but never of a WebTV
      * box's built-in one, which any name and password pass */
     if (!s->webtv) d->ppp.check_cb = login_check;
@@ -1240,6 +1251,7 @@ static void call_over(srv_t *s)
     heavy_release(s);
     callspec_end(&s->spec);
     s->in_call = 0;
+    if (s->mtu_fn) s->mtu_fn(s->mtu_ctx);
 }
 
 /* the fax number was dialled: the port's fax machine answers */
