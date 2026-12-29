@@ -6,6 +6,7 @@
 #include "status.h"
 #include "report.h"
 #include "rating.h"
+#include "zone.h"
 
 #define IP(a, b, c, d) (((uint32_t)(a) << 24) | ((uint32_t)(b) << 16) | ((uint32_t)(c) << 8) | (uint32_t)(d))
 
@@ -600,6 +601,14 @@ static void test_calls(void)
     CHECK(has(html, "<td>2023-11-15 04:53:20</td><td>1</td><td title=\"Dialed: 5551234, answered, 40024 / 30024 bit/s\">V.90</td><td>1:57:04</td><td>caller hung up</td>"));
 
     CHECK(!has(html, "<td>30004</td>"));
+
+    /* with a time zone the page has its time, the JSON UTC */
+    zone_set("CET-1CEST,M3.5.0,M10.5.0/3");
+    CHECK(calls_html(&s) > 0);
+    CHECK(has(html, "<th>Start (local)</th>") && has(html, "<td>2023-11-15 05:53:20</td>"));
+    CHECK(status_render_json(&s, json, sizeof json) > 0);
+    CHECK(has(json, "\"start\":\"2023-11-15T04:53:20Z\",\"start_unix\":1700024000,"));
+    zone_set("");
 
     /* the dashboard has no table of calls any more: they are on /calls */
     CHECK(status_render_html(&s, html, sizeof html) > 0);

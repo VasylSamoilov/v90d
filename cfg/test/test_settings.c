@@ -325,7 +325,8 @@ static void test_escaping(void)
     c.rings = -2147483647 - 1; c.max_down = 2147483647;
     CHECK(settings_render_html(&c, 0, NULL, html, sizeof html) > 0);
     CHECK(has(html, "name=\"rings\" size=\"6\" maxlength=\"5\" value=\"-2147483648\">"));
-    CHECK(!has(html, " selected>"));
+    p = strstr(html, " selected>");         /* only the time zone, which is one of the list */
+    CHECK(p && !strncmp(p, " selected>UTC<", 14) && !strstr(p + 1, " selected>"));
     c.n_users = -5;
     CHECK(settings_render_html(&c, 0, NULL, html, sizeof html) > 0);
     CHECK(has(html, "name=\"user0\" size=\"24\" maxlength=\"63\" value=\"\">"));
@@ -1090,6 +1091,41 @@ static void test_fax_page(void)
     CHECK(has(err, "administrator password"));
 }
 
+/* the System page: a zone of the list, or a rule of one's own */
+static void test_time_page(void)
+{
+    cfg_t c, out;
+    const char *p;
+    int n = 0;
+    base(&c);
+    CHECK(settings_render_page(&c, SETTINGS_SYSTEM, 0, NULL, html, sizeof html) > 0);
+    CHECK(has(html, "<option value=\"\" selected>UTC</option>") && has(html, "<option value=\"other\">Other: the rule below</option>"));
+    for (p = strstr(html, "name=\"time_zone\""); p && (p = strstr(p, "<option value=\"")) != NULL; n++) {
+        char rule[80]; size_t k = 0;
+        for (p += 15; *p != '"' && k < sizeof rule - 1; ) {
+            if (!strncmp(p, "&lt;", 4)) { rule[k++] = '<'; p += 4; } else if (!strncmp(p, "&gt;", 4)) { rule[k++] = '>'; p += 4; } else rule[k++] = *p++;
+        }
+        rule[k] = 0;
+        if (!strcmp(rule, "other")) break;
+        CHECK(zone_ok(rule)); if (!zone_ok(rule)) printf("    %s\n", rule);
+    }
+    CHECK(n > 25);
+    CHECK_EQ_I(apply(&c, "time_zone=%3C%2B03%3E-3&time_rule=nonsense", &out), SETTINGS_OK); CHECK(!strcmp(out.time_zone, "<+03>-3"));
+    CHECK(settings_render_page(&out, SETTINGS_SYSTEM, 0, NULL, html, sizeof html) > 0);
+    CHECK(has(html, "<option value=\"&lt;+03&gt;-3\" selected>"));
+    CHECK_EQ_I(apply(&c, "time_zone=other&time_rule=+IST-2IDT%2CM3.4.4%2F2%2CM10.5.0+", &out), SETTINGS_OK);
+    CHECK(!strcmp(out.time_zone, "IST-2IDT,M3.4.4/2,M10.5.0"));
+    c = out;
+    CHECK(settings_render_page(&c, SETTINGS_SYSTEM, 0, NULL, html, sizeof html) > 0);
+    CHECK(has(html, "<option value=\"other\" selected>") && has(html, "value=\"IST-2IDT,M3.4.4/2,M10.5.0\""));
+    CHECK(submit(html, body, sizeof body) > 0);
+    CHECK_EQ_I(apply(&c, body, &out), SETTINGS_OK); CHECK(memcmp(&c, &out, sizeof c) == 0);
+    CHECK_EQ_I(apply(&c, "time_zone=other&time_rule=Europe%2FBerlin", &out), SETTINGS_INVALID);
+    CHECK(has(err, "[system] time_zone: not a rule such as CET-1CEST,M3.5.0,M10.5.0/3"));
+    CHECK_EQ_I(apply(&c, "time_zone=other&time_rule=ABCDEF-01ABCDEF%2CM3.5.0%2F02%3A00%3A00%2CM10.5.0%2F03%3A00%3A00", &out), SETTINGS_INVALID);
+    CHECK_EQ_I(apply(&c, "time_zone=other", &out), SETTINGS_OK); CHECK(!strcmp(out.time_zone, c.time_zone));
+}
+
 static void test_diag_settings(void)
 {
     static char ref[SETTINGS_HTML_MAX];
@@ -1826,7 +1862,7 @@ static void test_round_trip(void)
     cfg_default(&c);
     CHECK(settings_render_html(&c, 0, NULL, html, sizeof html) > 0);
     n = submit(html, body, sizeof body);
-    CHECK_EQ_I(n, 7 + 1 + 1 + 6 + 2 + 2 * 1 + 6 + 1 + 1 + 1 + 1 + 5 + 1 + 1 + 1 + 1 + 1 + 4 + 4 + 1 + 1);     /* no user: the new row only; + the Modem page's v42, v42bis, bell103, bell212a, v23, mnp, hst, tx_level and v90_level */     /* service, v92, x2, k56, compression, mschap1_lm_ok, the Dreamcast server fields and switches, the Saturn one, dns_relay, ipv6 */
+    CHECK_EQ_I(n, 7 + 1 + 1 + 6 + 2 + 2 * 1 + 6 + 1 + 1 + 1 + 1 + 5 + 1 + 1 + 1 + 1 + 1 + 4 + 4 + 1 + 1 + 2);     /* + the time zone and its rule */     /* no user: the new row only; + the Modem page's v42, v42bis, bell103, bell212a, v23, mnp, hst, tx_level and v90_level */     /* service, v92, x2, k56, compression, mschap1_lm_ok, the Dreamcast server fields and switches, the Saturn one, dns_relay, ipv6 */
     CHECK_EQ_I(apply(&c, body, &out), SETTINGS_OK);
     CHECK(memcmp(&c, &out, sizeof c) == 0);
 
@@ -1848,7 +1884,7 @@ static void test_round_trip(void)
     strcpy(c.users[1].name, "caf\xe9\x01");
     CHECK(settings_render_html(&c, 0, NULL, html, sizeof html) > 0);
     n = submit(html, body, sizeof body);
-    CHECK_EQ_I(n, 7 + 1 + 1 + 1 + 2 + 2 * 3 - 1 + 6 + 1 + 1 + 1 + 1 + 5 + 1 + 1 + 1 + 1 + 1 + 4 + 4 + 1 + 1);     /* the three users; + the Modem page's seven, tx_level and v90_level */     /* + x2, k56, compression, mschap1_lm_ok, dns_relay, ipv6 */
+    CHECK_EQ_I(n, 7 + 1 + 1 + 1 + 2 + 2 * 3 - 1 + 6 + 1 + 1 + 1 + 1 + 5 + 1 + 1 + 1 + 1 + 1 + 4 + 4 + 1 + 1 + 2);     /* the three users; + the Modem page's seven, tx_level and v90_level */     /* + x2, k56, compression, mschap1_lm_ok, dns_relay, ipv6 */
     CHECK_EQ_I(apply(&c, body, &out), SETTINGS_OK);
     CHECK(memcmp(&c, &out, sizeof c) == 0);
 
@@ -2322,6 +2358,7 @@ int main(void)
     test_numbers_page_fits();
     test_radius_page();
     test_fax_page();
+    test_time_page();
     test_diag_settings();
     test_consoles_page();
     test_dcnow_profile();

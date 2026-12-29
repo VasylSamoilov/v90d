@@ -18,7 +18,7 @@ include ../libv90m.mk
 DAEMON_INC := -I. -I../tel -I../dce -I../cfg -I../ppp -I../term -I../fw/drv $(LIBV90M_INC)
 INC := -I. -I../tel -I../dce -I../dce/test -I../cfg -I../test -I../ppp -I../ppp/test -I../fw/drv $(LIBV90M_DEV_INC)
 PPP_SRC := $(addprefix ../ppp/,ppp_md5.c ppp_crypto.c ppp_hdlc.c ppp_fsm.c ppp_deflate.c ppp_mppc.c ppp_mppe.c ppp_vj.c ppp.c ppp_lcp.c ppp_auth.c ppp_ipcp.c ppp_ccp.c ppp_data.c)
-CFG_SRC := ../cfg/config.c ../cfg/status.c ../cfg/report.c ../cfg/rating.c ../cfg/sbuf.c ../cfg/pagetop.c ../cfg/wake.c
+CFG_SRC := ../cfg/config.c ../cfg/status.c ../cfg/report.c ../cfg/rating.c ../cfg/sbuf.c ../cfg/pagetop.c ../cfg/wake.c ../cfg/zone.c
 # everything portable that goes into the daemon
 # (the modem and V.42: libv90modem)
 CORE_SRC := srv.c faxstore.c faxcall.c faxlog.c linerep.c diagcap.c dialout.c callspec.c rfc2217.c console.c dclist.c dcnow.c upnp.c saturn.c stun.c bbs.c svc.c bbssig.c ed25519.c telnet.c bbsdial.c line.c ../tel/tel.c ../dce/dce.c $(PPP_SRC) $(CFG_SRC)
@@ -413,7 +413,7 @@ $(BUILD)/test_reports: $(REP_OBJ) $(LIBV90M_A)
 	$(CC) $(REP_FLAGS) -Wl,--gc-sections -o $@ $(REP_OBJ) $(LIBV90M_A) $(LDLIBS)
 
 $(BUILD)/test_diagsvc: test/test_diagsvc.c diagsvc.c diagsvc.h job.c ../cfg/config.c ../cfg/sbuf.c $(HDRS) $(BUILD)/v90capup $(BUILD)/v90capup-late $(BUILD)/capup_roots.h $(MB_HOST)/.built $(wildcard test/tls/*.pem)
-	$(CC) $(CFLAGS) $(INC) $(TLS_HOST) $(TEST_FLOOR) -o $@ test/test_diagsvc.c diagsvc.c job.c ../cfg/config.c ../cfg/sbuf.c ../cfg/wake.c $(TLS_HOST_LD) $(LDLIBS)
+	$(CC) $(CFLAGS) $(INC) $(TLS_HOST) $(TEST_FLOOR) -o $@ test/test_diagsvc.c diagsvc.c job.c ../cfg/config.c ../cfg/sbuf.c ../cfg/wake.c ../cfg/zone.c $(TLS_HOST_LD) $(LDLIBS)
 $(BUILD)/test_logout: test/test_logout.c logout.c logout.h | $(BUILD)
 	$(CC) $(CFLAGS) $(INC) -o $@ test/test_logout.c logout.c $(LDLIBS)
 $(BUILD)/arm_test_logout: test/test_logout.c logout.c logout.h | $(BUILD)

@@ -331,6 +331,11 @@
  *                             These three are written only when they are not
  *                             the default
  *
+ *   [system]
+ *   time_zone = ""            the zone of the times on the pages, as a POSIX
+ *                             TZ rule (zone.h): "CET-1CEST,M3.5.0,M10.5.0/3";
+ *                             "" = UTC
+ *
  * Numbers are plain decimal without leading zeros. Addresses are dotted
  * quads without leading zeros.
  *
@@ -342,6 +347,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include "zone.h"
 
 #define CFG_MAX_USERS   16
 #define CFG_NAME_MAX    63     /* longest user name (same as PPP_NAME_MAX) */
@@ -366,8 +372,8 @@
 #define CFG_ERR_MAX     200    /* an error buffer of this size never truncates
                                   for file names up to 60 characters */
 /* cfg_write output never exceeds these (including the NUL) */
-#define CFG_TEXT_MAX          15360  /* with secrets */
-#define CFG_TEXT_REDACTED_MAX 10496  /* secrets redacted */
+#define CFG_TEXT_MAX          15616  /* with secrets */
+#define CFG_TEXT_REDACTED_MAX 10752  /* secrets redacted */
 
 /* return values */
 #define CFG_OK        0
@@ -624,6 +630,7 @@ typedef struct {
     int        do_rfc2217_port; /* 0 = off */
     /* [system] */
     int        update_check;    /* 1 = check GitHub daily for a newer release and offer it on the Firmware page; off = never phone home */
+    char       time_zone[ZONE_MAX + 1];     /* a rule (zone.h), "" = UTC */
     /* [radius] */
     int        radius_on;       /* 1 = each PPP login goes to the RADIUS server first (srv/radius.h) */
     uint32_t   radius_addr;     /* the server, host order; 0 = none */

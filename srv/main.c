@@ -660,6 +660,7 @@ static void adopt(const cfg_t *n)
     relay_want(n);
     dialsvc_apply(n);
     radsvc_apply(n);
+    zone_set(n->time_zone);
 }
 
 static int store(const cfg_t *n)
@@ -1719,6 +1720,7 @@ int main(int argc, char **argv)
     settings_set_svc_rows(bbslink_svc_rows);
     radsvc_set_nas(if_address(lan_if));
     radsvc_apply(&live);
+    zone_set(live.time_zone);
     H.recording = rec_request;
     H.full_audio = full_audio;
 

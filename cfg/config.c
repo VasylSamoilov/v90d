@@ -152,6 +152,8 @@ const cfg_key_t cfg_keys[] = {
     INT(S_FAX, "keep_hours", fax_keep, 0, 8760),
     INT(S_FAX, "max_pages", fax_pages, 1, CFG_FAX_PAGES_MAX),
 
+    OWN(S_SYSTEM, "time_zone"),
+
     ONOFF(S_SYSTEM, "update_check", update_check),
     OWN(S_NETWORK, "archive"),                  /* read and set aside: see cfg_parse */
     OWN(S_PPP, "encryption"),                   /* gone in 0.14: read and set aside */
@@ -851,6 +853,10 @@ static int check_own(const cfg_t *c, int k, int o, char *msg)
     case K_FAX_SECRET:
         if (!printable(c->fax_post_secret, sizeof c->fax_post_secret)) return kerr(msg, k, "printable ASCII only");
         return 0;
+    case K_TIME_ZONE:
+        if (!memchr(c->time_zone, '\0', sizeof c->time_zone) || !zone_ok(c->time_zone))
+            return kerr(msg, k, "not a rule such as CET-1CEST,M3.5.0,M10.5.0/3");
+        return 0;
     default:        /* ppp_peer2 (with port 2, in validate), realm and tunnel_secret (with lns) */
         return 0;
     }
@@ -961,7 +967,7 @@ static int validate(const cfg_t *c, char *msg, int *k1, int *k2)
     }
     *k2 = -1;
 
-    if (check_keys(c, K_DIAG_FULL, K_FAX_PAGES, 0, msg, k1)) return -1;
+    if (check_keys(c, K_DIAG_FULL, K_TIME_ZONE, 0, msg, k1)) return -1;
 
     /* port 2 */
     {
@@ -1356,6 +1362,7 @@ static int set_own(cfg_t *c, pctx_t *px, int k, int mk, int line, const char *v,
     case K_FAX_URL:   return set_diag_word(c->fax_post_url, CFG_DIAG_URL_MAX, mk, "URL", v, msg);
     case K_FAX_USER:  return set_password(c->fax_post_user, mk, "name", v, msg);
     case K_FAX_SECRET: return set_password(c->fax_post_secret, mk, "password", v, msg);
+    case K_TIME_ZONE: return set_diag_word(c->time_zone, ZONE_MAX, mk, "rule", v, msg);
     default:          return -1;
     }
 }
@@ -1591,6 +1598,11 @@ static void w_quoted(sbuf_t *s, const char *z, size_t max)
     sb_putc(s, '"');
 }
 
+static void w_text(sbuf_t *s, int k, const char *z, size_t max)
+{
+    w_key(s, k); w_quoted(s, z, max); sb_putc(s, '\n');
+}
+
 /* key k of *c by its row, o as for check_key (keys of type T_OWN are
  * written where they come) */
 static void w_value(sbuf_t *s, const cfg_t *c, int k, int o)
@@ -1698,6 +1710,7 @@ int cfg_write(const cfg_t *c, int with_secrets, char *buf, size_t cap)
 
     sb_puts(&s, "\n[system]\n");
     w_value(&s, c, K_UPDATE_CHECK, 0);
+    w_text(&s, K_TIME_ZONE, c->time_zone, sizeof c->time_zone);
 
     sb_puts(&s, "\n[services]\n");
     w_values(&s, c, K_SVC_NETSTALGIA, K_SVC_MENU, 0);

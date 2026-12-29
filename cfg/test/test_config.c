@@ -816,6 +816,7 @@ static void worst(cfg_t *c)
     memset(c->fax_post_url, 'u', CFG_DIAG_URL_MAX); memcpy(c->fax_post_url, "ftp://", 6); c->fax_post_url[30] = '/';
     memset(c->fax_post_user, '"', CFG_SECRET_MAX); memset(c->fax_post_secret, '"', CFG_SECRET_MAX);
     c->fax_post_delete = 1; c->fax_keep = 8760; c->fax_pages = 99;
+    strcpy(c->time_zone, "<+0530>-05:30:00<+0630>-06:30:00,M10.5.0,M3.5.0");
     for (i = 0; i < CFG_PROFILES; i++) {
         memset(c->profiles[i].name, 'a'+i, 20);
         c->profiles[i].mods = 60; c->profiles[i].rings = 10;
@@ -1719,11 +1720,26 @@ static void test_fax(void)
 #undef FAX_PW
 }
 
+/* [system] time_zone */
+static void test_time_zone(void)
+{
+    static char text[CFG_TEXT_MAX];
+    cfg_t c, d;
+    cfg_default(&c); CHECK_EQ_S(c.time_zone, "");
+    CHECK_EQ_I(parse(&c, "[system]\ntime_zone = \"CET-1CEST,M3.5.0,M10.5.0/3\"\n"), CFG_OK);
+    CHECK(cfg_write(&c, 1, text, sizeof text) > 0);
+    CHECK(strstr(text, "\ntime_zone = \"CET-1CEST,M3.5.0,M10.5.0/3\"\n") != NULL);
+    CHECK_EQ_I(parse(&d, text), CFG_OK); CHECK(memcmp(&c, &d, sizeof c) == 0);
+    CHECK_EQ_I(parse(&c, "[system]\ntime_zone = Europe/Berlin\n"), CFG_ERR);
+    CHECK_EQ_S(err, "t.conf:2: [system] time_zone: not a rule such as CET-1CEST,M3.5.0,M10.5.0/3");
+}
+
 int main(void)
 {
     test_defaults();
     test_diag();
     test_fax();
+    test_time_zone();
     test_radius();
     test_dialout();
     test_exact_modes();
