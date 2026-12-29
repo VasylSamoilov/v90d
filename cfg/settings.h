@@ -138,7 +138,10 @@ enum { SETTINGS_ALL, SETTINGS_LINE, SETTINGS_MODEM, SETTINGS_USERS, SETTINGS_NET
        SETTINGS_RADIUS, SETTINGS_DIAG, SETTINGS_WEBTV, SETTINGS_PROFILES, SETTINGS_PPP, SETTINGS_L2TP,
        /* the Fax page (/fax, under Status): the received faxes
         * (settings_set_fax) and the settings of [fax] */
-       SETTINGS_FAX, SETTINGS_PAGES };
+       SETTINGS_FAX,
+       /* the Calling page (/calling, under Phone Lines): ringing the ports
+        * (settings_set_calling) and the settings of [calling] */
+       SETTINGS_CALLING, SETTINGS_PAGES };
 int settings_render_page(const cfg_t *c, int page, int saved, const char *error, char *buf, size_t cap);
 /* The same with add: one more empty row on the Users and Dialplan pages (the
  * Add button: the page saved, then shown again with a row to fill in). Those
@@ -244,6 +247,9 @@ size_t settings_mark_html(char *buf, size_t cap, const settings_mark_t *m);
  * buf[0..cap) and returns how many octets. NULL (the default): none. */
 typedef size_t (*settings_fax_fn)(char *buf, size_t cap);
 void settings_set_fax(settings_fax_fn fn);
+/* The state of the ports for the Calling page, with the form that dials,
+ * the same way. */
+void settings_set_calling(settings_fax_fn fn);
 const char *settings_page_path(int page);
 /* the page whose path is path[0..len), -1 if it is none */
 int settings_page_of(const char *path, size_t len);

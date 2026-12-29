@@ -723,7 +723,7 @@ static int on_save(void *ctx, const cfg_t *n)
     return 0;
 }
 
-static const char *const tel_name[] = { "answered", "busy", "wrong number", "abandoned", "line dropped", "session limit", "idle timeout", "dialed",
+static const char *const tel_name[] = { "answered", "busy", "wrong number", "hung up, aborted", "line dropped", "session limit", "idle timeout", "dialed",
                                          "hung up from the web page" };
 static const char *const mod_name[] = { "no carrier", "V.90", "V.34", "V.32bis", "V.22bis", "V.22", "V.21", "V.92", "Bell 103", "Bell 212A", "x2", "K56flex", "V.23", "HST", "V.FC", "V.32terbo", "V.32", "fax" };
 typedef char mod_names_whole[sizeof mod_name / sizeof mod_name[0] == ST_MOD_COUNT ? 1 : -1];

@@ -6,6 +6,7 @@
 #include "test.h"
 #include "page.h"
 #include "settings.h"
+#include "cfg_util.h"
 #include "status.h"
 
 static char html[SETTINGS_HTML_MAX];
@@ -1170,6 +1171,56 @@ static void test_time_page(void)
     CHECK_EQ_I(apply(&c, "ntp_server2=-w", &out), SETTINGS_INVALID); CHECK(has(err, "[system] ntp_server2: invalid server name"));
 }
 
+/* the Calling page */
+static size_t calling_lines(char *buf, size_t cap) { static const char t[] = "<p>two lines</p>"; if (cap < sizeof t) return 0; memcpy(buf, t, sizeof t - 1); return sizeof t - 1; }
+static void test_calling_page(void)
+{
+    cfg_t c, out;
+    const char *list, *form;
+    int i;
+    base(&c);
+    strcpy(c.admin_password, "own");
+    CHECK_EQ_I(settings_page_of("/calling", 8), SETTINGS_CALLING);
+    settings_set_calling(calling_lines);
+    CHECK(settings_render_page(&c, SETTINGS_CALLING, 0, NULL, html, sizeof html) > 0);
+    list = strstr(html, "two lines"); form = strstr(html, "<form method=\"post\" action=\"/calling\">");
+    CHECK(list && form && list < form && has(html, "<h1>Calling</h1>"));
+    CHECK(!c.call_on && has(html, "</html>"));
+    CHECK(submit(html, body, sizeof body) > 0);
+    CHECK_EQ_I(apply(&c, body, &out), SETTINGS_OK); CHECK(memcmp(&c, &out, sizeof c) == 0);
+    CHECK_EQ_I(apply(&c, "calling=on&call_port1_number=5550101&call_rings=4&call_name=%3Cb%3E+DESK&call_number=%2B1+800+555+0199", &out), SETTINGS_INVALID);
+    CHECK_EQ_I(apply(&c, "calling=on&call_port1_number=5550101&call_rings=4&call_name=%3Cb%3E+DESK", &out), SETTINGS_OK);
+    CHECK(out.call_on && !strcmp(out.call_number[0], "5550101") && out.call_rings == 4 && !strcmp(out.call_name, "<b> DESK"));
+    c = out;
+    CHECK(settings_render_page(&c, SETTINGS_CALLING, 0, NULL, html, sizeof html) > 0);
+    CHECK(has(html, "&lt;b&gt; DESK") && has(html, "<a href=/line>Line Settings</a>"));
+    CHECK(submit(html, body, sizeof body) > 0);
+    CHECK_EQ_I(apply(&c, body, &out), SETTINGS_OK); CHECK(memcmp(&c, &out, sizeof c) == 0);
+    /* a line's own: every caller ID format is in the list once, and the one set is selected */
+    for (i = 0; i <= CFG_CID_FORMATS; i++) {
+        char want[60]; const char *at;
+        c.cid_format = i;
+        CHECK(settings_render_page(&c, SETTINGS_LINE, 0, NULL, html, sizeof html) > 0);
+        snprintf(want, sizeof want, "<option value=\"%s\" selected>", cfg_n_cid[i]);
+        at = strstr(html, "name=\"caller_id\""); CHECK(at && strstr(at, want) && strstr(at, want) < strstr(at, "</select>"));
+        snprintf(want, sizeof want, "<option value=\"%s\">", cfg_n_cid[i]); CHECK(i == 0 || i == CFG_CID_FORMATS || !has(html, want));
+        CHECK(submit(html, body, sizeof body) > 0);
+        CHECK_EQ_I(apply(&c, body, &out), SETTINGS_OK); CHECK(memcmp(&c, &out, sizeof c) == 0);
+    }
+    for (list = html, i = 0; (list = strstr(list, "<optgroup")) != NULL; list++) i++;
+    for (list = html; (list = strstr(list, "</optgroup>")) != NULL; list++) i--;
+    CHECK_EQ_I(i, 0);
+    CHECK_EQ_I(apply(&c, "send_date=off&cadence=eu&ring_voltage=0&standby_voltage=30", &out), SETTINGS_OK);
+    CHECK(!out.cid_date && out.ring_cadence == CFG_CADENCE_EU && !out.ring_voltage && out.standby_voltage == 30 && out.port2.ring_voltage == c.port2.ring_voltage);
+    CHECK_EQ_I(apply(&c, "port=2&ring_voltage=30&caller_id=off", &out), SETTINGS_OK);
+    CHECK(out.port2.ring_voltage == 30 && !out.port2.cid_format && out.ring_voltage == 66);
+    CHECK_EQ_I(apply(&c, "ring_voltage=10", &out), SETTINGS_INVALID); CHECK(has(err, "[line] ring_voltage: "));
+    CHECK_EQ_I(apply(&c, "standby_voltage=52", &out), SETTINGS_INVALID); CHECK(has(err, "[line] standby_voltage: "));
+    CHECK_EQ_I(apply(&c, "call_rings=11", &out), SETTINGS_INVALID);
+    CHECK_EQ_I(apply(&c, "call_port1_number=5", &out), SETTINGS_INVALID);
+    settings_set_calling(NULL);
+}
+
 static void test_diag_settings(void)
 {
     static char ref[SETTINGS_HTML_MAX];
@@ -1473,7 +1524,7 @@ static void test_port2(void)
     /* untouched forms of port 2 post back to the config they came from */
     CHECK(settings_render_page(&c, SETTINGS_LINE2, 0, NULL, html, sizeof html) > 0);
     n = submit(html, body, sizeof body);
-    CHECK_EQ_I(n, 12);                      /* the three switches of the Dreamcast tab are not among them */
+    CHECK_EQ_I(n, 17);                      /* the three switches of the Dreamcast tab are not among them */
     CHECK_EQ_I(apply(&c, body, &out), SETTINGS_OK);
     CHECK(memcmp(&out, &c, sizeof c) == 0);
     CHECK(settings_render_page(&c, SETTINGS_MODEM2, 0, NULL, html, sizeof html) > 0);
@@ -2635,6 +2686,7 @@ int main(void)
     test_numbers_page_fits();
     test_radius_page();
     test_fax_page();
+    test_calling_page();
     test_time_page();
     test_diag_settings();
     test_consoles_page();
