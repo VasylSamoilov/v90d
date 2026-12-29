@@ -566,8 +566,10 @@ static void slic_debug(struct v90port *p)
 			 ps_rd(&p->bus, (u8)p->dbg_addr));
 		break;
 	}
+	if (r)
+		snprintf(p->dbg_text, sizeof(p->dbg_text), "error\n");
 	p->dbg_res = r ? -EIO : 0;
-	p->dbg_op = 0;
+	smp_store_release(&p->dbg_op, 0);	/* the text is whole: slic_text */
 	complete(&p->dbg_done);
 }
 
@@ -1018,29 +1020,50 @@ static ssize_t port_stats(struct device *dev, char *buf, int idx)
  * returns when the port's thread has done it, and a read of the attribute
  * gives the result ("ram  544 = 0a5db3a8"). fw/tools/slicpoke uses it
  * (kram, kwram, kreg) while this driver owns the SPI bus.
+ * With a + in front ("+r ADDR") the write returns at once, for a program
+ * that may not wait: the attribute reads empty until it is done, "error"
+ * when it failed. Another request still under way: -EBUSY.
  */
 static ssize_t slic_store_port(struct device *dev, const char *buf, size_t n, int idx)
 {
 	struct v90line *l = dev_get_drvdata(dev);
 	struct v90port *p = &l->port[idx];
 	unsigned int addr, val = 0;
+	int queued = buf[0] == '+';
 	char op;
 	int got, r;
 
-	got = sscanf(buf, " %c %u %x", &op, &addr, &val);
+	got = sscanf(buf + queued, " %c %u %x", &op, &addr, &val);
 	if (got < 2 || (op != 'r' && op != 'w' && op != 'R' && op != 'W'))
 		return -EINVAL;
 	if ((op == 'w' || op == 'W') && got < 3)
 		return -EINVAL;
 	if ((op == 'r' || op == 'w') ? addr > PS_RAM_MAX : addr > 127)
 		return -EINVAL;
-	if (mutex_lock_interruptible(&p->dbg_lock))
-		return -ERESTARTSYS;
+	if (queued) {
+		if (!mutex_trylock(&p->dbg_lock))
+			return -EBUSY;
+		if (!p->up || READ_ONCE(p->dbg_op)) {
+			r = p->up ? -EBUSY : -ETIMEDOUT;
+			mutex_unlock(&p->dbg_lock);
+			return r;
+		}
+	} else {
+		if (mutex_lock_interruptible(&p->dbg_lock))
+			return -ERESTARTSYS;
+		/* a queued request first */
+		if (READ_ONCE(p->dbg_op))
+			wait_for_completion_timeout(&p->dbg_done, msecs_to_jiffies(2000));
+	}
 	reinit_completion(&p->dbg_done);
 	p->dbg_addr = addr;
 	p->dbg_val = val;
 	p->dbg_text[0] = 0;
-	WRITE_ONCE(p->dbg_op, op);
+	smp_store_release(&p->dbg_op, op);
+	if (queued) {
+		mutex_unlock(&p->dbg_lock);
+		return n;
+	}
 	if (!p->up || !wait_for_completion_timeout(&p->dbg_done, msecs_to_jiffies(2000))) {
 		WRITE_ONCE(p->dbg_op, 0);
 		r = -ETIMEDOUT;
@@ -1051,11 +1074,19 @@ static ssize_t slic_store_port(struct device *dev, const char *buf, size_t n, in
 	return r ? r : n;
 }
 
+/* the answer to the last request; nothing while it is still to be done */
+static ssize_t slic_text(struct v90port *p, char *buf)
+{
+	if (smp_load_acquire(&p->dbg_op))
+		return 0;
+	return sysfs_emit(buf, "%s", p->dbg_text);
+}
+
 static ssize_t slic_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
 	struct v90line *l = dev_get_drvdata(dev);
 
-	return sysfs_emit(buf, "%s", l->port[0].dbg_text);
+	return slic_text(&l->port[0], buf);
 }
 
 static ssize_t slic_store(struct device *dev, struct device_attribute *attr, const char *buf, size_t n)
@@ -1068,7 +1099,7 @@ static ssize_t slic2_show(struct device *dev, struct device_attribute *attr, cha
 {
 	struct v90line *l = dev_get_drvdata(dev);
 
-	return sysfs_emit(buf, "%s", l->port[1].dbg_text);
+	return slic_text(&l->port[1], buf);
 }
 
 static ssize_t slic2_store(struct device *dev, struct device_attribute *attr, const char *buf, size_t n)

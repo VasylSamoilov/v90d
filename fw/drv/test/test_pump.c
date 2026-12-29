@@ -146,6 +146,40 @@ static void test_overrun(void)
     CHECK_EQ_I((int)((P.overruns) % PUMP_BLOCK), 0);
 }
 
+/* a reader that stops for ms and then goes on, answering block k with block
+ * k: once it has caught up every answer is on the wire at the place it has
+ * without a stop, whatever was dropped in between */
+static void stop_and_go(unsigned ms, unsigned latency)
+{
+    int16_t b[PUMP_BLOCK]; uint8_t a[PUMP_BLOCK]; unsigned k, i, bad = 0, before, after;
+    reset(latency);
+    for (k = 0; k < 300; k++) {
+        line(80, 8);
+        if (k == 100) {
+            CHECK(pump_read(&P, b) == 1);           /* a block in hand when it stops */
+            line(ms * 8, 8);
+            for (i = 0; i < PUMP_BLOCK; i++) a[i] = (uint8_t)b[i];
+            CHECK(pump_write(&P, a) == 0);
+        }
+        while (pump_read(&P, b)) {
+            for (i = 0; i < PUMP_BLOCK; i++) a[i] = (uint8_t)b[i];
+            CHECK(pump_write(&P, a) == 0);
+        }
+    }
+    before = 80 * 100; after = before + ms * 8 + PUMP_RING + latency;
+    for (i = latency; i < before; i++) bad += sent[i] != (uint8_t)((i - latency) % 251);
+    CHECK_EQ_I((int)bad, 0);
+    for (bad = 0, i = after; i < n_sent; i++) bad += sent[i] != (uint8_t)((i - latency) % 251);
+    CHECK_EQ_I((int)bad, 0);
+    if (ms * 8 <= PUMP_RING - PUMP_BLOCK) CHECK_EQ_I((int)P.overruns, 0);
+}
+static void test_stop(void)
+{
+    static const unsigned ms[] = { 10, 20, 50, 110, 120, 130, 140, 150, 160, 200, 390, 1000, 5000 };
+    unsigned i;
+    for (i = 0; i < sizeof ms / sizeof *ms; i++) { stop_and_go(ms[i], 160); stop_and_go(ms[i], 240); }
+}
+
 static void test_write_full(void)
 {
     uint8_t a[PUMP_BLOCK]; int i, r = 0;
@@ -246,6 +280,7 @@ int main(void)
     test_late_answer_same_place();
     test_underrun();
     test_overrun();
+    test_stop();
     test_write_full();
     T_REPORT("pump");
 }

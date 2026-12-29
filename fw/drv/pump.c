@@ -20,8 +20,10 @@ void pump_tick(pump_t *p, const int16_t *rx, uint8_t *tx, unsigned n)
     unsigned i;
     for (i = 0; i < n; i++) {
         /* nobody reads: the oldest whole block goes, so that the reader
-         * stays on the line's block boundaries */
-        if (p->rx_w - p->rx_r == PUMP_RING) { p->rx_r += PUMP_BLOCK; p->overruns += PUMP_BLOCK; }
+         * stays on the line's block boundaries. No answer to it will come:
+         * its place on the wire, long past, is given up with it, so that the
+         * answers to the blocks after it keep theirs */
+        if (p->rx_w - p->rx_r == PUMP_RING) { p->rx_r += PUMP_BLOCK; p->tx_w += PUMP_BLOCK; p->overruns += PUMP_BLOCK; }
         p->rx[p->rx_w++ & MASK] = rx[i];
         /* the answer is late: idle goes out in its place, and the place is
          * gone (tx_r runs ahead of tx_w; pump_write() skips what is past) */
