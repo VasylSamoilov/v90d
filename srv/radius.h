@@ -155,6 +155,8 @@ typedef struct {
     uint32_t    seconds;         /* Acct-Session-Time */
     uint64_t    in_octets, out_octets, in_packets, out_packets;    /* in: from the client */
     int         cause;           /* in a stop: RADIUS_CAUSE_* */
+    const char *multi;           /* Acct-Multi-Session-Id, the same for all links of a connection; NULL: no multilink */
+    unsigned    links;           /* Acct-Link-Count: how many links it has had so far */
 } radius_record_t;
 /* The Accounting-Request for q into out, its length, or 0 if it does not fit. */
 size_t radius_acct_build(uint8_t *out, size_t cap, uint8_t ident,

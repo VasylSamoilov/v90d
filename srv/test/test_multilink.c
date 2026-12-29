@@ -5,12 +5,21 @@
 #include <stdlib.h>
 #include <string.h>
 #include "test.h"
+#include "waketest.h"
 #include "srv.h"
+#include "radsvc.h"
+#include "radsrv.h"
 #include "mlclient.h"
 
 static srv_t S[2];
 static cfg_t C;
-static uint32_t loop_ms;
+int n_ports = 2, loop_changed;
+uint32_t loop_ms;
+static wake_t W;
+static int seen;                        /* of the ports, as port_state() of the daemon */
+void logf_(int level, const char *fmt, ...) { (void)level; (void)fmt; }
+static radsrv_t F;
+static radacct_t G;
 
 static int c_ip, c_bad, c_last, s_ip, s_bad, s_last;
 
@@ -53,6 +62,14 @@ static void go(void)
         client_block(p);
     }
     loop_ms += 10;
+    if (!F.port) return;
+    radsrv_poll(&F); radacct_poll(&G);
+    for (p = k = 0; p < 2; p++) k = k << 6 | (int)S[p].tel.state << 2 | !!S[p].in_call << 1 | !!srv_ip_up(&S[p]);
+    /* asked only after a change, as the daemon's loop does */
+    if (loop_changed || W.n || W.timed || k != seen) {
+        loop_changed = 0; seen = k;
+        if (wake_step(&W, radsvc_wait, loop_ms)) radsvc_poll(loop_ms);
+    }
 }
 static void go_ms(int ms) { for (; ms > 0; ms -= 10) go(); }
 
@@ -75,6 +92,13 @@ static void setup(int two)
         srv_set_rx_linear(&S[i], 1);
         srv_set_mtu_fn(&S[i], mtu, &S[i]);
         net[i].mtu = srv_call_mtu(&S[i]); net[i].set = 0;
+    }
+    if (F.port) {
+        strcpy(C.users[0].name, "carol");       /* alice is the server's alone */
+        C.radius_on = C.radius_acct = 1; C.radius_addr = 0x7f000001u; C.radius_port = F.port; C.radius_acct_port = G.port;
+        strcpy(C.radius_secret, "testing123");
+        for (i = 0; i < 2; i++) { cfg_t v; cfg_for_port(&C, i, &v); srv_reconfigure(&S[i], &v); radsvc_attach(&S[i], i); }
+        radsvc_apply(&C);
     }
     srv_set_pair(&S[0], &S[1], (const uint8_t *)"\x02\0\0\0\0\x09", swapped);
     go_ms(100);
@@ -226,6 +250,58 @@ static void test_apart(void)
     K.multilink = 0; call(0, V90M_MOD_V34); CHECK_EQ_I(status(0)->multilink, 0); CHECK_EQ_I(status(0)->ip_up, 1);
 }
 
+/* an accept's Port-Limit, 0 none, and Framed-IP-Address */
+static void accept_says(int links, uint32_t ip)
+{
+    static const uint8_t a[] = { 8, 6, 0, 0, 0, 0, 62, 6, 0, 0, 0, 0 };
+    memcpy(F.extra, a, sizeof a); F.extra_n = links ? 12 : 6;
+    F.extra[2] = (uint8_t)(ip >> 24); F.extra[3] = (uint8_t)(ip >> 16); F.extra[4] = (uint8_t)(ip >> 8); F.extra[5] = (uint8_t)ip;
+    F.extra[11] = (uint8_t)links;
+}
+static int same_text(int i, int t, int k, int u)
+{
+    size_t n, m; const uint8_t *a = radsrv_attr(G.rec[i].p, G.rec[i].n, t, 0, &n), *b = radsrv_attr(G.rec[k].p, G.rec[k].n, u, 0, &m);
+    return a && b && n == m && memcmp(a, b, n) == 0;
+}
+
+/* the server's Port-Limit says how many lines, and each line has a record
+ * of its own: 40 Status-Type, 42 and 43 octets, 44 Session-Id, 50
+ * Multi-Session-Id, 51 Link-Count */
+static void test_radius(void)
+{
+    static const radsrv_user_t u[] = { { "alice", "pw" } };
+    long long up, down;
+    F.secret = G.secret = "testing123"; F.users = u; F.n_users = 1;
+    CHECK_EQ_I(radsrv_open(&F), 0); G.fd = radsrv_socket(&G.port); CHECK(G.fd >= 0);
+    accept_says(2, 0x0a404002u);
+    setup(0); call(0, V90M_MOD_V34); call(1, V90M_MOD_V34);
+    CHECK_EQ_I(status(0)->links, 2); CHECK_EQ_I(status(1)->links, 2);
+    CHECK_EQ_I(G.seen, 2); CHECK_EQ_I(radacct_num(&G, 0, 40), 1); CHECK_EQ_I(radacct_num(&G, 1, 40), 1);
+    CHECK(same_text(0, 50, 0, 44) && same_text(1, 50, 0, 44) && !same_text(1, 44, 0, 44));
+    CHECK_EQ_I(radacct_num(&G, 0, 51), 1); CHECK_EQ_I(radacct_num(&G, 1, 51), 2); CHECK_EQ_I(radacct_num(&G, 1, 8), 0x0a404002);
+    traffic(0, 0, 40);
+    hang_up(0); traffic(1, 40, 50); hang_up(1);
+    CHECK_EQ_I(G.seen, 4); CHECK_EQ_I(radacct_num(&G, 2, 40), 2); CHECK_EQ_I(radacct_num(&G, 3, 40), 2);
+    CHECK(same_text(2, 50, 0, 44) && same_text(3, 50, 0, 44) && same_text(2, 44, 0, 44) && same_text(3, 44, 1, 44));
+    CHECK_EQ_I(radacct_num(&G, 2, 51), 2); CHECK_EQ_I(radacct_num(&G, 3, 51), 2);
+    up = radacct_num(&G, 2, 42); down = radacct_num(&G, 2, 43);
+    printf("  octets: line 1 %lld in, %lld out; line 2 %lld in, %lld out\n", up, down, radacct_num(&G, 3, 42), radacct_num(&G, 3, 43));
+    CHECK(up > 10000 && down > 10000 && up < 100000 && down < 100000 && radacct_num(&G, 3, 42) > 10000 && radacct_num(&G, 3, 43) > 10000 &&
+          radacct_num(&G, 3, 42) < 100000 && radacct_num(&G, 3, 43) < 100000);
+    /* the packets of the connection, each once: on the line that it was on */
+    CHECK_EQ_I(radacct_num(&G, 2, 47), 40); CHECK_EQ_I(radacct_num(&G, 2, 48), 40);
+    CHECK_EQ_I(radacct_num(&G, 3, 47), 10); CHECK_EQ_I(radacct_num(&G, 3, 48), 10);
+    /* without a Port-Limit one link, whatever address the accept has */
+    accept_says(0, 0xfffffffeu);
+    setup(0); call(0, V90M_MOD_V34); call(1, V90M_MOD_V34);
+    CHECK(L[1].login == 2 && L[1].ended); CHECK_EQ_I(S[1].ds.ppp_end, PPP_END_LINKS); CHECK_EQ_I(status(0)->links, 1);
+    /* another computer cannot have the address of the first */
+    accept_says(2, 0x0a404002u);
+    setup(0); call(0, V90M_MOD_V34); K.disc = 2; call(1, V90M_MOD_V34);
+    CHECK(L[1].login != 2); CHECK_EQ_I(status(0)->links, 1);
+    radsvc_stop();
+}
+
 int main(void)
 {
     test_join(V90M_MOD_V34, V90M_MOD_V34);
@@ -233,6 +309,7 @@ int main(void)
     test_mtu();
     test_memory();
     test_apart();
-    setup(0);
+    test_radius();
+    F.port = 0; setup(0);
     T_REPORT("test_multilink");
 }

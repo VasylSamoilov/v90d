@@ -28,9 +28,12 @@ static struct {
     int      ip_seen;                   /* its IP has been up */
     uint32_t session;                   /* 0 = not accounted */
     char     id[32];                    /* Acct-Session-Id */
+    char     multi[32];                 /* Acct-Multi-Session-Id: the first link's session, "" without multilink */
+    unsigned links;                     /* Acct-Link-Count */
     uint32_t from_s, next_s;            /* call_s at its start, and when the next interim record is due */
     uint32_t client_ip;
     uint64_t in_octets, out_octets, in_packets, out_packets;    /* the port's totals at its login: no IP passes before it */
+    uint32_t link_in, link_out;         /* the octets of this link at its login */
 } P[CFG_PORTS];
 static uint32_t sessions;               /* sessions begun since the start of the program */
 static char boot_id[17];                /* 64 random bits in hexadecimal: sets this run's session names apart */
@@ -100,7 +103,7 @@ static int can_give(const radius_result_t *r, int port)
 {
     const srv_t *s = P[port].s;
     char w[12], a[16], b[16];
-    uint32_t calls = 1;
+    uint32_t calls = 1, ours = s->cfg.ppp_peer;
     int i;
 
     if (r->malformed) {
@@ -109,15 +112,19 @@ static int can_give(const radius_result_t *r, int port)
               who(port, w), r->malformed);
         return 0;
     }
-    /* 255.255.255.255 lets the user choose, 255.255.255.254 the server (RFC 2865 5.8) */
-    if (r->has_ip && r->ip < 0xFFFFFFFEu && r->ip != s->cfg.ppp_peer) {
-        logf_(CFG_LOG_WARN, "%sRADIUS: an Access-Accept with Framed-IP-Address %s: this port's client gets %s,"
-              " so it is taken as a reject", who(port, w), ip_str(r->ip, a), ip_str(s->cfg.ppp_peer, b));
-        return 0;
-    }
     for (i = 0; i < CFG_PORTS; i++)
         if (i != port && P[i].s && P[i].s->in_call && P[i].remote && P[i].llen == P[port].llen &&
-            memcmp(P[i].login, P[port].login, P[i].llen) == 0) calls++;
+            memcmp(P[i].login, P[port].login, P[i].llen) == 0) {
+            calls++;
+            /* a link that joins the user's other line has the address of that connection */
+            if (r->has_ports && r->ports > 1 && ppp_same_client(&s->dce.ppp, &P[i].s->dce.ppp)) ours = P[i].s->cfg.ppp_peer;
+        }
+    /* 255.255.255.255 lets the user choose, 255.255.255.254 the server (RFC 2865 5.8) */
+    if (r->has_ip && r->ip < 0xFFFFFFFEu && r->ip != ours) {
+        logf_(CFG_LOG_WARN, "%sRADIUS: an Access-Accept with Framed-IP-Address %s: this port's client gets %s,"
+              " so it is taken as a reject", who(port, w), ip_str(r->ip, a), ip_str(ours, b));
+        return 0;
+    }
     if (r->has_ports && calls > r->ports) {
         logf_(CFG_LOG_WARN, "%sRADIUS: this would be call %u of the user, and Port-Limit is %u:"
               " taken as a reject", who(port, w), (unsigned)calls, (unsigned)r->ports);
@@ -189,6 +196,7 @@ static void on_answer(void *ctx, int owner, const radius_result_t *r)
     if (r->no_success)
         logf_(CFG_LOG_WARN, "%sRADIUS: an Access-Accept for MS-CHAPv2 without MS-CHAP2-Success:"
               " taken as a reject (the caller would refuse our answer)", who(owner, w));
+    if (verdict == RADIUS_ACCEPT) s->rad_links = r->has_ports && r->ports > 1 ? 2 : 1;
     srv_login_done(s, serial, verdict, &r->keys);
     if (srv_login_how(s) == ST_LOGIN_RADIUS_OK) take_accept(r, owner);
     name_of(s, name);
@@ -251,6 +259,13 @@ static void account(int port, int status, int cause)
     q.time = s->clock;
     q.seconds = s->call_s - P[port].from_s;
     q.in_octets = st->rx_octets - P[port].in_octets; q.out_octets = st->tx_octets - P[port].out_octets;
+    if (P[port].multi[0]) {
+        /* what this link carried, with its framing */
+        ppp_status_t ps;
+        ppp_get_status(&s->dce.ppp, &ps);
+        q.in_octets = ps.rx_octets - P[port].link_in; q.out_octets = ps.tx_octets - P[port].link_out;
+        q.multi = P[port].multi; q.links = P[port].links;
+    }
     q.in_packets = st->rx_packets - P[port].in_packets; q.out_packets = st->tx_packets - P[port].out_packets;
     if (radius_acct_send(&A, P[port].session, &q, loop_ms) < 0)
         logf_(CFG_LOG_WARN, "%sRADIUS accounting: the record of session %s cannot be sent", who(port, w), P[port].id);
@@ -297,6 +312,16 @@ static void session_begin(int port)
     P[port].from_s = s->call_s;
     P[port].next_s = 0;
     P[port].client_ip = ps.peer_ip;
+    P[port].multi[0] = 0;
+    if (ps.multilink) {
+        if (ps.links > 1 && P[!port].session) {
+            memcpy(P[port].multi, P[!port].multi, sizeof P[port].multi);
+            P[port].links = ++P[!port].links;
+        } else {
+            memcpy(P[port].multi, P[port].id, sizeof P[port].multi);
+            P[port].links = 1;
+        }
+    }
     account(port, RADIUS_START, 0);
 }
 
@@ -369,6 +394,7 @@ static int on_login(void *ctx, srv_t *s, const ppp_login_t *l)
     memcpy(P[port].user, l->user, P[port].ulen);
     P[port].in_octets = s->status.rx_octets; P[port].out_octets = s->status.tx_octets;
     P[port].in_packets = s->status.rx_packets; P[port].out_packets = s->status.tx_packets;
+    P[port].link_in = s->dce.ppp.rx_octets; P[port].link_out = s->dce.ppp.tx_octets;
     if (!on) return PPP_CHECK_LOCAL;
     /* what was dialled goes as Called-Station-Id */
     q.login = l; q.nas_ip = nas_ip; q.nas_port = (unsigned)port + 1u; q.called = s->tel.dialed;
