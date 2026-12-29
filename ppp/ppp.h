@@ -362,6 +362,8 @@ typedef struct {
     uint8_t  mppe_stateful;    /* MPPE agreed stateful: 1 towards, 2 from the peer */
     uint8_t  mppe_mppc;        /* MPPC inside MPPE agreed: 1 towards, 2 from the peer */
     uint8_t  mppe_keybits;     /* MPPE key length agreed: 40, 56 or 128 (0: none) */
+    uint8_t  mppe_again;       /* times CCP opened again under MPPE, which went on with
+                                  its key and count (stays at 255) */
     uint8_t  mppe_v1;          /* that MPPE was keyed from MS-CHAP v1: the same key
                                   both ways (RFC 3079), so weak */
     uint8_t  win98;            /* the caller's first LCP request was Windows 98's
@@ -505,6 +507,8 @@ typedef struct ppp {
                                   lengths: negotiate CCP again (not keyed yet) */
     uint8_t  mppe_started;     /* MPPE was keyed once this authentication; a CCP
                                   re-open must not re-key it (RC4 keystream reuse) */
+    uint32_t mppe_to, mppe_from;   /* option 18 as agreed then, towards and from
+                                  the peer: a CCP re-open must agree the same */
     ppp_mppe_t mppe;           /* the encryption session, keyed at ccp_up */
     uint32_t enc_wait_ms;      /* with encryption required: time in the network
                                   phase without MPPE up; the link ends when it

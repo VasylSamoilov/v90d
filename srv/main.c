@@ -737,6 +737,9 @@ static void log_ppp_comp(const char *who, const ppp_t *ppp)
           (unsigned long)k->comp_rx_in, (unsigned long)k->comp_rx_out,
           (unsigned long)k->comp_tx_resets, (unsigned long)k->comp_rx_errors, (unsigned long)k->comp_rx_dropped,
           (unsigned long)k->ccp_opens, key);
+    if (k->mppe_again)
+        logf_(CFG_LOG_INFO, "%s  PPP: the client negotiated encryption again during the call, %u time(s); it went on with the"
+              " same key", who, (unsigned)k->mppe_again);
 }
 
 /* Only use with fixed modem vocabulary and numeric fields. Never copy

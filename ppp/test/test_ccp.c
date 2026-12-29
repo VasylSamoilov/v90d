@@ -1896,9 +1896,8 @@ static void test_mppe(void)
     CHECK_EQ_I((int)ip_len, (int)sizeof ip);
     CHECK(memcmp(ip_got, ip, sizeof ip) == 0);
 
-    /* a CCP re-open must not re-key MPPE (that would reuse the RC4
-     * keystream over new data): the link ends instead. A Configure-Request
-     * in Opened makes CCP renegotiate; completing it drives ccp_up again. */
+    /* a CCP re-open does not key MPPE again (new data under a used RC4 key
+     * stream): the count goes on */
     push_cp(P_CCP, PPP_CONF_REQ, 40, ompe, 6);
     pull();
     if (scr_new)
@@ -1906,7 +1905,12 @@ static void test_mppe(void)
     pull();
     ppp_tick(&S, 10);
     pull();
-    CHECK_EQ_I(status()->end_reason, PPP_END_ENCRYPT_REQUIRED);
+    CHECK_EQ_I(status()->end_reason, PPP_END_NONE);
+    CHECK_EQ_I(status()->comp_tx, PPP_COMP_MPPE);
+    CHECK_EQ_I(ppp_send_ip(&S, ip, sizeof ip), 0);
+    pull();
+    f = find(P_COMP, 0x90);
+    CHECK(f && ppp_mppe_decrypt(&peer, f->d, f->n, pt, sizeof pt) == (int)sizeof ip + 2);
 }
 
 /* bring MPPE up both ways on a fresh session (keys injected) */
@@ -3701,6 +3705,116 @@ static void test_step_receiver(void)
     }
 }
 
+static void again_ack(void)
+{
+    if (!scr_new) return;
+    scr_new = 0;
+    push_cp(P_CCP, PPP_CONF_ACK, scr.d[1], scr.d + 4, scr.n - 4);
+    pull();
+}
+
+/* the client begins CCP again with `ask` under the number id, and Acks what
+ * the server then asks for */
+static void again(uint32_t ask, uint8_t id)
+{
+    uint8_t req[6] = { 18, 6 };
+    static uint8_t ip[60] = { 0x45 };
+
+    req[2] = (uint8_t)(ask >> 24); req[5] = (uint8_t)ask;
+    scr_new = 0;
+    push_cp(P_CCP, PPP_CONF_REQ, id, req, 6);
+    /* nothing goes in the clear, or is taken in the clear, meanwhile */
+    CHECK_EQ_I(ppp_send_ip(&S, ip, sizeof ip), PPP_ERR_DOWN);
+    ip_count = 0;
+    push(PPP_PROTO_IP, ip, sizeof ip);
+    CHECK_EQ_I(ip_count, 0);
+    pull();
+    CHECK(find(PPP_PROTO_IP, 0x45) == NULL && find(P_COMP, 0x90) == NULL);
+    again_ack();
+    tick(10);
+}
+
+/* A client that begins CCP again while packets are encrypted, with the same
+ * option: key, count and history go on where they were, at the client too,
+ * so no part of a key stream is used twice. With another option the call
+ * ends. */
+static void test_ccp_again(void)
+{
+    static const uint32_t asks[] = { 0x41, 0x40, 0x21, 0x20, 0x01000041, 0x01000080 };
+    static const uint32_t other[][2] = { { 0x41, 0x40 }, { 0x40, 0x41 }, { 0x41, 0x21 }, { 0x41, 0x01000041 }, { 0x01000040, 0x40 } };
+    static uint8_t p[1500];
+    unsigned m, i, k;
+    gen_t g;
+
+    for (m = 0; m <= sizeof asks / sizeof asks[0]; m++) {
+        int must = m == sizeof asks / sizeof asks[0];     /* the login requires encryption */
+        uint32_t ask = must ? 0x41 : asks[m];
+        int pack = ask & 1;
+        both_up(must ? 0xe1 : ask, BOTH, must);
+        gen_init(&g, 7 + m);
+        for (k = 0; k < 4; k++) {
+            for (i = 0; i < 90; i++) {
+                unsigned was = far_rx.count;
+                mk(&g, i % 5 == 4 ? GEN_RANDOM : GEN_TEXT, p, 300); p[0] = 0x45;
+                CHECK(both_to_caller(p, 300, 0) > 0);
+                CHECK((k == 0 && i == 0) || far_rx.count == ((was + 1) & 0xfff));
+                CHECK_EQ_I(both_from_caller(p, 300, pack, 0), 1);
+            }
+            again(ask, (uint8_t)(40 + k));
+            CHECK_EQ_I(status()->ccp_state, PPP_FSM_OPENED);
+            CHECK_EQ_I(status()->comp_tx, PPP_COMP_MPPE);
+            CHECK_EQ_I(status()->end_reason, PPP_END_NONE);
+            CHECK_EQ_I(status()->counters.ccp_opens, k + 2);
+            CHECK_EQ_I(status()->counters.mppe_again, k + 1);
+        }
+        CHECK_EQ_I(status()->counters.comp_rx_errors, 0);
+    }
+    for (m = 0; m < sizeof other / sizeof other[0]; m++) {
+        both_up(other[m][0], BOTH, 0);
+        CHECK(both_to_caller(p, 300, 0) > 0);
+        again(other[m][1], 40);
+        /* at once, with the next request of ours, or, when the client's is
+         * answered with a Nak and it does not follow, by the time limit */
+        for (i = 0; i < 1200 && status()->end_reason == PPP_END_NONE; i++) { tick(100); pull(); again_ack(); }
+        CHECK(i < 40 || other[m][1] == 0x21);
+        CHECK_EQ_I(status()->end_reason, PPP_END_ENCRYPT_REQUIRED);
+        CHECK(status()->comp_tx != PPP_COMP_MPPE);
+    }
+}
+
+/* The Ack of the client's request comes late: the client has asked again,
+ * under a new number, before it arrived. For the server CCP was open by
+ * then and it may have sent packets, which the client, whose CCP was not
+ * open, has dropped. */
+static void test_ccp_asked_twice(void)
+{
+    static uint8_t p[1500];
+    unsigned sent, i, strict;
+    uint8_t req[6] = { 18, 6, 0, 0, 0, 0x41 };
+    gen_t g;
+
+    for (strict = 0; strict < 2; strict++) for (sent = 0; sent < 4; sent += 3) {
+        both_up(0x41, BOTH, 0);
+        step_begin(&stp, inj_s, (int)strict);
+        step_asks = 0; step_ok = step_wrong = step_bad_run = 0;
+        gen_init(&g, 3);
+        for (i = 0; i < sent; i++) step_one(&g, GEN_TEXT, 200, 1);
+        scr_new = 0;
+        push_cp(P_CCP, PPP_CONF_REQ, 6, req, 6);
+        pull();
+        CHECK(find(P_CCP, PPP_CONF_ACK) != NULL && scr_new);
+        push_cp(P_CCP, PPP_CONF_ACK, scr.d[1], scr.d + 4, scr.n - 4);
+        pull();
+        tick(10);
+        CHECK_EQ_I(status()->end_reason, PPP_END_NONE);
+        CHECK_EQ_I(status()->ccp_state, PPP_FSM_OPENED);
+        for (i = 0; i < 300; i++) { step_one(&g, GEN_TEXT, 200, 0); step_ask(); }
+        CHECK(step_ok >= 299); CHECK_EQ_I(step_wrong, 0);
+        mk(&g, GEN_TEXT, p, 300); p[0] = 0x45;
+        CHECK_EQ_I(both_from_caller(p, 300, 1, 0), 1);
+    }
+}
+
 /* A packet worked out apart from this code: RFC 3079 3.5.3's 128-bit start
  * key, whose session key and RC4 output for "test message" are printed
  * there, and the example sentence of RFC 2118 section 4 in an IP packet */
@@ -3790,6 +3904,8 @@ int main(void)
     test_both_growth();
     test_client_growth();
     test_ccp_while_open();
+    test_ccp_again();
+    test_ccp_asked_twice();
     test_both_garbage();
     test_step_receiver();
     test_deflate_data();

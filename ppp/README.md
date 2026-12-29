@@ -450,7 +450,12 @@ RFC 2759 / 3078 / 3079 (MS-CHAPv2 and MPPE):
     much lower.
 32. A CCP re-open does not re-key. Starting the schedule again from the
     master key would reuse the keystream, so MPPE is keyed once per
-    authentication; a CCP re-open after it has run ends the link. A copy of
+    authentication. The RFCs do not say what a new CCP negotiation means for
+    MPPE that runs. When a client begins one and both options come out as
+    they were, key, count and history go on where they were, as in Windows
+    XP; with any other option the link ends. No IP packet goes or is taken
+    in the clear in between. The usual cause is an Ack of ours that came
+    late: a Windows client then asks again under a new identifier. A copy of
     the peer's last Configure-Request (same identifier, same option), sent
     before our Ack arrived, is not a re-open: it gets its Ack again. A bad or
     short MPPE frame is dropped and counted; stateless, never answered with a
@@ -554,8 +559,8 @@ the full length), `make bench` (ratios on the sample files).
   Windows with and without MPPE, unknown options, rejects, Naks), data both
   ways, resets, loss, renegotiation, MRU limits, the processor budget, and
   the MPPE path: a full encrypted session, the fail-closed cases (peer
-  refuses MPPE, cleartext refused in and out), and a CCP re-open ending the
-  link rather than re-keying.
+  refuses MPPE, cleartext refused in and out), and a CCP re-open, which goes
+  on with the same key and count or ends the link.
   Also MPPC and MPPE in one packet, against `test/far_mppx.h`.
   The same with `test/far_step.h`, a model of how Windows 98 and XP keep in
   step (one key change however many are due, a Reset-Request for every packet

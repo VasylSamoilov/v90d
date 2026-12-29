@@ -420,6 +420,12 @@ static void ccp_recv_rej(ppp_fsm_t *f, const uint8_t *opts, size_t len)
     }
 }
 
+/* option 18 as one direction agreed it */
+static uint32_t mppe_agreed(uint32_t key, int stateless, int mppc)
+{
+    return key | (stateless ? MPPE_BIT_H : 0) | (mppc ? MPPC_BIT : 0);
+}
+
 static void ccp_up(ppp_fsm_t *f)
 {
     ppp_t *p = (ppp_t *)f->ctx;
@@ -428,13 +434,26 @@ static void ccp_up(ppp_fsm_t *f)
      * are in hand) do we encrypt, keying both from the MS-CHAPv2 master keys.
      * Otherwise the option-18 result is MPPC, settled below. */
     if (p->cw_mppe && p->cpend_mppe && p->mppe_have) {
-        /* Re-keying MPPE from the master key restarts the RC4 key schedule at
-         * coherency 0 -- the same keystream over new data. So key it only on
-         * the first CCP open of an authentication; if CCP re-opens after MPPE
-         * has run, end the link rather than reuse the keystream. */
+        uint32_t to = mppe_agreed(p->cpend_mppe_key, p->cpend_mppe_h, p->cpend_mppc);
+        uint32_t from = mppe_agreed(p->cw_mppe_key, p->cw_mppe_h, p->cw_mppc);
+
+        /* The master keys are used once in an authentication: started from
+         * them again, MPPE would send new data under the same key stream.
+         * When the peer has negotiated CCP again, key, count and history go
+         * on where they were, if both options are the same; if not, the link
+         * ends. */
         if (p->mppe_started) {
-            p->tx_alg = p->rx_alg = PPP_COMP_NONE;
-            request_close(p, PPP_END_ENCRYPT_REQUIRED);
+            if (to != p->mppe_to || from != p->mppe_from) {
+                p->tx_alg = p->rx_alg = PPP_COMP_NONE;
+                request_close(p, PPP_END_ENCRYPT_REQUIRED);
+                return;
+            }
+            p->tx_mppc = p->cpend_mppc;
+            p->rx_mppc = p->cw_mppc;
+            p->tx_alg = p->rx_alg = PPP_COMP_MPPE;
+            p->enc_wait_ms = 0;
+            p->cnt.ccp_opens++;
+            if (p->cnt.mppe_again < 255) p->cnt.mppe_again++;
             return;
         }
         if (p->cw_mppe_key != p->cpend_mppe_key) {
@@ -471,6 +490,8 @@ static void ccp_up(ppp_fsm_t *f)
         }
         p->cnt.mppe_mppc = (uint8_t)(p->tx_mppc | p->rx_mppc << 1);
         p->mppe_started = 1;
+        p->mppe_to = to;
+        p->mppe_from = from;
         p->tx_alg = p->rx_alg = PPP_COMP_MPPE;
         p->tx_seq = p->rx_seq = 0;
         p->rx_wait = 0;
@@ -534,7 +555,9 @@ static void ccp_down(ppp_fsm_t *f)
     p->tx_alg = p->rx_alg = PPP_COMP_NONE;
     p->tx_mppc = p->rx_mppc = 0;
     p->rx_wait = 0;
-    ppp_mppe_reset(&p->mppe);
+    /* MPPE that has run waits for CCP to open again */
+    if (!p->mppe_started)
+        ppp_mppe_reset(&p->mppe);
 }
 
 /* Negotiate CCP anew from the Opened state (RFC 1979 section 2 allows
@@ -728,11 +751,10 @@ void ccp_start(ppp_t *p)
 
 /* While packets are encrypted: a copy of the Configure-Request that was
  * Acked, sent again before the Ack arrived. It gets the same Ack and changes
- * nothing. Taken as a new negotiation it would end the call, since MPPE is
- * keyed once in a call. */
+ * nothing: CCP is not negotiated again for it. */
 int ccp_repeated(ppp_t *p, const uint8_t *info, size_t n)
 {
-    uint32_t v = p->cpend_mppe_key | (p->cpend_mppe_h ? MPPE_BIT_H : 0) | (p->cpend_mppc ? MPPC_BIT : 0);
+    uint32_t v = mppe_agreed(p->cpend_mppe_key, p->cpend_mppe_h, p->cpend_mppc);
 
     if (p->tx_alg != PPP_COMP_MPPE || n < 10 || info[0] != PPP_CONF_REQ || info[1] != p->ccp.acked_id ||
         info[2] != 0 || info[3] != 10 || info[4] != CCP_OPT_MPPC || info[5] != 6 || get32(info + 6) != v)
