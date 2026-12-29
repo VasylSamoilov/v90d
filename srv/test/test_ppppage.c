@@ -263,7 +263,7 @@ static void test_past(void)
     exchange(11); version_client(12);
     PAGE(0); CHECK(strstr(h, "<h2>Options<a href=\"/ppp/log?port=1&amp;call=12\">All messages</a></h2>") && strstr(h, "user guest accepted") && !strstr(h, "Last call"));
     memset(&e, 0, sizeof e); e.start_time = 1798554066u; e.duration_s = 262; e.end = ST_END_CALLER_HANGUP;
-    status_add_call(&line[0].status, &e); line[0].in_call = 0; ppppage_ended(0);
+    ppp_lower_down(p); status_add_call(&line[0].status, &e); line[0].in_call = 0; ppppage_ended(0);
     /* the line's figures and names are an other call's from now on */
     memset(p, 0, sizeof *p);
     PAGE(0); save("ended.html");
@@ -277,7 +277,7 @@ static void test_past(void)
     e.start_time += 86400u; status_add_call(&line[0].status, &e); ppppage_ended(0); line[0].clock = e.start_time + 300u;
     PAGE(0); CHECK(strstr(h, "Last call with PPP, ended 2026-12-29 14:25:28 UTC, guest") != NULL);
     /* a login that was not accepted leaves no name */
-    p = begin(&c); line[0].status = (status_t){ .calls_total = 20 }; p->auth_ok = 0; exchange(21); status_add_call(&line[0].status, &e); line[0].in_call = 0; ppppage_ended(0);
+    p = begin(&c); line[0].status = (status_t){ .calls_total = 20 }; p->auth_ok = 0; p->cnt.auth_result = 2; exchange(21); ppp_lower_down(p); status_add_call(&line[0].status, &e); line[0].in_call = 0; ppppage_ended(0);
     CHECK(ppplog_sum(0, 21, user) != NULL); CHECK(!user[0]); PAGE(0); CHECK(!strstr(h, "guest") && strstr(h, "Last call, ended"));
     CHECK(status_render_calls((const status_t *const[STATUS_PORTS]){ &line[0].status, NULL, NULL }, h, sizeof h) > 0);
     /* the name is no message, and a log that lost some says so */

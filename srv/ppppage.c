@@ -85,7 +85,7 @@ static int figures(int p, uint32_t call, ppplog_sum_t *f, char user[PPP_NAME_MAX
     f->up_ms = st.counters.ip_up_ms;
     f->tx_ip = st.counters.tx_ip; f->rx_ip = st.counters.rx_ip; f->bad = bad_frames(&st.counters);
     f->resets_client = st.counters.comp_tx_resets; f->resets_server = st.counters.comp_rx_errors;
-    if (ppp->auth_ok) strcpy(user, ppp->peer_name);
+    if (ppp->cnt.auth_result == 1) strcpy(user, ppp->peer_name);
     return 1;
 }
 
@@ -260,7 +260,7 @@ static int status_page(int p, char *buf, size_t cap)
     if (with) {
         sb_puts(&b, "<section><h2>Options"); if (kept) { log_ref(&b, "log", p, call); sb_puts(&b, "\">All messages</a>"); }
         sb_puts(&b, "</h2>");
-        if (kept) option_table(&b, p, call, ppp->auth_ok ? ppp->peer_name : "", 0);
+        if (kept) option_table(&b, p, call, ppp->cnt.auth_result == 1 ? ppp->peer_name : "", 0);
         else sb_puts(&b, "<p class=muted>No messages are kept of this call: too little memory.</p>");
         sb_puts(&b, "</section>\n<section><h2>Counters</h2>"); counters(&b, &st.counters); sb_puts(&b, "</section>\n");
     } else if (kept) last_section(&b, p, call);
