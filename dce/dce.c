@@ -75,6 +75,32 @@ static void line_putbit(void *user, int bit)
     v90m_ec_rx_bit(d->v42, bit);
 }
 
+#if defined(V90M_HAS_BIT_GROUPS) && !defined(P34D_TRACE)
+#define LINE_GROUPS 1
+/* the same for up to 32 bits at once, the first one on the line in bit 0
+ * (v90m_set_bit_groups) */
+static uint32_t line_getbits(void *user, int n)
+{
+    dce_t *d = user;
+    uint32_t w = 0;
+    int i;
+    if (d->v42_on && d->linger_bits <= 0) {
+        d->line_bits_tx += (unsigned)n;
+        return v90m_ec_tx_bits(d->v42, n);
+    }
+    for (i = 0; i < n; i++) w |= (uint32_t)(line_getbit(d) & 1) << i;
+    return w;
+}
+
+static void line_putbits(void *user, uint32_t bits, int n)
+{
+    dce_t *d = user;
+    if (!d->v42_on) return;
+    d->line_bits_rx += (unsigned)n;
+    v90m_ec_rx_bits(d->v42, bits, n);
+}
+#endif
+
 /* ------------------------------------------------ PPP callback wrappers */
 static void on_ip(void *ctx, const uint8_t *pkt, size_t len)
 {
@@ -245,6 +271,9 @@ void dce_init_zeroed(dce_t *d, const dce_cfg_t *cfg)
         d->end_reason = DCE_END_NO_CARRIER;
         return;
     }
+#ifdef LINE_GROUPS
+    (void)v90m_set_bit_groups(d->modem, line_getbits, line_putbits);
+#endif
 #ifdef V90M_HAS_V34_PRECODING
     if (cfg->v34_precoding && !cfg->originate)
         (void)v90m_set_v34_precoding(d->modem, (v90m_v34_precoding)cfg->v34_precoding);
