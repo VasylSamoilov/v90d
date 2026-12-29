@@ -1314,9 +1314,15 @@ static unsigned runs[SVC_COUNT];
 static int      any_ready, next_timed, fds_changed = 1;
 static uint32_t next_due;               /* the earliest of all, with next_timed */
 
-/* the poll set: the lines, then the services' descriptors */
-static struct pollfd pfd[PORTS + 1 + SVC_COUNT * WAKE_FDS];
-static uint8_t       pfd_of[PORTS + 1 + SVC_COUNT * WAKE_FDS];
+/* The network's side of a call. Its device is read in the line's block while
+ * tun_busy is set: from the pick-up, or a packet that poll() found, until a
+ * read gives nothing. In between it is only in the poll set (tun_watch). */
+static uint8_t tun_busy[PORTS];
+static int     tun_watch[PORTS] = { -1, -1 };
+
+/* the poll set: the lines, the calls' network devices, then the services' descriptors */
+static struct pollfd pfd[PORTS + 1 + PORTS + SVC_COUNT * WAKE_FDS];
+static uint8_t       pfd_of[PORTS + 1 + PORTS + SVC_COUNT * WAKE_FDS];     /* a service, or SVC_COUNT and the port */
 
 /* ran: 0 when only the answer is asked for again; a time once given is kept
  * then, or one counted from now would move away with every question */
@@ -1363,10 +1369,15 @@ static void services(void)
     }
 }
 
-/* the services' descriptors behind the first n of the set; the number in all */
+/* what is no line, behind the first n of the set; the number in all */
 static int poll_set(int n)
 {
     int i, k;
+    for (i = 0; i < n_ports; i++) {
+        if (tun_watch[i] < 0) continue;
+        pfd[n].fd = tun_watch[i]; pfd[n].events = POLLIN; pfd[n].revents = 0;
+        pfd_of[n++] = (uint8_t)(SVC_COUNT + i);
+    }
     for (i = 0; i < SVC_COUNT; i++)
         for (k = 0; k < wake[i].n && !ready[i]; k++, n++) {
             pfd[n].fd = wake[i].fd[k].fd; pfd[n].events = wake[i].fd[k].events; pfd[n].revents = 0;
@@ -1375,12 +1386,17 @@ static int poll_set(int n)
     fds_changed = 0;
     return n;
 }
-/* What poll() found, from entry n on. A service is called once in a block:
- * until it was, its descriptors stay out of the set. */
+/* What poll() found, from entry n on. A service is called, and a network
+ * device read, once in a block: until then the descriptor stays out of the
+ * set. */
 static void poll_found(int n, int end)
 {
     for (; n < end; n++) {
         if (!pfd[n].revents) continue;
+        if (pfd_of[n] >= SVC_COUNT) {
+            tun_busy[pfd_of[n] - SVC_COUNT] = 1; tun_watch[pfd_of[n] - SVC_COUNT] = -1; fds_changed = 1;
+            continue;
+        }
         ready[pfd_of[n]] = 1; any_ready = fds_changed = 1;
     }
 }
@@ -1700,17 +1716,19 @@ int main(int argc, char **argv)
                 }
             }
             /* packets for the caller; one that does not fit yet is kept */
-            if (S[p].tel.state == TEL_ONHOOK) pending_n[p] = 0;
+            if (S[p].tel.state == TEL_ONHOOK) { pending_n[p] = 0; tun_busy[p] = 1; }
             else if (tun_fd[p] >= 0) {
                 tun_flush(tun_fd[p]);               /* (the rest of a frame to the kernel, the PPP way) */
-                for (i = 0; i < 16; i++) {
+                for (i = 0; i < 16 && tun_busy[p]; i++) {
                     if (pending_n[p] <= 0) pending_n[p] = tun_read(tun_fd[p], pending[p], sizeof pending[p]);
-                    if (pending_n[p] <= 0) break;
+                    if (pending_n[p] <= 0) { tun_busy[p] = 0; break; }
                     r = srv_send_ip(&S[p], pending[p], (size_t)pending_n[p]);
                     if (r == PPP_ERR_FULL) break;
                     pending_n[p] = 0;               /* sent, or nobody to send it to */
                 }
             }
+            i = tun_busy[p] ? -1 : tun_fd[p];
+            if (tun_watch[p] != i) { tun_watch[p] = i; fds_changed = 1; }
             if (S[p].status.calls_total != calls_seen[p]) { calls_seen[p] = S[p].status.calls_total; log_last_call(p); feed_entropy(p); store_spec(p); rec_save(p, loop_ms); }
             /* the law of the settings in force (the port's own, taken on hook):
              * no copy of the whole configuration every block */
