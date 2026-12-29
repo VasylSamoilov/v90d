@@ -113,6 +113,7 @@ const cfg_key_t cfg_keys[] = {
     ONOFF(S_LINE, "saturn_matchmaking", sat_match),
     INT(S_LINE, "serial_port", serial_port, 0, 65535),
     OWN(S_LINE, "serial_allow"),
+    OWN(S_LINE, "serial_numbers"),
 
     ENUM(S_STATUS, "listen", status_listen, E_LISTEN),
     INT(S_STATUS, "port", status_port, 1, 65535),
@@ -190,6 +191,7 @@ static void port_take(cfg_port_t *p, const cfg_t *c)
     p->dc = c->dc;
     p->service = c->service; p->dc_now = c->dc_now; p->dc_lan = c->dc_lan; p->dc_upnp = c->dc_upnp; p->dc_iwango = c->dc_iwango; p->sat_match = c->sat_match; p->serial_port = c->serial_port;
     memcpy(p->serial_allow, c->serial_allow, sizeof p->serial_allow);
+    memcpy(p->serial_numbers, c->serial_numbers, sizeof p->serial_numbers);
 }
 
 static void port_give(const cfg_port_t *p, cfg_t *c)
@@ -206,6 +208,7 @@ static void port_give(const cfg_port_t *p, cfg_t *c)
     c->dc = p->dc;
     c->service = p->service; c->dc_now = p->dc_now; c->dc_lan = p->dc_lan; c->dc_upnp = p->dc_upnp; c->dc_iwango = p->dc_iwango; c->sat_match = p->sat_match; c->serial_port = p->serial_port;
     memcpy(c->serial_allow, p->serial_allow, sizeof c->serial_allow);
+    memcpy(c->serial_numbers, p->serial_numbers, sizeof c->serial_numbers);
 }
 
 const char *cfg_opt_key(int i)
@@ -375,27 +378,56 @@ static int pattern(const char *p, const char *d, int *specificity)
     return *d ? 0 : result;
 }
 
-const cfg_service_t *cfg_route(const cfg_t *c, const char *number, int *progress)
+/* The entry that has the number dialled, or -1: one of n numbers and
+ * patterns, stride octets apart. One listed itself goes before a pattern, and
+ * of the patterns the most specific counts. *progress (may be NULL):
+ * 0 none can be it, 1 more digits may make one, 2 complete, 3 complete after
+ * a pause. */
+static int best_entry(const char *e, size_t stride, int n, const char *dialed, int *progress)
 {
-    const cfg_service_t *best = NULL;
-    int i, rank = -1, more = 0, done = 0;
-    if (cfg_svc_number_taken(number)) {
-        if (progress) *progress = 0;
-        return NULL;
-    }
-    for (i = 0; i < c->n_services && i < CFG_MAX_SERVICES; i++) {
-        const cfg_service_t *e = &c->services[i];
+    int i, best = -1, rank = -1, more = 0, done = 0;
+    if (cfg_svc_number_taken(dialed)) n = 0;
+    for (i = 0; i < n; i++, e += stride) {
         int score = 0, m;
-        if (e->number[0] == '_') m = pattern(e->number, number, &score);
+        if (e[0] == '_') m = pattern(e, dialed, &score);
         else {
-            m = cfg_svc_number_begins(e->number, number);
-            if (m == 2) { best = e; done = 2; more = 0; break; }
+            m = cfg_svc_number_begins(e, dialed);
+            if (m == 2) { best = i; done = 2; more = 0; break; }
         }
         if (m == 1) more = 1;
-        if (m >= 2 && score > rank) { best = e; rank = score; done = m; }
+        if (m >= 2 && score > rank) { best = i; rank = score; done = m; }
     }
     if (progress) *progress = done && more ? 3 : done ? done : more;
     return best;
+}
+
+const cfg_service_t *cfg_route(const cfg_t *c, const char *number, int *progress)
+{
+    int n = c->n_services < CFG_MAX_SERVICES ? c->n_services : CFG_MAX_SERVICES;
+    int i = best_entry(c->services[0].number, sizeof c->services[0], n, number, progress);
+    return i < 0 ? NULL : &c->services[i];
+}
+
+int cfg_serial_listed(const cfg_t *c) { return c->serial_port && c->serial_numbers[0][0]; }
+
+int cfg_serial_number(const cfg_t *c, const char *dialed, int *progress)
+{
+    int i, n = 0;
+    while (cfg_serial_listed(c) && n < CFG_NUMS_MAX && c->serial_numbers[n][0]) n++;
+    i = best_entry(c->serial_numbers[0], sizeof c->serial_numbers[0], n, dialed, progress);
+    return i < 0 ? CFG_SERNUM_NONE : c->serial_numbers[i][0] == '_' ? CFG_SERNUM_PATTERN : CFG_SERNUM_EXACT;
+}
+
+/* v[0..n) as a number of 3 to 15 digits or, where patterns may be, one of
+ * those, into out. NULL, or why not. */
+static const char *take_number(const char *v, size_t n, int patterns, char out[CFG_SVC_NUMBER_MAX + 1])
+{
+    int score, p = patterns && n && v[0] == '_' && n <= CFG_SVC_NUMBER_MAX;
+    if (!p && (n < CFG_SVC_NUMBER_MIN || n > CFG_SVC_NUMBER_MAX || !all_digits(v, n)))
+        return "the number is not 3 to 15 digits";
+    memset(out, 0, CFG_SVC_NUMBER_MAX + 1);
+    memcpy(out, v, n);
+    return p && pattern(out, "", &score) < 0 ? "invalid number pattern" : NULL;
 }
 
 static int parse_service(const char *v, size_t n, cfg_service_t *e, const char **why, int local)
@@ -407,14 +439,7 @@ static int parse_service(const char *v, size_t n, cfg_service_t *e, const char *
 #define WORD() do { while (i < n && (v[i] == ' ' || v[i] == '\t')) i++; b = i; while (i < n && v[i] != ' ' && v[i] != '\t') i++; } while (0)
     WORD();
     if (i == b) { *why = "missing number"; return -1; }
-    if (local && v[b] == '_' && i - b <= CFG_SVC_NUMBER_MAX) {
-        int score;
-        memcpy(e->number, v + b, i - b);
-        if (pattern(e->number, "", &score) < 0) { *why = "invalid number pattern"; return -1; }
-    } else if (i - b < CFG_SVC_NUMBER_MIN || i - b > CFG_SVC_NUMBER_MAX || !all_digits(v + b, i - b)) {
-        *why = "the number is not 3 to 15 digits"; return -1;
-    }
-    memcpy(e->number, v + b, i - b);
+    if ((*why = take_number(v + b, i - b, local, e->number)) != NULL) return -1;
     WORD();
     if (i == b) { *why = "missing HOST:PORT"; return -1; }
     if (!(local && i - b == 1 && v[b] == '-')) {
@@ -671,6 +696,18 @@ static int check_own(const cfg_t *c, int k, int o, char *msg)
                 return kerr(msg, mk, "entry %d is not an IP address or subnet", i + 1);
         }
         return 0;
+    case K_SERNUMS:
+        for (i = 0, j = 1; i < CFG_NUMS_MAX; i++) {
+            const char *e = c->serial_numbers[i];
+            char t[CFG_SVC_NUMBER_MAX + 1];
+            int n;
+            if (!e[0]) { j = 0; continue; }
+            if (!j || !memchr(e, '\0', sizeof c->serial_numbers[i]) || take_number(e, strlen(e), 1, t))
+                return kerr(msg, mk, "entry %d is not 3 to 15 digits or a pattern", i + 1);
+            for (n = 0; n < i; n++)
+                if (cfg_svc_number_match(c->serial_numbers[n], e)) return kerr(msg, mk, "%s is listed twice", e);
+        }
+        return 0;
     case K_DCPREFIX:
         if (en(msg, mk, c->dc.prefixes, 2)) return -1;
         if (c->dc.prefixes && strlen(c->line_number) + 3 > CFG_NUMBER_MAX)
@@ -900,6 +937,33 @@ static int check_keys(const cfg_t *c, int a, int b, int o, char *msg, int *k1)
     return 0;
 }
 
+/* A number listed for a port's serial port, in use, is nobody else's (o as
+ * for modem_rules; the other port's settings are in c->port2). A pattern may
+ * cover such numbers: they go before it. */
+static int serial_clash(const cfg_t *c, int o, char *msg, int *k1, int *k2)
+{
+    int i, j;
+    if (!cfg_serial_listed(c)) return 0;
+    *k1 = K_SERNUMS + o;
+    for (i = 0; i < CFG_NUMS_MAX && c->serial_numbers[i][0]; i++) {
+        const char *e = c->serial_numbers[i], *other = c->port2.line_number;
+        if (e[0] == '_') continue;
+        *k2 = -1;
+        if (cfg_svc_number_taken(e))
+            return kerr(msg, *k1, "%s is a number the box answers itself (the BBS numbers, the time service)", e);
+        *k2 = K_FAX_NUMBER;
+        if (c->fax_number[0] && cfg_svc_number_match(c->fax_number, e)) return kerr(msg, *k1, "%s is the number of [fax]", e);
+        *k2 = K_NUMBER + (o ? 0 : K2_OFF);
+        if (other[0] && cfg_svc_number_match(other, e) && !cfg_svc_number_match(c->line_number, e))
+            return kerr(msg, *k1, "%s is the number of port %d", e, o ? 1 : 2);
+        *k2 = K_SVC;
+        for (j = 0; j < c->n_services; j++)
+            if (cfg_svc_number_match(c->services[j].number, e)) return kerr(msg, *k1, "%s is listed under [services]", e);
+    }
+    *k2 = -1;
+    return 0;
+}
+
 /* 0 if valid. Otherwise -1, the message in msg, and in *k1 / *k2 the keys
  * to blame (the parser reports the line of k1 if the file set it, else of
  * k2, else no line). */
@@ -983,7 +1047,7 @@ static int validate(const cfg_t *c, char *msg, int *k1, int *k2)
         int i, j;
         cfg_for_port(c, 1, &two);
         *k2 = -1;
-        if (check_keys(&two, K_MODS, K_SERALLOW, K2_OFF, msg, k1)) return -1;
+        if (check_keys(&two, K_MODS, K_SERNUMS, K2_OFF, msg, k1)) return -1;
         if (modem_rules(&two, K2_OFF, msg, k1, k2)) return -1;
         /* x2 and k56 may be on for both ports: the daemon serves only one heavy
          * call at a time (srv.c, the shared heavy slot), so no config rule
@@ -1001,6 +1065,7 @@ static int validate(const cfg_t *c, char *msg, int *k1, int *k2)
                 return kerr(msg, *k1, "%d is [%s] %s too", v, cfg_key_sec(*k2), cfg_keys[*k2].name);
             }
         }
+        if (serial_clash(c, 0, msg, k1, k2) || serial_clash(&two, K2_OFF, msg, k1, k2)) return -1;
         *k1 = K_PPP_PEER2; *k2 = -1;
         if (host(msg, K_PPP_PEER2, two.ppp_peer)) return -1;
         *k2 = K_PPP_LOCAL;
@@ -1372,6 +1437,38 @@ void cfg_put_nets(sbuf_t *s, const cfg_net_t nets[CFG_NETS_MAX])
     for (i = 0; i < CFG_NETS_MAX && nets[i].mask; i++) { if (i) sb_puts(s, ", "); cfg_put_net(s, &nets[i]); }
 }
 
+int cfg_parse_numbers(const char *v, char out[CFG_NUMS_MAX][CFG_SVC_NUMBER_MAX + 1], char why[CFG_NUMS_WHY])
+{
+    char list[CFG_NUMS_MAX][CFG_SVC_NUMBER_MAX + 1];
+    int i, n = 0;
+    memset(list, 0, sizeof list);
+    v += strspn(v, " \t");
+    if (!strncmp(v, "none", 4) && !v[4 + strspn(v + 4, " \t")]) v += strlen(v);
+    for (;;) {
+        char e[41], sv[41];
+        size_t len, all;
+        v += strspn(v, ", \t");
+        if (!*v) break;
+        len = all = strcspn(v, ",");
+        while (cfg_is_blank(v[len - 1])) len--;     /* a blank inside is refused: "555 1234" is one number */
+        snprintf(e, sizeof e, "%.*s", (int)(len > 40 ? 40 : len), v);
+        cfg_safe(e, sv);
+        if (n == CFG_NUMS_MAX) { snprintf(why, CFG_NUMS_WHY, "'%s' is one too many: %d entries at most", sv, CFG_NUMS_MAX); return -1; }
+        if (take_number(v, len, 1, list[n])) { snprintf(why, CFG_NUMS_WHY, "'%s' is not 3 to 15 digits or a pattern", sv); return -1; }
+        for (i = 0; i < n; i++)
+            if (cfg_svc_number_match(list[i], list[n])) { snprintf(why, CFG_NUMS_WHY, "%s is listed twice", sv); return -1; }
+        n++; v += all;
+    }
+    memcpy(out, list, sizeof list);
+    return 0;
+}
+
+void cfg_put_numbers(sbuf_t *s, const char (*nums)[CFG_SVC_NUMBER_MAX + 1])
+{
+    int i;
+    for (i = 0; i < CFG_NUMS_MAX && nums[i][0]; i++) { if (i) sb_puts(s, ", "); sb_html(s, nums[i], sizeof nums[i], 0); }
+}
+
 int cfg_parse_ip(const char *v, uint32_t *out)
 {
     return get_ip(v, out) ? -1 : 0;
@@ -1431,6 +1528,10 @@ static int set_own(cfg_t *c, pctx_t *px, int k, int mk, int line, const char *v,
     case K_SERALLOW: {
         char why[CFG_NETS_WHY];
         return cfg_parse_nets(v, c->serial_allow, why) ? kerr(msg, mk, "%s", why) : 0;
+    }
+    case K_SERNUMS: {
+        char why[CFG_NUMS_WHY];
+        return cfg_parse_numbers(v, c->serial_numbers, why) ? kerr(msg, mk, "%s", why) : 0;
     }
     case K_DCHOST:
         if (strlen(v) >= sizeof c->dc.host) return kerr(msg, mk, "server name too long");
@@ -1744,6 +1845,7 @@ static void w_port(sbuf_t *s, const cfg_t *c, int o)
     w_values(s, c, K_DCNOW, K_SATMATCH, o);
     if (c->serial_port) w_value(s, c, K_SERIAL, o);
     if (c->serial_allow[0].mask) { w_key(s, K_SERALLOW + o); cfg_put_nets(s, c->serial_allow); sb_putc(s, '\n'); }
+    if (c->serial_numbers[0][0]) { w_key(s, K_SERNUMS + o); cfg_put_numbers(s, c->serial_numbers); sb_putc(s, '\n'); }
 }
 
 int cfg_write(const cfg_t *c, int with_secrets, char *buf, size_t cap)

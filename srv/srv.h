@@ -128,6 +128,7 @@ typedef struct srv {
     uint8_t    entropy[32]; size_t entropy_n;   /* srv_set_entropy: for the next call's PPP */
     int        host_there;      /* srv_set_host */
     int        host;            /* the call in progress is the computer's: SRV_HOST_* */
+    int        host_only;       /* it is to a number of [line] serial_numbers: the box never answers it */
     void     (*host_narrow)(void *ctx, dce_cfg_t *c); void *host_ctx;      /* srv_host_answer's */
     int        protoweb;        /* the call in progress came in on SRV_PROTOWEB */
     int        webtv;           /* the call in progress is a WebTV box's (srv_webtv) */
@@ -256,6 +257,10 @@ const char *srv_dialed(const srv_t *s);
  * to the numbers of boards and services, the numbers with a service of
  * their own and all of a saturn port's stay as they are. When it goes while
  * a call rings, the box answers that call itself.
+ * With [line] serial_numbers those numbers are the computer's instead, on a
+ * port of any service: a call to one rings until srv_host_answer() or the
+ * caller's end, whether a computer is there or not, and every other call is
+ * the box's.
  * srv_host: SRV_HOST_NONE, _CALLING (srv_host_ringing: 1 during each burst
  * of ringing), or _UP from the answer to the end of the call.
  * srv_host_answer: 0, or -1 when nobody is calling; narrow (may be NULL) is

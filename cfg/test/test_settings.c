@@ -348,6 +348,8 @@ static void worst(cfg_t *c)
     { int k; for (k = 0; k < CFG_NETS_MAX; k++) { c->serial_allow[k].addr = 0xC0A86480u + ((uint32_t)k << 8); c->serial_allow[k].mask = 0xFFFFFF80u; } }
     memcpy(c->port2.serial_allow, c->serial_allow, sizeof c->serial_allow);
     c->serial_port = 65533; c->port2.serial_port = 65534;
+    { int k; for (k = 0; k < CFG_NUMS_MAX; k++) { memset(c->serial_numbers[k], '5', CFG_SVC_NUMBER_MAX); c->serial_numbers[k][0] = (char)('1' + k % 9); c->serial_numbers[k][1] = (char)('1' + k / 9); } }
+    memcpy(c->port2.serial_numbers, c->serial_numbers, sizeof c->serial_numbers);
 }
 
 static void test_bounds(void)
@@ -1396,7 +1398,7 @@ static void test_port2(void)
     /* untouched forms of port 2 post back to the config they came from */
     CHECK(settings_render_page(&c, SETTINGS_LINE2, 0, NULL, html, sizeof html) > 0);
     n = submit(html, body, sizeof body);
-    CHECK_EQ_I(n, 11);                      /* the three switches of the Dreamcast tab are not among them */
+    CHECK_EQ_I(n, 12);                      /* the three switches of the Dreamcast tab are not among them */
     CHECK_EQ_I(apply(&c, body, &out), SETTINGS_OK);
     CHECK(memcmp(&out, &c, sizeof c) == 0);
     CHECK(settings_render_page(&c, SETTINGS_MODEM2, 0, NULL, html, sizeof html) > 0);
@@ -1857,6 +1859,39 @@ static void test_serial_port(void)
     CHECK_EQ_I(apply(&c, "serial_allow=", &out), SETTINGS_OK);
     CHECK_EQ_I(out.serial_allow[0].mask, 0);
     CHECK_EQ_I(apply(&c, "serial_allow=192.168.7", &out), SETTINGS_INVALID);
+    /* the numbers it answers */
+    CHECK(has(html, "name=\"serial_numbers\""));
+    CHECK_EQ_I(apply(&c, "serial_numbers=5551234%2C+_555%5B2-5%5DXXX", &out), SETTINGS_OK);
+    CHECK(strcmp(out.serial_numbers[0], "5551234") == 0 && strcmp(out.serial_numbers[1], "_555[2-5]XXX") == 0);
+    CHECK_EQ_I(out.serial_numbers[2][0], 0); CHECK_EQ_I(out.port2.serial_numbers[0][0], 0);
+    CHECK_EQ_I(apply(&out, "port=2&serial_numbers=_77.", &c), SETTINGS_OK);
+    CHECK(strcmp(c.port2.serial_numbers[0], "_77.") == 0 && strcmp(c.serial_numbers[0], "5551234") == 0);
+    CHECK(settings_render_page(&c, SETTINGS_LINE, 0, NULL, html, sizeof html) > 0);
+    CHECK(has(html, "value=\"5551234, _555[2-5]XXX\""));
+    /* turned off, the list stays */
+    CHECK_EQ_I(apply(&c, "serial_port=0", &out), SETTINGS_OK);
+    CHECK(strcmp(out.serial_numbers[0], "5551234") == 0);
+    CHECK_EQ_I(apply(&c, "serial_numbers=555-1234", &out), SETTINGS_INVALID);
+    CHECK(strcmp(err, "[line] serial_numbers: '555-1234' is not 3 to 15 digits or a pattern") == 0);
+    CHECK_EQ_I(apply(&c, "port=2&number=5551234", &out), SETTINGS_INVALID);
+    CHECK(strcmp(err, "[line] serial_numbers: 5551234 is the number of port 2") == 0);
+    CHECK_EQ_I(apply(&c, "snum0=5551234&smode0=ppp&sname0=x", &out), SETTINGS_INVALID);
+    CHECK(strcmp(err, "[line] serial_numbers: 5551234 is listed under [services]") == 0);
+    {   /* the longest list and one entry more */
+        char post[900] = "serial_numbers=";
+        int i;
+        for (i = 0; i < 16; i++) sprintf(post + strlen(post), "%s2222222222222%02d", i ? "%2C+" : "", i);
+        CHECK_EQ_I(apply(&c, post, &out), SETTINGS_OK);
+        CHECK(strcmp(out.serial_numbers[15], "222222222222215") == 0);
+        strcat(post, "%2C333");
+        CHECK_EQ_I(apply(&c, post, &out), SETTINGS_INVALID);
+        CHECK(strcmp(err, "[line] serial_numbers: '333' is one too many: 16 entries at most") == 0);
+        strcpy(post, "serial_numbers="); memset(post + 15, '+', 700); strcpy(post + 715, "5551234");
+        CHECK_EQ_I(apply(&c, post, &out), SETTINGS_INVALID);
+        CHECK(strcmp(err, "[line] serial_numbers: longer than 640 characters") == 0);
+    }
+    CHECK_EQ_I(apply(&c, "serial_numbers=", &out), SETTINGS_OK);
+    CHECK_EQ_I(out.serial_numbers[0][0], 0);
 }
 
 /* ---- page and decoder together --------------------------------------------- */
@@ -1870,7 +1905,7 @@ static void test_round_trip(void)
     cfg_default(&c);
     CHECK(settings_render_html(&c, 0, NULL, html, sizeof html) > 0);
     n = submit(html, body, sizeof body);
-    CHECK_EQ_I(n, 9 + 1 + 1 + 6 + 2 + 2 * 1 + 6 + 1 + 1 + 1 + 1 + 5 + 1 + 1 + 1 + 1 + 1 + 4 + 4 + 1 + 1);     /* no user: the new row only; + the Modem page's v42, v42bis, bell103, bell212a, v23, mnp, hst, tx_level and v90_level */     /* service, v92, x2, k56, compression, mschap1_lm_ok, the Dreamcast server fields and switches, the Saturn one, dns_relay, ipv6 */
+    CHECK_EQ_I(n, 9 + 1 + 1 + 6 + 2 + 2 * 1 + 6 + 1 + 1 + 1 + 1 + 5 + 1 + 1 + 1 + 1 + 1 + 4 + 4 + 1 + 1 + 1);     /* no user: the new row only; + the Modem page's v42, v42bis, bell103, bell212a, v23, mnp, hst, tx_level and v90_level */     /* service, v92, x2, k56, compression, mschap1_lm_ok, the Dreamcast server fields and switches, the Saturn one, dns_relay, ipv6 */
     CHECK_EQ_I(apply(&c, body, &out), SETTINGS_OK);
     CHECK(memcmp(&c, &out, sizeof c) == 0);
 
@@ -1892,7 +1927,7 @@ static void test_round_trip(void)
     strcpy(c.users[1].name, "caf\xe9\x01");
     CHECK(settings_render_html(&c, 0, NULL, html, sizeof html) > 0);
     n = submit(html, body, sizeof body);
-    CHECK_EQ_I(n, 9 + 1 + 1 + 1 + 2 + 2 * 3 - 1 + 6 + 1 + 1 + 1 + 1 + 5 + 1 + 1 + 1 + 1 + 1 + 4 + 4 + 1 + 1);     /* the three users; + the Modem page's seven, tx_level and v90_level */     /* + x2, k56, compression, mschap1_lm_ok, dns_relay, ipv6 */
+    CHECK_EQ_I(n, 9 + 1 + 1 + 1 + 2 + 2 * 3 - 1 + 6 + 1 + 1 + 1 + 1 + 5 + 1 + 1 + 1 + 1 + 1 + 4 + 4 + 1 + 1 + 1);     /* the three users; + the Modem page's seven, tx_level and v90_level */     /* + x2, k56, compression, mschap1_lm_ok, dns_relay, ipv6 */
     CHECK_EQ_I(apply(&c, body, &out), SETTINGS_OK);
     CHECK(memcmp(&c, &out, sizeof c) == 0);
 

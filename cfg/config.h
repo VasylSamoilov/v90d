@@ -200,6 +200,16 @@
  *                             any of the box's own network, the subnet of its
  *                             LAN address. The host bits of a subnet are
  *                             dropped. Written only when there are some
+ *   serial_numbers = none     the numbers, as the caller dials them, that the
+ *                             serial port answers: up to 16 with commas
+ *                             between them, each 3 to 15 digits or a pattern
+ *                             as for a service. None: calls to the port's
+ *                             number, while a computer is connected.
+ *                             With some, those alone and always: they ring
+ *                             until the caller gives up when no computer
+ *                             answers, and every other number is the box's.
+ *                             No effect while serial_port is 0. Written only
+ *                             when there are some
  *
  *   [modem2] and [line2]
  *   The box has two telephone ports. [modem] and [line] are port 1;
@@ -375,13 +385,16 @@
 #define CFG_NETS_MAX    16     /* entries of a list of addresses */
 #define CFG_NETS_TEXT   320    /* the longest text of one, with the NUL */
 #define CFG_NETS_WHY    96     /* why one is refused, with the NUL */
+#define CFG_NUMS_MAX    16     /* entries of a list of numbers and patterns */
+#define CFG_NUMS_TEXT   320    /* the longest text of one, with the NUL */
+#define CFG_NUMS_WHY    96     /* why one is refused, with the NUL */
 #define CFG_LINE_MAX    640    /* longest line, without the line end */
-#define CFG_FILE_MAX    16384  /* largest file cfg_load reads */
+#define CFG_FILE_MAX    17408  /* largest file cfg_load reads */
 #define CFG_ERR_MAX     200    /* an error buffer of this size never truncates
                                   for file names up to 60 characters */
 /* cfg_write output never exceeds these (including the NUL) */
-#define CFG_TEXT_MAX          16128  /* with secrets */
-#define CFG_TEXT_REDACTED_MAX 11264  /* secrets redacted */
+#define CFG_TEXT_MAX          16640  /* with secrets */
+#define CFG_TEXT_REDACTED_MAX 11776  /* secrets redacted */
 
 /* return values */
 #define CFG_OK        0
@@ -554,6 +567,7 @@ typedef struct {
     int        sat_match;       /* 0/1, for the saturn service: pair players through the match server (srv/saturn.h); off = direct only */
     int        serial_port;     /* TCP port where a computer has this phone port as its modem (srv/sersvc.h), 0 = off */
     cfg_net_t  serial_allow[CFG_NETS_MAX];  /* the IPs that may connect there; none = the box's own network */
+    char       serial_numbers[CFG_NUMS_MAX][CFG_SVC_NUMBER_MAX + 1];  /* the numbers it answers; none = the port's own */
     int        dc_now, dc_lan, dc_upnp;    /* 0/1, for the dreamcast service: report to Dreamcast Now; the console
                                             * as a host on the LAN; ask the router for the game ports (UPnP) */
 } cfg_port_t;
@@ -620,6 +634,7 @@ typedef struct {
     int        sat_match;       /* 0/1, for the saturn service: pair players through the match server (srv/saturn.h); off = direct only */
     int        serial_port;     /* TCP port where a computer has this phone port as its modem (srv/sersvc.h), 0 = off */
     cfg_net_t  serial_allow[CFG_NETS_MAX];  /* the IPs that may connect there; none = the box's own network */
+    char       serial_numbers[CFG_NUMS_MAX][CFG_SVC_NUMBER_MAX + 1];  /* the numbers it answers; none = the port's own */
     int        dc_now, dc_lan, dc_upnp;    /* 0/1, for the dreamcast service: report to Dreamcast Now; the console
                                             * as a host on the LAN; ask the router for the game ports (UPnP) */
     /* [status] */
@@ -753,6 +768,16 @@ int cfg_parse_ip(const char *v, uint32_t *out);
 int cfg_parse_nets(const char *v, cfg_net_t out[CFG_NETS_MAX], char why[CFG_NETS_WHY]);
 /* 1: the address (host order) is in the list */
 int cfg_nets_have(const cfg_net_t nets[CFG_NETS_MAX], uint32_t a);
+/* a list of numbers and patterns as serial_numbers has it, the same way */
+int cfg_parse_numbers(const char *v, char out[CFG_NUMS_MAX][CFG_SVC_NUMBER_MAX + 1], char why[CFG_NUMS_WHY]);
+/* 1: the port's serial port is on and answers the numbers of its list alone */
+int cfg_serial_listed(const cfg_t *c);
+/* Whether the serial port's list has the number dialled: CFG_SERNUM_NONE
+ * (also while cfg_serial_listed is 0), _PATTERN for one that only a pattern
+ * takes, _EXACT for one that is listed itself. *progress (may be NULL) is as
+ * cfg_route gives it. */
+enum { CFG_SERNUM_NONE = 0, CFG_SERNUM_PATTERN, CFG_SERNUM_EXACT };
+int cfg_serial_number(const cfg_t *c, const char *dialed, int *progress);
 /* [services] webtv_server: WebTV Redialed (followed by its name, srv/webtv.h),
  * HackTV's public minisrv, ZefieTV, or an IPv4 address of the owner's */
 enum { CFG_WTV_REDIALED = 0, CFG_WTV_HACKTV = 1, CFG_WTV_ZEFIE = 2, CFG_WTV_OTHER = 3, CFG_WTV_COUNT = 4 };

@@ -3,7 +3,8 @@
  * off by default) and finds a modem that is called through that phone port.
  * It sees RING, answers with ATA or S0, and has the call's octets, DCD, RI
  * and DTR (dialout.h, comhost.h). srv_set_host says which calls are its.
- * With nobody connected the port works as without this.
+ * With nobody connected the port works as without this, but for the numbers
+ * of [line] serial_numbers, which then ring unanswered.
  * Daemon only. Ours; written for this project. */
 #ifndef V90D_SERSVC_H
 #define V90D_SERSVC_H

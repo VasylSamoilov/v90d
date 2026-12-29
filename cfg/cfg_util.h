@@ -20,6 +20,8 @@ extern const char *const cfg_n_service[CFG_SERVICE_COUNT];
 /* an entry of a list of addresses, and all of it with ", " between them (config.c) */
 void cfg_put_net(sbuf_t *s, const cfg_net_t *n);
 void cfg_put_nets(sbuf_t *s, const cfg_net_t nets[CFG_NETS_MAX]);
+/* a list of numbers and patterns (CFG_NUMS_MAX entries) likewise, safe in HTML */
+void cfg_put_numbers(sbuf_t *s, const char (*nums)[CFG_SVC_NUMBER_MAX + 1]);
 
 static inline int cfg_is_blank(char ch) { return ch == ' ' || ch == '\t'; }
 

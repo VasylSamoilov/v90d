@@ -511,7 +511,20 @@ phone ports. The port's settings are the most a call may have, and the
 commands can only take from them.
 **A computer that is connected and does not answer leaves the caller ringing.**
 
-With nobody connected the port works as without this setting. Boards, services
+To keep the port's number for the box and give the computer numbers of its
+own, list them under Numbers to answer, as the caller dials them: up to 16
+numbers or patterns with commas between them,
+`serial_numbers = 5551234, _555[2-5]XXX, _77.` (the patterns of the Numbers page:
+`X` any digit, `Z` 1 to 9, `N` 2 to 9, `[2-5]` a range, a last dot one or more
+digits). Then only those are the computer's. A listed number is never answered
+by the box: with no computer connected it rings until the caller gives up, as
+with a modem that is switched off. Every other number, the port's own too, is
+answered as without a serial port; list the port's own number to give it to the
+computer. Faxes, boards, services, the time service and the other port's number go before
+a pattern, and one of those listed itself is refused. With the TCP port at 0
+the list is kept and has no effect.
+
+With nobody connected and no numbers listed the port works as without this setting. Boards, services
 and numbers with a service of their own are answered by the box as before,
 and so is every call on a port whose service is Saturn. One computer at a
 time on each port, only on the box's Ethernet, **with no password and not

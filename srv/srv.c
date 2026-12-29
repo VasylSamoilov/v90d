@@ -402,10 +402,10 @@ static int dc_override(const cfg_t *c, const char *d, int *progress)
     return d[2] == '9' ? CFG_DC_NET : CFG_DC_LIVE;
 }
 
-/* the telephony layer's question while digits come in (tel_cfg.more) */
-static int tel_more(void *ctx, const char *dialed)
+/* what has been dialled against the numbers that the box answers */
+static int box_more(const srv_t *s, const char *dialed)
 {
-    const srv_t *s = ctx; const cfg_t *c = &s->cfg;
+    const cfg_t *c = &s->cfg;
     int i, best = 0, m;
     /* a port that takes any number (tel.h): only a WebTV port's own numbers
      * end the dialling at once there; on the others it ends on the pause */
@@ -428,6 +428,34 @@ static int tel_more(void *ctx, const char *dialed)
     if (best < 2 && protoweb_here(s) && (m = cfg_svc_number_begins(SRV_PROTOWEB, dialed)) > best) best = m;
     if (best < 2 && acts_here(s) && (m = cfg_svc_number_begins(SRV_ACTS, dialed)) > best) best = m;
     return best;
+}
+
+/* what has been dialled against the numbers of the port's serial port, as
+ * cfg_serial_number has it: a pattern does not take the other port's number */
+static int serial_number(const srv_t *s, const char *dialed, int *progress)
+{
+    const cfg_t *c = &s->cfg;
+    const char *other = c->port2.line_number;
+    int m = cfg_serial_number(c, dialed, progress);
+    if (m != CFG_SERNUM_PATTERN || !other[0] || !cfg_svc_number_match(other, dialed) || own_number(c, dialed)) return m;
+    *progress = *progress == 3;
+    return CFG_SERNUM_NONE;
+}
+
+/* the telephony layer's question while digits come in (tel_cfg.more) */
+static int tel_more(void *ctx, const char *dialed)
+{
+    const srv_t *s = ctx; const cfg_t *c = &s->cfg;
+    const cfg_service_t *e;
+    int box = box_more(s, dialed), serial;
+    if (webtv_here(s) || for_link(c) || !c->line_number[0]) return box;
+    if (serial_number(s, dialed, &serial) == CFG_SERNUM_EXACT) return 2;
+    if (!serial) return box;
+    /* a number of the box's own ends the dialling, a pattern waits for the
+     * longer numbers of the other list */
+    if (box == 2 && !((e = cfg_route(c, dialed, NULL)) != NULL && e->number[0] == '_')) return 2;
+    if (box < 2 && serial < 2) return 1;
+    return box == 1 || box == 3 || serial == 1 || serial == 3 ? 3 : 2;
 }
 
 int srv_link(const srv_t *s, uint32_t *addr, int *online)
@@ -943,6 +971,20 @@ void srv_vfc_record(const dce_t *d, st_vfc_start_t *o)
 #endif
 }
 
+/* the number dialled is one that the port's serial port answers, and nobody
+ * else (cfg_serial_listed). The other numbers that are answered here go before
+ * a pattern. */
+static int serial_dialed(const srv_t *s)
+{
+    const cfg_t *c = &s->cfg;
+    const char *d = s->tel.dialed;
+    int i, more, m = s->originate ? CFG_SERNUM_NONE : serial_number(s, d, &more);
+    if (m != CFG_SERNUM_PATTERN || own_number(c, d)) return m != CFG_SERNUM_NONE;
+    for (i = 0; webtv_here(s) && i < 3; i++) if (cfg_svc_number_match(webtv_numbers[i], d)) return 0;
+    return !fax_dialed(s) && !cfg_route(c, d, NULL) && !srv_svc_number(s, d) &&
+           !(protoweb_here(s) && cfg_svc_number_match(SRV_PROTOWEB, d));
+}
+
 /* Select once, before ringback. Pending settings always win on hook. */
 static const cfg_service_t *select_route(srv_t *s)
 {
@@ -1008,7 +1050,7 @@ static int number_kind(const srv_t *s, int override, const cfg_service_t *route)
 void srv_set_host(srv_t *s, int on)
 {
     s->host_there = on;
-    if (!on && s->host == SRV_HOST_CALLING) { s->host = SRV_HOST_NONE; s->tel.hand = TEL_HAND_NONE; }
+    if (!on && s->host == SRV_HOST_CALLING && !s->host_only) { s->host = SRV_HOST_NONE; s->tel.hand = TEL_HAND_NONE; }
 }
 int srv_host(const srv_t *s) { return s->host; }
 int srv_host_ringing(const srv_t *s) { return s->tel.ring; }
@@ -1032,8 +1074,9 @@ void srv_host_hangup(srv_t *s)
 static void host_offer(srv_t *s, const cfg_service_t *route)
 {
     int override = dc_override(&s->cfg, s->tel.dialed, NULL);
-    if (!s->host_there || s->tel.will_busy || for_link(&s->cfg) || fax_dialed(s) || override != DC_DEFAULT ||
-        number_kind(s, override, route) != NUM_OWN) return;
+    if (s->tel.will_busy) return;
+    if (!s->host_only && (cfg_serial_listed(&s->cfg) || !s->host_there || for_link(&s->cfg) || fax_dialed(s) ||
+                          override != DC_DEFAULT || number_kind(s, override, route) != NUM_OWN)) return;
     s->host = SRV_HOST_CALLING;
     s->tel.hand = TEL_HAND_WAIT;
 }
@@ -1325,7 +1368,7 @@ static void call_start(srv_t *s)
     const cfg_service_t *route = s->originate ? NULL : cfg_route(c, s->tel.dialed, NULL);
     int override = s->originate ? DC_DEFAULT : dc_override(c, s->tel.dialed, NULL);
     int host = s->host == SRV_HOST_UP;
-    int kind = s->originate ? NUM_OWN : number_kind(s, override, route);
+    int kind = s->originate || s->host_only ? NUM_OWN : number_kind(s, override, route);
     int bbs = kind == NUM_BBS, svc = kind == NUM_SVC, acts = kind == NUM_ACTS, webtv_tf;
     s->dc_remote = 0;
     s->link = SATURN_NONE;
@@ -1596,7 +1639,9 @@ uint8_t srv_tick_lin(srv_t *s, int offhook, int16_t lin)
     s->work = 0;
     if (ts != s->last_tel) {
         if (ts == TEL_CONNECTING) {
-            const cfg_service_t *e = select_route(s);
+            const cfg_service_t *e;
+            s->host_only = serial_dialed(s);
+            e = s->host_only ? NULL : select_route(s);
             s->profile_v22 = 0;
             if (e) apply_route(s, e);
             if (fax_dialed(s) && fax_room(s->fax->store) < FAX_ROOM) s->tel.will_busy = 1;
@@ -1624,7 +1669,7 @@ uint8_t srv_tick_lin(srv_t *s, int offhook, int16_t lin)
             s->episode = 0;
             if (s->have_next) adopt(s, &s->next);
         }
-        if (ts != TEL_CONNECTING && ts != TEL_ANSWERED) s->host = SRV_HOST_NONE;
+        if (ts != TEL_CONNECTING && ts != TEL_ANSWERED) { s->host = SRV_HOST_NONE; s->host_only = 0; }
         s->last_tel = ts;
         refresh(s);
     }

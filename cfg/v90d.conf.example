@@ -115,6 +115,13 @@ service = internet
 # 192.168.1.20, 192.168.2.0/24, or none: any of the box's own network
 #serial_port = 0
 #serial_allow = none
+# the numbers, as the caller dials them, that the serial port answers: up to
+# 16 numbers or patterns such as 5551234, _555[2-5]XXX, _77. (X any digit, a
+# last dot one or more). Only these ring at the computer, and they ring
+# unanswered while none is connected; every other number is answered as
+# without a serial port. none: the port's number while a computer is
+# connected. No effect while serial_port is 0
+#serial_numbers = none
 
 [status]
 # lan (default) or off

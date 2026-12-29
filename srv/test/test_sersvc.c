@@ -619,6 +619,160 @@ static void test_other_numbers(void)
     host_off();
 }
 
+/* a call to num: LISTED_* */
+enum { LISTED_BOX, LISTED_RINGS, LISTED_WRONG, LISTED_BUSY };
+static int call_to(const char *num)
+{
+    int r;
+    dial(num);
+    run_ms(12000);                          /* the settings say one ring */
+    r = S[0].tel.state == TEL_ANSWERED ? LISTED_BOX : S[0].tel.state == TEL_CONNECTING ? LISTED_RINGS :
+        S[0].tel.state == TEL_BUSY ? LISTED_BUSY : LISTED_WRONG;
+    if (r == LISTED_RINGS) CHECK_EQ_I(srv_host(&S[0]), SRV_HOST_CALLING);
+    else CHECK_EQ_I(srv_host(&S[0]), SRV_HOST_NONE);
+    return r;
+}
+
+static int known(const char *dialed) { return cfg_svc_number_begins("5557007", dialed); }
+
+/* serial_numbers: which calls are the computer's, with the serial port off,
+ * on with nobody connected, and with a computer */
+static void test_numbers(void)
+{
+    /* what a call gets with the port off, and on */
+    static const struct { const char *num; int off, on; const char *what; } t[] = {
+        { "5550100", LISTED_WRONG, LISTED_RINGS, "a listed number" },
+        { "5557123", LISTED_WRONG, LISTED_RINGS, "a pattern" },
+        { "5557300", LISTED_WRONG, LISTED_WRONG, "a number not listed" },
+        { "5551234", LISTED_BOX, LISTED_BOX, "the port's own number, not listed" },
+        { "5557001", LISTED_BOX, LISTED_BOX, "a service's number under the pattern" },
+        { "5557002", LISTED_WRONG, LISTED_WRONG, "the other port's number under the pattern" },
+        { "5557007", LISTED_BOX, LISTED_BOX, "a number of the downloaded list under the pattern" },
+        { "5558005", LISTED_BOX, LISTED_RINGS, "a listed number under a service's pattern" },
+        { "8002273425", LISTED_BOX, LISTED_BOX, "a board" },
+        { "7712", LISTED_WRONG, LISTED_RINGS, "a pattern with a dot at its end" },
+        { "5559", LISTED_WRONG, LISTED_RINGS, "a number that begins another" },
+    };
+    cfg_t c = S[0].cfg, was = c;
+    int i, mode;
+    printf("  serial_numbers:\n");
+    CHECK(cfg_parse_numbers("5550100, _5557[0-2]XX, 5558005, _77., _5559, 55591", c.serial_numbers, (char[CFG_NUMS_WHY]){ 0 }) == 0);
+    c.svc_netstalgia = 1;
+    strcpy(c.port2.line_number, "5557002");
+    c.n_services = 2;
+    memset(c.services, 0, sizeof c.services);
+    strcpy(c.services[0].number, "5557001"); strcpy(c.services[0].name, "x"); c.services[0].mode = CFG_SVC_PPP;
+    strcpy(c.services[1].number, "_5558XXX"); strcpy(c.services[1].name, "y"); c.services[1].mode = CFG_SVC_PPP;
+    srv_set_svc_lookup(&S[0], known);
+    for (mode = 0; mode < 3; mode++) {      /* off; on; on with a computer */
+        c.serial_port = mode ? tcp_port : 0;
+        srv_reconfigure(&S[0], &c); sersvc_apply(&c);
+        if (mode == 2) host_on();
+        for (i = 0; i < (int)(sizeof t / sizeof *t); i++) {
+            int want = mode ? t[i].on : t[i].off, is;
+            clear();
+            is = call_to(t[i].num);
+            CHECK_EQ_I(is, want);
+            if (is != want) printf("    mode %d, %s (%s): %d\n", mode, t[i].num, t[i].what, is);
+            if (mode == 2) CHECK_EQ_I(strstr(got, "RING") != NULL, t[i].on == LISTED_RINGS);
+            hang_up();
+        }
+    }
+    CHECK_EQ_I(status_call(&S[0].status, 0)->tel_result, ST_TEL_ABANDONED);
+
+    printf("    answered, by its AT commands:\n");
+    clear();
+    dial("5557123");
+    CHECK(see("RING", 5000));
+    type("ATA\r"); run_ms(100);
+    CHECK_EQ_I(S[0].tel.state, TEL_ANSWERED); CHECK_EQ_I(link_kind(), SRV_LINK_HOST);
+    caller_modem(0);
+    CHECK(see("CONNECT", 45000));
+    hang_up();
+    CHECK(see("NO CARRIER", 1000));
+
+    printf("    a computer that goes and comes back while it rings:\n");
+    clear();
+    dial("5550100");
+    CHECK(see("RING", 5000));
+    host_off();
+    run_ms(10000);
+    CHECK_EQ_I(S[0].tel.state, TEL_CONNECTING);
+    host_on();
+    CHECK(see("RING", 7000));
+    type("ATA\r"); run_ms(100);
+    CHECK_EQ_I(S[0].tel.state, TEL_ANSWERED); CHECK_EQ_I(link_kind(), SRV_LINK_HOST);
+    hang_up();
+
+    printf("    the port's own number listed, and a port that takes any number:\n");
+    CHECK(cfg_parse_numbers("_555XXXX", c.serial_numbers, (char[CFG_NUMS_WHY]){ 0 }) == 0);
+    srv_reconfigure(&S[0], &c);
+    CHECK_EQ_I(call_to("5551234"), LISTED_RINGS); hang_up();
+    c.line_number[0] = 0;
+    srv_reconfigure(&S[0], &c);
+    CHECK_EQ_I(call_to("5550100"), LISTED_RINGS); hang_up();
+    CHECK_EQ_I(call_to("5550100#"), LISTED_RINGS); hang_up();
+    CHECK_EQ_I(call_to("6660100"), LISTED_BOX); hang_up();
+    CHECK_EQ_I(call_to("5557001"), LISTED_BOX); hang_up();
+    host_off();
+    CHECK_EQ_I(call_to("5550100"), LISTED_RINGS); hang_up();
+
+    printf("    the time service, a fax, and the ports of game consoles and WebTV boxes:\n");
+    CHECK(cfg_parse_numbers("_X.", c.serial_numbers, (char[CFG_NUMS_WHY]){ 0 }) == 0);
+    srv_reconfigure(&S[0], &c);
+    CHECK_EQ_I(call_to("5550100"), LISTED_RINGS); hang_up();
+    CHECK_EQ_I(call_to(SRV_ACTS), LISTED_BOX); hang_up();
+    {   /* no room in the store: the fax number's busy tone, not the computer's ringing */
+        static faxstore_t store;
+        static faxcall_t fax;
+        fax.store = &store;
+        strcpy(c.fax_number, "5550200");
+        srv_set_fax(&S[0], &fax); srv_reconfigure(&S[0], &c);
+        CHECK_EQ_I(call_to("5550200"), LISTED_BUSY); hang_up();
+        srv_set_fax(&S[0], NULL); c.fax_number[0] = 0;
+    }
+    c.service = CFG_SERVICE_WEBTV; srv_reconfigure(&S[0], &c);
+    CHECK_EQ_I(call_to("5550100"), LISTED_RINGS); hang_up();
+    CHECK_EQ_I(call_to(SRV_WEBTV), LISTED_BOX); hang_up();
+    c.service = CFG_SERVICE_SATURN; srv_reconfigure(&S[0], &c);
+    CHECK_EQ_I(call_to("5550100"), LISTED_RINGS); hang_up();
+    srv_set_svc_lookup(&S[0], NULL);
+    srv_reconfigure(&S[0], &was); sersvc_apply(&was);
+}
+
+/* how dialling ends (tel_cfg.more) */
+static void test_dialling(void)
+{
+    static const struct { const char *dialed; int more; } t[] = {
+        { "5550", 1 }, { "5550100", 2 }, { "6", 0 }, { "57", 1 }, { "571", 3 }, { "5712", 3 },
+        { "5558", 1 }, { "5558005", 2 },    /* under a service's pattern of seven digits, listed itself */
+        { "5558006", 2 }, { "5559", 3 }, { "55591", 2 },        /* a pattern, and a number that goes on */
+        { "444", 3 }, { "4441", 1 }, { "44412", 2 },            /* a service's pattern, and a listed number that goes on */
+        { "333", 2 },                       /* a service's own number ends it, as among services */
+    };
+    cfg_t c = S[0].cfg, was = c;
+    size_t i;
+    printf("  dialling to them:\n");
+    CHECK(cfg_parse_numbers("5550100, _57., 5558005, _5559, 55591, 44412, 33312", c.serial_numbers, (char[CFG_NUMS_WHY]){ 0 }) == 0);
+    c.serial_port = tcp_port;
+    c.n_services = 3;
+    memset(c.services, 0, sizeof c.services);
+    strcpy(c.services[0].number, "_5558XXX"); strcpy(c.services[0].name, "x"); c.services[0].mode = CFG_SVC_PPP;
+    strcpy(c.services[1].number, "_444"); strcpy(c.services[1].name, "y"); c.services[1].mode = CFG_SVC_PPP;
+    strcpy(c.services[2].number, "333"); strcpy(c.services[2].name, "z"); c.services[2].mode = CFG_SVC_PPP;
+    srv_reconfigure(&S[0], &c);
+    for (i = 0; i < sizeof t / sizeof *t; i++) {
+        int m = S[0].tel.cfg.more(S[0].tel.cfg.more_ctx, t[i].dialed);
+        CHECK_EQ_I(m, t[i].more);
+        if (m != t[i].more) printf("    %s\n", t[i].dialed);
+    }
+    c.serial_port = 0;
+    srv_reconfigure(&S[0], &c);
+    CHECK_EQ_I(S[0].tel.cfg.more(S[0].tel.cfg.more_ctx, "5550"), 0);
+    CHECK_EQ_I(S[0].tel.cfg.more(S[0].tel.cfg.more_ctx, "444"), 2);
+    srv_reconfigure(&S[0], &was);
+}
+
 int main(void)
 {
     static const double one[1] = { 1.0 };
@@ -657,6 +811,9 @@ int main(void)
     hang_up();
     test_ends();
     test_other_numbers();
+    test_numbers();
+    test_dialling();
+    sersvc_apply(&c);
     /* turned off: the connection closed, the listener too */
     host_on();
     c.serial_port = 0;

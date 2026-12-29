@@ -42,7 +42,7 @@
     "button:focus-visible,a:focus-visible{outline:2px solid orange}" \
     "input,select{accent-color:#0067a1;border:1px solid #8297a7;padding:5px;background:white;max-width:100%;color:#112432}" \
     "input[type=text]{width:170px}" \
-    "input[name=serial_allow]{width:100%;max-width:420px}" \
+    "input[name=serial_allow],input[name=serial_numbers]{width:100%;max-width:420px}" \
     "input[type=checkbox]{vertical-align:middle;margin:0 6px 2px 0}" \
     ".frame{max-width:1152px;margin:auto;border:1px solid var(--edge);background:white}" \
     "header,.spread,.head,.bottom,.actions,footer{display:flex;align-items:center;justify-content:space-between;gap:10px}" \

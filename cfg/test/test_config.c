@@ -810,6 +810,8 @@ static void worst(cfg_t *c)
     { int k; for (k = 0; k < CFG_NETS_MAX; k++) { c->serial_allow[k].addr = 0xC0A86480u + ((uint32_t)k << 8); c->serial_allow[k].mask = 0xFFFFFF80u; } }
     memcpy(c->port2.serial_allow, c->serial_allow, sizeof c->serial_allow);
     c->serial_port = 65533; c->port2.serial_port = 65534;
+    { int k; for (k = 0; k < CFG_NUMS_MAX; k++) snprintf(c->serial_numbers[k], sizeof c->serial_numbers[k], "_444444%c%c[0-9].", '0' + k / 10, '0' + k % 10); }
+    memcpy(c->port2.serial_numbers, c->serial_numbers, sizeof c->serial_numbers);
     memset(c->radius_secret, 0xfe, CFG_SECRET_MAX);
     c->radius_timeout = 10; c->radius_tries = 5; c->radius_require_ma = 0;
     memset(c->tunnel_secret, 0xfd, CFG_SECRET_MAX);
@@ -995,7 +997,7 @@ static void test_load(void)
     CHECK_EQ_I(c.mru, 1400);
     CHECK_EQ_I(put_file(tmp, big, CFG_FILE_MAX + 1), 0);
     CHECK_EQ_I(cfg_load(&c, tmp, err, sizeof err), CFG_ERR);
-    CHECK(strstr(err, "build/test_config.tmp: file is larger than 16384 bytes") != NULL);
+    CHECK(strstr(err, "build/test_config.tmp: file is larger than 17408 bytes") != NULL);
     CHECK(memcmp(&c, &d, sizeof c) == 0);
 
     /* something that exists but cannot be read as a file */
@@ -1506,6 +1508,94 @@ static void test_serial_port(void)
     }
 }
 
+/* a phone port's serial_numbers: read, written, refused, and matched */
+static void test_serial_numbers(void)
+{
+    static char text[CFG_TEXT_MAX];
+#define ON1 "[line]\nserial_port = 7\nserial_numbers = "
+#define ADMIN "[status]\nadmin_password = \"x\"\n"
+    static const struct { const char *text; const char *what; } wrong[] = {
+        { "[line]\nserial_numbers = 12\n", "[line] serial_numbers: '12' is not 3 to 15 digits or a pattern" },
+        { "[line2]\nserial_numbers = 5551234, 555-1235\n", "[line2] serial_numbers: '555-1235' is not 3 to 15 digits or a pattern" },
+        { "[line]\nserial_numbers = 555 1234\n", "[line] serial_numbers: '555 1234' is not 3 to 15 digits or a pattern" },
+        { "[line]\nserial_numbers = _\n", "[line] serial_numbers: '_' is not 3 to 15 digits or a pattern" },
+        { "[line]\nserial_numbers = _55.5\n", "[line] serial_numbers: '_55.5' is not" },
+        { "[line]\nserial_numbers = _555[5-2]\n", "[line] serial_numbers: '_555[5-2]' is not" },
+        { "[line]\nserial_numbers = 5551234, 5551235, 5551234\n", "[line] serial_numbers: 5551234 is listed twice" },
+        { "[line]\nserial_numbers = _555X, _555X\n", "[line] serial_numbers: _555X is listed twice" },
+        { "[line]\nserial_numbers = 5550123456, 15550123456\n", "[line] serial_numbers: 15550123456 is listed twice" },
+        { "[line]\nserial_numbers = 201,202,203,204,205,206,207,208,209,210,211,212,213,214,215,216,217\n",
+          "[line] serial_numbers: '217' is one too many: 16 entries at most" },
+        /* a number that is somebody else's: refused with the place it is in */
+        { ON1 "5550001\n[services]\nservice = 5550001 - ppp Mine\n", "[line] serial_numbers: 5550001 is listed under [services]" },
+        { ON1 "5550003\n[line2]\nnumber = 5550003\n", "[line] serial_numbers: 5550003 is the number of port 2" },
+        { "[line]\nnumber = 5550004\n[line2]\nserial_port = 7\nserial_numbers = 5550004\n", "[line2] serial_numbers: 5550004 is the number of port 1" },
+        { ON1 "5550005\n" ADMIN "[fax]\nnumber = 5550005\n", "[line] serial_numbers: 5550005 is the number of [fax]" },
+        { ON1 "18002273425\n", "[line] serial_numbers: 18002273425 is a number the box answers itself" },
+    };
+    static const char *const fine[] = {
+        /* off: the list only has to be well formed */
+        "[line]\nserial_numbers = 5550001, 8002273425\n[line2]\nnumber = 5550001\n",
+        ON1 "none\n",
+        /* a pattern may cover anything, and the port's own number may be listed */
+        ON1 "_555XXXX, 5551234\nnumber = 5551234\n[line2]\nnumber = 5550001\n[services]\nservice = 5550002 - ppp Mine\nservice = _555XXXX - ppp Mine\n",
+        /* each port is a line of its own: both may have the same number listed */
+        ON1 "5550001\n[line2]\nserial_port = 8\nserial_numbers = 5550001\n",
+        /* and both ports may have the same number of their own */
+        ON1 "5550001\nnumber = 5550001\n[line2]\nnumber = 5550001\n",
+    };
+    static const struct { const char *dialed; int is, progress; } match[] = {
+        { "", CFG_SERNUM_NONE, 1 }, { "5", CFG_SERNUM_NONE, 1 }, { "5551", CFG_SERNUM_NONE, 1 },
+        { "5551234", CFG_SERNUM_EXACT, 2 }, { "55512345", CFG_SERNUM_NONE, 0 },
+        { "5552345", CFG_SERNUM_PATTERN, 2 }, { "5556345", CFG_SERNUM_NONE, 0 },
+        { "77", CFG_SERNUM_NONE, 1 }, { "771", CFG_SERNUM_PATTERN, 3 }, { "7712", CFG_SERNUM_PATTERN, 3 },
+        { "881", CFG_SERNUM_PATTERN, 3 }, { "8812", CFG_SERNUM_PATTERN, 2 }, { "88123", CFG_SERNUM_NONE, 0 },
+        { "15550123456", CFG_SERNUM_EXACT, 2 }, { "5550123456", CFG_SERNUM_EXACT, 2 },
+        { "8002273425", CFG_SERNUM_NONE, 0 }, { "9", CFG_SERNUM_NONE, 0 }, { "*5551234", CFG_SERNUM_NONE, 0 },
+    };
+    const char *src = "[line]\nserial_port = 7\nserial_numbers =  5551234 ,_555[2-5]XXX, _77.,, _88X,_88XX, 5550123456, _800XXXXXXX\n"
+                      "[line2]\nserial_numbers = _20.\n";
+    const char *back = "\nserial_numbers = 5551234, _555[2-5]XXX, _77., _88X, _88XX, 5550123456, _800XXXXXXX\n";
+    cfg_t c, d;
+    char err[CFG_ERR_MAX];
+    size_t i;
+    int m;
+    CHECK_EQ_I(cfg_parse(&c, "t", src, strlen(src), err, sizeof err), CFG_OK);
+    CHECK(cfg_write(&c, 1, text, sizeof text) > 0);
+    CHECK(strstr(text, back) != NULL);
+    CHECK_EQ_I(cfg_parse(&d, "t", text, strlen(text), err, sizeof err), CFG_OK);
+    CHECK(memcmp(&c, &d, sizeof c) == 0);
+    for (i = 0; i < sizeof match / sizeof *match; i++) {
+        m = -1;
+        CHECK_EQ_I(cfg_serial_number(&c, match[i].dialed, &m), match[i].is);
+        CHECK_EQ_I(m, match[i].progress);
+    }
+    /* port 2 has its list too, stored while its serial port is off, and without effect */
+    cfg_for_port(&c, 1, &d);
+    CHECK(strcmp(d.serial_numbers[0], "_20.") == 0 && !d.serial_numbers[1][0]);
+    CHECK_EQ_I(cfg_serial_listed(&c), 1); CHECK_EQ_I(cfg_serial_listed(&d), 0);
+    m = -1;
+    CHECK_EQ_I(cfg_serial_number(&d, "2012", &m), CFG_SERNUM_NONE); CHECK_EQ_I(m, 0);
+    d.serial_port = 8;
+    CHECK_EQ_I(cfg_serial_number(&d, "2012", &m), CFG_SERNUM_PATTERN); CHECK_EQ_I(m, 3);
+    /* an entry of the struct that no file could hold */
+    d = c; strcpy(d.serial_numbers[1], "12a"); CHECK_EQ_I(cfg_validate(&d, err, sizeof err), CFG_ERR);
+    d = c; d.serial_numbers[1][0] = 0; CHECK_EQ_I(cfg_validate(&d, err, sizeof err), CFG_ERR);
+    d = c; memset(d.serial_numbers[1], '5', sizeof d.serial_numbers[1]); CHECK_EQ_I(cfg_validate(&d, err, sizeof err), CFG_ERR);
+    CHECK_EQ_I(cfg_validate(&c, err, sizeof err), CFG_OK);
+    for (i = 0; i < sizeof wrong / sizeof wrong[0]; i++) {
+        CHECK_EQ_I(cfg_parse(&d, "t", wrong[i].text, strlen(wrong[i].text), err, sizeof err), CFG_ERR);
+        CHECK(strstr(err, wrong[i].what) != NULL);
+        if (!strstr(err, wrong[i].what)) printf("    %s\n", err);
+    }
+    for (i = 0; i < sizeof fine / sizeof *fine; i++) {
+        CHECK_EQ_I(cfg_parse(&d, "t", fine[i], strlen(fine[i]), err, sizeof err), CFG_OK);
+        if (err[0]) printf("    %s\n", err);
+    }
+#undef ON1
+#undef ADMIN
+}
+
 /* [radius]: the defaults, a whole section and its round trip, the secret
  * redacted, and each rule with its line */
 static void test_radius(void)
@@ -1824,6 +1914,7 @@ int main(void)
     test_dialout();
     test_nets();
     test_serial_port();
+    test_serial_numbers();
     test_exact_modes();
     test_v34_precoding();
     test_dc_servers();

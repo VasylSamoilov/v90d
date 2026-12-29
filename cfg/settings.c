@@ -20,7 +20,7 @@ enum {
     F_DCNOW, F_DCLAN, F_DCUPNP, F_DCIWANGO, F_SATMATCH, F_UPDATE_CHECK, F_X2, F_K56,
     F_SVCNET, F_ADD, F_SVCMENU, F_DNSRELAY, F_IPV6, F_WTV, F_WTVADDR,
     F_DO_RAW, F_DO_RFC2217,         /* the dial-out modem (Modem (FXO)) */
-    F_SERIAL, F_SERALLOW,           /* the Line tab: the port as a serial port */
+    F_SERIAL, F_SERALLOW, F_SERNUMS,    /* the Line tab: the port as a serial port */
     F_RADON, F_RADSERVER, F_RADPORT, F_RADSECRET, F_RADTIMEOUT, F_RADTRIES, F_RADREQMA,   /* the RADIUS page */
     F_V42, F_V42BIS, F_BELL103, F_BELL212A, F_V23, F_MNP, F_HST, F_V8, F_EXACT, F_V34PRE,    /* the Modem page: error control, the older modulations, V.8 */
     F_TXLEVEL, F_V90LEVEL,          /* the Modem page: the transmit level, and V.90's and V.92's highest */
@@ -61,7 +61,7 @@ static const field_t fields[F_COUNT] = {
     FK("netstalgia", K_SVC_NETSTALGIA), FS("add", "status"), FK("menu", K_SVC_MENU), FK("dns_relay", K_DNS_RELAY), FK("ipv6", K_IPV6),
     FS("webtv_server", "services"), FS("webtv_addr", "services"),
     FK("fxo_raw_port", K_DO_RAW), FK("fxo_rfc2217_port", K_DO_RFC2217),
-    FK("serial_port", K_SERIAL), FK("serial_allow", K_SERALLOW),
+    FK("serial_port", K_SERIAL), FK("serial_allow", K_SERALLOW), FK("serial_numbers", K_SERNUMS),
     FK("radius", K_RAD_ON), FK("radius_server", K_RAD_SERVER), FK("radius_port", K_RAD_PORT),
     FS("radius_secret", "radius"), FK("radius_timeout", K_RAD_TIMEOUT), FK("radius_tries", K_RAD_TRIES),
     FK("radius_require_message_authenticator", K_RAD_REQMA),
@@ -515,6 +515,10 @@ static void serial_form(sbuf_t *b, const cfg_t *c)
     in_open(b, "text", fields[F_SERALLOW].name, -1, 40, CFG_NETS_TEXT);
     sb_puts(b, " value=\""); cfg_put_nets(b, c->serial_allow); sb_puts(b, "\">");
     row_close(b, "addresses or subnets, e.g. 192.168.1.20, 192.168.2.0/24; empty: any on your network");
+    row_open(b, "Numbers to answer");
+    in_open(b, "text", fields[F_SERNUMS].name, -1, 40, CFG_NUMS_TEXT);
+    sb_puts(b, " value=\""); cfg_put_numbers(b, c->serial_numbers); sb_puts(b, "\">");
+    row_close(b, "numbers or patterns with commas, e.g. 5551234, _555[2-5]XXX, _77.; empty: the phone number while a computer is connected");
     sb_puts(b, "</table><p><b>Not encrypted, no password.</b> Anyone who can connect takes this line's calls and can read them. Name the"
                " allowed IPs above unless you trust your whole network. Dial-up callers cannot reach it.</p></section>\n");
 }
@@ -587,8 +591,12 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
         case SETTINGS_LINE: help = "<p data-pane=telephone><b>Telephone line</b><br>Set the number a caller dials, the service to answer with and how long to ring.</p>"
                    "<p data-pane=limits><b>Call limits</b><br>End calls after a time, or drop or refuse some of them. 0 is off.</p>"
                    "<p data-pane=serial><b>Serial port</b><br>A computer that connects to this TCP port has this line as its modem, with AT commands. While it is"
-                   " connected, calls to the phone number ring there and only it answers them: ATA, or ATS0=1. With nobody connected the line works as usual.</p>"
-                   "<p data-pane=serial><b>Allowed IPs</b><br>Up to 16 IPv4 addresses or subnets. Other IPs get no answer and are not logged. A change counts for the next connection. An IP that is no longer allowed is disconnected when it has no call.</p>"; break;
+                   " connected, calls to the phone number ring there and only it answers them: ATA, or ATS0=1. With nobody connected the line works as usual, but for the numbers listed below.</p>"
+                   "<p data-pane=serial><b>Allowed IPs</b><br>Up to 16 IPv4 addresses or subnets. Other IPs get no answer and are not logged. A change counts for the next connection. An IP that is no longer allowed is disconnected when it has no call.</p>"
+                   "<p data-pane=serial><b>Numbers to answer</b><br>Up to 16, as the caller dials them. Only these ring at the computer; every other number, the phone number too, is"
+                   " answered as without a serial port. A listed number rings until the caller gives up when no computer is connected or it does not answer. In a pattern X is any digit,"
+                   " Z 1 to 9, N 2 to 9, [2-5] a range and a last dot one or more digits. Faxes, boards, services and the other line's number go before a pattern."
+                   " With the TCP port at 0 the list is kept and has no effect.</p>"; break;
         case SETTINGS_RADIUS: help = "<p><b>RADIUS server</b><br>The server checks remote accounts before the local list.</p>"
             "<p><b>Pre-authentication</b><br>Assign RADIUS to a number to check the dialed digits before answering. An authenticated accept selects local PPP or an IPv4 L2TP tunnel. Rejection or timeout returns busy.</p>"; break;
         case SETTINGS_FAX:
@@ -1378,6 +1386,12 @@ static void set_field(form_t *f, int fi, const char *v, size_t len)
         else if (cfg_parse_nets(v, c->serial_allow, why)) fail(f, "[%s] serial_allow: %s", sec_of(f, fi), why);
         break;
     }
+    case F_SERNUMS: {
+        char why[CFG_NUMS_WHY];
+        if (len > CFG_LINE_MAX) fail(f, "[%s] serial_numbers: longer than %d characters", sec_of(f, fi), CFG_LINE_MAX);
+        else if (cfg_parse_numbers(v, c->serial_numbers, why)) fail(f, "[%s] serial_numbers: %s", sec_of(f, fi), why);
+        break;
+    }
     case F_DCHOST:
         if (len >= sizeof c->dc.host) { fail(f, "[%s] dreamcast_host: server name too long", sec_of(f, fi)); break; }
         memset(c->dc.host, 0, sizeof c->dc.host);
@@ -1642,8 +1656,8 @@ int settings_apply(const cfg_t *cur, const char *body, size_t len, cfg_t *out,
         }
         /* every value is decoded to VAL_MAX octets (its set_field sees the
          * whole length and refuses one too long), the upload URL and
-         * the list of IPs to their own */
-        if (decode_max(eq + 1, pl - (size_t)(eq + 1 - pair), val, fi == F_SERALLOW ? CFG_LINE_MAX : fi == F_DIAGURL || fi == F_FAXURL ? CFG_DIAG_URL_MAX : VAL_MAX, &vlen))
+         * the lists of IPs and of numbers to their own */
+        if (decode_max(eq + 1, pl - (size_t)(eq + 1 - pair), val, fi == F_SERALLOW || fi == F_SERNUMS ? CFG_LINE_MAX : fi == F_DIAGURL || fi == F_FAXURL ? CFG_DIAG_URL_MAX : VAL_MAX, &vlen))
             goto bad;
         set_field(&f, fi, val, vlen);
         if (f.bad) goto bad;
