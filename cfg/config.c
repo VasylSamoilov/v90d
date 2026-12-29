@@ -465,14 +465,20 @@ int cfg_svc_number_match(const char *listed, const char *dialed)
     return 0;
 }
 
+/* the digits against a number: 2 = the same, 1 = they begin it, 0 = neither */
+static int along(const char *number, const char *digits)
+{
+    while (*digits && *digits == *number) { digits++; number++; }
+    return *digits ? 0 : *number ? 1 : 2;
+}
+
 int cfg_svc_number_begins(const char *listed, const char *dialed)
 {
-    size_t a = strlen(listed), d = strlen(dialed);
-    if (cfg_svc_number_match(listed, dialed)) return 2;
-    if (d < a && memcmp(listed, dialed, d) == 0) return 1;
-    if (a == 11 && listed[0] == '1' && d < 10 && memcmp(listed + 1, dialed, d) == 0) return 1;
-    if (a == 10 && d < 11 && d > 0 && dialed[0] == '1' && memcmp(listed, dialed + 1, d - 1) == 0) return 1;
-    return 0;
+    int m, best = along(listed, dialed);
+    /* the 1 in front only in the list, or only dialled */
+    if (best < 2 && listed[0] == '1' && (m = along(listed + 1, dialed)) > best && strlen(listed) == 11) best = m;
+    if (best < 2 && dialed[0] == '1' && (m = along(listed, dialed + 1)) > best && strlen(listed) == 10) best = m;
+    return best;
 }
 
 int cfg_svc_number_taken(const char *z)
