@@ -1818,11 +1818,18 @@ static void test_data_and_lcp_codes(void)
         pull();
         CHECK_EQ_I(n_out, 0);
     }
-    /* unknown LCP code (12, Identification): Code-Reject with a copy */
+    /* Identification (RFC 1570 1.1): nothing comes back */
     {
         const uint8_t d[] = { 0x11, 0x22, 0x33, 0x44, 'i', 'd' };
-        const uint8_t want[] = { 12, 0x33, 0, 10, 0x11, 0x22, 0x33, 0x44, 'i', 'd' };
         push_cp(PPP_PROTO_LCP, 12, 0x33, d, sizeof d);
+        pull();
+        CHECK_EQ_I(n_out, 0);
+    }
+    /* a code that nobody has: Code-Reject with a copy */
+    {
+        const uint8_t d[] = { 0x11, 0x22, 0x33, 0x44, 'i', 'd' };
+        const uint8_t want[] = { 77, 0x33, 0, 10, 0x11, 0x22, 0x33, 0x44, 'i', 'd' };
+        push_cp(PPP_PROTO_LCP, 77, 0x33, d, sizeof d);
         pull();
         f = find(PPP_PROTO_LCP, PPP_CODE_REJ);
         CHECK(f && f->n == 4 + sizeof want && memcmp(f->d + 4, want, sizeof want) == 0);
@@ -2674,12 +2681,15 @@ static void test_trace_secrets(void)
     start(&c);
     to_network(peer_lcp, sizeof peer_lcp);
     n_trs = 0;
-    /* Identification: the magic number only; we have no such code, so it
-     * comes back in a Code-Reject */
+    /* Identification: the magic number only, and no answer; the whole of one that is a version */
     push_cp(PPP_PROTO_LCP, 12, 1, ident, sizeof ident);
     pull();
     CHECK_EQ_I(traced(0, PPP_PROTO_LCP, 12), 8);
-    CHECK_EQ_I(traced(1, PPP_PROTO_LCP, PPP_CODE_REJ), 4 + 4);
+    CHECK_EQ_I(traced(1, PPP_PROTO_LCP, PPP_CODE_REJ), -1);
+    n_trs = 0;
+    push_cp(PPP_PROTO_LCP, 12, 1, (const uint8_t *)"\1\2\3\4MSRASV5.10", 14); pull(); CHECK_EQ_I(traced(0, PPP_PROTO_LCP, 12), 18);
+    n_trs = 0;
+    push_cp(PPP_PROTO_LCP, 12, 1, (const uint8_t *)"\1\2\3\4MSRASV5.10x", 15); pull(); CHECK_EQ_I(traced(0, PPP_PROTO_LCP, 12), 8);
     push_cp(PPP_PROTO_LCP, 9, 2, ident, sizeof ident);      /* Echo-Request, and our reply */
     push_cp(PPP_PROTO_LCP, 11, 3, ident, sizeof ident);     /* Discard-Request */
     push_cp(PPP_PROTO_LCP, 77, 4, login, sizeof login);     /* a code nobody has */

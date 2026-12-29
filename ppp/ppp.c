@@ -142,7 +142,7 @@ static size_t trace_shown(unsigned proto, const uint8_t *d, size_t n)
             unsigned rp = (unsigned)d[4] << 8 | d[5];
             keep = 6 + (rp >= 0x8000 ? trace_shown(rp, d + 6, n - 6) : 0);
         } else if (d[0] >= LCP_ECHO_REQ && d[0] <= LCP_TIME_LEFT) {
-            keep = 4 + 4;                       /* the magic number */
+            keep = ppp_ident_version(d, n) ? n : 4 + 4;     /* the magic number */
         } else if ((d[0] == PPP_TERM_REQ || d[0] == PPP_TERM_ACK) && n == 16 &&
                    memcmp(d + 8, mark, 4) == 0) {
             keep = n;                           /* magic number, this mark, error number */

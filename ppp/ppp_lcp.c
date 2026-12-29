@@ -481,6 +481,7 @@ static int lcp_ext_code(ppp_fsm_t *f, uint8_t code, uint8_t id,
         }
         return PPP_FSM_EXT_RXR;
     case LCP_DISCARD_REQ:
+    case LCP_IDENT:             /* RFC 1570 1.1: there is no response to it */
         return PPP_FSM_EXT_RXR;
     default:
         return PPP_FSM_EXT_RUC;
