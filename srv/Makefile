@@ -55,7 +55,7 @@ $(OBJ_ARM)/_/%.o: ../%.c $(HDRS)
 	@mkdir -p $(@D)
 	$(ARM_CC) $(CFLAGS) $(INC) -c -o $@ $<
 
-DAEMON_SRC := main.c wideband.c ../fw/drv/rxband.c job.c faxsvc.c faxpost.c dcnowsvc.c logout.c diagjson.c diagsvc.c radius.c radsvc.c webtv.c satlink.c bbslink.c lfile.c termsvc.c dialsvc.c acts.c actsvc.c l2tp.c dnsrelay.c ra6.c xlat.c clat.c update.c netsvc.c tun.c nat.c ../cfg/httpd.c ../cfg/settings.c ../cfg/firmware.c ../cfg/vpn.c ../cfg/dcprof.c $(CORE_SRC) $(TERM_SRC)
+DAEMON_SRC := main.c wideband.c ../fw/drv/rxband.c job.c faxsvc.c faxpost.c dcnowsvc.c logout.c diagjson.c diagsvc.c radius.c radsvc.c webtv.c satlink.c bbslink.c lfile.c termsvc.c dialsvc.c comhost.c acts.c actsvc.c l2tp.c dnsrelay.c ra6.c xlat.c clat.c update.c netsvc.c tun.c nat.c ../cfg/httpd.c ../cfg/settings.c ../cfg/firmware.c ../cfg/vpn.c ../cfg/dcprof.c $(CORE_SRC) $(TERM_SRC)
 # the firmware's version, shown on the pages: one place, fw/VERSION
 VERSION := $(shell cat ../fw/VERSION 2>/dev/null || echo dev)
 DAEMON_DEF := -DV90D_VERSION='"$(VERSION)"'
@@ -317,12 +317,12 @@ $(BUILD)/arm_test_dialout: test/test_dialout.c $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(
 	@mkdir -p $(BUILD)
 	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_dialout.c $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(LDLIBS)
 # the dial-out modem's glue (dialsvc.c) on a pseudo-terminal for its line
-$(BUILD)/test_dialsvc: test/test_dialsvc.c dialsvc.c $(CORE_OBJ) $(SIM_OBJ) $(HDRS)
+$(BUILD)/test_dialsvc: test/test_dialsvc.c dialsvc.c comhost.c $(CORE_OBJ) $(SIM_OBJ) $(HDRS)
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) $(INC) -o $@ test/test_dialsvc.c dialsvc.c $(CORE_OBJ) $(SIM_OBJ) $(LDLIBS)
-$(BUILD)/arm_test_dialsvc: test/test_dialsvc.c dialsvc.c $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(HDRS)
+	$(CC) $(CFLAGS) $(INC) -o $@ test/test_dialsvc.c dialsvc.c comhost.c $(CORE_OBJ) $(SIM_OBJ) $(LDLIBS)
+$(BUILD)/arm_test_dialsvc: test/test_dialsvc.c dialsvc.c comhost.c $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(HDRS)
 	@mkdir -p $(BUILD)
-	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_dialsvc.c dialsvc.c $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(LDLIBS)
+	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_dialsvc.c dialsvc.c comhost.c $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(LDLIBS)
 # the network services and the match server's side, their programs stood in
 # for (each test includes its .c and looks at its state)
 NETSVC_SRC := nat.c job.c tun.c webtv.c ../cfg/vpn.c

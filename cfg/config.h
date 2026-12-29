@@ -361,6 +361,7 @@
 #define CFG_DIAG_HEADER_MAX 40 /* [diag] token_header's longest */
 #define CFG_DIAG_HEADER_DEFAULT "X-Capture-Token"  /* [diag] token_header's default */
 #define CFG_PATH_MAX    255    /* longest path cfg_save takes */
+#define CFG_NETS_MAX    16     /* entries of a list of addresses */
 #define CFG_LINE_MAX    640    /* longest line, without the line end */
 #define CFG_FILE_MAX    16384  /* largest file cfg_load reads */
 #define CFG_ERR_MAX     200    /* an error buffer of this size never truncates
@@ -466,6 +467,9 @@ enum { CFG_LOG_ERROR = 0, CFG_LOG_WARN = 1, CFG_LOG_INFO = 2, CFG_LOG_DEBUG = 3 
 enum { CFG_SVC_RAW, CFG_SVC_TELNET, CFG_SVC_PPP, CFG_SVC_WEBTV, CFG_SVC_L2TP,
        CFG_SVC_ARCHIVE, CFG_SVC_RADIUS, CFG_SVC_COUNT };
 #define CFG_PROFILES 7
+/* an address (mask 255.255.255.255) or a subnet, host order; mask 0: the list ends before it */
+typedef struct { uint32_t addr, mask; } cfg_net_t;
+
 typedef struct {
     char name[21];
     int mods, rings;  /* overrides, zero inherits the line */
@@ -726,6 +730,8 @@ int cfg_svc_number_taken(const char *number);
 /* One dotted IPv4 address, nothing around it, into host byte order.
  * Returns 0, or -1 if v is not one. */
 int cfg_parse_ip(const char *v, uint32_t *out);
+/* 1: the address (host order) is in the list */
+int cfg_nets_have(const cfg_net_t nets[CFG_NETS_MAX], uint32_t a);
 /* [services] webtv_server: WebTV Redialed (followed by its name, srv/webtv.h),
  * HackTV's public minisrv, ZefieTV, or an IPv4 address of the owner's */
 enum { CFG_WTV_REDIALED = 0, CFG_WTV_HACKTV = 1, CFG_WTV_ZEFIE = 2, CFG_WTV_OTHER = 3, CFG_WTV_COUNT = 4 };

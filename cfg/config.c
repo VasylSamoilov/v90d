@@ -1286,6 +1286,13 @@ static int set_wtv(cfg_t *c, int k, const char *v, char *msg)
     return 0;
 }
 
+int cfg_nets_have(const cfg_net_t nets[CFG_NETS_MAX], uint32_t a)
+{
+    int i;
+    for (i = 0; i < CFG_NETS_MAX && nets[i].mask; i++) if ((a & nets[i].mask) == nets[i].addr) return 1;
+    return 0;
+}
+
 int cfg_parse_ip(const char *v, uint32_t *out)
 {
     return get_ip(v, out) ? -1 : 0;

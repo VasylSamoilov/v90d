@@ -472,7 +472,13 @@ The commands:
 | `ATA` | answer a ringing line (`RING` is shown; `ATS0=n` answers after n rings) |
 | `ATH` | hang up |
 | `+++` | back to commands during a call, with S12 of silence either side; `ATO` goes back to it |
-| `AT+MS=V90` | the modulations offered: `V90`, `V34` (the default), `V32B`, `V22B`, `V22`, `V21`, each with those below it; `AT+MS?` shows it |
+| `AT+MS=V90` | the modulations offered: `V92`, `V90`, `V34` (the default when dialling), `V32B`, `V32`, `V22B`, `V22`, `V21`, each with those below it; `AT+MS=V34,1,0,28800,0,28800` also caps the rates sent and received; `AT+MS?` shows it. The settings of the box stay the limit |
+| `AT+ES=3,0,2` | V.250's error control: when we call `1` none, `3,0` if the far end has it (the default), `3,2` or hang up, `3,3` V.42 or hang up; the third number the same for a call we answer: `1`, `2` (the default), `4`, `5`. `AT\N0`, `\N3`, `\N2`, `\N4` do both at once |
+| `AT+DS=3`, `AT+DS44=3` | V.42bis and V.44 compression: `0` off, `1` sent only, `2` received only, `3` both; `AT%C0` and `AT%C1` switch both kinds |
+| `AT+MR=1`, `AT+ER=1`, `AT+DR=1` | report the modulation and rates, the error control and the compression before `CONNECT` |
+| `AT+GMI`, `+GMM`, `+GMR`, `+GCAP` | who we are and what we have; several extended commands on a line have `;` between them |
+| `AT&W` | keep the settings until the box restarts: `ATZ` and the next connection bring them back, `AT&F` the defaults |
+| `ATX0`, `AT&C0` | `CONNECT` without its text; DCD always on |
 | `ATE`, `ATV`, `ATQ`, `ATZ`, `AT&F`, `AT&D`, `ATI`, `A/` | as on any Hayes modem |
 | `ATSn=v`, `ATSn?` | S0 rings to answer, S7 seconds to connect (50), S8 the comma (2), S12 the guard time |
 | `ATI6` | the call, this one or the last, as a US Robotics modem's link diagnostics: characters, octets and V.42 blocks each way, blocks resent, retrains, the modulation, protocol and compression, both rates (`Speed 49333/31200`, from / to the far end), SNR, how long, and why it ended |
