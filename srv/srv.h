@@ -163,6 +163,11 @@ int     srv_send_ip(srv_t *s, const uint8_t *pkt, size_t len);
 void    srv_reconfigure(srv_t *s, const cfg_t *cfg);
 /* Wall clock for the call history; it then runs on the sample clock. */
 void    srv_set_clock(srv_t *s, uint32_t utc_seconds);
+/* 1 while the port only waits to be picked up: until then nothing changes
+ * with the samples it is given, silence is all it sends, and the owner may
+ * leave them out. srv_skipped tells the time that went without samples. */
+int     srv_idle(const srv_t *s);
+void    srv_skipped(srv_t *s, uint32_t ms);
 /* What the line driver knows about itself: samples from handing over a
  * codeword until its echo starts to come back. The default is -1: not
  * known, the V.90 modem measures it in every call (up to 160 ms). */
