@@ -1245,6 +1245,7 @@ static void call_over(srv_t *s)
     linerep_end(&s->linerep, &s->report, &s->status, &s->dce, &s->ds);
     heavy_release(s);
     callspec_end(&s->spec);
+    s->operator_ended = s->operator_end;
     s->in_call = 0;
     if (s->mtu_fn) s->mtu_fn(s->mtu_ctx);
 }

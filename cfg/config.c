@@ -146,6 +146,9 @@ const cfg_key_t cfg_keys[] = {
     INT(S_RADIUS, "timeout", radius_timeout, 1, 10),
     INT(S_RADIUS, "tries", radius_tries, 1, 5),
     ONOFF(S_RADIUS, "require_message_authenticator", radius_require_ma),
+    ONOFF(S_RADIUS, "accounting", radius_acct),
+    INT(S_RADIUS, "accounting_port", radius_acct_port, 1, 65535),
+    INT(S_RADIUS, "accounting_interval", radius_acct_every, 0, 1440),
 
     KEY(S_DIAG, "full_call", T_ENUM | C_OWN, diag_full, E_ONOFF, 0),
     KEY(S_DIAG, "automatic", T_ENUM | C_OWN, diag_auto, E_ONOFF, 0),
@@ -282,6 +285,7 @@ void cfg_default(cfg_t *c)
     c->radius_port   = CFG_RADIUS_PORT;
     c->radius_timeout = 3;
     c->radius_tries  = 2;
+    c->radius_acct_port = CFG_RADIUS_ACCT_PORT;
     c->radius_require_ma = 1;          /* BlastRADIUS: only an old server needs it off */
     snprintf(c->diag_header, sizeof c->diag_header, "%s", CFG_DIAG_HEADER_DEFAULT);
     c->fax_max       = 14400;
@@ -988,7 +992,7 @@ static int validate(const cfg_t *c, char *msg, int *k1, int *k2)
     *k2 = -1;
 
     /* the RADIUS server: an address and a secret before it is on */
-    if (check_keys(c, K_RAD_ON, K_RAD_REQMA, 0, msg, k1)) return -1;
+    if (check_keys(c, K_RAD_ON, K_RAD_ACCTEVERY, 0, msg, k1)) return -1;
     if (c->radius_on && !c->radius_addr) {
         *k1 = K_RAD_SERVER; *k2 = K_RAD_ON;
         return kerr(msg, K_RAD_SERVER, "needed with enabled = on");
@@ -1810,7 +1814,7 @@ int cfg_write(const cfg_t *c, int with_secrets, char *buf, size_t cap)
     else
         sb_puts(&s, "<redacted>");
     sb_putc(&s, '\n');
-    w_values(&s, c, K_RAD_TIMEOUT, K_RAD_REQMA, 0);
+    w_values(&s, c, K_RAD_TIMEOUT, K_RAD_ACCTEVERY, 0);
 
     sb_puts(&s, "\n[diag]\n");
     if (c->diag_full) w_str(&s, K_DIAG_FULL, "on");

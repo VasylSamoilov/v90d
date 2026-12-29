@@ -164,7 +164,9 @@ webtv_server = redialed
 # decide, so a user listed in [ppp] can always log in. An accept for a
 # service other than PPP (a Service-Type that is not Framed) is a reject.
 # The server can require encryption for a user (MS-MPPE-Encryption-Policy):
-# that user's call is encrypted or it ends.
+# that user's call is encrypted or it ends. It can also limit the call:
+# Session-Timeout, Idle-Timeout, and Port-Limit (the user's calls at a time).
+# A Framed-IP-Address other than the port's ppp_peer is a reject.
 enabled = off
 # the server's IPv4 address (none: no server), its port, and the shared
 # secret (as its clients.conf has it for this box)
@@ -179,6 +181,14 @@ tries = 2
 # defence against BlastRADIUS (CVE-2024-3596). Off only for an old server
 # that cannot send one.
 require_message_authenticator = on
+# off (default) or on: each client's call is reported to the RADIUS server
+# (accounting, RFC 2866) when it starts, while it lasts and when it ends, with
+# its length, traffic and reason for ending. Uses the server and secret above.
+accounting = off
+accounting_port = 1813
+# minutes between two reports of a call in progress (1..1440); 0: as the
+# RADIUS server says for the user (Acct-Interim-Interval)
+accounting_interval = 0
 
 [fax]
 # the number that receives faxes, on either line: 3 to 15 digits as dialled.

@@ -289,6 +289,18 @@
  *                             Message-Authenticator (RFC 3579), the defence
  *                             against BlastRADIUS (CVE-2024-3596). Keep it on;
  *                             off only for an old server that cannot send one
+ *   accounting = off          on | off: each client's call reported to the
+ *                             RADIUS server (RFC 2866): when it starts, how
+ *                             it goes on, how it ended. In force only with
+ *                             enabled = on, with the same server and secret
+ *   accounting_port = 1813    1..65535
+ *   accounting_interval = 0   minutes between two reports of a call in
+ *                             progress, 1..1440; 0 = as the RADIUS server says
+ *                             for the user (Acct-Interim-Interval), none if
+ *                             it says nothing
+ *   An accept may limit the call: Session-Timeout, Idle-Timeout, Port-Limit
+ *   (the user's calls at a time on this server). A Framed-IP-Address other
+ *   than the port's ppp_peer is a reject.
  *
  *   [diag]
  *   Where the start-up recordings of a port with startup_recording = on go
@@ -369,6 +381,7 @@
 #define CFG_SVC_HOST_MAX 63
 #define CFG_SVC_NAME_MAX 47
 #define CFG_RADIUS_PORT 1812   /* [radius] port's default */
+#define CFG_RADIUS_ACCT_PORT 1813   /* and accounting_port's */
 #define CFG_FAX_ID_MAX 20      /* [fax] id: T.30's field has 20 characters */
 #define CFG_FAX_ID_DEF "+1 800 555 0199"  /* a number kept for fiction: nobody has it */
 #define CFG_FAX_PAGES_MAX 100  /* [fax] max_pages: FAX_CALL_PAGES of srv/faxstore.h */
@@ -659,6 +672,9 @@ typedef struct {
     int        radius_timeout;  /* seconds to wait for an answer, 1..10 */
     int        radius_tries;    /* times a request is sent, 1..5 */
     int        radius_require_ma;   /* 1 = a reply without a Message-Authenticator is dropped (BlastRADIUS) */
+    int        radius_acct;     /* accounting (RFC 2866) */
+    int        radius_acct_port;
+    int        radius_acct_every;   /* minutes between interim records, 0 = as the RADIUS server says */
     /* [diag] */
     int        diag_full;       /* retain session audio in RAM, manual only */
     int        diag_auto;       /* explicit consent for future failures at Netstalgia */
