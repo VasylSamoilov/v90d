@@ -347,9 +347,16 @@ typedef struct {
     int      ml_line;       /* multilink: the other line of the connection (1, 2), 0 = none */
     int      login;         /* how its PPP login went: ST_LOGIN_* */
     uint32_t fax;           /* the received fax it left (GET /fax/log?id=), 0 = none */
+    int      fax_why;       /* ST_MOD_FAX: what made it a fax, ST_FAX_* */
     st_neg_t neg;
     st_report_t report;
 } st_call_t;
+
+/* What made a call a fax: the fax number was dialed, or on the port's own
+ * number ([line] fax_detect) the fax machine's calling tone, V.8 menu or the
+ * flags of T.30's preamble, or no modem at the other end */
+enum { ST_FAX_NUMBER = 0, ST_FAX_CNG, ST_FAX_V8, ST_FAX_FLAGS, ST_FAX_SILENT, ST_FAX_COUNT };
+const char *status_fax_text(int why);
 
 /* How a call's PPP login went, and who decided ([radius], srv/radius.h):
  * the local user list alone, or the RADIUS server first and the list after

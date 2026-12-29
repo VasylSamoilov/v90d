@@ -47,8 +47,10 @@ typedef struct {
 void faxcall_init(faxcall_t *c, faxstore_t *store, void *memory, int port);
 /* the call is answered. id: our number for the sending machine; max_rate:
  * the fastest rate offered, bit/s; max_pages: 1..FAX_CALL_PAGES; tx_level:
- * RMS, 16-bit units. 0, or -1: the call cannot be had */
-int  faxcall_begin(faxcall_t *c, const char *id, int max_rate, int max_pages, int tx_level, uint32_t time);
+ * RMS, 16-bit units; since: -1, or the caller's V.8 has been answered
+ * (v90m_set_fax_answer) and so many samples of silence have been sent after
+ * it. 0, or -1: the call cannot be had */
+int  faxcall_begin(faxcall_t *c, const char *id, int max_rate, int max_pages, int tx_level, uint32_t time, int since);
 /* a sample each way, 16-bit linear; 0: the call is over */
 int  faxcall_tick(faxcall_t *c, int16_t rx, int16_t *tx);
 /* end the call: the sending machine is told, which takes a few seconds */

@@ -125,6 +125,7 @@ const cfg_key_t cfg_keys[] = {
     ONOFF(S_LINE, "dreamcast_now", dc_now), ONOFF(S_LINE, "dreamcast_lan", dc_lan),
     ONOFF(S_LINE, "dreamcast_upnp", dc_upnp), ONOFF(S_LINE, "dreamcast_iwango", dc_iwango),
     ONOFF(S_LINE, "saturn_matchmaking", sat_match),
+    ONOFF(S_LINE, "fax_detect", fax_detect),
     INT(S_LINE, "serial_port", serial_port, 0, 65535),
     OWN(S_LINE, "serial_allow"),
     OWN(S_LINE, "serial_numbers"),
@@ -212,7 +213,7 @@ static void port_take(cfg_port_t *p, const cfg_t *c)
     p->line_tones = c->line_tones; p->busy_chance = c->busy_chance; p->drop_mean_min = c->drop_mean_min;
     p->session_limit_min = c->session_limit_min; p->idle_timeout_min = c->idle_timeout_min;
     p->dc = c->dc;
-    p->service = c->service; p->dc_now = c->dc_now; p->dc_lan = c->dc_lan; p->dc_upnp = c->dc_upnp; p->dc_iwango = c->dc_iwango; p->sat_match = c->sat_match; p->serial_port = c->serial_port;
+    p->service = c->service; p->dc_now = c->dc_now; p->dc_lan = c->dc_lan; p->dc_upnp = c->dc_upnp; p->dc_iwango = c->dc_iwango; p->sat_match = c->sat_match; p->fax_detect = c->fax_detect; p->serial_port = c->serial_port;
     memcpy(p->serial_allow, c->serial_allow, sizeof p->serial_allow);
     memcpy(p->serial_numbers, c->serial_numbers, sizeof p->serial_numbers);
 }
@@ -229,7 +230,7 @@ static void port_give(const cfg_port_t *p, cfg_t *c)
     c->line_tones = p->line_tones; c->busy_chance = p->busy_chance; c->drop_mean_min = p->drop_mean_min;
     c->session_limit_min = p->session_limit_min; c->idle_timeout_min = p->idle_timeout_min;
     c->dc = p->dc;
-    c->service = p->service; c->dc_now = p->dc_now; c->dc_lan = p->dc_lan; c->dc_upnp = p->dc_upnp; c->dc_iwango = p->dc_iwango; c->sat_match = p->sat_match; c->serial_port = p->serial_port;
+    c->service = p->service; c->dc_now = p->dc_now; c->dc_lan = p->dc_lan; c->dc_upnp = p->dc_upnp; c->dc_iwango = p->dc_iwango; c->sat_match = p->sat_match; c->fax_detect = p->fax_detect; c->serial_port = p->serial_port;
     memcpy(c->serial_allow, p->serial_allow, sizeof c->serial_allow);
     memcpy(c->serial_numbers, p->serial_numbers, sizeof c->serial_numbers);
 }
@@ -1968,6 +1969,7 @@ static void w_port(sbuf_t *s, const cfg_t *c, int o)
     if (c->dc.port != CFG_DC_PORT) w_value(s, c, K_DCPORT, o);
     if (c->dc.prefixes) w_str(s, K_DCPREFIX + o, "on");
     w_values(s, c, K_DCNOW, K_SATMATCH, o);
+    if (c->fax_detect) w_value(s, c, K_FAXDET, o);
     if (c->serial_port) w_value(s, c, K_SERIAL, o);
     if (c->serial_allow[0].mask) { w_key(s, K_SERALLOW + o); cfg_put_nets(s, c->serial_allow); sb_putc(s, '\n'); }
     if (c->serial_numbers[0][0]) { w_key(s, K_SERNUMS + o); cfg_put_numbers(s, c->serial_numbers); sb_putc(s, '\n'); }

@@ -104,13 +104,20 @@ size_t faxcall_live_read(const faxcall_t *c, size_t from, uint8_t *out, size_t c
     return k + n;
 }
 
-int faxcall_begin(faxcall_t *c, const char *id, int max_rate, int max_pages, int tx_level, uint32_t time)
+#define DIS_AFTER 600           /* samples between our V.8 menu and DIS: 75 ms, T.30 Figure F.5-10 */
+
+int faxcall_begin(faxcall_t *c, const char *id, int max_rate, int max_pages, int tx_level, uint32_t time, int since)
 {
     v90mfax_cfg cfg;
     size_t n = strlen(id);
     v90mfax_cfg_default(&cfg);
     cfg.resolutions = V90MFAX_RES_FINE | V90MFAX_RES_SFINE;
     cfg.reserved[V90MFAX_CFG_MAX_RATE] = max_rate;
+    if (since >= 0) {
+        /* the fax machine's samples come one block late */
+        int left = DIS_AFTER - since - FAXCALL_BLOCK;
+        cfg.reserved[V90MFAX_CFG_AFTER_V8] = left > 1 ? left : 1;
+    }
     cfg.tx_level = tx_level < 1 ? 1 : tx_level > 11000 ? 11000 : tx_level;
     if (n >= sizeof cfg.id) n = sizeof cfg.id - 1;
     memcpy(cfg.id, id, n); cfg.id[n] = 0;

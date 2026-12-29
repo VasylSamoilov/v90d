@@ -20,6 +20,11 @@ char page_mark[9];          /* page.h; httpd_init */
 static const char *const line_names[]  = { "idle", "ringing", "negotiating", "connected", "hanging up" };
 static const char *const mod_json[]    = { "none", "v90", "v34", "v32bis", "v22bis", "v22", "v21", "v92", "bell103", "bell212a", "x2", "k56flex", "v23", "hst", "vfc", "v32terbo", "v32", "fax" };
 static const char *const mod_html[]    = { "none", "V.90", "V.34", "V.32bis", "V.22bis", "V.22", "V.21", "V.92", "Bell 103", "Bell 212A", "x2", "K56flex", "V.23", "HST", "V.FC", "V.32terbo", "V.32", "Fax" };
+static const char *const fax_json[]    = { "number", "cng", "v8", "flags", "silent" };
+static const char *const fax_short[]   = { "", " (its tone)", " (its V.8 menu)", " (its flags)", " (no modem)" };
+static const char *const fax_text[]    = { "the fax number was dialed", "a fax calling tone (CNG) was heard", "the V.8 menu was a fax machine's",
+    "a fax machine's flags were heard", "no modem answered ours" };
+typedef char fax_names_whole[COUNT(fax_json) == ST_FAX_COUNT && COUNT(fax_short) == ST_FAX_COUNT && COUNT(fax_text) == ST_FAX_COUNT ? 1 : -1];
 typedef char mod_names_whole[COUNT(mod_json) == ST_MOD_COUNT && COUNT(mod_html) == ST_MOD_COUNT ? 1 : -1];
 static const char *const v42_json[]    = { "off", "detect", "lapm", "async", "mnp" };
 static const char *const v42_html[]    = { "off", "detecting", "LAPM", "async fallback", "MNP" };
@@ -295,6 +300,7 @@ int status_render_json(const status_t *s, char *buf, size_t cap)
         j_str(&b, "modulation", name_of(mod_json, COUNT(mod_json), (long)c->modulation), ",");
         j_num(&b, "down_bps", c->down_bps, ",");
         j_num(&b, "up_bps", c->up_bps, ",");
+        if (c->modulation == ST_MOD_FAX) j_str(&b, "fax_by", name_of(fax_json, COUNT(fax_json), (long)c->fax_why), ",");
         j_str(&b, "end", name_of(end_json, COUNT(end_json), (long)c->end), ",");
         /* (libv90modem 0.8.15) retrains begun; null: no modem ran */
         j_key(&b, "retrains");
@@ -427,8 +433,11 @@ static void put_call(sbuf_t *b, const st_call_t *c, int port)
     if (c->dialed[0]) sb_html(b, c->dialed, sizeof c->dialed, 0); else sb_putc(b, '-');
     sb_puts(b, ", "); sb_puts(b, name_of(tel_html, COUNT(tel_html), (long)c->tel_result));
     sb_puts(b, ", "); rates_text(b, c);
-    sb_puts(b, " bit/s\">");
+    sb_puts(b, " bit/s");
+    if (c->modulation == ST_MOD_FAX) { sb_puts(b, ", "); sb_puts(b, status_fax_text(c->fax_why)); }
+    sb_puts(b, "\">");
     sb_puts(b, status_mod_name(c->modulation, c->down_bps));
+    if (c->modulation == ST_MOD_FAX) sb_puts(b, name_of(fax_short, COUNT(fax_short), (long)c->fax_why));
     sb_puts(b, "</td><td>"); length_text(b, c->duration_s);
     sb_puts(b, "</td><td>"); status_outcome(b, c);
     sb_puts(b, "</td><td></td><td>");
@@ -1078,6 +1087,11 @@ int status_call_json_private(const st_call_t *c, int port, char *buf, size_t cap
     sb_init(&b, buf, cap);
     call_log_json(&b, c, port, 1);
     return sb_end(&b);
+}
+
+const char *status_fax_text(int why)
+{
+    return name_of(fax_text, COUNT(fax_text), (long)why);
 }
 
 const char *status_login_text(int login)
