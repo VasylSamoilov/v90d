@@ -651,11 +651,6 @@ void ppp_init_zeroed(ppp_t *p, const ppp_config_t *cfg)
     fsm_setup(p, &p->ipcp, &ipcp_ops);
     fsm_setup(p, &p->ccp, &ccp_ops);
     p->cfg.comp &= PPP_COMP_DEFLATE | PPP_COMP_MPPC;
-    /* with encryption required CCP carries MPPE and nothing else: offering
-     * or accepting Deflate or MPPC would only lead to a CCP without MPPE,
-     * and the link ending (ppp.h, encrypt) */
-    if (p->cfg.encrypt)
-        p->cfg.comp = 0;
     /* no larger than the decompressor's window (ppp_deflate.h) */
     if (p->cfg.deflate_wbits < PPP_DEFLATE_MIN_WBITS || p->cfg.deflate_wbits > PPP_DEFLATE_RX_MAX_WBITS)
         p->cfg.deflate_wbits = PPP_DEFLATE_RX_MAX_WBITS;

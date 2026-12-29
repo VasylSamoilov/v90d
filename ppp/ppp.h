@@ -255,9 +255,9 @@ typedef struct {
                                   compression it asks for. Nonzero: MPPE
                                   required (RFC 3078) in CCP, keyed from
                                   MS-CHAPv2 (needs cfg.auth &
-                                  PPP_AUTH_MSCHAPV2). When
-                                  on, option 18 carries the MPPE bits in
-                                  place of MPPC: 128-bit keys, or the
+                                  PPP_AUTH_MSCHAPV2); with MPPC inside it
+                                  as above, never compression alone.
+                                  Option 18 then asks for 128-bit keys, or the
                                   strongest of 56 and 40 a peer without them
                                   has (Windows 9x/ME); stateless asked for
                                   first, stateful taken when the peer wants it

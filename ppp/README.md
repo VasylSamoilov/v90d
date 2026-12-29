@@ -68,8 +68,8 @@ the caller Acks governs what we send.
   either way, as with encryption required. A caller that asks for no MPPE
   gets compression and the clear, as before; one that asks without the
   keys (another login) is Nak'd down to MPPC's 0x00000001. With
-  `cfg.encrypt` 1 (required) `comp` is empty (no Deflate, no MPPC), we
-  request and require
+  `cfg.encrypt` 1 (required) no compression is agreed alone (no Deflate, and
+  MPPC only inside MPPE, as above), and we request and require
   128-bit MPPE (option 18, bit 0x00000040), or for a caller that has only
   shorter keys the strongest of 56-bit (0x80) and 40-bit (0x20) it has
   (Windows 9x/ME without the 128-bit upgrade), stateless (| 0x01000000) unless
@@ -435,8 +435,8 @@ RFC 2759 / 3078 / 3079 (MS-CHAPv2 and MPPE):
     loss, and with one packet worked out in Python. Windows XP asked for both
     over a simulated modem, and its packets and ours were read at both ends.
 31. Fails closed. With `cfg.encrypt`: CCP offers and accepts option 18 with
-    MPPE only, 128-bit or the short keys above (`comp` is cleared at `ppp_init`, so no
-    Deflate or MPPC to fall back to); if MPPE is not agreed in both
+    MPPE, 128-bit or the short keys above, and MPPC only inside it (30b), so
+    there is no Deflate or MPPC alone to fall back to; if MPPE is not agreed in both
     directions when CCP opens, if the peer Protocol-Rejects CCP, if the login
     gave no keys, or if MPPE is still not up after CCP's whole retry span
     (restart time times one more than Max-Configure), the link is ended with

@@ -2493,6 +2493,7 @@ static void test_mppe_windows(void)
     for (k = 0; k < 3; k++) {
         for (i = 0; i < 16; i++) { inj_s[i] = (uint8_t)(i + 1); inj_r[i] = (uint8_t)(i + 101); }
         base_cfg(&cfg);
+        cfg.comp = 0;
         cfg.encrypt = 1;
         inject_mppe = 1;
         up(&cfg);
@@ -2878,8 +2879,8 @@ static uint32_t opt18(const uint8_t *o)
     return (uint32_t)o[2] << 24 | (uint32_t)o[3] << 16 | (uint32_t)o[4] << 8 | o[5];
 }
 
-/* a session whose login brought keys, a requirement and the key lengths
- * allowed; the settings are those of a port that encrypts on request */
+/* a session whose login brought keys and the key lengths allowed. Encryption
+ * is on request (must 0), required by the login (1) or by the settings (2) */
 static void up_login(int must, unsigned lens)
 {
     ppp_config_t cfg;
@@ -2888,19 +2889,19 @@ static void up_login(int must, unsigned lens)
     for (i = 0; i < 16; i++) { inj_s[i] = (uint8_t)(i + 1); inj_r[i] = (uint8_t)(i + 101); }
     base_cfg(&cfg);
     cfg.comp = BOTH;
+    cfg.encrypt = must == 2;
     inject_mppe = 1;
-    inj_must = (uint8_t)must; inj_lens = (uint8_t)lens;
+    inj_must = must == 1; inj_lens = (uint8_t)lens;
     up(&cfg);
     inject_mppe = 0;
     inj_must = inj_lens = 0;
 }
 
-/* The login itself requires encryption, or allows only some key lengths */
-static void test_mppe_by_login(void)
+/* Encryption required, by the login (1) or by the settings with compression on
+ * as well (2) */
+static void mppe_must(int must)
 {
-    static const uint8_t h128[6] = { 18, 6, 0x01, 0, 0, 0x40 }, h40[6] = { 18, 6, 0x01, 0, 0, 0x20 };
-    static const uint8_t l40[6] = { 18, 6, 0, 0, 0, 0x20 }, all[6] = { 18, 6, 0x01, 0, 0, 0xe0 };
-    static const uint8_t s128[6] = { 18, 6, 0, 0, 0, 0x40 }, h56[6] = { 18, 6, 0x01, 0, 0, 0x80 }, w98[6] = { 18, 6, 0, 0, 0, 0x71 };
+    static const uint8_t h128[6] = { 18, 6, 0x01, 0, 0, 0x40 }, s128[6] = { 18, 6, 0, 0, 0, 0x40 };
     static const uint8_t d15[4] = { O26(15) }, mppc[6] = { OMPPC };
     static const uint8_t ip[40] = { 0x45, 0x00, 0x00, 0x28 };
     frame_t *f;
@@ -2908,7 +2909,7 @@ static void test_mppe_by_login(void)
 
     /* required: our request is MPPE from the first, nothing goes in the
      * clear, compression alone is refused, and MPPE comes up */
-    up_login(1, 0);
+    up_login(must, 0);
     CHECK(scr_new && same(&scr, h128, 6));
     CHECK_EQ_I(ppp_send_ip(&S, ip, sizeof ip), PPP_ERR_DOWN);
     ip_count = 0;
@@ -2934,7 +2935,7 @@ static void test_mppe_by_login(void)
      * option, or it never answers. The link ends each time, with nothing
      * sent in the clear */
     for (k = 0; k < 3; k++) {
-        up_login(1, 0);
+        up_login(must, 0);
         sent = status()->counters.tx_ip;
         CHECK(scr_new);
         if (k == 0) {
@@ -2961,6 +2962,21 @@ static void test_mppe_by_login(void)
         CHECK_EQ_I(status()->end_reason, PPP_END_ENCRYPT_REQUIRED);
         CHECK_EQ_I(status()->counters.tx_ip, sent);
     }
+}
+
+/* The login itself requires encryption, or allows only some key lengths */
+static void test_mppe_by_login(void)
+{
+    static const uint8_t h40[6] = { 18, 6, 0x01, 0, 0, 0x20 };
+    static const uint8_t l40[6] = { 18, 6, 0, 0, 0, 0x20 }, all[6] = { 18, 6, 0x01, 0, 0, 0xe0 };
+    static const uint8_t s128[6] = { 18, 6, 0, 0, 0, 0x40 }, h56[6] = { 18, 6, 0x01, 0, 0, 0x80 }, w98[6] = { 18, 6, 0, 0, 0, 0x71 };
+    static const uint8_t d15[4] = { O26(15) };
+    static const uint8_t ip[40] = { 0x45, 0x00, 0x00, 0x28 };
+    frame_t *f;
+    unsigned k;
+
+    mppe_must(1);
+    mppe_must(2);
 
     /* 40-bit keys only: ours asks for them, and a caller that offers all
      * three lengths gets them */
@@ -3065,8 +3081,8 @@ static void test_mppe_by_login(void)
 static far_t far_tx, far_rx;
 
 /* CCP with a caller whose request is `ask`, which it repeats as our Nak says,
- * and that Acks our request. The bits agreed are left in both_to and
- * both_from. */
+ * and that Acks our request, or first Naks it toward the mode of its own,
+ * naming no MPPC there. The bits agreed are left in both_to and both_from. */
 static uint32_t both_to, both_from;
 static void both_ccp(uint32_t ask)
 {
@@ -3083,6 +3099,13 @@ static void both_ccp(uint32_t ask)
         else if ((f = find(P_CCP, PPP_CONF_NAK)) != NULL) ask = opt18(f->d + 4);
     }
     CHECK(scr_new && scr.n == 10 && scr.d[4] == 18);
+    if ((opt18(scr.d + 4) ^ both_to) & 0x01000000u) {
+        scr_new = 0;
+        req[5] &= 0xfe;
+        push_cp(P_CCP, PPP_CONF_NAK, scr.d[1], req, 6);
+        pull();
+        CHECK(scr_new && scr.n == 10 && scr.d[4] == 18);
+    }
     both_from = opt18(scr.d + 4);
     push_cp(P_CCP, PPP_CONF_ACK, scr.d[1], scr.d + 4, scr.n - 4);
     pull();
@@ -3094,6 +3117,7 @@ static void both_ccp(uint32_t ask)
     CHECK_EQ_I(status()->comp_rx, PPP_COMP_MPPE);
 }
 
+/* must: the caller's login requires encryption (1), or the settings do (2) */
 static void both_up(uint32_t ask, unsigned comp, int must)
 {
     ppp_config_t cfg;
@@ -3104,7 +3128,8 @@ static void both_up(uint32_t ask, unsigned comp, int must)
     for (i = 0; i < 16; i++) { inj_s[i] = (uint8_t)(i * 5 + 1); inj_r[i] = (uint8_t)(i * 3 + 101); }
     base_cfg(&cfg);
     cfg.comp = comp;
-    inject_mppe = 1; inj_must = (uint8_t)must;
+    cfg.encrypt = must == 2;
+    inject_mppe = 1; inj_must = must == 1;
     up(&cfg);
     inject_mppe = 0; inj_must = 0;
     both_ccp(ask);
@@ -3130,6 +3155,17 @@ static void test_both_negotiation(void)
         { 0x000000e1, PPP_COMP_MPPC, 0, 0x00000041, 0x00000041 },
         /* the login requires encryption: compression inside it is still good */
         { 0x000000e1, BOTH, 1, 0x00000041, 0x00000041 },
+        { 0x00000040, BOTH, 1, 0x00000040, 0x00000040 },
+        /* the settings require it: the same */
+        { 0x000000e1, BOTH, 2, 0x00000041, 0x00000041 },
+        { 0x00000041, BOTH, 2, 0x00000041, 0x00000041 },
+        { 0x00000071, PPP_COMP_MPPC, 2, 0x00000041, 0x00000041 },
+        { 0x00000031, BOTH, 2, 0x00000021, 0x00000021 },
+        { 0x01000061, BOTH, 2, 0x01000041, 0x01000041 },
+        { 0x00000060, BOTH, 2, 0x00000040, 0x00000040 },
+        { 0x01000040, BOTH, 2, 0x01000040, 0x01000040 },
+        { 0x000000e1, 0, 2, 0x00000040, 0x00000040 },
+        { 0x000000e1, PPP_COMP_DEFLATE, 2, 0x00000040, 0x00000040 },
         /* no MPPC here: encryption alone */
         { 0x000000e1, 0, 0, 0x00000040, 0x00000040 },
         { 0x000000e1, PPP_COMP_DEFLATE, 0, 0x00000040, 0x00000040 },
@@ -3148,21 +3184,25 @@ static void test_both_negotiation(void)
     }
 
     /* a caller that takes no MPPC from us, or has none for us: a Nak or a
-     * Reject of both together leaves encryption, in one more request */
-    for (i = 0; i < 2; i++) {
+     * Reject of both together leaves encryption, in one more request; on
+     * request, and with encryption required by the settings */
+    for (i = 0; i < 4; i++) {
         static const uint8_t both[6] = { 18, 6, 0, 0, 0, 0x41 }, enc[6] = { 18, 6, 0, 0, 0, 0x40 };
+        static const uint8_t first[6] = { 18, 6, 0, 0, 0, 0x61 };
         ppp_config_t cfg;
         base_cfg(&cfg);
         cfg.comp = BOTH;
+        cfg.encrypt = i >= 2;
         inject_mppe = 1;
         up(&cfg);
         inject_mppe = 0;
+        if (i >= 2) push_cp(P_CCP, PPP_CONF_REQ, 4, first, 6);
         push_cp(P_CCP, PPP_CONF_REQ, 5, both, 6);
         pull();
         CHECK(find(P_CCP, PPP_CONF_ACK) != NULL);
         CHECK(scr_new && same(&scr, both, 6));
         scr_new = 0;
-        push_cp(P_CCP, i ? PPP_CONF_REJ : PPP_CONF_NAK, scr.d[1], i ? both : enc, 6);
+        push_cp(P_CCP, i & 1 ? PPP_CONF_REJ : PPP_CONF_NAK, scr.d[1], i & 1 ? both : enc, 6);
         pull();
         CHECK(scr_new && same(&scr, enc, 6));
         push_cp(P_CCP, PPP_CONF_ACK, scr.d[1], scr.d + 4, scr.n - 4);
@@ -3171,6 +3211,35 @@ static void test_both_negotiation(void)
         CHECK_EQ_I(status()->ccp_state, PPP_FSM_OPENED);
         CHECK_EQ_I(status()->comp_tx, PPP_COMP_MPPE);
         CHECK_EQ_I(status()->counters.mppe_mppc, 1);
+    }
+
+    /* encryption required, and a caller that asks for both and Acks our first
+     * request, which was sent before and names encryption alone: ours is sent
+     * again with both */
+    {
+        static const uint8_t h1[6] = { 18, 6, 0x01, 0, 0, 0x40 }, hboth[6] = { 18, 6, 0x01, 0, 0, 0x41 };
+        ppp_config_t cfg;
+        base_cfg(&cfg);
+        cfg.comp = BOTH;
+        cfg.encrypt = 1;
+        inject_mppe = 1;
+        up(&cfg);
+        inject_mppe = 0;
+        CHECK(scr_new && same(&scr, h1, 6));
+        scr_new = 0;
+        push_cp(P_CCP, PPP_CONF_REQ, 5, hboth, 6);
+        push_cp(P_CCP, PPP_CONF_ACK, scr.d[1], h1, 6);
+        pull();
+        CHECK(find(P_CCP, PPP_CONF_ACK) != NULL);
+        for (i = 0; i < 40 && !scr_new; i++) { ppp_tick(&S, 100); pull(); }
+        CHECK(scr_new && same(&scr, hboth, 6));
+        push_cp(P_CCP, PPP_CONF_REQ, 6, hboth, 6);
+        push_cp(P_CCP, PPP_CONF_ACK, scr.d[1], scr.d + 4, scr.n - 4);
+        pull();
+        tick(10);
+        CHECK_EQ_I(status()->ccp_state, PPP_FSM_OPENED);
+        CHECK_EQ_I(status()->counters.mppe_mppc, 3);
+        CHECK_EQ_I(status()->end_reason, PPP_END_NONE);
     }
 }
 
