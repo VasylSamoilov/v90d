@@ -24,21 +24,9 @@ typedef struct {
 } wake_t;
 
 /* called at t, or at once when t has passed; the earliest time counts */
-static inline void wake_at(wake_t *w, uint32_t t)
-{
-    if ((int32_t)(t - w->now) < 0) t = w->now;
-    if (!w->timed || (int32_t)(t - w->due) < 0) w->due = t;
-    w->timed = 1;
-}
-static inline void wake_in(wake_t *w, uint32_t ms) { wake_at(w, w->now + ms); }
-
+void wake_at(wake_t *w, uint32_t t);
+void wake_in(wake_t *w, uint32_t ms);
 /* called when fd is ready; with more descriptors than fit, every block */
-static inline void wake_fd(wake_t *w, int fd, short events)
-{
-    if (fd < 0) return;
-    if (w->n == WAKE_FDS) { wake_in(w, WAKE_BLOCK_MS); return; }
-    w->fd[w->n].fd = fd;
-    w->fd[w->n++].events = events;
-}
+void wake_fd(wake_t *w, int fd, short events);
 
 #endif
