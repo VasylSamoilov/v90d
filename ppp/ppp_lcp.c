@@ -220,8 +220,10 @@ static void lcp_auth_refused(ppp_t *p, unsigned suggestion)
     unsigned left = p->cfg.auth & ~(unsigned)p->auth_tried;
     unsigned next = 0;
 
-    if (p->cfg.encrypt) {
-        /* MPPE is keyed from MS-CHAPv2 only. Falling back to another login
+    if (p->cfg.encrypt)
+        left &= PPP_AUTH_MSCHAPV1 | PPP_AUTH_MSCHAPV2;
+    if (p->cfg.encrypt && !left) {
+        /* MPPE is keyed from MS-CHAP only. Falling back to another login
          * would have the caller send its password (in clear, for PAP) for a
          * link that is then ended for want of keys: end it now. */
         request_close(p, PPP_END_ENCRYPT_REQUIRED);

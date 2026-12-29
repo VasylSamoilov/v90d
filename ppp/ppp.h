@@ -264,6 +264,10 @@ typedef struct {
                                   (a Windows client on a modem). Default off.
                                   A login checked elsewhere can require MPPE
                                   for its caller alone (ppp_login_keys_t). */
+    uint8_t  mppe_off;         /* nonzero: no MPPE, whoever asks */
+    uint8_t  mppe_lens;        /* the key lengths allowed, PPP_MPPE_LEN_*;
+                                  0 = all three. A client that asks for none
+                                  of them counts as one that did not ask */
     uint8_t  comp_no_rx;       /* nonzero: compress what we send only; ask
                                   the peer for nothing */
     uint8_t  deflate_wbits;    /* Deflate window we ask the peer to use

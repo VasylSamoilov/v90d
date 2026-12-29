@@ -396,6 +396,8 @@ int negotiate(ppp_t *p, ppp_fsm_t *f, judge_fn judge,
 
 void network_start(ppp_t *p)
 {
+    if (p->cfg.mppe_off || !mppe_allowed(p))
+        p->mppe_have = 0;       /* as if the login had given no keys */
     if (mppe_need(p) && !p->mppe_have) {
         /* encryption required, but the login gave no MPPE keys (it was not
          * MS-CHAPv2): nothing could ever be carried, so do not open IPCP */
