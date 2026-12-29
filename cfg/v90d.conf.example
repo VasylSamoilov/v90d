@@ -14,6 +14,9 @@ ppp_peer = 10.64.64.2
 # DNS servers offered to the caller; `none` to leave one out
 dns1 = 9.9.9.9
 dns2 = 1.1.1.1
+# WINS servers offered to the caller, none by default
+wins1 = none
+wins2 = none
 # masquerade the caller behind the LAN address
 nat = on
 
@@ -36,7 +39,7 @@ mppe_bits = 128, 56, 40
 # top of v42bis.
 deflate = on
 mppc = on
-# the client gets the name servers above
+# the client gets the DNS and WINS servers above
 give_dns = on
 # TCP/IP header compression (RFC 1144)
 vj = on

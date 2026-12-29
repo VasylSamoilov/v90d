@@ -30,6 +30,8 @@
  *   ppp_peer2 = 10.64.64.3    the same for port 2; a different address
  *   dns1 = 9.9.9.9            DNS servers offered in IPCP; `none` to omit
  *   dns2 = 1.1.1.1
+ *   wins1 = none              WINS servers offered in IPCP; `none` (the
+ *   wins2 = none              default) to omit
  *   nat = on                  on | off: masquerade the peer behind the LAN
  *
  *   [ppp]
@@ -50,7 +52,7 @@
  *   mppe_bits = 128, 56, 40   the key lengths allowed
  *   deflate = on              on | off: PPP compression with Deflate
  *   mppc = on                 on | off: PPP compression with MPPC
- *   give_dns = on             on | off: the client gets the name servers
+ *   give_dns = on             on | off: the client gets the DNS and WINS servers
  *   vj = on                   on | off: TCP/IP header compression
  *   field_compression = on    on | off: shorter protocol, address and
  *                             control fields
@@ -569,6 +571,7 @@ typedef struct {
     uint32_t   ppp_local;
     uint32_t   ppp_peer;
     uint32_t   dns[2];          /* 0 = none */
+    uint32_t   wins[2];         /* the clients' WINS servers, 0 = none */
     int        nat;
     int        ipv6;            /* 1 = IPv6 on the LAN port (an address from router advertisements; #7) */
     int        dns_relay;       /* 1 = the callers' name server is the box (srv/dnsrelay.h), which asks
@@ -581,7 +584,7 @@ typedef struct {
     int        mppe;            /* CFG_MPPE_*: encryption when the client asks, never, or always */
     int        mppe_bits;       /* CFG_MPPE_* bits: the key lengths allowed */
     int        deflate, mppc;   /* 1 = PPP compression by that method is offered */
-    int        give_dns;        /* 1 = the client gets the name servers */
+    int        give_dns;        /* 1 = the client gets the DNS and WINS servers */
     int        vj;              /* 1 = Van Jacobson's TCP/IP header compression is offered */
     int        field_compression;   /* 1 = shorter protocol, address and control fields are offered */
     int        mschap1_lm_ok;   /* 1 = accept an MS-CHAP v1 LM-only response (Windows 95

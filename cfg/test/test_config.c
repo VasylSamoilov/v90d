@@ -519,6 +519,7 @@ static const struct { const char *text; int line; const char *what; } bad[] = {
     { "[network]\ngateway = router\n", 2, "gateway: 'router' is not an IPv4 address" },
     { "[network]\nlan = static\naddress = 192.168.1.2\ngateway = 10.0.0.1\n", 4, "gateway: 10.0.0.1 is not in the network of address 192.168.1.2" },
     { "[network]\nlan = static\ngateway = 192.168.1.2\naddress = 192.168.1.2\n", 3, "gateway: 192.168.1.2 is the same as address" },
+    { "[network]\nwins1 = 224.0.0.1\n", 2, "wins1: 224.0.0.1 is not a usable host address" },
     { "[network]\ndns2 = 0.0.0.0\n", 2, "dns2: 0.0.0.0 is not a usable host address" },
     { "[network]\nnetmask = 255.0.255.0\n", 2, "netmask: 255.0.255.0 is not a contiguous netmask" },
     { "[network]\nnetmask = 0.0.0.0\n", 2, "netmask: 0.0.0.0 is not a contiguous netmask of /1 to /30" },
@@ -868,6 +869,14 @@ static void test_write(void)
     n = cfg_write(&c, 1, a, sizeof a);
     CHECK(n > 0);
     CHECK(strstr(a, "dns2 = none\n") != NULL);
+    /* the WINS servers are written when they are set */
+    CHECK(strstr(a, "wins") == NULL);
+    c.wins[1] = IP(192, 168, 1, 8);
+    cfg_write(&c, 1, a, sizeof a);
+    CHECK(strstr(a, "wins2 = 192.168.1.8\n") != NULL && strstr(a, "wins1") == NULL);
+    CHECK_EQ_I(parse(&d, a), CFG_OK);
+    CHECK(memcmp(&c, &d, sizeof c) == 0);
+    c.wins[1] = 0;
     CHECK(strstr(a, "\nv42bis = off\nv92 = on\nx2 = off\nk56 = off\nbell103 = on\nbell212a = on\nv23 = off\nmnp = off\nhst = off\nv8 = on\nrings = 10\n") != NULL);
     /* PPP compression is written with the rest of [ppp] */
     CHECK(strstr(a, "\necho_interval = 0\nmppe = request\nmppe_bits = 128, 56, 40\ndeflate = off\nmppc = off\n") != NULL);

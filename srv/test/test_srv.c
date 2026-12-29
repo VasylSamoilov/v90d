@@ -1362,16 +1362,18 @@ static void test_ppp_switches(void)
     CHECK_EQ_I((int)p->auth, (int)(PPP_AUTH_MSCHAPV2 | PPP_AUTH_MSCHAPV1 | PPP_AUTH_CHAP));
     CHECK(!p->encrypt && !p->mppe_off && p->mppe_lens == (PPP_MPPE_LEN_128 | PPP_MPPE_LEN_56 | PPP_MPPE_LEN_40));
     CHECK_EQ_I((int)p->comp, (int)(PPP_COMP_DEFLATE | PPP_COMP_MPPC));
-    CHECK(!p->no_vj && !p->no_pfc && !p->no_acfc); CHECK(p->dns1 == c.ppp_local);
+    CHECK(!p->no_vj && !p->no_pfc && !p->no_acfc); CHECK(p->dns1 == c.ppp_local); CHECK(p->wins1 == 0 && p->wins2 == 0);
     CHECK_EQ_I(S.status.ppp_encryption, 1);
 
     c.logins = CFG_LOGIN_MSCHAPV1 | CFG_LOGIN_PAP; c.mppe = CFG_MPPE_REQUIRED; c.mppe_bits = CFG_MPPE_56;
+    c.wins[0] = 0xC0A80107u; c.wins[1] = 0xC0A80108u;
+    p = ppp_of(&c); CHECK(p->wins1 == c.wins[0] && p->wins2 == c.wins[1]);
     c.deflate = 0; c.give_dns = 0; c.vj = 0; c.field_compression = 0;
     p = ppp_of(&c);
     CHECK_EQ_I((int)p->auth, (int)(PPP_AUTH_MSCHAPV1 | PPP_AUTH_PAP));
     CHECK(p->encrypt == 1 && !p->mppe_off && p->mppe_lens == PPP_MPPE_LEN_56);
     CHECK_EQ_I((int)p->comp, (int)PPP_COMP_MPPC);
-    CHECK(p->no_vj && p->no_pfc && p->no_acfc); CHECK(p->dns1 == 0 && p->dns2 == 0);
+    CHECK(p->no_vj && p->no_pfc && p->no_acfc); CHECK(p->dns1 == 0 && p->dns2 == 0); CHECK(p->wins1 == 0 && p->wins2 == 0);
 
     c.dns_relay = 0; c.mppe = CFG_MPPE_OFF; c.deflate = 1; c.mppc = 0;
     p = ppp_of(&c);

@@ -80,6 +80,8 @@ const cfg_key_t cfg_keys[] = {
     KEY(S_NETWORK, "dns1", T_IPNONE, dns[0], 0, 0),
     KEY(S_NETWORK, "dns2", T_IPNONE, dns[1], 0, 0),
     ONOFF(S_NETWORK, "nat", nat), ONOFF(S_NETWORK, "dns_relay", dns_relay), ONOFF(S_NETWORK, "ipv6", ipv6),
+    KEY(S_NETWORK, "wins1", T_IPNONE, wins[0], 0, 0),
+    KEY(S_NETWORK, "wins2", T_IPNONE, wins[1], 0, 0),
 
     ENUM(S_PPP, "auth", auth, E_AUTH),
     LIST(S_PPP, "logins", logins, E_LOGINS),
@@ -1730,6 +1732,8 @@ int cfg_write(const cfg_t *c, int with_secrets, char *buf, size_t cap)
     w_values(&s, c, K_LAN, K_PPP_PEER, 0);
     w_ip(&s, K_PPP_PEER2, c->port2.ppp_peer, 0);
     w_values(&s, c, K_DNS1, K_IPV6, 0);
+    if (c->wins[0]) w_value(&s, c, K_WINS1, 0);
+    if (c->wins[1]) w_value(&s, c, K_WINS2, 0);
 
     sb_puts(&s, "\n[ppp]\n");
     w_values(&s, c, K_AUTH, K_MSCHAP1LM, 0);

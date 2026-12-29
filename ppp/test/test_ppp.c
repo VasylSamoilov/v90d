@@ -1722,6 +1722,36 @@ static void test_ipcp(void)
         CHECK_EQ_I(status()->ip_up, 0);       /* renegotiating */
     }
 
+    /* WINS servers that are set go like the DNS servers: Nak with the
+     * address, Ack of it; one that is not set is Rejected */
+    c.wins1 = PPP_IP4(192, 168, 1, 7); c.wins2 = PPP_IP4(192, 168, 1, 8);
+    start(&c);
+    to_network(peer_lcp, sizeof peer_lcp);
+    {
+        const uint8_t o[] = { 3, 6, 10, 0, 0, 2, 130, 6, 0, 0, 0, 0, 132, 6, 0, 0, 0, 0 };
+        const uint8_t want[] = { 130, 6, 192, 168, 1, 7, 132, 6, 192, 168, 1, 8 };
+        const uint8_t again[] = { 3, 6, 10, 0, 0, 2, 130, 6, 192, 168, 1, 7, 132, 6, 192, 168, 1, 8 };
+        push_cp(PPP_PROTO_IPCP, PPP_CONF_REQ, 1, o, sizeof o);
+        pull();
+        f = find(PPP_PROTO_IPCP, PPP_CONF_NAK);
+        CHECK(f && f->n == 4 + sizeof want && memcmp(f->d + 4, want, sizeof want) == 0);
+        push_cp(PPP_PROTO_IPCP, PPP_CONF_REQ, 2, again, sizeof again);
+        pull();
+        f = find(PPP_PROTO_IPCP, PPP_CONF_ACK);
+        CHECK(f && f->n == 4 + sizeof again && memcmp(f->d + 4, again, sizeof again) == 0);
+    }
+    c.wins2 = 0;
+    start(&c);
+    to_network(peer_lcp, sizeof peer_lcp);
+    {
+        const uint8_t o[] = { 3, 6, 10, 0, 0, 2, 130, 6, 192, 168, 1, 7, 132, 6, 0, 0, 0, 0 };
+        push_cp(PPP_PROTO_IPCP, PPP_CONF_REQ, 1, o, sizeof o);
+        pull();
+        f = find(PPP_PROTO_IPCP, PPP_CONF_REJ);
+        CHECK(f && f->n == 10 && memcmp(f->d + 4, o + 12, 6) == 0);
+    }
+    c.wins1 = 0;
+
     /* request without any address option: Nak appending the option */
     start(&c);
     to_network(peer_lcp, sizeof peer_lcp);

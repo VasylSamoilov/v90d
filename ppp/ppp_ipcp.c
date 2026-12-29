@@ -1,4 +1,4 @@
-/* IPCP (RFC 1332, with the DNS options of RFC 1877 and VJ's option). */
+/* IPCP (RFC 1332, with the DNS and WINS (NBNS) options of RFC 1877 and VJ's option). */
 #include "ppp_int.h"
 
 /* ---------------------------------------------------------------- */
@@ -41,7 +41,7 @@ static int ipcp_judge(ppp_t *p, uint8_t type, const uint8_t *val, size_t vlen,
                       uint8_t *sugg, size_t *slen)
 {
     uint32_t v = vlen == 4 ? get32(val) : 0;
-    uint32_t dns;
+    uint32_t server;
 
     switch (type) {
     case IPCP_OPT_ADDR:
@@ -61,12 +61,15 @@ static int ipcp_judge(ppp_t *p, uint8_t type, const uint8_t *val, size_t vlen,
         return PPP_CONF_NAK;
     case IPCP_OPT_DNS1:
     case IPCP_OPT_DNS2:
-        dns = type == IPCP_OPT_DNS1 ? p->cfg.dns1 : p->cfg.dns2;
-        if (dns == 0)
+    case IPCP_OPT_WINS1:
+    case IPCP_OPT_WINS2:
+        server = type == IPCP_OPT_DNS1 ? p->cfg.dns1 : type == IPCP_OPT_DNS2 ? p->cfg.dns2
+               : type == IPCP_OPT_WINS1 ? p->cfg.wins1 : p->cfg.wins2;
+        if (server == 0)
             return PPP_CONF_REJ;
-        if (v == dns)
+        if (v == server)
             return PPP_CONF_ACK;
-        put32(sugg, dns);
+        put32(sugg, server);
         *slen = 4;
         return PPP_CONF_NAK;
     case IPCP_OPT_COMP:
@@ -81,7 +84,7 @@ static int ipcp_judge(ppp_t *p, uint8_t type, const uint8_t *val, size_t vlen,
         p->pend_vj_cid = (uint8_t)(vlen == 4 ? val[3] != 0 : 1);
         return PPP_CONF_ACK;
     default:
-        /* the deprecated IP-Addresses option and NBNS are not supported */
+        /* the deprecated IP-Addresses option is not supported */
         return PPP_CONF_REJ;
     }
 }

@@ -15,7 +15,7 @@
 enum {
     F_NUMBER, F_TONES, F_RINGS, F_BUSY, F_DROP, F_SESSION, F_IDLE, F_AUTH,
     F_MODS, F_V90, F_V34, F_V32BIS, F_V22BIS, F_V22, F_V21, F_DOWN, F_UP, F_ADMINPW, F_ADMINCLR,
-    F_LAN, F_ADDRESS, F_NETMASK, F_GATEWAY, F_DNS1, F_DNS2, F_PORT, F_SERVICE, F_V92,
+    F_LAN, F_ADDRESS, F_NETMASK, F_GATEWAY, F_DNS1, F_DNS2, F_WINS1, F_WINS2, F_PORT, F_SERVICE, F_V92,
     F_PPPFORM, F_MSCHAPV2, F_MSCHAPV1, F_CHAP, F_PAP, F_MPPE, F_MPPE128, F_MPPE56, F_MPPE40, F_DEFLATE, F_MPPC, F_GIVEDNS,
     F_VJ, F_FIELDS, F_MSCHAP1LM, F_ECHO, F_MRU,     /* the Internet / PPP page */
     F_DCSERVER, F_DCHOST, F_DCPORT, F_DCPREFIX,
@@ -53,7 +53,7 @@ static const field_t fields[F_COUNT] = {
     FS("mod_v21", "modem"), FK("max_downstream", K_MAXDOWN), FK("max_upstream", K_MAXUP),
     FS("admin_password", "status"), FS("admin_clear", "status"),
     FK("lan", K_LAN), FK("address", K_ADDRESS), FK("netmask", K_NETMASK),
-    FK("gateway", K_GATEWAY), FK("dns1", K_DNS1), FK("dns2", K_DNS2),
+    FK("gateway", K_GATEWAY), FK("dns1", K_DNS1), FK("dns2", K_DNS2), FK("wins1", K_WINS1), FK("wins2", K_WINS2),
     FS("port", "line"), FK("service", K_SERVICE), FS("mod_v92", "modem"),
     FS("ppp_form", "ppp"), FS("login_mschapv2", "ppp"), FS("login_mschapv1", "ppp"), FS("login_chap", "ppp"), FS("login_pap", "ppp"),
     FK("mppe", K_MPPE), FS("mppe_128", "ppp"), FS("mppe_56", "ppp"), FS("mppe_40", "ppp"), FS("deflate", "ppp"), FS("mppc", "ppp"),
@@ -542,7 +542,7 @@ static void ppp_form(sbuf_t *b, const cfg_t *c, int open)
     in_select_note(b, "Encryption<small>MPPE</small>", F_MPPE, c->mppe, cfg_n_mppe, t_mppe, 3, "Needs MS-CHAP v2 or v1.");
     in_checks(b, "Compression", comp, 2, (c->deflate == 1) | (c->mppc == 1) << 1, "With encryption only MPPC is possible.");
     sb_puts(b, "</table></section>\n<section id=internet><h2>Internet<a href=/network>Network</a></h2><table>\n");
-    in_checks(b, "Name servers", dns, 1, c->give_dns == 1, "");
+    in_checks(b, "DNS and WINS", dns, 1, c->give_dns == 1, "");
     in_int(b, "Check the client is there", F_ECHO, c->echo_interval, "Seconds between echo requests, 0 = off");
     sb_puts(b, "</table></section>\n<details class=adv id=advanced"); sb_puts(b, open ? " open" : "");
     sb_puts(b, "><summary>Advanced</summary><section><table>\n");
@@ -936,6 +936,8 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
     in_select(&b, "Callers' names", F_DNSRELAY, c->dns_relay, cfg_n_onoff, t_dnsrelay, 2);
     in_addr(&b, "DNS server 1", F_DNS1, c->dns[0], "empty: none");
     in_addr(&b, "DNS server 2", F_DNS2, c->dns[1], "both empty, with the box answering: the network's own");
+    in_addr(&b, "WINS server 1", F_WINS1, c->wins[0], "names of Windows computers, for the clients; empty: none");
+    in_addr(&b, "WINS server 2", F_WINS2, c->wins[1], "empty: none");
     sb_puts(&b, "</table>\n<p>The Ethernet settings are used from the next restart on. Whatever is"
                 " set here, the box also answers on " PAGE_RESCUE_IP " (put the computer on"
                 " 169.254.x.x, netmask 255.255.0.0).</p>\n<p>With the box answering the callers'"

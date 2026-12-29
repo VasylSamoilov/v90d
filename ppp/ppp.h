@@ -230,6 +230,7 @@ typedef struct {
     uint32_t our_ip;           /* announced in our IPCP request */
     uint32_t peer_ip;          /* assigned to the peer; 0 accepts what it asks */
     uint32_t dns1, dns2;       /* RFC 1877 answers; 0 rejects the option */
+    uint32_t wins1, wins2;     /* the same for its NetBIOS name servers (WINS) */
 
     /* --- link --- */
     uint16_t mru;              /* our MRU, 0 or 1500 = default (not sent) */

@@ -55,6 +55,7 @@ daemon's decision.
 | network | `ppp_local` | our end of the PPP link | `10.64.64.1` |
 | network | `ppp_peer` | address handed to the dial-in peer | `10.64.64.2` |
 | network | `dns1`, `dns2` | DNS servers offered in IPCP, or `none` | `9.9.9.9`, `1.1.1.1` |
+| network | `wins1`, `wins2` | WINS servers offered in IPCP, or `none` | `none` |
 | network | `nat` | `on`, `off` | `on` |
 | ppp | `auth` | `none`, `login`. `pap` and `chap` of older files mean `login`; `pap` also adds `pap` to `logins`, unless the file has that key | `none` |
 | ppp | `logins` | the login methods, out of `mschapv2`, `mschapv1`, `chap`, `pap`: asked for in this order until the client takes one | `mschapv2, mschapv1, chap` |
@@ -63,7 +64,7 @@ daemon's decision.
 | ppp | `mppe` | MPPE encryption (RFC 3078): `request`, for a client that asks for it; `off`; `required`: a client that does not encrypt is disconnected. `required` needs `mschapv2` or `mschapv1` in `logins`, and `mschap1_lm_ok = off` | `request` |
 | ppp | `mppe_bits` | the key lengths allowed, out of `128`, `56`, `40` | `128, 56, 40` |
 | ppp | `deflate`, `mppc` | `on`, `off`: PPP compression (CCP) with Deflate (RFC 1979, Linux pppd) and with MPPC (RFC 2118, Windows); independent of `v42bis` and useful together with it | `on`, `on` |
-| ppp | `give_dns` | `on`, `off`: the client gets the name servers | `on` |
+| ppp | `give_dns` | `on`, `off`: the client gets the DNS and WINS servers | `on` |
 | ppp | `vj` | `on`, `off`: TCP/IP header compression (RFC 1144) | `on` |
 | ppp | `field_compression` | `on`, `off`: the shorter protocol, address and control fields (PFC and ACFC, RFC 1661) | `on` |
 | ppp | `mschap1_lm_ok` | `on`, `off`: accept the MS-CHAP v1 login of Windows 95, which has the LM response only. Weak, and makes no encryption keys | `off` |

@@ -25,6 +25,8 @@
 #define IPCP_OPT_ADDR    3
 #define IPCP_OPT_DNS1    129
 #define IPCP_OPT_DNS2    131
+#define IPCP_OPT_WINS1   130
+#define IPCP_OPT_WINS2   132
 /* PAP codes (RFC 1334 2.2) and CHAP codes (RFC 1994 section 4) */
 #define PAP_REQUEST      1
 #define PAP_ACK          2

@@ -1170,6 +1170,8 @@ static void call_ppp_options(srv_t *s, dce_cfg_t *d, int bbs)
     if (!c->give_dns) d->ppp.dns1 = d->ppp.dns2 = 0;
     else if (c->dns_relay) { d->ppp.dns1 = c->ppp_local; d->ppp.dns2 = 0; }
     else { d->ppp.dns1 = c->dns[0]; d->ppp.dns2 = c->dns[1]; }
+    d->ppp.wins1 = c->give_dns ? c->wins[0] : 0;
+    d->ppp.wins2 = c->give_dns ? c->wins[1] : 0;
     d->ppp.mru = (uint16_t)c->mru;
     /* TCP held to what the tunnel takes (srv_tun_mtu): on a port that may
      * encrypt it is 4 octets short of the MRU even when this call does not */
