@@ -110,6 +110,7 @@ typedef struct {
     int       will_busy;
     int32_t   sec;              /* samples into the current second of the call */
     uint32_t  call_s, idle_s;   /* seconds answered, seconds without activity */
+    uint32_t  until_s, idle_max_s;   /* tel_limits: this call's own limits, 0 = none */
     uint32_t  ph[2];            /* tone oscillators */
     tel_dtmf  dtmf;
 } tel_t;
@@ -130,6 +131,11 @@ void    tel_call_ended(tel_t *t);
 int     tel_end_unanswered(tel_t *t);
 /* Traffic was carried: restarts the idle timeout. */
 void    tel_activity(tel_t *t);
+/* Limits of the call in progress, beside those of tel_cfg: the first one
+ * reached ends the call. session_s: seconds from now on; idle_s: seconds
+ * without tel_activity(), counted from now. 0 = no limit of that kind. A
+ * second session limit in the same call can only bring the end nearer. */
+void    tel_limits(tel_t *t, uint32_t session_s, uint32_t idle_s);
 /* Settings for the next call (takes effect when the line is next on hook;
  * at once if it is on hook now). */
 void    tel_reconfigure(tel_t *t, const tel_cfg *cfg);

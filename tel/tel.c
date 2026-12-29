@@ -149,6 +149,17 @@ void tel_reconfigure(tel_t *t, const tel_cfg *cfg)
 
 void tel_activity(tel_t *t) { t->idle_s = 0; }
 
+void tel_limits(tel_t *t, uint32_t session_s, uint32_t idle_s)
+{
+    if (t->state != TEL_ANSWERED) return;
+    if (session_s) {
+        uint32_t at = session_s > UINT32_MAX - t->call_s ? UINT32_MAX : t->call_s + session_s;
+        if (!t->until_s || at < t->until_s) t->until_s = at;
+    }
+    t->idle_max_s = idle_s;
+    t->idle_s = 0;
+}
+
 void tel_call_ended(tel_t *t)
 {
     if (t->state != TEL_ANSWERED) return;
@@ -287,9 +298,11 @@ static void call_second(tel_t *t)
         }
     }
     if (t->want_hangup) return;
-    if (t->cfg.session_limit_min > 0 && t->call_s >= (uint32_t)t->cfg.session_limit_min * 60u) {
+    if ((t->cfg.session_limit_min > 0 && t->call_s >= (uint32_t)t->cfg.session_limit_min * 60u) ||
+        (t->until_s && t->call_s >= t->until_s)) {
         t->want_hangup = 1; t->end = TEL_END_LIMIT;
-    } else if (t->cfg.idle_timeout_min > 0 && t->idle_s >= (uint32_t)t->cfg.idle_timeout_min * 60u) {
+    } else if ((t->cfg.idle_timeout_min > 0 && t->idle_s >= (uint32_t)t->cfg.idle_timeout_min * 60u) ||
+               (t->idle_max_s && t->idle_s >= t->idle_max_s)) {
         t->want_hangup = 1; t->end = TEL_END_IDLE;
     }
 }
@@ -323,6 +336,7 @@ int16_t tel_tick(tel_t *t, int offhook, int16_t rx)
             if (at >= MS(TEL_ORIG_MS)) {
                 t->answered++; t->answered_this = 1;
                 t->call_s = t->idle_s = 0; t->sec = 0;
+                t->until_s = t->idle_max_s = 0;
                 go(t, TEL_ANSWERED);
             }
             break;
@@ -353,6 +367,7 @@ int16_t tel_tick(tel_t *t, int offhook, int16_t rx)
             ring_at >= (int32_t)t->cfg.rings * MS(r->on_ms + r->off_ms) - MS(r->off_ms)) {
             t->answered++; t->answered_this = 1;
             t->call_s = t->idle_s = 0; t->sec = 0;
+            t->until_s = t->idle_max_s = 0;
             go(t, TEL_ANSWERED);
             break;
         }

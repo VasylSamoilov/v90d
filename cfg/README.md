@@ -139,6 +139,9 @@ daemon's decision.
 | radius | `timeout` | seconds to wait for an answer, 1..10 | `3` |
 | radius | `tries` | times a request is sent, 1..5 | `2` |
 | radius | `require_message_authenticator` | `on`, `off`: drop an answer without a Message-Authenticator (RFC 3579), the defence against BlastRADIUS (CVE-2024-3596); off only for an old server that cannot send one | `on` |
+| radius | `accounting` | `on`, `off`: each client's call is reported to the RADIUS server (RFC 2866), while `enabled` is `on` | `off` |
+| radius | `accounting_port` | 1..65535 | `1813` |
+| radius | `accounting_interval` | minutes between two reports of a call in progress, 0..1440; 0: as the RADIUS server says for the user (Acct-Interim-Interval), none if it says nothing | `0` |
 | fax | `number` | the number that receives faxes, 3 to 15 digits, on either line; empty: no faxes; needs an `admin_password` other than the default | empty |
 | fax | `id` | what the sending machine is told: up to 20 digits, `+` and blanks; empty: the fax number | `+1 800 555 0199`, which nobody has |
 | fax | `max_speed` | `14400`, `9600`, `4800`, `2400`: the fastest rate offered, bit/s | `14400` |
@@ -229,11 +232,24 @@ counts as a reject (RFC 2865 5.6); one without a Service-Type is taken.
 An accept with MS-MPPE-Encryption-Policy 2 (RFC 2548 2.4.4) requires
 encryption for that user: the call gets MPPE, at the key lengths of
 MS-MPPE-Encryption-Types, or it ends.
+An accept's Session-Timeout and Idle-Timeout end the call beside
+`session_limit` and `idle_timeout`, whichever comes first. Port-Limit is the
+number of calls the user may have on this server at a time, this one
+included. Framed-IP-Address must be the port's `ppp_peer` (or 255.255.255.254
+or .255, which leave the choice to this server or the client: the client gets
+`ppp_peer`); another address has no route here and counts as a reject. So
+does an accept with one of these attributes in a wrong length.
 A WebTV port's built-in login is never sent. The
 `secret` is written like a user secret and redacted in a dump like the
 admin password (`<redacted>`, which does not load; an empty one is `""`).
 Every answer must carry a right Message-Authenticator, checked first, unless
 `require_message_authenticator = off` (for an old server only).
+`accounting = on` reports each call whose client logged in, by RADIUS or by
+the local list: a start when its IP is up, interim records and a stop. A
+report without an answer is sent again after `timeout` seconds, then after
+twice as long each time up to a minute, ten times in all (393 s with a
+timeout of 3); the log says when a start or stop is given up. Calls never
+wait for it.
 The web pages have it on its own page, RADIUS (`/radius`), under Services,
 where the secret field left empty keeps the secret and the secret is never
 shown. Each call's log says who decided its login ("Login: RADIUS rejected,

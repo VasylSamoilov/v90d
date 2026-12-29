@@ -93,6 +93,7 @@ typedef struct srv {
     int        episode;         /* the line is off hook and not yet in the history */
     int        hangup_sent;
     int        operator_end;    /* this call was ended from the web page (srv_operator_hangup) */
+    int        operator_ended;  /* the same for the last call that was over, kept until the next one is */
     tel_state  last_tel;
     int        sub;             /* samples into the current second */
     int64_t    rx_pow, rx_pow_last;    /* received power: sum of squares this second, mean of the last */

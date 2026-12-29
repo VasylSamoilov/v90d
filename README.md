@@ -412,6 +412,22 @@ names itself `v90d` (NAS-Identifier) and sends its LAN address, the port
 the number dialled (Called-Station-Id). A WebTV box's built-in login is
 never sent.
 
+An accept can limit the call: its length (Session-Timeout), the time without
+traffic (Idle-Timeout) and the user's calls at a time (Port-Limit). An
+address for the client (Framed-IP-Address) must be the one the port gives its
+client; any other counts as a reject, and the log says so.
+
+**Accounting** (RFC 2866) is a switch of its own on the same page, off until
+you turn it on, with its own port (1813). Each client's call is then reported
+when its IP comes up and when it ends, with the user, the address, the length,
+the octets and packets each way and the reason for the end; and in between as
+often as the RADIUS server asks for the user (Acct-Interim-Interval) or as the
+page says. The Class of the accept goes back unchanged. Session names
+(Acct-Session-Id) begin with 64 random bits drawn at each start of the
+daemon, so they do not repeat after a restart. A report without an answer is
+sent again for several minutes and then given up, with a line in the log;
+calls never wait for it.
+
 The daemon's log has a line for each login that went to the server, such as
 `login "alice" (PAP): RADIUS rejected, local list accepted`, and each call's
 log says the same ("Login:").

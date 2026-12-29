@@ -20,7 +20,7 @@ enum {
     F_DCNOW, F_DCLAN, F_DCUPNP, F_DCIWANGO, F_SATMATCH, F_UPDATE_CHECK, F_X2, F_K56,
     F_SVCNET, F_ADD, F_SVCMENU, F_DNSRELAY, F_IPV6, F_WTV, F_WTVADDR,
     F_DO_RAW, F_DO_RFC2217,         /* the dial-out modem (Modem (FXO)) */
-    F_RADON, F_RADSERVER, F_RADPORT, F_RADSECRET, F_RADTIMEOUT, F_RADTRIES, F_RADREQMA,   /* the RADIUS page */
+    F_RADON, F_RADSERVER, F_RADPORT, F_RADSECRET, F_RADTIMEOUT, F_RADTRIES, F_RADREQMA, F_RADACCT, F_RADACCTPORT, F_RADACCTEVERY,   /* the RADIUS page */
     F_V42, F_V42BIS, F_BELL103, F_BELL212A, F_V23, F_MNP, F_HST, F_V8, F_EXACT, F_V34PRE,    /* the Modem page: error control, the older modulations, V.8 */
     F_TXLEVEL, F_V90LEVEL,          /* the Modem page: the transmit level, and V.90's and V.92's highest */
     F_DIAGURL, F_DIAGHDR, F_DIAGTOKEN, F_DIAGTOKCLR,   /* manual uploads */
@@ -62,7 +62,8 @@ static const field_t fields[F_COUNT] = {
     FK("fxo_raw_port", K_DO_RAW), FK("fxo_rfc2217_port", K_DO_RFC2217),
     FK("radius", K_RAD_ON), FK("radius_server", K_RAD_SERVER), FK("radius_port", K_RAD_PORT),
     FS("radius_secret", "radius"), FK("radius_timeout", K_RAD_TIMEOUT), FK("radius_tries", K_RAD_TRIES),
-    FK("radius_require_message_authenticator", K_RAD_REQMA),
+    FK("radius_require_message_authenticator", K_RAD_REQMA), FK("radius_accounting", K_RAD_ACCT),
+    FK("radius_accounting_port", K_RAD_ACCTPORT), FK("radius_accounting_interval", K_RAD_ACCTEVERY),
     FK("v42", K_V42), FK("v42bis", K_V42BIS), FS("mod_bell103", "modem"), FS("mod_bell212a", "modem"),
     FS("mod_v23", "modem"), FK("mnp", K_MNP), FS("mod_hst", "modem"), FK("v8", K_V8), FK("exact_mode", K_EXACT), FK("v34_precoding", K_V34PRE),
     FK("tx_level", K_TXLEVEL), FK("v90_level", K_V90LEVEL),
@@ -105,6 +106,7 @@ static const char *const t_ipv6[] = { "Off: IPv4 only",
 static const char *const t_dnsrelay[] = { "Off: the callers ask the servers below themselves",
                                           "On: the box answers the callers' names, asking the servers below" };
 static const char *const t_radius[] = { "Off: the user list alone", "On: each login goes to the server first" };
+static const char *const t_acct[] = { "Off: calls are not reported", "On: each call is reported to the RADIUS server" };
 static const char *const t_reqma[] = { "Off: only for an old server that cannot send it",
                                        "On (keep it on): an answer without one is dropped" };
 static const char *const t_svcmenu[] = { "Off - PPP only",
@@ -812,6 +814,10 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
     in_int(&b, "Timeout", F_RADTIMEOUT, c->radius_timeout, "seconds to wait for an answer, 1 to 10");
     in_int(&b, "Tries", F_RADTRIES, c->radius_tries, "times a login is sent, 1 to 5");
     in_select(&b, "Require Message-Authenticator", F_RADREQMA, c->radius_require_ma, cfg_n_onoff, t_reqma, 2);
+    in_select(&b, "Accounting", F_RADACCT, c->radius_acct, cfg_n_onoff, t_acct, 2);
+    in_int(&b, "Accounting port", F_RADACCTPORT, c->radius_acct_port, "1 to 65535; the standard one is 1813");
+    in_int(&b, "Accounting interval", F_RADACCTEVERY, c->radius_acct_every,
+           "minutes between reports of a call in progress, 1 to 1440; 0: as the RADIUS server says for the user");
     sb_puts(&b, "</table>\n<p>The order: each PPP login (PAP, CHAP, MS-CHAP) goes to the RADIUS server"
                 " first, and when it accepts, the caller is in. When it rejects the login, or does not"
                 " answer within the timeout times the tries, the user list on the Users page decides: a"
@@ -823,7 +829,14 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
                 " address and this secret. A WebTV box's own login is never sent. Require"
                 " Message-Authenticator: keep it on; turn it off only for an old server that cannot send"
                 " it. It is what keeps a forged answer (BlastRADIUS, CVE-2024-3596) from letting a caller"
-                " in; with it off such an answer can.");
+                " in; with it off such an answer can.</p>\n"
+                "<p>The RADIUS server can limit a user's call: its length (Session-Timeout), the time without"
+                " traffic (Idle-Timeout) and the number of calls at a time (Port-Limit). An address for the"
+                " client (Framed-IP-Address) must be the one this port gives its client; any other counts as a"
+                " reject.</p>\n"
+                "<p>Accounting reports the start and end of each client's call, its length, traffic and reason"
+                " for ending, with the same server address and secret. A report without an answer is sent again"
+                " for several minutes; calls never wait for it. It needs RADIUS on.");
     if (c->auth == CFG_AUTH_NONE)
         sb_puts(&b, " Authentication on the Users page is none just now: nobody logs in, so the server"
                     " is not asked.");
@@ -1116,7 +1129,7 @@ static const char *key_of(const form_t *f, int fi)
     (void)f;
     /* the RADIUS page's fields carry the section in their names */
     if (fi == F_RADON) return "enabled";
-    if (fi > F_RADON && fi <= F_RADREQMA) return fields[fi].name + 7;
+    if (fi > F_RADON && fi <= F_RADACCTEVERY) return fields[fi].name + 7;
     if (fi == F_FAXMAX) return "max_speed";
     if (fi >= F_FAXDEL && fi <= F_FAXPAGES) return fields[fi].name + 4;
     /* and the upload's, in [diag] */

@@ -808,6 +808,7 @@ static void worst(cfg_t *c)
     c->radius_on = 1; c->radius_addr = IP(223, 255, 255, 254); c->radius_port = 65535;
     memset(c->radius_secret, 0xfe, CFG_SECRET_MAX);
     c->radius_timeout = 10; c->radius_tries = 5; c->radius_require_ma = 0;
+    c->radius_acct = 1; c->radius_acct_port = 65535; c->radius_acct_every = 1440;
     memset(c->tunnel_secret, 0xfd, CFG_SECRET_MAX);
     c->lns = IP(223, 255, 255, 254);
     memset(c->realm, 'a', CFG_NAME_MAX);
@@ -1438,6 +1439,9 @@ static void test_radius(void)
         { "[radius]\nserver = 10.0.0.9\nenabled = on\n", 3, "[radius] secret: needed with enabled = on" },
         { "[radius]\nenabled = on\n", 2, "[radius] server: needed with enabled = on" },
         { "[radius]\ntries = 2\ntries = 3\n", 3, "duplicate key 'tries'" },
+        { "[radius]\naccounting = yes\n", 2, "[radius] accounting: 'yes' is not one of: on, off" },
+        { "[radius]\naccounting_port = 0\n", 2, "[radius] accounting_port: 0 is out of range 1..65535" },
+        { "[radius]\naccounting_interval = 1441\n", 2, "[radius] accounting_interval: 1441 is out of range 0..1440" },
         { "[radius]\nretries = 2\n", 2, "unknown key 'retries' in [radius]" },
         { "[ppp]\nauth = chap\n", 2, "[ppp] auth: chap needs at least one user" },
     };
@@ -1448,8 +1452,11 @@ static void test_radius(void)
     CHECK(c.radius_secret[0] == 0); CHECK_EQ_I(c.radius_timeout, 3); CHECK_EQ_I(c.radius_tries, 2);
     CHECK(cfg_write(&c, 1, text, sizeof text) > 0);
     CHECK(strstr(text, "\n[radius]\nenabled = off\nserver = none\nport = 1812\nsecret = \"\"\ntimeout = 3\ntries = 2\n"
-                       "require_message_authenticator = on\n") != NULL);
+                       "require_message_authenticator = on\naccounting = off\naccounting_port = 1813\n"
+                       "accounting_interval = 0\n") != NULL);
     CHECK_EQ_I(c.radius_require_ma, 1);
+    CHECK_EQ_I(parse(&c, "[radius]\naccounting = on\naccounting_port = 1646\naccounting_interval = 10\n"), CFG_OK);
+    CHECK(c.radius_acct == 1 && c.radius_acct_port == 1646 && c.radius_acct_every == 10);
     CHECK_EQ_I(parse(&c, "[radius]\nrequire_message_authenticator = off\n"), CFG_OK);
     CHECK_EQ_I(c.radius_require_ma, 0);
     CHECK(cfg_write(&c, 1, text, sizeof text) > 0 && strstr(text, "\nrequire_message_authenticator = off\n") != NULL);
