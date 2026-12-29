@@ -2564,8 +2564,7 @@ static void test_mppe_windows(void)
 
     /* the client lost one of ours and asks for a reset: no Reset-Ack (it
      * would Code-Reject one), and the server's next packet resynchronises
-     * it. RC4 is not started over on the old key (the same keystream again):
-     * the server moves on to the next flag packet, with a new key. */
+     * it: the next count, RC4 started again from the current key. */
     CHECK_EQ_I(ppp_send_ip(&S, ip, sizeof ip), 0);
     pull();                                     /* this one is lost */
     CHECK_EQ_I(ppp_send_ip(&S, ip, sizeof ip), 0);
@@ -2595,7 +2594,7 @@ static void test_mppe_windows(void)
     if (f) {
         unsigned hdr = (unsigned)f->d[0] << 8 | f->d[1];
         CHECK(hdr & PPP_MPPE_FLUSHED);
-        CHECK_EQ_I(hdr & 0xff, 0xff);           /* a flag packet: a new key */
+        CHECK_EQ_I(hdr & 0xfff, (wrx.count + 3) & 0xfff);
         CHECK_EQ_I(win_decrypt(&wrx, f->d, f->n, pt), 0);
         CHECK(pt[0] == 0 && pt[1] == 0x21 && memcmp(pt + 2, ip, sizeof ip) == 0);
     }

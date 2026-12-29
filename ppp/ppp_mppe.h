@@ -35,6 +35,7 @@ typedef struct {
     int      force;         /* PPP_MPPE_FORCE_* for the short keys */
     uint16_t coherency;     /* 12-bit count of the last packet sent / received */
     uint8_t  stateful;      /* this direction runs stateful (H bit clear) */
+    uint8_t  restart;       /* send: the next packet starts RC4 again */
     uint8_t  discard;       /* stateful receive: lost step, dropping until a
                                FLUSHED or flag packet (RFC 3078 8.2) */
     ppp_rc4_t rc4;          /* stateful: the running RC4 stream */
@@ -84,12 +85,9 @@ void ppp_mppe_begin(ppp_mppe_t *m, const uint8_t send_start[16], const uint8_t r
 void ppp_mppe_stateful(ppp_mppe_t *m, int tx, int rx);
 
 /* The peer sent a CCP Reset-Request. Stateless: nothing to do (every packet
- * is FLUSHED). Stateful: the next packet goes out FLUSHED so the peer can
- * resynchronise. RFC 3078 8.2 restarts RC4 on the CURRENT key for that,
- * which would send the start of a keystream already used; instead the
- * count skips ahead to the next flag packet, which changes the key (the
- * skipped counts look like lost packets to the peer, who is already
- * waiting for a FLUSHED one). */
+ * is FLUSHED). Stateful (RFC 3078 8.2): the next packet has the next count
+ * and FLUSHED, and RC4 starts again from the current key, so that the start
+ * of its stream is used twice (section 9 there). */
 void ppp_mppe_tx_resync(ppp_mppe_t *m);
 
 /* Stateful receive: nonzero while out of step (a packet was lost; the peer

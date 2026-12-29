@@ -348,25 +348,32 @@ static void test_stateful_long(void)
     }
     CHECK_EQ_I(bad, 0);
     CHECK(resets >= 9 && resets <= 12);
-    CHECK(ok > sent - 400 - 9 * 2 - 9 * 256);
-    CHECK(flags > 0 && flushed == flags);  /* FLUSHED only on flag packets */
+    CHECK_EQ_I(flags, 9000 / 256);
+    CHECK_EQ_I(ok, sent - 400 - 9 - resets);     /* each loss costs one packet more */
+    CHECK_EQ_I(flushed, flags + resets);   /* FLUSHED on flag packets and after a reset */
     /* the last packet came through */
     CHECK_EQ_I(ppp_mppe_rx_out_of_step(&b), 0);
 
-    /* a resync is a key change, never RC4 again on a key already used: the
-     * packet after a reset is a flag packet */
+    /* the packet after a reset: the next count, FLUSHED, and the start of
+     * the current key's stream, as packet 0 had it; once */
     pair(&a, &b, 16, PPP_MPPE_FORCE_NONE);
     ppp_mppe_stateful(&a, 1, 1);
-    for (i = 0; i < 10; i++)
+    (void)ppp_mppe_encrypt(&a, msg, 8, old, sizeof old);
+    for (i = 1; i < 10; i++)
         (void)ppp_mppe_encrypt(&a, msg, 8, ct, sizeof ct);
     ppp_mppe_tx_resync(&a);
+    ppp_mppe_tx_resync(&a);
     n = ppp_mppe_encrypt(&a, msg, 8, ct, sizeof ct);
-    CHECK_EQ_I(ct[0], 0x90);
-    CHECK_EQ_I(ct[1], 0xff);
-    ppp_mppe_tx_resync(&a);                  /* again: to the next one */
+    CHECK_EQ_I(ct[0], 0x90); CHECK_EQ_I(ct[1], 10);
+    CHECK(eq(ct + 2, old + 2, 8));
     n = ppp_mppe_encrypt(&a, msg, 8, ct, sizeof ct);
-    CHECK_EQ_I(ct[0], 0x91);
-    CHECK_EQ_I(ct[1], 0xff);
+    CHECK_EQ_I(ct[0], 0x10); CHECK_EQ_I(ct[1], 11);
+    /* the flag packet as the answer: with its new key */
+    while (a.tx.coherency != 0xfe) (void)ppp_mppe_encrypt(&a, msg, 8, ct, sizeof ct);
+    ppp_mppe_tx_resync(&a);
+    n = ppp_mppe_encrypt(&a, msg, 8, ct, sizeof ct);
+    CHECK_EQ_I(ct[0], 0x90); CHECK_EQ_I(ct[1], 0xff);
+    CHECK(!eq(ct + 2, old + 2, 8));
     (void)n;
 }
 

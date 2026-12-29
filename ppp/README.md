@@ -396,11 +396,13 @@ RFC 2759 / 3078 / 3079 (MS-CHAPv2 and MPPE):
     packets). A gap in the counts puts the receiver out of step: one CCP
     Reset-Request, everything dropped until a FLUSHED or flag packet, then
     one key change per flag packet missed. A Reset-Request from the peer is
-    answered with a Reset-Ack (the kernel's receiver waits for one) until the
-    peer Code-Rejects that, as Windows does, and does NOT
-    restart RC4 on the current key as 8.2 has it (that would send a used
-    keystream again): the count jumps to the next flag packet, which changes
-    the key and goes out FLUSHED; the peer sees the skipped counts as lost.
+    answered with a Reset-Ack: RFC 1962 asks for one, and the Linux kernel's
+    receiver drops every packet until it comes. A peer that Code-Rejects it,
+    as Windows does, gets no more of them. The next packet has the next
+    count and FLUSHED, and RC4 starts again from the current key (8.2). So
+    after each reset the start of one key's stream encrypts two packets (RFC
+    3078 section 9); stateless mode has a new key for every packet and never
+    does this.
     `test/test_mppe.c` starts from RFC 3079's own "test message" sample
     (exactly a stateful packet 0); `test/test_ccp.c` has a Windows client
     modelled apart from ppp_mppe.c. The per-packet vectors in `test/test_mppe.c` and

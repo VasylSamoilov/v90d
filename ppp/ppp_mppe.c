@@ -11,6 +11,7 @@ static void dir_begin(ppp_mppe_dir_t *d, const uint8_t *start, size_t keylen, in
     d->coherency = PPP_MPPE_COUNT;      /* so that the first packet is number 0 */
     d->stateful = 0;
     d->discard = 0;
+    d->restart = 0;
     d->credit = PPP_MPPE_CREDIT_MAX;
 }
 
@@ -34,12 +35,7 @@ void ppp_mppe_stateful(ppp_mppe_t *m, int tx, int rx)
 
 void ppp_mppe_tx_resync(ppp_mppe_t *m)
 {
-    unsigned next = (m->tx.coherency + 1u) & PPP_MPPE_COUNT;
-
-    if (!m->tx.stateful || is_flag(next))
-        return;
-    /* the packet after this count is the next flag packet */
-    m->tx.coherency = (uint16_t)(((next | 0xffu) - 1u) & PPP_MPPE_COUNT);
+    m->tx.restart = m->tx.stateful;
 }
 
 int ppp_mppe_rx_out_of_step(const ppp_mppe_t *m)
@@ -85,10 +81,12 @@ size_t ppp_mppe_encrypt(ppp_mppe_t *m, const uint8_t *in, size_t len, uint8_t *o
         unsigned c = (m->tx.coherency + 1u) & PPP_MPPE_COUNT;
         m->tx.coherency = (uint16_t)c;
         hdr = (uint16_t)(PPP_MPPE_ENCRYPT | c);
-        if (is_flag(c)) {
+        if (is_flag(c))
             ppp_mppe_change_key(m->tx.start, m->tx.session, m->tx.keylen, m->tx.force);
+        if (is_flag(c) || m->tx.restart) {
             ppp_rc4_init(&m->tx.rc4, m->tx.session, m->tx.keylen);
             hdr |= PPP_MPPE_FLUSHED;
+            m->tx.restart = 0;
         }
         out[0] = (uint8_t)(hdr >> 8);
         out[1] = (uint8_t)hdr;
