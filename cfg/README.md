@@ -332,11 +332,9 @@ hardware address), `fw`, `call` ("port-number") and `ended` (UTC, ISO
 certificate must chain to ISRG Root X1 or X2 (Let's Encrypt's roots,
 compiled into the box) and be for the URL's host; nothing is sent
 otherwise, and there is no plain-HTTP fallback. The dates need the time of
-day: until NTP has set the clock (to the firmware's build time or later;
-`fw/ntpsync.sh` asks every 30 s until it has, and while a recording waits
-the daemon asks too, once a minute at most) the recording waits, and
-waiting is not a try. If the clock is still not set 2 minutes after a
-recording first waited for it, it is sent with the build time standing
+day: until NTP has set the clock (to the firmware's build time or later)
+the recording waits, and waiting is not a try. If the clock is still not
+set 2 minutes after a recording first waited for it, it is sent with the build time standing
 for the date: a certificate that expired before the build is refused, one
 issued after it is taken, and the chain to X1 or X2 and the host are
 checked as ever. The result says "certificate dates not checked: clock
@@ -1169,6 +1167,9 @@ event.
   V.FC remains a modulation. Services → WebTV (`/webtv`) selects the shared
   server, and each line chooses its own service. Administration → Firmware controls
   the daily GitHub check. Installation always requires a separate action.
+- `GET /ntp.txt` is what the row "Time" opens with Details: the state of the
+  network time and the figures of its servers, as ntpd and the kernel gave
+  them (`srv/ntpsvc.h`). It is worked out when it is asked for.
 - `GET /status.json` is one object: `uptime_s`, `service`, `v92`,
   `ppp_compression` and `ppp_encryption` (the settings `service` of the port,
   `v92`, `[ppp] compression` and `[ppp] encryption`,

@@ -340,6 +340,8 @@ static void put_port(sbuf_t *b, int port)
 
 static int (*fax_kept)(uint32_t id);
 void status_faxes(int (*f)(uint32_t id)) { fax_kept = f; }
+static void (*time_item)(sbuf_t *b);
+void status_time(void (*f)(sbuf_t *b)) { time_item = f; }
 
 static int has_log(const st_call_t *c)
 {
@@ -1323,6 +1325,7 @@ static int render(const status_t *s, const status_t *const *ports, int sel, char
     sb_u64(&b, s->uptime_s / 86400u); sb_puts(&b, (s->uptime_s / 86400u) == 1u ? " day, " : " days, ");
     put_hms(&b, s->uptime_s % 86400u, 1);
     h_close(&b);
+    if (time_item) { h_open(&b, "Time"); time_item(&b); h_close(&b); }
     /* the start-up recorder (srv/diagcap.h): on which lines, and what came
      * of sending the last recording */
     h_open(&b, page_full_recording ? "Full call recording" : "Start-up recording");

@@ -26,7 +26,7 @@ enum {
     F_DIAGURL, F_DIAGHDR, F_DIAGTOKEN, F_DIAGTOKCLR,   /* manual uploads */
     F_AUTO, F_FULL, F_DIAGFORM, F_REC2, F_DAILY, F_DAILYFORM, F_LNS, F_TUNNEL, F_TUNCLEAR, F_REALM,
     F_FAXNUM, F_FAXID, F_FAXMAX, F_FAXURL, F_FAXUSER, F_FAXSECRET, F_FAXDEL, F_FAXKEEP, F_FAXPAGES,    /* the Fax page */
-    F_ZONE, F_ZONERULE,             /* the System page: the time */
+    F_ZONE, F_ZONERULE, F_NTP, F_NTPSRV1, F_NTPSRV2, F_NTPSERVE,       /* the System page: the time */
     F_OPT, F_OPT_LAST = F_OPT + CFG_OPT_COUNT - 1,     /* the Modem page: the further switches, CFG_OPT_* (names: cfg_opt_key) */
     F_COUNT,
     F_USER = 128, F_PASS = 200,     /* plus the row */
@@ -75,6 +75,7 @@ static const field_t fields[F_COUNT] = {
     FS("fax_post_url", "fax"), FS("fax_post_user", "fax"), FS("fax_post_secret", "fax"),
     FK("fax_post_delete", K_FAX_DELETE), FK("fax_keep_hours", K_FAX_KEEP), FK("fax_max_pages", K_FAX_PAGES),
     FS("time_zone", "system"), FS("time_rule", "system"),
+    FK("ntp", K_NTP), FS("ntp_server1", "system"), FS("ntp_server2", "system"), FK("ntp_serve", K_NTP_SERVE),
 };
 
 static const char *const t_tones[] = { "North America", "Europe" };
@@ -298,8 +299,9 @@ static const char zones[] =
 
 static void time_form(sbuf_t *b, const cfg_t *c)
 {
+    static const char *const t_ntp[] = { "From DHCP, else the servers below", "The servers below", "Off" };
     const char *z, *rule;
-    int listed = 0;
+    int listed = 0, i;
     sb_puts(b, "<section><h2>Time</h2>\n<table>\n");
     row_open(b, "Time zone");
     sb_puts(b, "<select name=\"time_zone\">");
@@ -318,6 +320,14 @@ static void time_form(sbuf_t *b, const cfg_t *c)
     in_open(b, "text", "time_rule", -1, 30, ZONE_MAX);
     sb_puts(b, " value=\""); if (!listed) sb_html(b, c->time_zone, sizeof c->time_zone, 0); sb_puts(b, "\">");
     row_close(b, "only for Other, such as CET-1CEST,M3.5.0,M10.5.0/3");
+    in_select(b, "Network time", F_NTP, c->ntp, cfg_n_ntp, t_ntp, 3);
+    for (i = 0; i < 2; i++) {
+        row_open(b, i ? "Second time server" : "Time server");
+        in_open(b, "text", fields[F_NTPSRV1 + i].name, -1, 28, CFG_SVC_HOST_MAX);
+        sb_puts(b, " value=\""); sb_html(b, c->ntp_server[i], sizeof c->ntp_server[i], 0); sb_puts(b, "\">");
+        row_close(b, "host name or IPv4 address");
+    }
+    in_select(b, "Give the time to the local network", F_NTPSERVE, c->ntp_serve, cfg_n_onoff, t_mnp, 2);
     sb_puts(b, "</table></section>\n");
 }
 
@@ -658,6 +668,7 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
                    "<p><b>Terminal menu</b><br>Leave this off for PPP clients that wait for a prompt.</p>";
             break;
         case SETTINGS_SYSTEM: help = "<p><b>Time zone</b><br>For the times on the pages. Summer time is part of it.</p>"
+                   "<p><b>Network time</b><br>If DHCP names no time server, those entered here are asked. With none at all the clock is not set.</p>"
                    "<p><b>Login</b><br>The administrator's password.</p>"; break;
         case SETTINGS_CONSOLES: help = "<p><b>Consoles</b><br>Select the game console and configure its online service.</p>"; break;
         default: help = "<p>Connect a computer on your network to the dial-out modem.</p>"; break;
@@ -1428,6 +1439,16 @@ static void set_field(form_t *f, int fi, const char *v, size_t len)
         while (len && v[len - 1] == ' ') len--;
         if (len > max) { fail(f, "[fax] %s: longer than %d characters", fields[fi].name + 4, (int)max); break; }
         memset(to, 0, max + 1);
+        memcpy(to, v, len);
+        break;
+    }
+    case F_NTPSRV1:
+    case F_NTPSRV2: {
+        char *to = c->ntp_server[fi - F_NTPSRV1];
+        while (len && *v == ' ') { v++; len--; }
+        while (len && v[len - 1] == ' ') len--;
+        if (len > CFG_SVC_HOST_MAX) { fail(f, "[system] %s: longer than %d characters", fields[fi].name, CFG_SVC_HOST_MAX); break; }
+        memset(to, 0, CFG_SVC_HOST_MAX + 1);
         memcpy(to, v, len);
         break;
     }

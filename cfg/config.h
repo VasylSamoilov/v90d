@@ -335,6 +335,13 @@
  *   time_zone = ""            the zone of the times on the pages, as a POSIX
  *                             TZ rule (zone.h): "CET-1CEST,M3.5.0,M10.5.0/3";
  *                             "" = UTC
+ *   ntp = dhcp                dhcp | servers | off: where the time comes from:
+ *                             the time servers that DHCP names, else the two
+ *                             below; the two below alone; nowhere
+ *   ntp_server1 = pool.ntp.org   a time server's name or IPv4 address, up to
+ *   ntp_server2 = ""          63 characters; "" = none
+ *   ntp_serve = off           on | off: give the time to computers on the
+ *                             local network (srv/ntpsvc.h)
  *
  * Numbers are plain decimal without leading zeros. Addresses are dotted
  * quads without leading zeros.
@@ -358,6 +365,8 @@
 #define CFG_SVC_NUMBER_MIN 3   /* a service's number: digits only */
 #define CFG_SVC_NUMBER_MAX 15
 #define CFG_SVC_HOST_MAX 63
+enum { CFG_NTP_DHCP, CFG_NTP_SERVERS, CFG_NTP_OFF };    /* cfg_t.ntp */
+#define CFG_NTP_SERVER "pool.ntp.org"                   /* cfg_t.ntp_server[0] preset */
 #define CFG_SVC_NAME_MAX 47
 #define CFG_RADIUS_PORT 1812   /* [radius] port's default */
 #define CFG_FAX_ID_MAX 20      /* [fax] id: T.30's field has 20 characters */
@@ -631,6 +640,9 @@ typedef struct {
     /* [system] */
     int        update_check;    /* 1 = check GitHub daily for a newer release and offer it on the Firmware page; off = never phone home */
     char       time_zone[ZONE_MAX + 1];     /* a rule (zone.h), "" = UTC */
+    int        ntp;             /* CFG_NTP_DHCP, CFG_NTP_SERVERS, CFG_NTP_OFF */
+    char       ntp_server[2][CFG_SVC_HOST_MAX + 1];     /* "" = none */
+    int        ntp_serve;       /* 1 = the time is given to the local network */
     /* [radius] */
     int        radius_on;       /* 1 = each PPP login goes to the RADIUS server first (srv/radius.h) */
     uint32_t   radius_addr;     /* the server, host order; 0 = none */

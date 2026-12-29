@@ -213,6 +213,7 @@ static void test_idle(void)
     CHECK(!has(html, "\xe2\x80\x94"));
 }
 
+static void a_time(sbuf_t *b) { sb_puts(b, "Not set<br>x"); }
 static void test_values(void)
 {
     status_t s;
@@ -346,6 +347,7 @@ static void test_values(void)
     CHECK(has(html, "Peer name</th><td>alice"));
     CHECK(has(html, "Peer address</th><td>10.64.64.2"));
     CHECK(has(html, "<tr><th>Up time</th><td>2 days, 03:04:05</td></tr>"));
+    CHECK(!has(html, "<th>Time</th>"));
     CHECK(has(html, "<td>V.90</td>"));
     CHECK(has(html, "<span id=v-up>31200 bit/s</span>"));
     CHECK(has(html, "<span id=v-rtd>12 ms</span>"));
@@ -357,6 +359,12 @@ static void test_values(void)
     CHECK(has(html, "<td>10.64.64.1</td>"));
     CHECK(has(html, "<td>123456789012</td>"));
     CHECK(has(html, "<td>18446744073709551615</td>"));
+
+    /* the time, by whoever knows it */
+    status_time(a_time);
+    CHECK(status_render_html(&s, html, sizeof html) > 0);
+    CHECK(has(html, "<tr><th>Time</th><td>Not set<br>x</td></tr>"));
+    status_time(NULL);
 
     /* fixed-point corners */
     s.rx_level_x10 = -5; s.snr_x10 = 0;

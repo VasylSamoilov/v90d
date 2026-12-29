@@ -54,7 +54,7 @@ file /etc/v90d.conf $fw/v90d.conf 600 0 0
 file /etc/v90d.bbs.gz $fw/build/v90d.bbs.gz 644 0 0
 file /etc/v90d.svc $top/lists/services.txt 644 0 0
 file /etc/bbsfetch.sh $fw/bbsfetch.sh 755 0 0
-file /etc/ntpsync.sh $fw/ntpsync.sh 755 0 0
+file /etc/ntp.script $fw/ntp.script 755 0 0
 file /etc/updatecheck.sh $fw/updatecheck.sh 755 0 0
 file /etc/fwupdate.sh $fw/fwupdate.sh 755 0 0
 file /etc/confpack.sh $fw/confpack.sh 644 0 0
