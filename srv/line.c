@@ -11,7 +11,7 @@
 
 int line_open(line_t *l, const char *spec)
 {
-    l->fd = -1; l->dev = 0;
+    l->fd = -1; l->dev = l->sleeps = 0;
     if (strncmp(spec, "fd:", 3) == 0) {
         char *end; long n = strtol(spec + 3, &end, 10);
         if (*end || end == spec + 3 || n < 0 || n > 1 << 20) { errno = EINVAL; return -1; }
@@ -31,12 +31,14 @@ int line_open(line_t *l, const char *spec)
         memset(&sa, 0, sizeof sa); sa.sun_family = AF_UNIX; strcpy(sa.sun_path, path);
         if (connect(fd, (struct sockaddr *)&sa, sizeof sa) < 0) { err = errno; close(fd); errno = err; return -1; }
         l->fd = fd; l->dev = seq;
+        /* tests: a helper that plays the line driver whole */
+        l->sleeps = seq && getenv("V90D_LINE_SLEEPS") != NULL;
         return 0;
     }
     if (strncmp(spec, "dev:", 4) == 0) {
         int fd = open(spec + 4, O_RDWR | O_CLOEXEC);
         if (fd < 0) return -1;
-        l->fd = fd; l->dev = 1;
+        l->fd = fd; l->dev = l->sleeps = 1;
         return 0;
     }
     errno = EINVAL;
@@ -138,5 +140,15 @@ int line_set_wideband(line_t *l, int wide)
     if (!l->dev) return 0;      /* the local codec path tunes its own filter */
     return write(l->fd, &c, 1) == 1 ? 0 : -1;
 }
+
+int line_sleep(line_t *l)
+{
+    if (!l->sleeps) return -1;
+    if (write(l->fd, "z", 1) == 1) return 0;
+    if (errno == EINVAL) l->sleeps = 0;     /* a driver that does not know it */
+    return -1;
+}
+
+int line_wake(line_t *l) { return write(l->fd, "s", 1) == 1 ? 0 : -1; }
 
 void line_close(line_t *l) { if (l->fd >= 0) close(l->fd); l->fd = -1; }

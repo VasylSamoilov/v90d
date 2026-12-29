@@ -31,6 +31,10 @@
  * reads afterwards is on the wire at that block's own place. The latency must
  * stay under PUMP_RING - 2 * PUMP_BLOCK for that.
  *
+ * A pump whose line has nothing to do can be put to sleep: what is received
+ * is dropped, silence goes out, and no block becomes ready. It ends with
+ * pump_wake, or with a new pump_start (the hook or the format changed).
+ *
  * No allocation, no floating point; builds in the kernel and on the host.
  * The caller serialises: the driver holds its lock (interrupts off) around
  * every call. */
@@ -50,6 +54,7 @@ typedef struct {
     uint8_t  tx[PUMP_RING];             /* codewords */
     unsigned rx_w, rx_r, tx_w, tx_r;    /* free-running counts */
     uint8_t  idle;                      /* the codeword of silence */
+    uint8_t  asleep;
     unsigned long underruns;            /* idle codewords sent for want of an answer */
     unsigned long overruns;             /* received codewords dropped, nobody read */
 } pump_t;
@@ -57,6 +62,12 @@ typedef struct {
 /* empty both ways, then `latency` idle codewords queued to send */
 void pump_start(pump_t *p, uint8_t idle, unsigned latency);
 void pump_tick(pump_t *p, const int16_t *rx, uint8_t *tx, unsigned n);
+void pump_sleep(pump_t *p);
+/* Goes on as if it had run all the time and a block ended just now: that
+ * block, all samples `quiet`, can be read at once, and its answer goes out at
+ * its usual place. latency as for pump_start, at least PUMP_BLOCK. The
+ * counters go on. Nothing on a pump that is awake. */
+void pump_wake(pump_t *p, int16_t quiet, unsigned latency);
 int  pump_ready(const pump_t *p);                       /* a block can be read */
 int  pump_read(pump_t *p, int16_t out[PUMP_BLOCK]);     /* 1, or 0: not yet */
 int  pump_write(pump_t *p, const uint8_t in[PUMP_BLOCK]); /* 0, or -1: full */
@@ -89,12 +100,23 @@ unsigned pump_block_out(int hook, int linear, const int16_t s[PUMP_BLOCK], uint8
 /* A level meter on the received samples as linear values (the caller
  * converts codewords first), for the driver's statistics: mean, peak and
  * mean square over the last PUMP_METER samples (1.024 s). It is how the
- * two formats are compared on the unit. */
-#define PUMP_METER 8192
+ * two formats are compared on the unit.
+ *
+ * The driver measures only for somebody who reads: pump_meter_ask, at each
+ * reading of the statistics, starts a meter at rest from nothing and keeps
+ * it going for PUMP_METER_RUN periods more; pump_meter_on, asked with the
+ * number of samples about to come, says whether they are to be added. The
+ * caller serialises the two like the pump. valid: a whole period has been
+ * measured since the start. */
+#define PUMP_METER     8192
+#define PUMP_METER_RUN 30
 typedef struct {
     long     acc; unsigned long long pow; unsigned peak, n;
     long     dc; unsigned long ms; unsigned last_peak;  /* of the last whole period */
+    int      valid; unsigned left;                      /* left: samples until it rests */
 } pump_meter;
+void pump_meter_ask(pump_meter *m);
+int  pump_meter_on(pump_meter *m, unsigned n);
 void pump_meter_add(pump_meter *m, int16_t v);
 
 #endif

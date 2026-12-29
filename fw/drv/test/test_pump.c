@@ -146,6 +146,42 @@ static void test_overrun(void)
     CHECK_EQ_I((int)((P.overruns) % PUMP_BLOCK), 0);
 }
 
+/* asleep: silence goes out, no block becomes ready. Woken: a silent block at
+ * once, its answer PUMP_BLOCK earlier than one a new start would give, and
+ * from then on the delay of a pump that never slept */
+static void test_sleep(void)
+{
+    int16_t b[PUMP_BLOCK], r[8]; uint8_t a[PUMP_BLOCK], t[8]; unsigned i, k, n, first = 0;
+    reset(240);
+    for (k = 0; k < 5; k++) { line(80, 8); CHECK(pump_read(&P, b) == 1); memset(a, 1, sizeof a); CHECK(pump_write(&P, a) == 0); }
+    pump_sleep(&P);
+    for (i = 0; i < 8; i++) r[i] = 77;
+    for (k = 0; k < 5000; k++) {
+        pump_tick(&P, r, t, 8);
+        CHECK_EQ_I(pump_ready(&P), 0);
+        for (i = 0; i < 8; i++) if (t[i] != P.idle) first = 1;
+    }
+    CHECK_EQ_I((int)first, 0);
+    CHECK_EQ_I((int)P.underruns, 0); CHECK_EQ_I((int)P.overruns, 0);
+    pump_wake(&P, 5, 240);
+    CHECK_EQ_I(pump_read(&P, b), 1); CHECK_EQ_I(b[0], 5); CHECK_EQ_I(b[79], 5);
+    CHECK_EQ_I(pump_read(&P, b), 0);
+    memset(a, 9, sizeof a); CHECK(pump_write(&P, a) == 0);
+    for (n = 0, first = 0; n < 480; n += 8) {
+        for (i = 0; i < 8; i++) r[i] = (int16_t)(n + i);
+        pump_tick(&P, r, t, 8);
+        for (i = 0; i < 8; i++) {
+            if (t[i] == 9 && !first) first = n + i;
+            if (n + i >= 240) CHECK_EQ_I(t[i], (n + i - 240) & 0x7F);    /* sample k, answered at k + 240 */
+        }
+        while (pump_read(&P, b)) { for (i = 0; i < PUMP_BLOCK; i++) a[i] = (uint8_t)(b[i] & 0x7F); CHECK(pump_write(&P, a) == 0); }
+    }
+    CHECK_EQ_I((int)first, 240 - PUMP_BLOCK);
+    CHECK_EQ_I((int)P.underruns, 0);
+    pump_wake(&P, 5, 240); CHECK_EQ_I(pump_ready(&P), 0);               /* awake: nothing */
+    pump_sleep(&P); pump_start(&P, 0xFF, 240); CHECK_EQ_I(P.asleep, 0);
+}
+
 /* a reader that stops for ms and then goes on, answering block k with block
  * k: once it has caught up every answer is on the wire at the place it has
  * without a stop, whatever was dropped in between */
@@ -266,12 +302,37 @@ static void test_meter(void)
     CHECK_EQ_I(m.last_peak, 32768); CHECK_EQ_I(m.ms, 1073741824L); CHECK_EQ_I(m.dc, -32768);
 }
 
+/* samples of value v offered to the meter in chunks of 8; how many it took */
+static unsigned offer(pump_meter *m, unsigned samples, int16_t v)
+{
+    unsigned i, k, took = 0;
+    for (i = 0; i < samples; i += 8) if (pump_meter_on(m, 8)) for (k = 0; k < 8; k++, took++) pump_meter_add(m, v);
+    return took;
+}
+/* the meter runs only while somebody reads it */
+static void test_meter_rest(void)
+{
+    pump_meter m;
+    memset(&m, 0, sizeof m);
+    CHECK_EQ_I(offer(&m, 100000, 500), 0);
+    pump_meter_ask(&m);
+    CHECK_EQ_I(offer(&m, PUMP_METER - 8, 500), PUMP_METER - 8); CHECK_EQ_I(m.valid, 0);
+    CHECK_EQ_I(offer(&m, 8, 500), 8); CHECK_EQ_I(m.valid, 1); CHECK_EQ_I(m.dc, 500);
+    /* asked again while it runs: nothing is lost, and it runs on */
+    pump_meter_ask(&m); CHECK_EQ_I(m.valid, 1); CHECK_EQ_I(m.dc, 500);
+    CHECK_EQ_I(offer(&m, 2 * PUMP_METER_RUN * PUMP_METER, 7), PUMP_METER_RUN * PUMP_METER);
+    /* at rest, then asked: no old value is shown */
+    pump_meter_ask(&m); CHECK_EQ_I(m.valid, 0); CHECK_EQ_I(m.dc, 0); CHECK_EQ_I(m.ms, 0); CHECK_EQ_I(m.last_peak, 0);
+    CHECK_EQ_I(offer(&m, PUMP_METER, -7), PUMP_METER); CHECK_EQ_I(m.dc, -7);
+}
+
 int main(void)
 {
     test_lin16_table();
     test_words();
     test_block_formats();
     test_meter();
+    test_meter_rest();
     test_blocks_in_order();
     constant_delay(160, 16);
     constant_delay(160, 1);
@@ -281,6 +342,7 @@ int main(void)
     test_underrun();
     test_overrun();
     test_stop();
+    test_sleep();
     test_write_full();
     T_REPORT("pump");
 }

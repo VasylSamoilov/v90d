@@ -1691,6 +1691,24 @@ void srv_run_lin(srv_t *s, int offhook, const int16_t *rx, uint8_t *tx, int n)
     }
 }
 
+int srv_idle(const srv_t *s)
+{
+    return s->tel.state == TEL_ONHOOK && s->last_tel == TEL_ONHOOK && !s->tel.hook && !s->tel.hook_n && !s->episode
+        && !s->prep && !s->have_next && !s->in_call && !s->rec_now && !(s->fax && s->fax->running);
+}
+
+void srv_skipped(srv_t *s, uint32_t ms)
+{
+    uint32_t sec = ms / 1000;
+    s->sub += (int)(ms % 1000) * 8;
+    if (s->sub >= 8000) { s->sub -= 8000; sec++; }
+    s->rx_pow = s->rx_pow_last = 0;
+    if (!sec) return;
+    s->status.uptime_s += sec;
+    if (s->clock) s->clock += sec;
+    refresh(s);
+}
+
 int srv_spec(const srv_t *s, const callspec_t **p)
 {
     if (!s->spec_last) return 0;

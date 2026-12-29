@@ -12,12 +12,35 @@ void pump_start(pump_t *p, uint8_t idle, unsigned latency)
     for (i = 0; i < latency; i++) p->tx[i] = idle;
     p->tx_w = latency;
     p->idle = idle;
+    p->asleep = 0;
     p->underruns = p->overruns = 0;
+}
+
+void pump_sleep(pump_t *p)
+{
+    p->rx_r = p->rx_w;
+    p->asleep = 1;
+}
+
+void pump_wake(pump_t *p, int16_t quiet, unsigned latency)
+{
+    unsigned i;
+    if (!p->asleep) return;
+    if (latency > PUMP_RING) latency = PUMP_RING;
+    for (i = 0; i < PUMP_BLOCK; i++) p->rx[i] = quiet;
+    for (i = PUMP_BLOCK; i < latency; i++) p->tx[i] = p->idle;
+    p->rx_r = 0; p->rx_w = PUMP_BLOCK;
+    p->tx_r = PUMP_BLOCK; p->tx_w = latency;
+    p->asleep = 0;
 }
 
 void pump_tick(pump_t *p, const int16_t *rx, uint8_t *tx, unsigned n)
 {
     unsigned i;
+    if (p->asleep) {
+        for (i = 0; i < n; i++) tx[i] = p->idle;
+        return;
+    }
     for (i = 0; i < n; i++) {
         /* nobody reads: the oldest whole block goes, so that the reader
          * stays on the line's block boundaries. No answer to it will come:
@@ -96,6 +119,22 @@ unsigned pump_block_out(int hook, int linear, const int16_t s[PUMP_BLOCK], uint8
     return PUMP_READ_LINEAR;
 }
 
+void pump_meter_ask(pump_meter *m)
+{
+    if (!m->left) {
+        m->acc = 0; m->pow = 0; m->peak = m->n = 0;
+        m->dc = 0; m->ms = 0; m->last_peak = 0; m->valid = 0;
+    }
+    m->left = PUMP_METER_RUN * PUMP_METER;
+}
+
+int pump_meter_on(pump_meter *m, unsigned n)
+{
+    if (!m->left) return 0;
+    m->left -= n < m->left ? n : m->left;
+    return 1;
+}
+
 void pump_meter_add(pump_meter *m, int16_t v)
 {
     unsigned a = v < 0 ? (unsigned)-(int)v : (unsigned)v;
@@ -107,6 +146,7 @@ void pump_meter_add(pump_meter *m, int16_t v)
         m->dc = m->acc >= 0 ? m->acc >> 13 : -((-m->acc + 8191) >> 13);
         m->ms = (unsigned long)(m->pow >> 13);
         m->last_peak = m->peak;
+        m->valid = 1;
         m->acc = 0; m->pow = 0; m->peak = 0; m->n = 0;
     }
 }

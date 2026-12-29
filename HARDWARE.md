@@ -446,6 +446,9 @@ The driver meters what it receives, as linear values in either format
 `rx_mean_square` over the last 1.024 s in
 `/sys/bus/platform/drivers/v90line/*/stats` (`stats2` for port 2), next to
 `rx_format`. 10 log10(rx_mean_square / 15770^2) is the level in dBm0.
+The meter runs only while somebody reads: the first reading starts it and
+shows zeros with `rx_meter starting`, one a second or more later has values
+(`rx_meter on`), and it rests again 30 s after the last.
 
 1. Format switch works: `v90d ... -R l` (or `echo -n l > /dev/v90line`
    while no daemon has it open: the device is single-open, so stop the

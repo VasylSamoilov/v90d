@@ -1314,9 +1314,15 @@ static unsigned runs[SVC_COUNT];
 static int      any_ready, next_timed, fds_changed = 1;
 static uint32_t next_due;               /* the earliest of all, with next_timed */
 
-/* the poll set: the lines, then the services' descriptors */
-static struct pollfd pfd[PORTS + 1 + SVC_COUNT * WAKE_FDS];
-static uint8_t       pfd_of[PORTS + 1 + SVC_COUNT * WAKE_FDS];
+/* The network's side of a call. Its device is read in the line's block while
+ * tun_busy is set: from the pick-up, or a packet that poll() found, until a
+ * read gives nothing. In between it is only in the poll set (tun_watch). */
+static uint8_t tun_busy[PORTS];
+static int     tun_watch[PORTS] = { -1, -1 };
+
+/* the poll set: the lines, the calls' network devices, then the services' descriptors */
+static struct pollfd pfd[PORTS + 1 + PORTS + SVC_COUNT * WAKE_FDS];
+static uint8_t       pfd_of[PORTS + 1 + PORTS + SVC_COUNT * WAKE_FDS];     /* a service, or SVC_COUNT and the port */
 
 /* ran: 0 when only the answer is asked for again; a time once given is kept
  * then, or one counted from now would move away with every question */
@@ -1363,10 +1369,15 @@ static void services(void)
     }
 }
 
-/* the services' descriptors behind the first n of the set; the number in all */
+/* what is no line, behind the first n of the set; the number in all */
 static int poll_set(int n)
 {
     int i, k;
+    for (i = 0; i < n_ports; i++) {
+        if (tun_watch[i] < 0) continue;
+        pfd[n].fd = tun_watch[i]; pfd[n].events = POLLIN; pfd[n].revents = 0;
+        pfd_of[n++] = (uint8_t)(SVC_COUNT + i);
+    }
     for (i = 0; i < SVC_COUNT; i++)
         for (k = 0; k < wake[i].n && !ready[i]; k++, n++) {
             pfd[n].fd = wake[i].fd[k].fd; pfd[n].events = wake[i].fd[k].events; pfd[n].revents = 0;
@@ -1375,12 +1386,17 @@ static int poll_set(int n)
     fds_changed = 0;
     return n;
 }
-/* What poll() found, from entry n on. A service is called once in a block:
- * until it was, its descriptors stay out of the set. */
+/* What poll() found, from entry n on. A service is called, and a network
+ * device read, once in a block: until then the descriptor stays out of the
+ * set. */
 static void poll_found(int n, int end)
 {
     for (; n < end; n++) {
         if (!pfd[n].revents) continue;
+        if (pfd_of[n] >= SVC_COUNT) {
+            tun_busy[pfd_of[n] - SVC_COUNT] = 1; tun_watch[pfd_of[n] - SVC_COUNT] = -1; fds_changed = 1;
+            continue;
+        }
         ready[pfd_of[n]] = 1; any_ready = fds_changed = 1;
     }
 }
@@ -1412,18 +1428,105 @@ static void log_runs(void)
     logf_(CFG_LOG_INFO, "services called:%s", b[0] ? b : " none");
 }
 
+/* ---- lines that wait, and the loop's clock ----
+ *
+ * A line on hook with nothing to do is put to sleep (line_sleep): it gives
+ * no blocks until it is picked up. While a line gives blocks, one such line
+ * (clock_line) counts the time, 10 ms each. With none, the time is the
+ * kernel's, looked at when poll() returns. */
+static int line_law[PORTS] = { 0, 0 }, line_wide[PORTS] = { -1, -1 };   /* as the line driver was told */
+#define SLEEP_AFTER_MS 1000u            /* idle for so long */
+#define SLEEP_WAKE_MS  10000            /* a signal between the look at `stop` and poll() waits so long at most */
+static line_t   line[PORTS];
+static int      asleep[PORTS], clock_line;
+static uint32_t idle_since[PORTS];      /* awake: idle since then */
+static uint32_t skipped_to[PORTS];      /* asleep: the server knows the time up to here */
+static struct timespec clock_was;       /* no line awake: the kernel's time at loop_ms */
+static uint32_t services_ms;            /* no line awake: when the services ran last */
+
+/* the law and the receive band of the settings in force (the port's own,
+ * taken on hook), told to the line driver when they change */
+static void line_settings(int p)
+{
+    if (S[p].tel.state != TEL_ONHOOK) return;
+    if (line_law[p] != (S[p].cfg.law == CFG_LAW_ALAW)) {
+        line_law[p] = S[p].cfg.law == CFG_LAW_ALAW;
+        (void)line_set_law(&line[p], line_law[p]);
+    }
+    if (line_wide[p] != (CFG_ON(&S[p].cfg, CFG_OPT_WIDE_BAND) ? 1 : 0)) {
+        line_wide[p] = CFG_ON(&S[p].cfg, CFG_OPT_WIDE_BAND) ? 1 : 0;
+        (void)line_set_wideband(&line[p], line_wide[p]);
+    }
+}
+
+static int any_awake(void)
+{
+    int p;
+    for (p = 0; p < n_ports; p++) if (!asleep[p]) return 1;
+    return 0;
+}
+
+/* with no line awake: loop_ms brought up to now, whole milliseconds */
+static void clock_catch_up(void)
+{
+    struct timespec t;
+    int64_t us;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    us = (int64_t)(t.tv_sec - clock_was.tv_sec) * 1000000 + (t.tv_nsec - clock_was.tv_nsec) / 1000;
+    if (us < 1000) return;
+    loop_ms += (uint32_t)(us / 1000);
+    clock_was = t;
+    clock_was.tv_nsec -= (long)(us % 1000) * 1000;
+    if (clock_was.tv_nsec < 0) { clock_was.tv_nsec += 1000000000L; clock_was.tv_sec--; }
+}
+
+/* how long poll() may wait, ms */
+static int wait_ms(void)
+{
+    int32_t d = SLEEP_WAKE_MS, slot;
+    if (any_awake()) return 1000;
+    if (loop_changed || any_ready) d = 0;
+    else if (next_timed && (int32_t)(next_due - loop_ms) < d) d = (int32_t)(next_due - loop_ms);
+    /* the services run once in 10 ms at most, also without a line's blocks */
+    slot = (int32_t)(services_ms + WAKE_BLOCK_MS - loop_ms);
+    if (d < slot) d = slot;
+    return d > 0 ? (int)d : 0;
+}
+
+static void woken(int p)
+{
+    asleep[p] = 0;
+    srv_skipped(&S[p], loop_ms - skipped_to[p]);
+    idle_since[p] = loop_ms;
+}
+
+/* A line awake, after its block; light: its phone light is on. */
+static void maybe_sleep(int p, int light)
+{
+    int q, had;
+    if (!line[p].sleeps || light || !srv_idle(&S[p])) { idle_since[p] = loop_ms; return; }
+    if (loop_ms - idle_since[p] < SLEEP_AFTER_MS) return;
+    idle_since[p] = loop_ms;                    /* refused: again after as long */
+    if (line_sleep(&line[p])) return;
+    had = clock_line;
+    asleep[p] = 1; skipped_to[p] = loop_ms;
+    if (had != p) return;
+    for (q = 0; q < n_ports; q++) if (!asleep[q]) { clock_line = q; return; }
+    clock_gettime(CLOCK_MONOTONIC, &clock_was);
+    services_ms = loop_ms;
+}
+
 int main(int argc, char **argv)
 {
     static uint8_t pending[PORTS][1600]; static ssize_t pending_n[PORTS];
     static cfg_t view;
     const char *line_spec[PORTS] = { NULL, NULL };
     char err[CFG_ERR_MAX];
-    line_t line[PORTS];
     uint8_t rx[LINE_BLOCK], tx[LINE_BLOCK];
     int16_t lin[LINE_BLOCK]; int is_lin = 0, blk_lin[PORTS] = { 0, 0 }, cap_lin = 0, max_tx_code = 0;
     const char *rx_formats = "";        /* -R */
     uint32_t seed = 0, calls_seen[PORTS] = { 0, 0 };
-    int opt, print_net = 0, line_law[PORTS] = { 0, 0 }, line_wide[PORTS] = { -1, -1 }, r, offhook = 0, i, p, tick, n_poll = 0, fxo_used = 0, echo_delay = -1, originate = 0;
+    int opt, print_net = 0, r, waited, offhook = 0, i, p, tick, n_poll = 0, fxo_used = 0, echo_delay = -1, originate = 0;
     struct sigaction sa;
     const char *cap_path = NULL; int cap_fd = -1, cap_port = 0; long cap_n = 0;
     const char *fxo_path = NULL; int n_fds;      /* -x: the dial-out modem; the lines in the poll set */
@@ -1634,14 +1737,17 @@ int main(int argc, char **argv)
         led_fd[p] = open(path, O_WRONLY | O_CLOEXEC);       /* no such light: nothing is shown */
     }
 
+    for (p = 0; p < n_ports; p++) idle_since[p] = loop_ms;
     loop_changed = 1;
     while (!stop) {
         if (tell_runs) { tell_runs = 0; log_runs(); }
-        /* the next block of either line, or work for a service; the first line's blocks count the time */
+        /* the next block of either line, or work for a service */
         if (fds_changed) n_poll = poll_set(n_fds);
-        r = poll(pfd, (nfds_t)n_poll, 1000);
+        waited = !any_awake();
+        r = poll(pfd, (nfds_t)n_poll, wait_ms());
+        if (waited) clock_catch_up();
         if (r < 0) { if (errno == EINTR) continue; logf_(CFG_LOG_ERROR, "poll: %s", strerror(errno)); break; }
-        if (r == 0) continue;
+        if (r == 0 && !waited) continue;
         poll_found(n_fds, n_poll);
         tick = 0;
         if (n_fds > n_ports && (pfd[n_ports].revents & (POLLIN | POLLHUP | POLLERR))) {
@@ -1654,6 +1760,10 @@ int main(int argc, char **argv)
             r = line_read2(&line[p], rx, lin, &is_lin, &offhook);
             if (r == 0) { logf_(CFG_LOG_INFO, "line closed"); stop = 1; break; }
             if (r < 0) { logf_(CFG_LOG_ERROR, "line: %s", strerror(errno)); stop = 1; break; }
+            if (asleep[p]) {
+                if (!any_awake()) clock_line = p;
+                woken(p);
+            }
             if (is_lin != blk_lin[p]) {
                 blk_lin[p] = is_lin;
                 srv_set_rx_linear(&S[p], is_lin);      /* from the next call on */
@@ -1700,35 +1810,41 @@ int main(int argc, char **argv)
                 }
             }
             /* packets for the caller; one that does not fit yet is kept */
-            if (S[p].tel.state == TEL_ONHOOK) pending_n[p] = 0;
+            if (S[p].tel.state == TEL_ONHOOK) { pending_n[p] = 0; tun_busy[p] = 1; }
             else if (tun_fd[p] >= 0) {
                 tun_flush(tun_fd[p]);               /* (the rest of a frame to the kernel, the PPP way) */
-                for (i = 0; i < 16; i++) {
+                for (i = 0; i < 16 && tun_busy[p]; i++) {
                     if (pending_n[p] <= 0) pending_n[p] = tun_read(tun_fd[p], pending[p], sizeof pending[p]);
-                    if (pending_n[p] <= 0) break;
+                    if (pending_n[p] <= 0) { tun_busy[p] = 0; break; }
                     r = srv_send_ip(&S[p], pending[p], (size_t)pending_n[p]);
                     if (r == PPP_ERR_FULL) break;
                     pending_n[p] = 0;               /* sent, or nobody to send it to */
                 }
             }
+            i = tun_busy[p] ? -1 : tun_fd[p];
+            if (tun_watch[p] != i) { tun_watch[p] = i; fds_changed = 1; }
             if (S[p].status.calls_total != calls_seen[p]) { calls_seen[p] = S[p].status.calls_total; log_last_call(p); feed_entropy(p); store_spec(p); rec_save(p, loop_ms); }
-            /* the law of the settings in force (the port's own, taken on hook):
-             * no copy of the whole configuration every block */
-            if (S[p].tel.state == TEL_ONHOOK && line_law[p] != (S[p].cfg.law == CFG_LAW_ALAW)) {
-                line_law[p] = S[p].cfg.law == CFG_LAW_ALAW;
-                (void)line_set_law(&line[p], line_law[p]);
-            }
-            if (S[p].tel.state == TEL_ONHOOK && line_wide[p] != (CFG_ON(&S[p].cfg, CFG_OPT_WIDE_BAND) ? 1 : 0)) {
-                line_wide[p] = CFG_ON(&S[p].cfg, CFG_OPT_WIDE_BAND) ? 1 : 0;
-                (void)line_set_wideband(&line[p], line_wide[p]);
-            }
+            line_settings(p);
             if (S[p].tel.state != TEL_ONHOOK || (port_was[p] & 15u) != TEL_ONHOOK || S[p].have_next) {
                 uint64_t now = port_state(&S[p]);
                 if (now != port_was[p]) { port_was[p] = now; loop_changed = 1; }
             }
-            if (p == 0) { loop_ms += WAKE_BLOCK_MS; tick = 1; }
+            if (p == clock_line) { loop_ms += WAKE_BLOCK_MS; tick = 1; }
+            if (!(cap_path && p == cap_port)) maybe_sleep(p, led_on[p] == 1);
         }
+        for (p = 0; p < n_ports; p++) {
+            if (!asleep[p]) continue;
+            if (loop_ms - skipped_to[p] >= 1000) { srv_skipped(&S[p], loop_ms - skipped_to[p]); skipped_to[p] = loop_ms; }
+        }
+        if (!any_awake() && loop_ms - services_ms >= WAKE_BLOCK_MS) { services_ms = loop_ms; tick = 1; }
         if (tick && !stop) services();
+        /* what the services left for a line that sleeps: settings, for which
+         * the driver wakes it, or work */
+        for (p = 0; p < n_ports; p++) {
+            if (!asleep[p]) continue;
+            line_settings(p);
+            if (!srv_idle(&S[p]) && line_wake(&line[p]) < 0) { logf_(CFG_LOG_ERROR, "line: %s", strerror(errno)); stop = 1; }
+        }
     }
 
     httpd_close(&H);

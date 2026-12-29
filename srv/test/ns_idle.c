@@ -39,6 +39,7 @@
 static struct shared { volatile int counting, done, dead, web_blocks, web_ok; volatile long n[NSYS]; } *sh;
 
 static int line_fd[2], lines, tells;    /* tells: the daemon knows SIGUSR1 */
+static int call, off_hook;              /* the first line is picked up before the count */
 
 static int xfer(int fd, uint8_t *b, size_t n, int wr)
 {
@@ -50,12 +51,12 @@ static int xfer(int fd, uint8_t *b, size_t n, int wr)
     }
     return 0;
 }
-/* 10 ms of every line, on hook and silent */
+/* 10 ms of every line, silent */
 static void block(void)
 {
     uint8_t o[1 + BLK], in[BLK]; int i;
     o[0] = 0; memset(o + 1, 0xFF, BLK);
-    for (i = lines - 1; i >= 0 && !sh->dead; i--) if (xfer(line_fd[i], o, sizeof o, 1)) sh->dead = 1;
+    for (i = lines - 1; i >= 0 && !sh->dead; i--) { o[0] = i == 0 && off_hook; if (xfer(line_fd[i], o, sizeof o, 1)) sh->dead = 1; }
     for (i = 0; i < lines && !sh->dead; i++) if (xfer(line_fd[i], in, sizeof in, 0)) sh->dead = 1;
 }
 
@@ -85,7 +86,7 @@ static void feeder(pid_t d, int with_web)
 {
     struct timespec nap = { 0, 500000L };
     int i;
-    for (i = 0; i < SETTLE && !sh->dead; i++) { block(); if (i % 2) nanosleep(&nap, NULL); }
+    for (i = 0; i < SETTLE && !sh->dead; i++) { off_hook = call && i >= SETTLE - 300; block(); if (i % 2) nanosleep(&nap, NULL); }
     if (tells) kill(d, SIGUSR1);
     block(); block();                           /* counted from here */
     sh->counting = 1;
@@ -223,6 +224,8 @@ int main(int argc, char **argv)
     c = off; c.opts |= CFG_OPT(CFG_OPT_STARTUP_REC); run(argv[1], argv[2], "the start-up recording", &c, 2, 0, print, 502, "");
     c = off; c.auth = CFG_AUTH_CHAP; c.n_users = 1; strcpy(c.users[0].name, "alice"); strcpy(c.users[0].secret, "wonderland");
     c.radius_on = 1; c.radius_addr = 0xC0000201; strcpy(c.radius_secret, "s3"); run(argv[1], argv[2], "RADIUS", &c, 2, 0, print, 502, "");
+    /* the network device of a line in use is read when a packet is there */
+    call = 1; run(argv[1], argv[2], "everything off, one line off hook", &off, 2, 0, print, 503, ""); call = 0;
     cfg_default(&c); c.status_port = 8080; run(argv[1], argv[2], "the defaults", &c, 2, 1, print, 504, " ra 2 ");
     T_REPORT("ns_idle");
 }

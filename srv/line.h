@@ -39,7 +39,7 @@
 
 #define LINE_BLOCK 80
 
-typedef struct { int fd; int dev; } line_t;
+typedef struct { int fd; int dev; int sleeps; /* knows line_sleep */ } line_t;
 
 /* 0, or -1 with errno; spec as above */
 int  line_open(line_t *l, const char *spec);
@@ -76,6 +76,13 @@ int16_t line_lin_sample(int16_t codec);
  * the driver tells from a block by its length. Other back ends carry
  * codewords as they are and are not told. 0, or -1 with errno. */
 int  line_set_law(line_t *l, int alaw);
+/* A line on hook with nothing to do: no more blocks from a dev line until
+ * the hook, the law or the format changes, or line_wake. 0; or -1, and the
+ * blocks go on: a line that cannot (line_t.sleeps is 0 then), or one where
+ * something has just changed. A block that comes says that the line is awake. */
+int  line_sleep(line_t *l);
+/* Blocks again, the first of them at once. 0, or -1 with errno. */
+int  line_wake(line_t *l);
 void line_close(line_t *l);
 
 #endif
