@@ -145,7 +145,7 @@ $(BUILD)/v90capup-isrg: $(CAPUP_DEPS) $(MB_HOST)/.built
 $(BUILD):
 	@mkdir -p $@
 
-.PHONY: test test-arm test-ns test-ns-nat test-ns-upnp test-ns-fax test-ns-idle test-ns-late test-ns-sleep test-ns-multilink test-ns-pppd v90d v90d-arm v90d-obi clean
+.PHONY: test test-arm test-ns test-ns-nat test-ns-upnp test-ns-fax test-ns-idle test-ns-tun6 test-ns-late test-ns-sleep test-ns-multilink test-ns-pppd v90d v90d-arm v90d-obi clean
 v90d: $(BUILD)/v90d
 v90d-arm: $(BUILD)/v90d-arm
 $(BUILD)/v90d: $(DAEMON_SRC) $(HDRS) ../fw/VERSION $(LIBV90M_A) $(CAPUP_DEPS) $(MB_HOST)/.built $(PAGE_GZ)
@@ -214,6 +214,12 @@ $(BUILD)/ns_idle: test/ns_idle.c $(CFG_SRC) $(HDRS)
 	$(CC) $(CFLAGS) -D_DEFAULT_SOURCE $(INC) -o $@ test/ns_idle.c $(CFG_SRC) $(LDLIBS)
 test-ns-idle: $(BUILD)/v90d $(BUILD)/ns_idle
 	unshare -Urn ./$(BUILD)/ns_idle ./$(BUILD)/v90d $(BUILD)
+# no IPv6 on the device of a client
+$(BUILD)/ns_tun6: test/ns_tun6.c tun.c $(HDRS)
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) -D_DEFAULT_SOURCE $(INC) -o $@ test/ns_tun6.c tun.c ../ppp/ppp_hdlc.c $(LDLIBS)
+test-ns-tun6: $(BUILD)/ns_tun6
+	unshare -Urn ./$(BUILD)/ns_tun6
 # the lines' blocks answered in time while the receive filter is looked after
 $(BUILD)/ns_late: test/ns_late.c ../fw/drv/rxband.c $(CFG_SRC) $(HDRS)
 	@mkdir -p $(BUILD)
@@ -234,7 +240,7 @@ $(BUILD)/ns_multilink: $(NSM_IN) test/mlclient.h $(LIBV90M_A) $(HDRS)
 test-ns-multilink: $(BUILD)/v90d $(BUILD)/ns_multilink
 	unshare -Urn ./$(BUILD)/ns_multilink ./$(BUILD)/v90d $(BUILD)
 
-test-ns: $(BUILD)/v90d-nstest $(BUILD)/ns_call test-ns-nat test-ns-upnp test-ns-fax test-ns-idle test-ns-late test-ns-sleep test-ns-multilink
+test-ns: $(BUILD)/v90d-nstest $(BUILD)/ns_call test-ns-nat test-ns-upnp test-ns-fax test-ns-idle test-ns-tun6 test-ns-late test-ns-sleep test-ns-multilink
 	@$(MAKE) -s -C ../fw tools/v90nv.host && python3 ../fw/tools/test_v90nv_boot.py --make-flash $(BUILD)/ns_flash.bin $(BUILD)/ns_new.uimage \
 	  || echo "  (no flash tool or no python3: the Firmware page is not tried)"
 	unshare -Urn ./$(BUILD)/ns_call ./$(BUILD)/v90d-nstest $(BUILD) $$(test -f $(BUILD)/ns_flash.bin && test -x $(FW_NV) && echo $(FW_NV) $(BUILD)/ns_flash.bin $(BUILD)/ns_new.uimage)
