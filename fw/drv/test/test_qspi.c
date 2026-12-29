@@ -31,9 +31,8 @@ static void test_init(void)
     CHECK_EQ_I(qspi_init(&Q, &IO), QSPI_OK); CHECK_EQ_I(S.qpi, 1); CHECK_EQ_I((int)S.bad, 0);
     CHECK_EQ_I(qspi_read(&Q, 0xFBE000, b, 16), QSPI_OK); CHECK(memcmp(b, S.mem + 0xFBE000, 16) == 0);
     CHECK_EQ_I((int)S.status_writes, 0);
-    /* a chip we do not carry: hands off (0xC84018 GD25Q128 is now supported,
-     * so use a Macronix id the driver does not know) */
-    fresh(); S.id[0] = 0xC2; S.id[1] = 0x20;
+    /* a chip we do not carry (EN25QH128A): hands off */
+    fresh(); S.id[0] = 0x1C; S.id[1] = 0x70;
     CHECK_EQ_I(qspi_init(&Q, &IO), QSPI_E_ID);
     CHECK_EQ_I(qspi_read(&Q, 0, b, 16), QSPI_E_ID);
     /* a controller that never becomes idle ends in an error, not a hang */
@@ -162,8 +161,43 @@ static void test_slow_chip(void)
     CHECK_EQ_I((int)S.erases, 1);
 }
 
+#ifdef QSPI_MX25
+/* the MX25L12833F, as the boot loader leaves it and as the loader leaves it */
+static void fresh_mx(uint8_t sr1)
+{
+    fresh(); qspisim_after_uboot(&S);
+    S.id[0] = 0xC2; S.id[1] = 0x20; S.id[2] = 0x18; S.mx = 1; S.sr1 = sr1;
+}
+static void test_mx25(void)
+{
+    static uint8_t data[1000]; uint8_t b[16]; uint32_t i;
+    for (i = 0; i < sizeof data; i++) data[i] = (uint8_t)(i * 11 + 3);
+    /* quad already enabled: the status register is not written */
+    fresh_mx(0x40); CHECK_EQ_I(qspi_init(&Q, &IO), QSPI_OK);
+    CHECK_EQ_I(Q.chip, QSPI_CHIP_MX25); CHECK_EQ_I(S.qpi, 1); CHECK_EQ_I((int)S.status_writes, 0);
+    CHECK_EQ_I(qspi_read(&Q, 0x123456, b, 16), QSPI_OK); CHECK(memcmp(b, S.mem + 0x123456, 16) == 0);
+    /* started again on a chip already in QPI, as the kernel does after the loader */
+    CHECK_EQ_I(qspi_init(&Q, &IO), QSPI_OK); CHECK_EQ_I(S.qpi, 1);
+    CHECK_EQ_I(qspi_allow(&Q, 0xFBE000, 0xFC0000), QSPI_OK);
+    CHECK_EQ_I(qspi_erase(&Q, 0xFBE000, 0x2000), QSPI_OK);
+    CHECK_EQ_I(qspi_write(&Q, 0xFBE003, data, sizeof data), QSPI_OK);
+    CHECK(memcmp(S.mem + 0xFBE003, data, sizeof data) == 0); CHECK(untouched_outside(0xFBE000, 0xFC0000));
+    /* the controller reset after a lost page program keeps this chip's read command */
+    S.lost_bursts = 1;
+    CHECK_EQ_I(qspi_write(&Q, 0xFBF100, data, 256), QSPI_OK); CHECK_EQ_I((int)S.resets, 1);
+    CHECK_EQ_I((int)S.bad, 0);
+    /* quad off and blocks protected: both put right, once */
+    fresh_mx(0x3C); CHECK_EQ_I(qspi_init(&Q, &IO), QSPI_OK);
+    CHECK_EQ_I(S.sr1, 0x40); CHECK_EQ_I((int)S.status_writes, 1); CHECK_EQ_I((int)S.bad, 0);
+    CHECK(untouched_outside(0, 0));
+}
+#endif
+
 int main(void)
 {
+#ifdef QSPI_MX25
+    test_mx25();
+#endif
     test_init(); test_ranges(); test_protected_erase(); test_erase_write(); test_cut_program(); test_slow_chip();
     T_REPORT("qspi");
 }

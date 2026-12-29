@@ -88,7 +88,7 @@ if run ht; then echo "  FAIL a download that broke off, yet success"; fail=1; fi
 no "a download that broke off was written" "$d/flashed"
 good_wget
 # the file for the model v90nv names; the HT802's when it names none
-for m in ht801 ht813 ''; do
+for m in ht801 ht802 ht812 ht813 ''; do
     echo $m > "$d/model"
     big 1000 v90d-${m:-ht802}fw.bin
     run ht || :

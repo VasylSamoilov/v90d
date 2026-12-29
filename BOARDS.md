@@ -31,6 +31,8 @@ stock as before.
 | HT801 | V3.0A | `9610003630A` | DVF99 (chip marked DVF99185) | 1 | 1 × Si3226x (Si32260, dual-channel; port 1 its channel 0) | **Confirmed by its owner** (issue #75, v0.17.3-rc1: calls to 1-800-BBS-DIAL and a BBS; Winbond W25Q128JV flash, KSZ8081 PHY) |
 | HT813 | not yet known | `9610006311A` | DVF99 (measured) | 1 (and 1 FXO) | 1 × Si3217x rev C (measured) | **Runs v90d from flash, bring-up** (loader, network on the WAN and LAN ports, web, the FXS port answers a modem; the FXO is a dial-out modem over TCP, Phone > Modem (FXO); see below; issue #47, PRs #57–#60 by marrold) |
 | HT813 | V1.1E | `9610006311E` | DVF99 (expected, as the `9610006311A`) | 1 (and 1 FXO) | 1 × Si3217x (expected) | **Starts v90d and serves its web page, by its owner** (issue #139, their own build with this part number added). The phone jack, the LINE jack and calls are untested |
+| HT812 | V1.5B | `9610005015B` | DSPG DVF9919 | 2 | 1 × dual-channel SLIC, id c3 (expected Si3226x) | **Tested** (loader, network on the LAN jack at 1000 Mbit/s, web, dial tone and calls on both ports; see below). Its file is `v90d-ht812fw.bin` |
+| HT812 | V1.5A | `9610005015A` | DSPG DVF9919 (published device tree) | 2 | 1 × Si3226x (expected, as the HT802 V3.0A) | **Accepted by the loader, untested**. Its file is `v90d-ht812fw.bin` |
 | HT802V2 | V2.0A | `9610009420A` | Rockchip RK3308H | 2 | Si32283 ProSLIC | **Rockchip; under investigation** |
 | Obihai OBi200 | 1.4 | (none) | Marvell FFxAV (88E7251 family), ARM926 | 1 | 1 × Si3226x (channel 0 wired) | **Tested** |
 | Obihai OBi202 | not yet seen | (none) | the same platform (expected) | 2 | 1 × Si3226x, both channels (expected) | **Not yet: needs work** |
@@ -75,6 +77,61 @@ no part in them. See "The Obihai OBi200" below.
   Whether v90d can still be booted another way (over the RK3308 MaskROM, or by
   writing kernel and rootfs under the signed U-Boot) is an open question
   (below), not yet decided either way.
+
+## The HT812
+
+`make -C fw release-ht812` builds `v90d-ht812fw.bin`; `make release` builds the
+files of the other models only.
+
+Seen on one unit (`9610005015B`, V1.5B), installed from the upgrade page of
+the stock firmware 1.0.17.5:
+
+- After the install v90d starts from set A, the start is confirmed, and the stock
+  firmware is in set B.
+- Flash: Winbond W25Q128FV.
+- Ethernet: the MAC is in RGMII mode, 1000 Mbit/s full duplex, with the cable
+  in the LAN jack. v90d has another DHCP address than the stock firmware had,
+  because the two use different hardware addresses.
+- Lines: one dual-channel SLIC (id c3), both channels up, battery 58.3 V and
+  58.0 V.
+- PHONE 1: dial tone 4 times out of 4. A V.90 call at 50666 down and 31200 up,
+  133 of 133 packets; a V.34 call at 33600 both ways, 158 of 158.
+- PHONE 2: dial tone. A V.90 call at 52000 down and 31200 up, 147 of 147
+  packets, nothing sent again; a V.92 call at 50666 down and 48000 up (the
+  highest upstream rate set to 48000), 171 of 171 packets, 5 blocks sent
+  again, no retrain.
+- An upgrade from v90d's own Firmware page, one minute. The clock and DHCP
+  work.
+
+Not tried yet: the board `9610005015A`, the RMII mode, the flash chip
+MX25L12833F, the WAN jack and the lights. Lost samples on the line have not
+been measured.
+
+How it is built:
+
+- The published device tree of the board `9610005015A` differs from the
+  HT802 V3.0A's in the pins of the lights only: PHONE 1 EGPIO23, PHONE 2
+  EGPIO24, WAN EGPIO25, RJ45 EGPIO26. The tree of the `9610005015B` has not
+  been seen; v90d uses the same pins there.
+- The factory data say whether the MAC runs in RMII (100 Mbit/s) or in RGMII
+  (1000 Mbit/s) mode, and the boot loader writes the mode to the register
+  0x05200004, bits 7:5. The loader of v90d reads it there and starts the
+  system with the device tree for that mode (`dvf99-ht812.dts`,
+  `dvf99-ht812-gmii.dts`). On any other value it goes back to the stock
+  firmware at the first start.
+- The two Ethernet jacks are on a switch, with a fixed link from the MAC to
+  it. The boot loader sets the switch up on every start, and v90d leaves it as
+  it is. In RGMII mode that setup joins each jack to the MAC and keeps the
+  jacks apart from each other: either jack reaches v90d, and the box does not
+  pass traffic from one jack to the other. This is read from the boot loader's
+  code.
+- Flash chips: those of the HT80x and the Macronix MX25L12833F
+  (refs/qspi-chips.md). The stock boot loader also knows the EN25QH128A
+  (id 1c 70 18), which v90d does not carry: on a unit with it the loader goes
+  back to the stock firmware at the first start.
+- The stock firmware file is `ht81xfw.bin`, shared with the HT814, with parts
+  named `ht81x`. The upgrade page of the stock 1.0.17.5 takes a file of that
+  name only, so `v90d-ht812fw.bin` is renamed for the upload.
 
 ## The HT813 (bring-up)
 

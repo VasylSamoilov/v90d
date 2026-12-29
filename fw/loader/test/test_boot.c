@@ -263,14 +263,14 @@ static void test_other_hardware(void)
     CHECK_EQ_I(R.action, LD_BOOT); CHECK_EQ_I(R.size, 50000); CHECK_EQ_I((int)S.bad, 0);
     /* a flash chip the driver does not know: it stays in single-line mode,
      * our header's sector is erased with plain commands, nothing else */
-    fresh(); install(1, 50000, 7); E.fdt = fdt_b; S.id[0] = 0xC2; S.id[1] = 0x20; keep();   /* Macronix: a chip we do not carry */
+    fresh(); install(1, 50000, 7); E.fdt = fdt_b; S.id[0] = 0x1C; S.id[1] = 0x70; keep();   /* EN25QH128A: a chip we do not carry */
     ld_run(&E, &R);
     CHECK_EQ_I(R.action, LD_RESET); CHECK_EQ_I(R.why, LD_W_FLASH);
     CHECK_EQ_I((int)S.erases, 1); CHECK_EQ_I(S.last_erase == LD_CORE_B, 1); CHECK_EQ_I(S.qpi, 0);
     CHECK_EQ_I(word(LD_CORE_B) == 0xFFFFFFFFul, 1);
     CHECK(untouched_outside(LD_CORE_B, LD_CORE_B + 0x1000)); CHECK_EQ_I((int)S.bad, 0);
     /* the same, but nothing says which set we are: hands off */
-    fresh(); install(1, 50000, 7); E.fdt = 0; S.id[0] = 0xC2; S.id[1] = 0x20; keep();   /* Macronix: a chip we do not carry */
+    fresh(); install(1, 50000, 7); E.fdt = 0; S.id[0] = 0x1C; S.id[1] = 0x70; keep();   /* EN25QH128A: a chip we do not carry */
     ld_run(&E, &R);
     CHECK_EQ_I(R.action, LD_RESET); CHECK_EQ_I(R.why, LD_W_FLASH); CHECK(untouched_outside(0, 0));
     /* a controller that never answers ends in a reset, not a hang */
@@ -488,8 +488,72 @@ static void test_dtb_swap(void)
 }
 #endif
 
+#ifdef V90D_HT812
+/* The HT812: board, tree for the mode of the Ethernet, flash chip, and the
+ * way back to the original firmware in the other set. */
+static uint8_t tree_rgmii[2500];
+static void fresh_812(int set, const char *part, uint32_t reg)
+{
+    fresh(); install(set, 5000, 3); put_system(set, 300013, 2100, 9); E.fdt = set ? fdt_b : fdt_a;
+    /* the original system in the other set */
+    {
+        uint32_t c = set ? LD_CORE_A : LD_CORE_B, b = set ? LD_BASE_A : LD_BASE_B;
+        put_gs(c, 64 + 9000, 4); put_uimage(c + 0x200, "Linux-3.4.20", 0x40008000ul, 9000, 1);
+        put_gs(b, 7000, 4);
+    }
+    memcpy(S.mem + LD_BOARD_OFF, part, 12);
+    make_tree(tree_new, sizeof tree_new, 0x5A); make_tree(tree_rgmii, sizeof tree_rgmii, 0xA5);
+    ld_pick_tree(&E, reg, tree_new, sizeof tree_new, tree_rgmii, sizeof tree_rgmii);
+    keep();
+}
+static void test_ht812(void)
+{
+    static const char *const parts[] = { "9610005015B", "9610005015A" };
+    uint32_t m, z = 300013; int set, i;
+    for (i = 0; i < 2; i++) for (set = 0; set < 2; set++) {
+        uint32_t core = set ? LD_CORE_B : LD_CORE_A;
+        fresh_812(set, parts[i], 0x82);                                  /* RMII */
+        ld_run(&E, &R);
+        CHECK_EQ_I(R.action, LD_BOOT); CHECK_EQ_I(R.tries, 1); CHECK(ram_is_swapped(set, z, sizeof tree_new));
+        fresh_812(set, parts[i], 0x22);                                  /* RGMII */
+        ld_run(&E, &R);
+        CHECK_EQ_I(R.action, LD_BOOT); CHECK_EQ_I(R.size, z + sizeof tree_rgmii); CHECK(memcmp(ram + z, tree_rgmii, sizeof tree_rgmii) == 0);
+        CHECK(untouched_outside(core + LD_STATE_OFF, core + LD_STATE_OFF + 4)); CHECK_EQ_I((int)S.bad, 0);
+        /* three starts nobody confirmed: the fourth gives up its own
+         * header, and nothing of the other set has been written */
+        for (m = 2; m <= LD_MAX_TRIES; m++) { qspisim_after_uboot(&S); ld_run(&E, &R); CHECK_EQ_I(R.action, LD_BOOT); }
+        qspisim_after_uboot(&S); ld_run(&E, &R);
+        CHECK_EQ_I(R.action, LD_RESET); CHECK_EQ_I(R.why, LD_W_TRIES); CHECK_EQ_I(word(core) == 0, 1);
+        CHECK(untouched_outside(core, core + LD_STATE_OFF + 4));
+    }
+    /* any other mode: nothing is started, back at the first start */
+    for (m = 0; m < 8; m++) if (m != 1 && m != 4) {
+        fresh_812(1, parts[0], m << 5 | 2);
+        ld_run(&E, &R);
+        CHECK_EQ_I(R.action, LD_RESET); CHECK_EQ_I(R.why, LD_W_NOIMAGE); CHECK(gave_up(LD_CORE_B));
+    }
+    /* the MX25L12833F */
+    fresh_812(1, parts[0], 0x22); S.id[0] = 0xC2; S.id[1] = 0x20; S.mx = 1; S.sr1 = 0x40;
+    ld_run(&E, &R);
+    CHECK_EQ_I(R.action, LD_BOOT); CHECK_EQ_I(R.tries, 1); CHECK_EQ_I((int)S.bad, 0);
+    CHECK(untouched_outside(LD_CORE_B + LD_STATE_OFF, LD_CORE_B + LD_STATE_OFF + 4));
+    /* the EN25QH128A, which is not carried: back at the first start, with
+     * one sector of our own core erased and nothing else written */
+    fresh_812(1, parts[0], 0x22); S.id[0] = 0x1C; S.id[1] = 0x70;
+    ld_run(&E, &R);
+    CHECK_EQ_I(R.action, LD_RESET); CHECK_EQ_I(R.why, LD_W_FLASH); CHECK_EQ_I(word(LD_CORE_B) == 0xFFFFFFFFul, 1);
+    CHECK(untouched_outside(LD_CORE_B, LD_CORE_B + QSPI_SECTOR)); CHECK_EQ_I((int)S.bad, 0);
+    /* a board that is not in the list */
+    fresh_812(1, "9610005040A", 0x22);
+    ld_run(&E, &R); CHECK_EQ_I(R.action, LD_RESET); CHECK_EQ_I(R.why, LD_W_BOARD); CHECK_EQ_I(word(LD_CORE_B) == 0, 1);
+}
+#endif
+
 int main(void)
 {
+#ifdef V90D_HT812
+    test_ht812();
+#endif
     test_pieces(); test_shared_tests(); test_boots(0); test_boots(1); test_three_starts_then_stock(); test_bad_image();
     test_other_hardware(); test_flash_trouble(); test_not_from_flash(); test_count_order();
 #if LD_DTB_SWAP

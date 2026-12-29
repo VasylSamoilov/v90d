@@ -1,17 +1,19 @@
 #!/bin/sh
 # Write the list of what goes into the image's root file system, in the
 # format of the kernel's gen_init_cpio (CONFIG_INITRAMFS_SOURCE).
-#   fw/mkinitramfs.sh [debug] [dvf9919] > build/initramfs.list
+#   fw/mkinitramfs.sh [debug] [dvf9919] [ht812] > build/initramfs.list
 # "debug" adds a root shell on telnet and the bring-up tools. Never ship that.
 # "dvf9919" (make DVF9919=1) adds the probe of an HT802 on the DVF9919
 # (fw/probe/probe.sh), which does nothing on any other box. Without it the
 # list is what it always was.
+# "ht812" takes the flash tool built for the HT812.
 set -e
-debug=; dvf9919=
+debug=; dvf9919=; ht812=
 for a in "$@"; do
     case "$a" in
     debug) debug=1 ;;
     dvf9919) dvf9919=1 ;;
+    ht812) ht812=1 ;;
     *) echo "mkinitramfs.sh: unknown word $a" >&2; exit 1 ;;
     esac
 done
@@ -59,7 +61,7 @@ file /etc/confpack.sh $fw/confpack.sh 644 0 0
 file /etc/startgood.sh $fw/startgood.sh 644 0 0
 file /etc/quiet.sh $fw/quiet.sh 644 0 0
 file /usr/sbin/v90d $top/srv/build/v90d-arm 755 0 0
-file /usr/sbin/v90nv $fw/tools/v90nv.arm 755 0 0
+file /usr/sbin/v90nv $fw/tools/v90nv${ht812:+-ht812}.arm 755 0 0
 slink /etc/resolv.conf /tmp/resolv.conf 777 0 0
 LIST
 # the archive mode gateway (arch/), when it has been built

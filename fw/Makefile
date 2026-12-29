@@ -18,6 +18,9 @@
 #                   the HT802 file with a second loader in it, for HT802s on
 #                   the DVF9919, and the image with that board's probe in it
 #                   (fw/probe; the published release is built so; below)
+#   make release-ht812
+#                   build/release/v90d-ht812fw.bin, for the HT812; it is not
+#                   part of make release (below)
 #   make tools      the helpers; make test-v90nv, make test-release: the tests
 #   make test-host  the tests of those that run on the build machine alone
 #                   (no toolchain, no qemu; the top level's make check-host)
@@ -82,6 +85,12 @@ tools/v90nv.host: $(NV_DEP)
 tools/v90nv.arm: $(NV_DEP)
 	$(CROSS)gcc $(NV_FLAGS) -Os -static -o $@ $(NV_SRC)
 	$(CROSS)strip $@
+# the same with the HT812's boards and firmware file
+tools/v90nv-ht812.host: $(NV_DEP)
+	cc $(NV_FLAGS) -DV90D_HT812 -O2 -o $@ $(NV_SRC)
+tools/v90nv-ht812.arm: $(NV_DEP)
+	$(CROSS)gcc $(NV_FLAGS) -DV90D_HT812 -Os -static -o $@ $(NV_SRC)
+	$(CROSS)strip $@
 
 tools: tools/v90nv.host tools/v90nv.arm
 	$(CROSS)gcc -Os -static -Wall -o tools/peek.arm tools/peek.c
@@ -93,7 +102,7 @@ tools: tools/v90nv.host tools/v90nv.arm
 # what goes into the image besides the kernel: built first, so that an image
 # never carries a flash tool or a daemon older than its sources
 .PHONY: parts
-parts: tools/v90nv.arm build/v90d.bbs.gz
+parts: tools/v90nv$(if $(HT812),-ht812).arm build/v90d.bbs.gz
 	$(MAKE) -s -C ../srv v90d-arm
 	$(MAKE) -s -C ../arch v90arch-arm
 
@@ -112,10 +121,11 @@ kernel: parts
 	./kernel/apply.sh $(LINUX)
 	cmp -s kernel/ht802_defconfig $(LINUX)/arch/arm/configs/ht802_defconfig || \
 	  cp kernel/ht802_defconfig $(LINUX)/arch/arm/configs/ht802_defconfig
-	./mkinitramfs.sh $(if $(DEBUG),debug) $(if $(DVF9919),dvf9919) > $(LIST).part
+	./mkinitramfs.sh $(if $(DEBUG),debug) $(if $(DVF9919),dvf9919) $(if $(HT812),ht812) > $(LIST).part
 	@if cmp -s $(LIST).part $(LIST); then rm -f $(LIST).part; else mv $(LIST).part $(LIST); fi
 	$(KMAKE) ht802_defconfig
 	$(LINUX)/scripts/config --file $(KOUT)/.config --set-str INITRAMFS_SOURCE "$(LIST)"
+	$(if $(HT812),$(LINUX)/scripts/config --file $(KOUT)/.config -e MTD_DVF99_QSPI_MX25)
 	$(if $(KARGS),$(LINUX)/scripts/config --file $(KOUT)/.config --set-str CMDLINE "$(KARGS)" -d CMDLINE_FROM_BOOTLOADER -e CMDLINE_EXTEND)
 	$(KMAKE) olddefconfig
 	$(KMAKE) -j$$(nproc) zImage dtbs
@@ -239,6 +249,39 @@ release: loader tools/v90nv.host $(if $(ALLOW_DEBUG),,release-image)
 	  r=$$?; rm -f $(REL)/box.bin $(REL)/box.uimage; exit $$r
 	@ls -l $(REL_FILE) $(REL_FILE801) $(REL_FILE813)
 	@tools/roomleft.sh $(REL_UIMAGE802) $(REL_UIMAGE801) $(REL_UIMAGE813)
+
+# The HT812 (boards 9610005015A and 9610005015B, DVF9919; BOARDS.md). Its
+# firmware file is named ht81x and has one core. Its system image has its own
+# flash tool (its boards and its file) and its own kernel (one more flash
+# chip), and its loader carries two device trees, one for each mode of the
+# Ethernet MAC (loader/boot.h, ld_pick_tree).
+REL_FILE812   := $(REL)/v90d-ht812fw.bin
+REL_ZIMAGE812 := $(REL)/v90d-ht812.zimage
+REL_UIMAGE812 := $(REL)/v90d-ht812.uimage
+DTB812        := $(KOUT)/arch/arm/boot/dts/dspg/dvf99-ht812.dtb
+DTB812GMII    := $(KOUT)/arch/arm/boot/dts/dspg/dvf99-ht812-gmii.dtb
+MK812         := $(MAKE) -s -C loader SOC=dvf9919 HT812=1
+.PHONY: release-ht812
+release-ht812: tools/v90nv-ht812.host
+	@mkdir -p $(REL)
+	$(MAKE) kernel HT812=1 DEBUG= DVF9919= KARGS= LIST=$(CURDIR)/$(REL)/initramfs-ht812.list
+	tools/test_ht812_tree.sh $(KOUT)/scripts/dtc/dtc $(DTB9919) $(DTB812) $(DTB812GMII)
+	cat $(KOUT)/arch/arm/boot/zImage $(DTB812) > $(REL_ZIMAGE812)
+	$(MK812) DTB=$(DTB812) DTB_RGMII=$(DTB812GMII)
+	@printf 'v90d: this partition is not used. It is here because the stock boot\nloader only starts a set whose third part names the other two.\n' > $(REL)/prog.txt
+	python3 tools/mkuimage.py $(REL_ZIMAGE812) $(REL_UIMAGE812) $(VERSION) ht812
+	python3 tools/mkgsfw.py build -o $(REL_FILE812) --model ht81x --version $(REL_VERSION) \
+	    --core loader/build/ht812/loader.uimage --base $(REL_UIMAGE812) --prog $(REL)/prog.txt
+	python3 tools/mkgsfw.py verify $(REL_FILE812) --model ht81x
+	python3 tools/mkgsfw.py verify $(REL_FILE812) --model ht81x --cpu '' --generation 0 --required-bits 0000:0000:0000:000f
+	@python3 tools/mkgsfw.py extract $(REL_FILE812) $(REL)/flash-ht812 > /dev/null
+	for t in $(DTB812) $(DTB812GMII); do \
+	  $(MK812) release-test DTB=$$t CORE=$(CURDIR)/$(REL)/flash-ht812/ht81xcore.bin \
+	    BASE=$(CURDIR)/$(REL)/flash-ht812/ht81xbase.bin ZIMAGE=$(CURDIR)/$(REL_ZIMAGE812) || exit 1; done
+	$(MAKE) -s -C loader build/flash_decide_ht812
+	V90NV=$(CURDIR)/tools/v90nv-ht812.host python3 tools/test_ht812.py $(REL_FILE812) $(REL_UIMAGE812)
+	@ls -l $(REL_FILE812)
+	@tools/roomleft.sh $(REL_UIMAGE812)
 
 # the running system's flash tool: the plain commands, and what it does to a
 # box (where, confirm, to-stock, upgrade, settings, the web page's two

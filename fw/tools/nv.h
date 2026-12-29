@@ -40,7 +40,15 @@
 /* the HT80x models, each with its own image. An image names itself
  * "v90d MODEL VERSION" (mkuimage.py); nv_uimage_check takes any of these
  * models, and `upgrade` writes only the one that matches this box (nvboot). */
+#ifdef V90D_HT812
+#define NV_MODELS     { "ht802", "ht801", "ht813", "ht812" }
+/* The names the models' firmware files use for the parts in them. The
+ * HT812 and the HT814 share one firmware file, whose parts are "ht81x". */
+#define NV_FILE_NAMES { "ht802", "ht801", "ht813", "ht81x" }
+#else
 #define NV_MODELS     { "ht802", "ht801", "ht813" }
+#define NV_FILE_NAMES NV_MODELS
+#endif
 
 enum { NV_OK = 0, NV_E_IO = -1, NV_E_RANGE = -2, NV_E_VERIFY = -3 };
 

@@ -14,6 +14,9 @@ typedef struct {
     int      busy;
     uint8_t  id[3];
     int      need_qe;           /* Winbond/GD: 0x38 enters QPI only once the QE bit (SR2 bit 1) is set */
+    int      mx;                /* Macronix: 0x35 enters QPI once QE (SR1 bit 6) is set; in QPI id 0xAF, read 0xEB */
+    uint8_t  sr1;               /* its status register 1 without the two lowest bits */
+    int      rsten;             /* the last command was reset enable */
     uint8_t  sr2;               /* status register 2 (the QE bit lives here) */
     int      stuck;             /* controller never idle */
     uint32_t prot_lo, prot_hi;  /* block protection over [lo, hi): erase/program ignored */

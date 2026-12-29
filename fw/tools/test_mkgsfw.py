@@ -162,6 +162,18 @@ class Ours(unittest.TestCase):
         lacks_bit = G.parse(ours(model='ht801', bits=(0, 0, 0, 0x7FFF)))[0]
         self.assertIn('bits', ' / '.join(G.verify(lacks_bit, HT801)))
 
+    def test_for_the_ht812(self):
+        # one core, for the DVF9919, under the plain name; base and prog for any
+        c = G.parse(ours(model='ht81x', cpu=None))[0]
+        self.assertEqual([f.name for f in c.files], ['ht81xcore.bin', 'ht81xbase.bin', 'ht81xprog.bin'])
+        self.assertEqual((c.bits, c.mask, c.generation), ((0, 0, 0, 0xFFFF), 1, 1))
+        self.assertEqual([(f.open().model_key, f.open().cpu) for f in c.files],
+                         [(0xFD22, 'dvf9919'), (0xFD22, 'any'), (0xFD22, 'any')])
+        for cpu, gen in (('', 0), ('dvf9919', 1)):
+            dev = G.Device(model='ht81x', cpu=cpu, generation=gen, required_bits=(0, 0, 0, 0x000F), model_key=0xFD22)
+            self.assertEqual(G.verify(c, dev), [])
+        self.assertIn('name', ' / '.join(G.verify(c, HT802)))
+
     def test_for_the_ht813(self):
         # as in the HT813's stock 1.0.19.6: model key 0xFD23, bits 0x007F, and
         # mask 0, generation 0 and no cpu text in the directory and every header

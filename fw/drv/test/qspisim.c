@@ -36,7 +36,7 @@ static void buf_put(qspisim *s, unsigned base, unsigned i, uint8_t v)
 
 static uint8_t status(qspisim *s)
 {
-    uint8_t v = (uint8_t)((s->busy > 0 ? 1 : 0) | (s->wel ? 2 : 0));
+    uint8_t v = (uint8_t)(s->sr1 | (s->busy > 0 ? 1 : 0) | (s->wel ? 2 : 0));
     if (s->busy > 0 && --s->busy == 0) s->wel = 0;      /* the chip drops WEL when the operation ends */
     return v;
 }
@@ -56,7 +56,17 @@ static void aux(qspisim *s, uint32_t cmd)
     /* in QPI everything travels on four lines */
     if (s->qpi && ((n && (cmd & (1ul << 13)) && ((t >> 8) & 3) != 2) || (n && (cmd & (1ul << 14)) && ((t >> 6) & 3) != 2))) { s->bad++; return; }
     if (s->busy > 0 && op != 0x05) { s->bad++; return; }   /* only status may be read while busy */
+    if (op == 0x99) { if (type != 9 || !s->rsten) s->bad++; else { s->qpi = 0; s->wel = 0; } s->rsten = 0; return; }
+    s->rsten = op == 0x66;
+    if (s->mx) switch (op) {                /* where this chip's commands differ */
+    case 0x9F: if (s->qpi) { s->bad++; return; } break;
+    case 0xAF: if (!s->qpi || type != 9) s->bad++; for (i = 0; i < n; i++) buf_put(s, R_FRD, i, i < 3 ? s->id[i] : 0); return;
+    case 0x35: if (type != 9 || s->qpi || !(s->sr1 & 0x40)) s->bad++; else s->qpi = 1; return;
+    case 0x01: if (type != 6 || !s->wel || n != 1) { s->bad++; return; } s->sr1 = buf_get(s, R_FWD, 0) & 0xFC; s->status_writes++; s->busy = s->busy_polls; return;
+    case 0x31: case 0x38: case 0x50: case 0xC0: s->bad++; return;
+    }
     switch (op) {
+    case 0x66: if (type != 9) s->bad++; break;
     case 0x9F: if (type != 9 || !(cmd & (1ul << 13))) s->bad++; for (i = 0; i < n; i++) buf_put(s, R_FRD, i, i < 3 ? s->id[i] : 0); break;
     case 0x05: if (type != 5) s->bad++; buf_put(s, R_FRD, 0, status(s)); break;
     case 0x06: if (type != 9) s->bad++; s->wel = 1; break;
@@ -96,7 +106,7 @@ static void sim_wr(void *ctx, unsigned reg, uint32_t v)
 }
 static int window_reads(qspisim *s)
 {
-    return s->qpi ? ((REG(s, R_RDTRSTP) == 0x0008362A || REG(s, R_RDTRSTP) == 0x0008262A) && REG(s, R_RDCMD) == 0x0B) : 0;
+    return s->qpi ? ((REG(s, R_RDTRSTP) == 0x0008362A || REG(s, R_RDTRSTP) == 0x0008262A) && REG(s, R_RDCMD) == (s->mx ? 0xEBu : 0x0Bu)) : 0;
 }
 static void sim_win_read(void *ctx, uint32_t off, uint8_t *buf, uint32_t n)
 {

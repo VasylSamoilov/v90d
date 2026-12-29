@@ -27,6 +27,11 @@
 #define QSPI_PAGE     256u
 #define QSPI_MAX_ALLOW 8        /* the kernel's list has seven (dvf99-ht802.dts) */
 
+/* the Macronix MX25L12833F: only in the HT812's own file */
+#if defined(V90D_HT812) || defined(CONFIG_MTD_DVF99_QSPI_MX25)
+#define QSPI_MX25     1
+#endif
+
 typedef struct {
     uint32_t (*rd)(void *ctx, unsigned reg);            /* controller registers */
     void     (*wr)(void *ctx, unsigned reg, uint32_t v);
@@ -51,7 +56,8 @@ enum {
     QSPI_CHIP_EON,              /* EN25QX128A: QPI by the 0x38 command alone */
     QSPI_CHIP_WINBOND,          /* W25Q128FV: quad-enable in SR2, then 0x38, then set read params */
     QSPI_CHIP_GD,               /* GD25Q128: quad-enable in SR2, then 0x38 */
-    QSPI_CHIP_N25Q              /* Micron N25Q128: quad and dummy in the (enhanced) volatile config registers */
+    QSPI_CHIP_N25Q,             /* Micron N25Q128: quad and dummy in the (enhanced) volatile config registers */
+    QSPI_CHIP_MX25              /* MX25L12833F: quad-enable in SR1, then 0x35; in QPI its id is 0xAF and its read 0xEB */
 };
 
 typedef struct {

@@ -509,6 +509,8 @@ output.
 | HT801 V1.0A | `9610003610A` | 1 | **Confirmed by its owner** (a V.90 call) |
 | HT801 V1.1A | `9610003611A` | 1 | runs v90d from flash; no dial-up call yet |
 | HT801 V3.0A | `9610003630A` | 1 | **Confirmed by its owner** (issue #75) |
+| HT812 V1.5B | `9610005015B` | 2 | **Tested** (V.34, V.90 and V.92 calls) |
+| HT812 V1.5A | `9610005015A` | 2 | **Accepted by the loader, untested** |
 | HT813 | `9610006311A` | 1 (and an FXO dial-out line) | runs v90d from flash; bring-up |
 | HT813 V1.1E | `9610006311E` | 1 (and an FXO dial-out line) | starts v90d (issue #139); phone jack, LINE jack and calls untested |
 | Obihai OBi200 (hardware 1.4) | (none) | 1 | **Tested** |
@@ -594,7 +596,8 @@ board call.
 
 Download the file for your box from the releases page and see
 [FLASHING.md](FLASHING.md): `v90d-ht801fw.bin` for an HT801, `v90d-ht802fw.bin`
-for an HT802, `v90d-ht813fw.bin` for an HT813, and `v90d-obi200.fw` for an
+for an HT802, `v90d-ht812fw.bin` for an HT812 (its stock page wants the name
+`ht81xfw.bin`), `v90d-ht813fw.bin` for an HT813, and `v90d-obi200.fw` for an
 OBi200 (see [fw/obi/README.md](fw/obi/README.md)). In short: log in to the stock web page, wait two
 minutes after the box has started, upload the file on the firmware upload
 page, wait three minutes. The box comes back on the same address with the
@@ -609,6 +612,7 @@ bison) is enough.
 ```
 sh fw/setup.sh          # fetches libv90modem, the cross toolchain, Linux, busybox, OpenVPN and mbed TLS (checked by SHA-256) and builds them
 make -C fw release      # fw/build/release/: v90d-ht801fw.bin, v90d-ht802fw.bin, v90d-ht813fw.bin
+make -C fw release-ht812 # fw/build/release/v90d-ht812fw.bin, the HT812's file
 ```
 
 Tests (no box needed):

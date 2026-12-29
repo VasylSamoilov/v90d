@@ -202,7 +202,10 @@ static int dvf99_qspi_probe(struct platform_device *pdev)
 	{
 		static const char *const names[] = {
 			"unknown", "EON EN25QX128A", "Winbond W25Q128FV",
-			"GigaDevice GD25Q128", "Micron N25Q128"
+			"GigaDevice GD25Q128", "Micron N25Q128",
+#ifdef QSPI_MX25
+			"Macronix MX25L12833F",
+#endif
 		};
 		int c = d->q.chip;
 

@@ -33,6 +33,16 @@ enum { R_CFG = 0x000, R_STS = 0x008, R_ISR = 0x00C, R_IER = 0x010, R_ICR = 0x014
 #define CMD_WRVCR   (0x81ul | (6ul << 8) | CMD_OUT)
 #define CMD_RDEVCR  (0x65ul | (5ul << 8) | CMD_IN)
 #define CMD_WREVCR  (0x61ul | (6ul << 8) | CMD_OUT)
+#ifdef QSPI_MX25
+/* Macronix MX25L12833F, datasheet PM2517 rev. 1.0, tables 5, 7 and 10 */
+#define CMD_EQIO    (0x35ul | (9ul << 8))               /* enter QPI */
+#define CMD_QPIID   (0xAFul | (9ul << 8) | CMD_IN)      /* read the id in QPI, where the chip does not know 0x9F */
+#define CMD_RSTEN   (0x66ul | (9ul << 8))               /* reset enable, then */
+#define CMD_RST     (0x99ul | (9ul << 8))               /* reset: every chip listed is back on one line */
+#define V_RDCMD_MX  0x000000EBul                        /* the only read in QPI: 6 dummy clocks by default */
+#define MX_SR_QE    0x40u                               /* quad enable: bit 6 of the status register */
+#define MX_SR_KEEP  0xFCu                               /* write disable, quad enable and block protection */
+#endif
 #define SR_BUSY     0x01u
 #define SR_WEL      0x02u
 /* the values the unit's own software runs the chip with (read from it) */
@@ -119,7 +129,10 @@ static const struct { uint8_t id[3]; int chip; uint32_t rdtrstp; } CHIPS[] = {
     { { 0xEF, 0x40, 0x18 }, QSPI_CHIP_WINBOND, V_RDTRSTP },     /* W25Q128FV */
     { { 0xEF, 0x60, 0x18 }, QSPI_CHIP_WINBOND, V_RDTRSTP },     /* W25Q128FV (QPI id) */
     { { 0xC8, 0x40, 0x18 }, QSPI_CHIP_GD,      V_RDTRSTP_GD },  /* GD25Q128 */
-    { { 0x20, 0xBA, 0x18 }, QSPI_CHIP_N25Q,    V_RDTRSTP }      /* N25Q128A */
+    { { 0x20, 0xBA, 0x18 }, QSPI_CHIP_N25Q,    V_RDTRSTP },     /* N25Q128A */
+#ifdef QSPI_MX25
+    { { 0xC2, 0x20, 0x18 }, QSPI_CHIP_MX25,    V_RDTRSTP },     /* MX25L12833F */
+#endif
 };
 
 /* read the JEDEC id on `lines` and set q->chip / q->rdtrstp; QSPI_CHIP_NONE
@@ -129,7 +142,11 @@ static int identify(qspi_t *q, uint32_t lines)
 {
     uint8_t id[3];
     unsigned i;
+#ifdef QSPI_MX25
+    int r = aux(q, lines, lines == TR_QUAD && q->chip == QSPI_CHIP_MX25 ? CMD_QPIID : CMD_RDID, 0, 0, id, 3);
+#else
     int r = aux(q, lines, CMD_RDID, 0, 0, id, 3);
+#endif
     if (r != QSPI_OK) return r;
     for (i = 0; i < sizeof CHIPS / sizeof CHIPS[0]; i++)
         if (id[0] == CHIPS[i].id[0] && id[1] == CHIPS[i].id[1] && id[2] == CHIPS[i].id[2]) {
@@ -168,6 +185,9 @@ static void controller_setup(qspi_t *q)
     WR(q, R_CFG, V_CFG);
     WR(q, R_CSTIMING, V_CSTIMING);
     WR(q, R_RDTRSTP, q->rdtrstp); WR(q, R_RDCMD, V_RDCMD);
+#ifdef QSPI_MX25
+    if (q->chip == QSPI_CHIP_MX25) WR(q, R_RDCMD, V_RDCMD_MX);
+#endif
     WR(q, R_PPTRSTP, V_PPTRSTP); WR(q, R_PPCMD, V_PPCMD);
     WR(q, R_MEMADD, V_MEMADD);
 }
@@ -228,6 +248,19 @@ static int chip_enable(qspi_t *q)
         v = (uint8_t)((v & ~(1u << 7)) | (1u << 6));  /* quad on (bit 7 = 0), dual off (bit 6 = 1): now QPI */
         if ((r = aux(q, TR_SINGLE, CMD_WREN, 0, 0, 0, 0)) != QSPI_OK) return r;
         return aux_out(q, TR_SINGLE, CMD_WREVCR, &v, 1);
+#ifdef QSPI_MX25
+    case QSPI_CHIP_MX25:
+        /* these bits keep their value without power, so they are written
+         * only when they differ: quad on, no block protected */
+        if ((r = aux(q, TR_SINGLE, CMD_RDSR, 0, 0, &v, 1)) != QSPI_OK) return r;
+        if ((v & MX_SR_KEEP) != MX_SR_QE) {
+            v = MX_SR_QE;
+            if ((r = aux(q, TR_SINGLE, CMD_WREN, 0, 0, 0, 0)) != QSPI_OK) return r;
+            if ((r = aux_out(q, TR_SINGLE, CMD_WRSR, &v, 1)) != QSPI_OK) return r;
+            if ((r = wait_ready_single(q)) != QSPI_OK) return r;
+        }
+        return aux(q, TR_SINGLE, CMD_EQIO, 0, 0, 0, 0);
+#endif
     }
     return QSPI_E_ID;
 }
@@ -238,6 +271,14 @@ int qspi_init(qspi_t *q, const qspi_io *io)
     q->io = *io; q->ready = 0; q->nallow = 0; q->retries = 0;
     q->chip = QSPI_CHIP_NONE; q->rdtrstp = V_RDTRSTP;   /* defaults until identified */
     controller_setup(q);
+#ifdef QSPI_MX25
+    /* A Macronix chip in QPI does not answer the four-line id read below. The
+     * loader leaves the chip in QPI for the kernel, so the chip is first
+     * put back on one line; a chip that is there already does not hear this. */
+    if ((r = aux(q, TR_QUAD, CMD_RSTEN, 0, 0, 0, 0)) != QSPI_OK) return r;
+    if ((r = aux(q, TR_QUAD, CMD_RST, 0, 0, 0, 0)) != QSPI_OK) return r;
+    q->io.udelay(q->io.ctx, 100);
+#endif
     /* After U-Boot the chip listens on one line; after the stock system (a
      * RAM boot) on four. Ask on one line first and, if we know it, turn on
      * QPI the way that chip needs. If the one-line id is unknown the chip may

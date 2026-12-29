@@ -8,7 +8,7 @@ upgrade works").
     mkgsfw.py verify FILE [--model ht802] [--cpu dvf9918] [--generation 1]
                           [--required-bits 0000:0000:0000:0000] [--model-key K] [--quick]
     mkgsfw.py build -o OUT --version A.B.C.D --core F --base F --prog F
-                          [--model ht802|ht801|ht813] [--cpu dvf9918] [--bits B] [--model-key K]
+                          [--model ht802|ht801|ht813|ht81x] [--cpu dvf9918] [--bits B] [--model-key K]
                           [--core-dvf9919 F]
     mkgsfw.py extract FILE DIR          every file as it would stand in flash
     mkgsfw.py part -o OUT --kind core|base|prog --version A.B.C.D [--counter N] IN
@@ -49,11 +49,14 @@ STOCK_BITS = (0, 0, 0, 0x7FFF)  # hardware bits of the 1.0.65 files: every board
 # model -> (model key, hardware bits), as in each model's stock files
 MODELS = {'ht802': (0xFD21, (0, 0, 0, 0x7FFF)),
           'ht801': (0xFD20, (0, 0, 0, 0xFFFF)),
-          'ht813': (0xFD23, (0, 0, 0, 0x007F))}
+          'ht813': (0xFD23, (0, 0, 0, 0x007F)),
+          'ht81x': (0xFD22, (0, 0, 0, 0xFFFF))}     # HT812 and HT814
 # model -> (mask, generation, cpu text) of its stock files where they are not
 # the HT80x's (1, 1, "dvf9918"): the HT813's 1.0.19.6 carries mask 0,
-# generation 0 and no cpu text, in the directory and in every header
-LAYOUT = {'ht813': (0, 0, '')}
+# generation 0 and no cpu text, in the directory and in every header; the
+# 1.0.65 files of the HT812 and HT814 are for the DVF9919 alone, and their
+# base and prog say "any"
+LAYOUT = {'ht813': (0, 0, ''), 'ht81x': (1, 1, 'dvf9919')}
 DEFAULT_LAYOUT = (1, 1, 'dvf9918')
 
 
@@ -471,7 +474,7 @@ def build(files, model, version, cpu=None, bits=None, mask=None, generation=None
     names = ['%s%s%s.bin' % (model, kind, '.' + proc if proc else '') for kind, proc in parts]
     if len(set(names)) != len(names):
         raise ValueError('the same file twice')
-    shared = any(proc for _, proc in parts)
+    shared = any(proc for _, proc in parts) or cpu0 == ALT_CPU
     v = version_int(version)
     when = _when(when)
     d = bytearray(DIR_LEN)

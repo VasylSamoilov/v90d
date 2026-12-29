@@ -8,4 +8,12 @@ ld_dtb:
 	.incbin	LD_DTB_FILE
 	.globl	ld_dtb_end
 ld_dtb_end:
+#ifdef LD_DTB_RGMII_FILE
+	.balign	8
+	.globl	ld_dtb_rgmii
+ld_dtb_rgmii:
+	.incbin	LD_DTB_RGMII_FILE
+	.globl	ld_dtb_rgmii_end
+ld_dtb_rgmii_end:
+#endif
 	.section .note.GNU-stack,"",%progbits
