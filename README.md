@@ -491,6 +491,43 @@ modulation (`V90`, `V34`, `V32`, `V22BIS`, ...), and `/LAPM` with
 control reads `CONNECT 19200/V34`. Results so far are in [BOARDS.md](BOARDS.md) (the HT813): V.90
 at about 40 000 bit/s down when dialling v90d on another box.
 
+## A phone port as a modem for your computer
+
+A program that answers calls through a modem on a serial port (a bulletin
+board, a terminal program, a PPP server of your own) can have a phone port of
+the box for that modem. It is **off until you turn it on**: under Phone Lines,
+give the port a TCP port (Serial port (RFC 2217); each phone port has its own,
+`serial_port` in `[line]` and `[line2]`). Connect to it as to the dial-out
+modem's telnet port above: with a virtual COM port driver that speaks RFC 2217,
+with `rfc2217://192.168.1.2:2301` in pyserial, or with `telnet` to type the
+commands yourself.
+
+While a computer is connected, a call to the port's number rings there: `RING`
+and RI. The box does not answer it; the computer does, with `ATA`, or by itself
+after `ATS0=1`. Then come `CONNECT`, DCD and the call's data. `+++` and `ATH`
+or DTR off hang up, and so does closing the connection. The commands are those
+of the dial-out modem but for `ATD`, which is an error: the box cannot ring its
+phone ports. The port's settings are the most a call may have, and the
+commands can only take from them.
+**A computer that is connected and does not answer leaves the caller ringing.**
+
+With nobody connected the port works as without this setting. Boards, services
+and numbers with a service of their own are answered by the box as before,
+and so is every call on a port whose service is Saturn. One computer at a
+time on each port, only on the box's Ethernet, **with no password and not
+encrypted**: anyone on your network can connect, unless you give the
+Allowed IPs: up to 16 addresses or subnets,
+`serial_allow = 192.168.1.20, 192.168.2.0/24`. The box looks at the IP the
+connection comes from. An empty list is the box's own network: the subnet of its
+LAN address at that moment, so not an outside address that your router passes
+on, and nobody without a LAN address. A list that is not empty is all there is:
+name your own network too if it is to connect. Any other IP gets no answer at
+all and is not logged. A change counts for the next connection, and an IP that
+is no longer allowed (also because the box's address has changed) is
+disconnected when it has no call. The Status page shows which IP is connected
+and for how long, the line settings, the control lines as lights (RI is lit for
+as long as the line is ringing, pauses included) and the octets.
+
 ## What it is made of
 
 Linux, busybox and a C library are used as they are. Everything else in the

@@ -71,6 +71,11 @@ typedef enum {
     TEL_END_IDLE        /* idle timeout */
 } tel_end;
 
+/* Who answers a call that rings: the layer itself after cfg.rings, or the
+ * owner, who sets TEL_HAND_WAIT when the state becomes TEL_CONNECTING. It
+ * then rings until the caller gives up or the owner sets TEL_HAND_ANSWER. */
+enum { TEL_HAND_NONE = 0, TEL_HAND_WAIT, TEL_HAND_ANSWER };
+
 /* DTMF receiver: two blocks of 102 samples that agree make a digit */
 #define TEL_DTMF_N 102
 typedef struct {
@@ -108,6 +113,8 @@ typedef struct {
     int32_t   delay;            /* post-dial delay, samples */
     int       hold_answer;     /* owner is checking a dialed route */
     int       will_busy;
+    int       hand;             /* TEL_CONNECTING: TEL_HAND_* */
+    int       ring;             /* a burst of ringing tone is on (TEL_HAND_WAIT) */
     int32_t   sec;              /* samples into the current second of the call */
     uint32_t  call_s, idle_s;   /* seconds answered, seconds without activity */
     uint32_t  ph[2];            /* tone oscillators */

@@ -271,7 +271,7 @@ static const size_t ioffs[] = {
     O(port2.bell212a), O(port2.v23), O(port2.mnp), O(port2.hst), O(port2.v8), O(port2.opts), O(port2.line_tones),
     O(port2.busy_chance), O(port2.drop_mean_min), O(port2.session_limit_min), O(port2.idle_timeout_min),
     O(port2.service), O(port2.dc.server), O(port2.dc.port), O(port2.dc.prefixes), O(port2.dc_iwango),
-    O(port2.sat_match), O(port2.dc_now), O(port2.dc_lan), O(port2.dc_upnp),
+    O(port2.sat_match), O(serial_port), O(port2.serial_port), O(serial_allow[0]), O(port2.serial_allow[0]), O(port2.dc_now), O(port2.dc_lan), O(port2.dc_upnp),
     O(line_number), O(port2.line_number), O(admin_password), O(realm), O(dc.host), O(diag_url), O(diag_header),
     O(diag_token), O(radius_secret), O(tunnel_secret), O(users[0].name), O(services[0].number),
 };
@@ -310,7 +310,7 @@ static const char *const fields[] = {
     "mod_v92", "compression", "dreamcast_server", "dreamcast_host", "dreamcast_port", "dreamcast_prefixes",
     "dreamcast_now", "dreamcast_lan", "dreamcast_upnp", "dreamcast_iwango", "saturn_matchmaking", "update_check",
     "mod_x2", "mod_k56", "netstalgia", "add", "menu", "dns_relay", "ipv6", "webtv_server", "webtv_addr",
-    "fxo_raw_port", "fxo_rfc2217_port", "radius", "radius_server", "radius_port", "radius_secret", "radius_timeout",
+    "fxo_raw_port", "fxo_rfc2217_port", "serial_port", "serial_allow", "radius", "radius_server", "radius_port", "radius_secret", "radius_timeout",
     "radius_tries", "radius_require_message_authenticator", "v42", "v42bis", "mod_bell103", "mod_bell212a",
     "mod_v23", "mnp", "mod_hst", "v8", "tx_level", "diag_upload_url", "diag_token_header", "diag_upload_token",
     "diag_token_clear", "diag_auto", "diag_full", "diag_form", "startup_recording2", "daily", "daily_form",

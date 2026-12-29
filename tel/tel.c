@@ -124,7 +124,7 @@ int tel_dtmf_rx(tel_dtmf *d, int16_t x)
 }
 
 /* ---- the line ---- */
-static void go(tel_t *t, tel_state s) { t->state = s; t->t = 0; t->ph[0] = t->ph[1] = 0; }
+static void go(tel_t *t, tel_state s) { t->state = s; t->t = 0; t->ph[0] = t->ph[1] = 0; t->hand = TEL_HAND_NONE; t->ring = 0; }
 
 void tel_init(tel_t *t, const tel_cfg *cfg)
 {
@@ -349,7 +349,7 @@ int16_t tel_tick(tel_t *t, int offhook, int16_t rx)
         }
         if (ring_at < 0) break;
         if (t->will_busy) { t->was_busy = 1; go(t, TEL_BUSY); break; }
-        if (t->cfg.rings <= 0 ||
+        if (t->hand ? t->hand == TEL_HAND_ANSWER : t->cfg.rings <= 0 ||
             ring_at >= (int32_t)t->cfg.rings * MS(r->on_ms + r->off_ms) - MS(r->off_ms)) {
             t->answered++; t->answered_this = 1;
             t->call_s = t->idle_s = 0; t->sec = 0;
@@ -357,6 +357,7 @@ int16_t tel_tick(tel_t *t, int offhook, int16_t rx)
             break;
         }
         out = cadence(t, r, ring_at);
+        t->ring = t->hand && ring_at % MS(r->on_ms + r->off_ms) < MS(r->on_ms);
         break;
     }
     case TEL_ANSWERED:

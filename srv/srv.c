@@ -985,6 +985,59 @@ static void apply_route(srv_t *s, const cfg_service_t *e)
     }
 }
 
+/* What the number dialled is for. override: dc_override's answer; route:
+ * cfg_route's, or NULL. */
+enum { NUM_OWN, NUM_ROUTE, NUM_BBS, NUM_SVC, NUM_PROTOWEB, NUM_ACTS };
+static int number_kind(const srv_t *s, int override, const cfg_service_t *route)
+{
+    const cfg_t *c = &s->cfg;
+    const char *d = s->tel.dialed;
+    char board[BBS_NUMBER_LEN + 1];
+    /* a WebTV port: every call is the box's, whatever it dialled */
+    if (override >= 0 || webtv_here(s) || own_number(c, d)) return NUM_OWN;
+    if (bbs_number(d, board) != BBS_NUM_NONE) return NUM_BBS;    /* a terminal program for a bulletin board */
+    if (srv_svc_number(s, d)) return NUM_SVC;                    /* straight to a service ([services]) */
+    if (route && route->mode >= CFG_SVC_PPP && !for_link(c)) return NUM_ROUTE;
+    /* the port's dial-up connection, with the archive */
+    if (protoweb_here(s) && cfg_svc_number_match(SRV_PROTOWEB, d)) return NUM_PROTOWEB;
+    /* ACTS's own terms, octets at the line's rate */
+    if (acts_here(s) && cfg_svc_number_match(SRV_ACTS, d)) return NUM_ACTS;
+    return NUM_OWN;
+}
+
+void srv_set_host(srv_t *s, int on)
+{
+    s->host_there = on;
+    if (!on && s->host == SRV_HOST_CALLING) { s->host = SRV_HOST_NONE; s->tel.hand = TEL_HAND_NONE; }
+}
+int srv_host(const srv_t *s) { return s->host; }
+int srv_host_ringing(const srv_t *s) { return s->tel.ring; }
+
+int srv_host_answer(srv_t *s, void (*narrow)(void *ctx, dce_cfg_t *c), void *ctx)
+{
+    if (s->host != SRV_HOST_CALLING) return -1;
+    s->host_narrow = narrow; s->host_ctx = ctx;
+    s->host = SRV_HOST_UP;
+    s->tel.hand = TEL_HAND_ANSWER;
+    return 0;
+}
+
+void srv_host_hangup(srv_t *s)
+{
+    if (s->in_call) srv_hangup(s);
+    else if (s->host == SRV_HOST_UP) { s->host = SRV_HOST_NONE; (void)tel_end_unanswered(&s->tel); }
+}
+
+/* the call that begins to ring is one for the computer on the port */
+static void host_offer(srv_t *s, const cfg_service_t *route)
+{
+    int override = dc_override(&s->cfg, s->tel.dialed, NULL);
+    if (!s->host_there || s->tel.will_busy || for_link(&s->cfg) || fax_dialed(s) || override != DC_DEFAULT ||
+        number_kind(s, override, route) != NUM_OWN) return;
+    s->host = SRV_HOST_CALLING;
+    s->tel.hand = TEL_HAND_WAIT;
+}
+
 /* Reject an incomplete console command or an unavailable exact mode. */
 static void reject_call(srv_t *s)
 {
@@ -1239,7 +1292,7 @@ static void call_over(srv_t *s)
     linerep_end(&s->linerep, &s->report, &s->status, &s->dce, &s->ds);
     heavy_release(s);
     callspec_end(&s->spec);
-    s->in_call = 0;
+    s->in_call = 0; s->host = SRV_HOST_NONE;
 }
 
 /* the fax number was dialled: the port's fax machine answers */
@@ -1271,7 +1324,9 @@ static void call_start(srv_t *s)
     const cfg_t *c = &s->cfg;
     const cfg_service_t *route = s->originate ? NULL : cfg_route(c, s->tel.dialed, NULL);
     int override = s->originate ? DC_DEFAULT : dc_override(c, s->tel.dialed, NULL);
-    int bbs, svc, acts, webtv_tf, other; char board[BBS_NUMBER_LEN + 1];
+    int host = s->host == SRV_HOST_UP;
+    int kind = s->originate ? NUM_OWN : number_kind(s, override, route);
+    int bbs = kind == NUM_BBS, svc = kind == NUM_SVC, acts = kind == NUM_ACTS, webtv_tf;
     s->dc_remote = 0;
     s->link = SATURN_NONE;
 #ifdef V90M_HAS_V32_START
@@ -1283,27 +1338,15 @@ static void call_start(srv_t *s)
     s->call_start = s->clock; s->call_s = 0; s->ppp_up_once = 0; s->ppp_from_s = 0;
     s->fax_call = s->protoweb = s->webtv = 0;
     if (fax_dialed(s)) { fax_start(s); return; }
-    /* a WebTV port: every call is the box's, whatever it dialled */
-    s->webtv = webtv_here(s);
-    /* a number of something else than the port's own service */
-    other = override < 0 && !s->webtv && !own_number(c, s->tel.dialed);
-    /* a terminal program for a bulletin board (bbs.h) */
-    bbs = other && bbs_number(s->tel.dialed, board) != BBS_NUM_NONE;
-    /* a number that connects straight to a service ([services]) */
-    svc = other && !bbs && srv_svc_number(s, s->tel.dialed);
-    if (other && !bbs && route && route->mode >= CFG_SVC_PPP && !for_link(c)) {
-        other = 0;
-        if (s->tunnel_call) s->link = SRV_LINK_L2TP;
-    }
-    /* the PROTOWEB number: the port's dial-up connection, with the archive */
-    s->protoweb = other && !bbs && !svc && protoweb_here(s) && cfg_svc_number_match(SRV_PROTOWEB, s->tel.dialed);
+    s->webtv = webtv_here(s) && !host;
+    if (kind == NUM_ROUTE && s->tunnel_call) s->link = SRV_LINK_L2TP;
+    s->protoweb = kind == NUM_PROTOWEB;
     /* WebTV's two 800 numbers (srv.h), V.34 at most: the toll-free one of a
      * box with no TellyScript, and 1-800-WEBTV-00; the 56K number 484 is not */
     webtv_tf = s->webtv && (cfg_svc_number_match(SRV_WEBTV_TF, s->tel.dialed)
                             || cfg_svc_number_match(SRV_WEBTV, s->tel.dialed));
-    /* the time service (SRV_ACTS): ACTS's own terms, octets at the line's rate */
-    acts = other && !bbs && !svc && !s->protoweb && acts_here(s) && cfg_svc_number_match(SRV_ACTS, s->tel.dialed);
-    if (bbs) s->link = SRV_LINK_BBS;
+    if (host) s->link = SRV_LINK_HOST;
+    else if (bbs) s->link = SRV_LINK_BBS;
     else if (svc) s->link = SRV_LINK_SVC;
     else if (acts) s->link = SRV_LINK_ACTS;
     else if (!s->originate && for_console(c)) {
@@ -1315,10 +1358,14 @@ static void call_start(srv_t *s)
         if ((s->link == SATURN_MATCH_WAIT || s->link == SATURN_MATCH_CALL) && !c->sat_match) s->link = SATURN_NONE;
         if (s->link == SATURN_NONE) { reject_call(s); return; }
     }
-    bbs |= svc;             /* from here on: a call that carries octets */
+    bbs |= svc | host;      /* from here on: a call that carries octets */
     call_modem_options(s, &d, bbs, acts, webtv_tf);
     if ((d.exact_conn == V90M_CONN_X2 || d.exact_conn == V90M_CONN_K56FLEX) && !s->heavy_held) {
         reject_call(s); return;
+    }
+    if (host && s->host_narrow) {
+        s->host_narrow(s->host_ctx, &d);
+        if (!d.modulations) { reject_call(s); return; }
     }
     call_ppp_options(s, &d, bbs);
     if (for_link(c) || bbs || acts || s->dc_remote || s->link == SRV_LINK_L2TP) d.raw_rx = raw_from_caller;
@@ -1341,7 +1388,7 @@ static void call_start(srv_t *s)
     if (!(d.modulations & (V90M_MOD_V32BIS | V90M_MOD_V22 | V90M_MOD_V21 | V90M_MOD_BELL103 | V90M_MOD_V23 | V90M_MOD_HST)))
         d.options &= ~V90M_OPT_NO_V8;
     /* Only the exact profile. Line settings and ceilings negotiate as usual. */
-    d.force_v22 = s->profile_v22 && d.modulations == V90M_MOD_V22;
+    d.force_v22 = (s->profile_v22 || d.force_v22) && d.modulations == V90M_MOD_V22;
     call_init(s, &d);
 }
 
@@ -1553,6 +1600,7 @@ uint8_t srv_tick_lin(srv_t *s, int offhook, int16_t lin)
             s->profile_v22 = 0;
             if (e) apply_route(s, e);
             if (fax_dialed(s) && fax_room(s->fax->store) < FAX_ROOM) s->tel.will_busy = 1;
+            host_offer(s, e);
         }
         if (ts == TEL_ANSWERED) call_start(s);
         else if (s->last_tel == TEL_ANSWERED && s->fax && s->fax->running) faxcall_gone(s->fax);
@@ -1576,6 +1624,7 @@ uint8_t srv_tick_lin(srv_t *s, int offhook, int16_t lin)
             s->episode = 0;
             if (s->have_next) adopt(s, &s->next);
         }
+        if (ts != TEL_CONNECTING && ts != TEL_ANSWERED) s->host = SRV_HOST_NONE;
         s->last_tel = ts;
         refresh(s);
     }

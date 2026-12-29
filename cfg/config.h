@@ -189,6 +189,17 @@
  *                             0 = none
  *   idle_timeout = 0          0..10080 minutes without IP traffic before we
  *                             hang up, 0 = none
+ *   serial_port = 0           0..65535, a TCP port on the LAN where a computer
+ *                             finds this phone port as a modem (telnet with
+ *                             RFC 2217); while it is connected, calls to the
+ *                             port's number are its to answer. 0 = off;
+ *                             written only when it is on
+ *   serial_allow = none       the IPs that may connect to it: up to 16 IPv4
+ *                             addresses and subnets (192.168.2.0/24, /1 to
+ *                             /32), commas or blanks between them, or none:
+ *                             any of the box's own network, the subnet of its
+ *                             LAN address. The host bits of a subnet are
+ *                             dropped. Written only when there are some
  *
  *   [modem2] and [line2]
  *   The box has two telephone ports. [modem] and [line] are port 1;
@@ -362,13 +373,15 @@
 #define CFG_DIAG_HEADER_DEFAULT "X-Capture-Token"  /* [diag] token_header's default */
 #define CFG_PATH_MAX    255    /* longest path cfg_save takes */
 #define CFG_NETS_MAX    16     /* entries of a list of addresses */
+#define CFG_NETS_TEXT   320    /* the longest text of one, with the NUL */
+#define CFG_NETS_WHY    96     /* why one is refused, with the NUL */
 #define CFG_LINE_MAX    640    /* longest line, without the line end */
 #define CFG_FILE_MAX    16384  /* largest file cfg_load reads */
 #define CFG_ERR_MAX     200    /* an error buffer of this size never truncates
                                   for file names up to 60 characters */
 /* cfg_write output never exceeds these (including the NUL) */
-#define CFG_TEXT_MAX          15360  /* with secrets */
-#define CFG_TEXT_REDACTED_MAX 10496  /* secrets redacted */
+#define CFG_TEXT_MAX          16128  /* with secrets */
+#define CFG_TEXT_REDACTED_MAX 11264  /* secrets redacted */
 
 /* return values */
 #define CFG_OK        0
@@ -539,6 +552,8 @@ typedef struct {
     cfg_dc_t   dc;
     int        dc_iwango;       /* 0/1, for the dreamcast service: the VPN that the IWANGO games' servers are behind (srv/main.c, OpenVPN) */
     int        sat_match;       /* 0/1, for the saturn service: pair players through the match server (srv/saturn.h); off = direct only */
+    int        serial_port;     /* TCP port where a computer has this phone port as its modem (srv/sersvc.h), 0 = off */
+    cfg_net_t  serial_allow[CFG_NETS_MAX];  /* the IPs that may connect there; none = the box's own network */
     int        dc_now, dc_lan, dc_upnp;    /* 0/1, for the dreamcast service: report to Dreamcast Now; the console
                                             * as a host on the LAN; ask the router for the game ports (UPnP) */
 } cfg_port_t;
@@ -603,6 +618,8 @@ typedef struct {
     cfg_dc_t   dc;
     int        dc_iwango;       /* 0/1, for the dreamcast service: the VPN that the IWANGO games' servers are behind (srv/main.c, OpenVPN) */
     int        sat_match;       /* 0/1, for the saturn service: pair players through the match server (srv/saturn.h); off = direct only */
+    int        serial_port;     /* TCP port where a computer has this phone port as its modem (srv/sersvc.h), 0 = off */
+    cfg_net_t  serial_allow[CFG_NETS_MAX];  /* the IPs that may connect there; none = the box's own network */
     int        dc_now, dc_lan, dc_upnp;    /* 0/1, for the dreamcast service: report to Dreamcast Now; the console
                                             * as a host on the LAN; ask the router for the game ports (UPnP) */
     /* [status] */
@@ -730,6 +747,10 @@ int cfg_svc_number_taken(const char *number);
 /* One dotted IPv4 address, nothing around it, into host byte order.
  * Returns 0, or -1 if v is not one. */
 int cfg_parse_ip(const char *v, uint32_t *out);
+/* a list of addresses and subnets as serial_allow has it; "" and "none"
+ * are an empty one. 0, or -1 with the reason, which names the entry, in why
+ * and *out as it was */
+int cfg_parse_nets(const char *v, cfg_net_t out[CFG_NETS_MAX], char why[CFG_NETS_WHY]);
 /* 1: the address (host order) is in the list */
 int cfg_nets_have(const cfg_net_t nets[CFG_NETS_MAX], uint32_t a);
 /* [services] webtv_server: WebTV Redialed (followed by its name, srv/webtv.h),

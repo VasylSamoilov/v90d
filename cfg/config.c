@@ -5,6 +5,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <strings.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include "config.h"
@@ -110,6 +111,8 @@ const cfg_key_t cfg_keys[] = {
     ONOFF(S_LINE, "dreamcast_now", dc_now), ONOFF(S_LINE, "dreamcast_lan", dc_lan),
     ONOFF(S_LINE, "dreamcast_upnp", dc_upnp), ONOFF(S_LINE, "dreamcast_iwango", dc_iwango),
     ONOFF(S_LINE, "saturn_matchmaking", sat_match),
+    INT(S_LINE, "serial_port", serial_port, 0, 65535),
+    OWN(S_LINE, "serial_allow"),
 
     ENUM(S_STATUS, "listen", status_listen, E_LISTEN),
     INT(S_STATUS, "port", status_port, 1, 65535),
@@ -185,7 +188,8 @@ static void port_take(cfg_port_t *p, const cfg_t *c)
     p->line_tones = c->line_tones; p->busy_chance = c->busy_chance; p->drop_mean_min = c->drop_mean_min;
     p->session_limit_min = c->session_limit_min; p->idle_timeout_min = c->idle_timeout_min;
     p->dc = c->dc;
-    p->service = c->service; p->dc_now = c->dc_now; p->dc_lan = c->dc_lan; p->dc_upnp = c->dc_upnp; p->dc_iwango = c->dc_iwango; p->sat_match = c->sat_match;
+    p->service = c->service; p->dc_now = c->dc_now; p->dc_lan = c->dc_lan; p->dc_upnp = c->dc_upnp; p->dc_iwango = c->dc_iwango; p->sat_match = c->sat_match; p->serial_port = c->serial_port;
+    memcpy(p->serial_allow, c->serial_allow, sizeof p->serial_allow);
 }
 
 static void port_give(const cfg_port_t *p, cfg_t *c)
@@ -200,7 +204,8 @@ static void port_give(const cfg_port_t *p, cfg_t *c)
     c->line_tones = p->line_tones; c->busy_chance = p->busy_chance; c->drop_mean_min = p->drop_mean_min;
     c->session_limit_min = p->session_limit_min; c->idle_timeout_min = p->idle_timeout_min;
     c->dc = p->dc;
-    c->service = p->service; c->dc_now = p->dc_now; c->dc_lan = p->dc_lan; c->dc_upnp = p->dc_upnp; c->dc_iwango = p->dc_iwango; c->sat_match = p->sat_match;
+    c->service = p->service; c->dc_now = p->dc_now; c->dc_lan = p->dc_lan; c->dc_upnp = p->dc_upnp; c->dc_iwango = p->dc_iwango; c->sat_match = p->sat_match; c->serial_port = p->serial_port;
+    memcpy(c->serial_allow, p->serial_allow, sizeof c->serial_allow);
 }
 
 const char *cfg_opt_key(int i)
@@ -657,6 +662,15 @@ static int check_own(const cfg_t *c, int k, int o, char *msg)
         if (c->line_number[0] && !number_ok(c->line_number))
             return kerr(msg, mk, "only 0-9 * # are allowed");
         return 0;
+    case K_SERALLOW:
+        for (i = 0, j = 1; i < CFG_NETS_MAX; i++) {
+            const cfg_net_t *n = &c->serial_allow[i];
+            if (!n->mask && !n->addr) { j = 0; continue; }
+            inv = ~n->mask;
+            if (!j || !n->mask || (inv & (inv + 1u)) || (n->addr & inv) || !host_ok(n->addr))
+                return kerr(msg, mk, "entry %d is not an IP address or subnet", i + 1);
+        }
+        return 0;
     case K_DCPREFIX:
         if (en(msg, mk, c->dc.prefixes, 2)) return -1;
         if (c->dc.prefixes && strlen(c->line_number) + 3 > CFG_NUMBER_MAX)
@@ -966,13 +980,27 @@ static int validate(const cfg_t *c, char *msg, int *k1, int *k2)
     /* port 2 */
     {
         cfg_t two;
+        int i, j;
         cfg_for_port(c, 1, &two);
         *k2 = -1;
-        if (check_keys(&two, K_MODS, K_SATMATCH, K2_OFF, msg, k1)) return -1;
+        if (check_keys(&two, K_MODS, K_SERALLOW, K2_OFF, msg, k1)) return -1;
         if (modem_rules(&two, K2_OFF, msg, k1, k2)) return -1;
         /* x2 and k56 may be on for both ports: the daemon serves only one heavy
          * call at a time (srv.c, the shared heavy slot), so no config rule
          * limits it. */
+        /* a phone port's TCP port is nobody else's */
+        for (i = 0; i < 2; i++) {
+            const struct { int port, key; } other[] = {
+                { c->status_port, K_PORT }, { c->do_raw_port, K_DO_RAW }, { c->do_rfc2217_port, K_DO_RFC2217 },
+                { i ? c->serial_port : 0, K_SERIAL }
+            };
+            int v = i ? two.serial_port : c->serial_port;
+            for (j = 0; v && j < (int)(sizeof other / sizeof other[0]); j++) {
+                if (v != other[j].port) continue;
+                *k1 = K_SERIAL + (i ? K2_OFF : 0); *k2 = other[j].key;
+                return kerr(msg, *k1, "%d is [%s] %s too", v, cfg_key_sec(*k2), cfg_keys[*k2].name);
+            }
+        }
         *k1 = K_PPP_PEER2; *k2 = -1;
         if (host(msg, K_PPP_PEER2, two.ppp_peer)) return -1;
         *k2 = K_PPP_LOCAL;
@@ -1286,11 +1314,62 @@ static int set_wtv(cfg_t *c, int k, const char *v, char *msg)
     return 0;
 }
 
+int cfg_parse_nets(const char *v, cfg_net_t out[CFG_NETS_MAX], char why[CFG_NETS_WHY])
+{
+    cfg_net_t list[CFG_NETS_MAX];
+    int n = 0;
+    memset(list, 0, sizeof list);
+    v += strspn(v, " \t");
+    if (!strncmp(v, "none", 4) && !v[4 + strspn(v + 4, " \t")]) v += strlen(v);
+    for (;;) {
+        char t[20], sv[41], e[41], *slash;
+        size_t len;
+        uint32_t a, m = 0xFFFFFFFFu;
+        v += strspn(v, ", \t");
+        if (!*v) break;
+        len = strcspn(v, ", \t");
+        snprintf(e, sizeof e, "%.*s", (int)(len > 40 ? 40 : len), v);
+        cfg_safe(e, sv);
+        if (n == CFG_NETS_MAX) { snprintf(why, CFG_NETS_WHY, "'%s' is one too many: %d entries at most", sv, CFG_NETS_MAX); return -1; }
+        snprintf(t, sizeof t, "%.*s", (int)(len < sizeof t ? len : sizeof t - 1), v);
+        if ((slash = strchr(t, '/')) != NULL) {
+            const char *p = slash + 1;
+            size_t d = strspn(p, "0123456789");
+            int bits = d && d <= 2 && !p[d] && p[0] != '0' ? atoi(p) : 0;
+            if (bits < 1 || bits > 32) { snprintf(why, CFG_NETS_WHY, "'%s' is not a subnet: the prefix is /1 to /32", sv); return -1; }
+            m <<= 32 - bits;
+            *slash = '\0';
+        }
+        if (len >= sizeof t || get_ip(t, &a) || !host_ok(a) || !host_ok(a & m)) {
+            snprintf(why, CFG_NETS_WHY, "'%s' is not an IP address or subnet", sv);
+            return -1;
+        }
+        list[n].addr = a & m; list[n++].mask = m;
+        v += len;
+    }
+    memcpy(out, list, sizeof list);
+    return 0;
+}
+
 int cfg_nets_have(const cfg_net_t nets[CFG_NETS_MAX], uint32_t a)
 {
     int i;
     for (i = 0; i < CFG_NETS_MAX && nets[i].mask; i++) if ((a & nets[i].mask) == nets[i].addr) return 1;
     return 0;
+}
+
+void cfg_put_net(sbuf_t *s, const cfg_net_t *n)
+{
+    int bits = 0;
+    while (bits < 32 && n->mask << bits) bits++;
+    sb_ip(s, n->addr);
+    if (bits < 32) { sb_putc(s, '/'); sb_u64(s, (uint64_t)bits); }
+}
+
+void cfg_put_nets(sbuf_t *s, const cfg_net_t nets[CFG_NETS_MAX])
+{
+    int i;
+    for (i = 0; i < CFG_NETS_MAX && nets[i].mask; i++) { if (i) sb_puts(s, ", "); cfg_put_net(s, &nets[i]); }
 }
 
 int cfg_parse_ip(const char *v, uint32_t *out)
@@ -1349,6 +1428,10 @@ static int set_own(cfg_t *c, pctx_t *px, int k, int mk, int line, const char *v,
     case K_SVC_WTV:   return set_wtv(c, mk, v, msg);
     case K_MODS:      return set_mods(c, mk, v, msg);
     case K_NUMBER:    return set_number(c, mk, v, msg);
+    case K_SERALLOW: {
+        char why[CFG_NETS_WHY];
+        return cfg_parse_nets(v, c->serial_allow, why) ? kerr(msg, mk, "%s", why) : 0;
+    }
     case K_DCHOST:
         if (strlen(v) >= sizeof c->dc.host) return kerr(msg, mk, "server name too long");
         strcpy(c->dc.host, v);
@@ -1659,6 +1742,8 @@ static void w_port(sbuf_t *s, const cfg_t *c, int o)
     if (c->dc.port != CFG_DC_PORT) w_value(s, c, K_DCPORT, o);
     if (c->dc.prefixes) w_str(s, K_DCPREFIX + o, "on");
     w_values(s, c, K_DCNOW, K_SATMATCH, o);
+    if (c->serial_port) w_value(s, c, K_SERIAL, o);
+    if (c->serial_allow[0].mask) { w_key(s, K_SERALLOW + o); cfg_put_nets(s, c->serial_allow); sb_putc(s, '\n'); }
 }
 
 int cfg_write(const cfg_t *c, int with_secrets, char *buf, size_t cap)

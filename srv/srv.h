@@ -61,6 +61,8 @@ typedef void (*srv_raw_fn)(void *ctx, const uint8_t *oct, size_t n);
 /* srv_link(): a call to the time service (srv/acts.h, srv/actsvc.c) */
 #define SRV_LINK_ACTS 19
 #define SRV_LINK_L2TP 20
+/* srv_link(): a call that a computer on the port answered (srv_set_host) */
+#define SRV_LINK_HOST 21
 /* the time service's number: NIST's ACTS number, which period time-setting
  * programs and the NTP ACTS driver come set to. Fixed; on every port, with
  * or without a 1 in front, while the box's clock is set (srv_set_clock). */
@@ -124,6 +126,9 @@ typedef struct srv {
     srv_svc_fn svc_known;       /* Netstalgia's numbers of services, NULL = none */
     int        protoweb_ok;     /* the box has the archive gateway: SRV_PROTOWEB answers */
     uint8_t    entropy[32]; size_t entropy_n;   /* srv_set_entropy: for the next call's PPP */
+    int        host_there;      /* srv_set_host */
+    int        host;            /* the call in progress is the computer's: SRV_HOST_* */
+    void     (*host_narrow)(void *ctx, dce_cfg_t *c); void *host_ctx;      /* srv_host_answer's */
     int        protoweb;        /* the call in progress came in on SRV_PROTOWEB */
     int        webtv;           /* the call in progress is a WebTV box's (srv_webtv) */
     /* srv_set_login_check: a login handed to the owner first (RADIUS) */
@@ -244,6 +249,24 @@ int     srv_operator_hangup(srv_t *s);
  * SRV_LINK_BBS for it; srv_dialed() is what was dialled in the call in
  * progress (which of the numbers). */
 const char *srv_dialed(const srv_t *s);
+/* A computer on the network has the port as its modem (sersvc.h). While it
+ * is there (on = 1), a call to the port's own number is not answered by the
+ * box but rings until srv_host_answer(), and then carries octets, with error
+ * control as [modem] says (srv_set_raw, srv_send_raw, SRV_LINK_HOST). Calls
+ * to the numbers of boards and services, the numbers with a service of
+ * their own and all of a saturn port's stay as they are. When it goes while
+ * a call rings, the box answers that call itself.
+ * srv_host: SRV_HOST_NONE, _CALLING (srv_host_ringing: 1 during each burst
+ * of ringing), or _UP from the answer to the end of the call.
+ * srv_host_answer: 0, or -1 when nobody is calling; narrow (may be NULL) is
+ * called with ctx and the call's modem settings before it starts, to take from
+ * them; one that leaves no modulation ends the call. */
+enum { SRV_HOST_NONE = 0, SRV_HOST_CALLING, SRV_HOST_UP };
+void    srv_set_host(srv_t *s, int on);
+int     srv_host(const srv_t *s);
+int     srv_host_ringing(const srv_t *s);
+int     srv_host_answer(srv_t *s, void (*narrow)(void *ctx, dce_cfg_t *c), void *ctx);
+void    srv_host_hangup(srv_t *s);
 /* The numbers of services ([services] in config.h) answer like the bulletin
  * board numbers, on a port of any service, unless the number is the port's
  * own: the call carries octets (srv_set_raw, srv_send_raw, srv_hangup) and

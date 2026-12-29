@@ -126,6 +126,8 @@ daemon's decision.
 | line | `dreamcast_lan` | `on`, `off`: with `service = dreamcast`, the console is a host on the network with an address of its own (DHCP) | `off` |
 | line | `dreamcast_upnp` | `on`, `off`: with `service = dreamcast`, ask the network's router to pass the games' ports on (UPnP) | `off` |
 | line | `saturn_matchmaking` | `on`, `off`: with `service = saturn`, pair players through saturn.dreampipe.net (off = direct only) | `off` |
+| line | `serial_port` | 0..65535: TCP port on the LAN where a computer finds this phone port as a modem (telnet with RFC 2217, srv/sersvc.h); while one is connected, calls to the port's number ring there; 0 = off, and then not written; not the port of another service of the box | `0` |
+| line | `serial_allow` | allowed IPs: up to 16 IPv4 addresses and subnets (`192.168.1.20, 192.168.2.0/24`; /1 to /32, host bits are dropped; commas or blanks between them) that may connect to `serial_port`, and no others; `none`: the box's own network, the subnet of its LAN address at that moment; other IPs get no answer and are not logged; not written when it is `none` | `none` |
 | status | `listen` | `lan`, `off` | `lan` |
 | status | `port` | 1..65535 | `80` |
 | status | `admin_password` | 0..64 octets, written like a user secret; empty = settings page open | empty |

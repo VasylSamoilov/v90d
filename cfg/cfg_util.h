@@ -8,6 +8,7 @@
 
 #include <stddef.h>
 #include "config.h"
+#include "sbuf.h"
 
 /* value names of the config file; the index is the stored value */
 extern const char *const cfg_n_onoff[2];
@@ -15,6 +16,10 @@ extern const char *const cfg_n_lan[2];          /* lan_dhcp */
 extern const char *const cfg_n_auth[3];         /* CFG_AUTH_* */
 extern const char *const cfg_n_tones[2];        /* CFG_TONES_* */
 extern const char *const cfg_n_service[CFG_SERVICE_COUNT];
+
+/* an entry of a list of addresses, and all of it with ", " between them (config.c) */
+void cfg_put_net(sbuf_t *s, const cfg_net_t *n);
+void cfg_put_nets(sbuf_t *s, const cfg_net_t nets[CFG_NETS_MAX]);
 
 static inline int cfg_is_blank(char ch) { return ch == ' ' || ch == '\t'; }
 

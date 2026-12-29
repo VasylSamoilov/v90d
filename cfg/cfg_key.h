@@ -27,7 +27,7 @@ enum {
     K_OPT, K_OPT_LAST = K_OPT + CFG_OPT_COUNT - 1,     /* the further switches, CFG_OPT_* */
     K_RINGS, K_LAW,
     K_NUMBER, K_TONES, K_BUSY, K_DROP, K_SESSION, K_IDLE, K_SERVICE, K_DCSERVER, K_DCPORT, K_DCPREFIX, K_DCHOST,
-    K_DCNOW, K_DCLAN, K_DCUPNP, K_DCIWANGO, K_SATMATCH,
+    K_DCNOW, K_DCLAN, K_DCUPNP, K_DCIWANGO, K_SATMATCH, K_SERIAL, K_SERALLOW,
     K_LISTEN, K_PORT, K_ADMINPW,                                /* [status] */
     K_LEVEL,                                                    /* [log] */
     K_USER,                                                     /* [ppp] */
@@ -40,7 +40,7 @@ enum {
     /* never checked */
     K_UPDATE_CHECK, K_ARCHIVE, K_ENCRYPTION, K_ENCRYPTION2,
     K_ROWS,                                                     /* the rows of cfg_keys[] */
-    K_COUNT = K_ROWS + K_SATMATCH + 1 - K_MODS                  /* and port 2's keys */
+    K_COUNT = K_ROWS + K_SERALLOW + 1 - K_MODS                  /* and port 2's keys */
 };
 #define K2_OFF (K_ROWS - K_MODS)
 

@@ -7,6 +7,7 @@
 #include <sys/stat.h>
 #include "test.h"
 #include "config.h"
+#include "cfg_util.h"
 
 #define IP(a, b, c, d) (((uint32_t)(a) << 24) | ((uint32_t)(b) << 16) | ((uint32_t)(c) << 8) | (uint32_t)(d))
 
@@ -806,6 +807,9 @@ static void worst(cfg_t *c)
     c->drop_mean_min = c->session_limit_min = c->idle_timeout_min = 10080;
     memset(c->admin_password, 0xff, CFG_SECRET_MAX);
     c->radius_on = 1; c->radius_addr = IP(223, 255, 255, 254); c->radius_port = 65535;
+    { int k; for (k = 0; k < CFG_NETS_MAX; k++) { c->serial_allow[k].addr = 0xC0A86480u + ((uint32_t)k << 8); c->serial_allow[k].mask = 0xFFFFFF80u; } }
+    memcpy(c->port2.serial_allow, c->serial_allow, sizeof c->serial_allow);
+    c->serial_port = 65533; c->port2.serial_port = 65534;
     memset(c->radius_secret, 0xfe, CFG_SECRET_MAX);
     c->radius_timeout = 10; c->radius_tries = 5; c->radius_require_ma = 0;
     memset(c->tunnel_secret, 0xfd, CFG_SECRET_MAX);
@@ -1410,6 +1414,98 @@ static void test_dialout(void)
     CHECK(memcmp(&c, &d, sizeof c) == 0);
 }
 
+/* a list of addresses and subnets */
+static void test_nets(void)
+{
+    static const struct { const char *text, *back; } good[] = {
+        { "", "" }, { "none", "" }, { "  none ", "" }, { " , ,", "" }, { "192.168.1.20", "192.168.1.20" }, { "192.168.1.20/32", "192.168.1.20" },
+        { "192.168.1.20, 192.168.2.0/24", "192.168.1.20, 192.168.2.0/24" }, { "10.0.0.1 10.0.0.2\t10.0.0.3,10.0.0.4", "10.0.0.1, 10.0.0.2, 10.0.0.3, 10.0.0.4" },
+        { "192.168.1.77/24", "192.168.1.0/24" }, { "128.0.0.0/1", "128.0.0.0/1" }, { "10.1.2.3/8,", "10.0.0.0/8" },
+    };
+    static const struct { const char *text, *why; } bad[] = {
+        { "192.168.1.300", "'192.168.1.300' is not an IP address or subnet" }, { "10.0.0.1, 10.0.0", "'10.0.0' is not" }, { "10.0.0.1.2", "'10.0.0.1.2' is not" },
+        { "10.0.0.0/33", "'10.0.0.0/33' is not a subnet" }, { "10.0.0.0/0", "the prefix" }, { "10.0.0.0/", "'10.0.0.0/' is not a subnet" },
+        { "10.0.0.0/8x", "the prefix" }, { "10.0.0.0/08", "the prefix" }, { "10.0.0.0/8/8", "the prefix" }, { "10.0.0.0/255.0.0.0", "the prefix" },
+        { "0.0.0.0", "'0.0.0.0' is not" }, { "127.0.0.1", "is not" }, { "224.0.0.0/4", "is not" }, { "10.0.0.1;10.0.0.2", "is not" },
+        { "none, 10.0.0.1", "'none' is not" }, { "fe80::1", "'fe80::1' is not" },
+        { "pc.example.invalid.with.a.name.that.is.very.long.indeed", "'pc.example.invalid.with.a.name.that.is.v' is not" },
+    };
+    cfg_net_t n[CFG_NETS_MAX], was[CFG_NETS_MAX];
+    char why[CFG_NETS_WHY], t[CFG_NETS_TEXT], many[400] = "";
+    sbuf_t b;
+    size_t i;
+    memset(was, 0x5A, sizeof was);
+    for (i = 0; i < sizeof good / sizeof *good; i++) {
+        memcpy(n, was, sizeof n);
+        CHECK_EQ_I(cfg_parse_nets(good[i].text, n, why), 0);
+        sb_init(&b, t, sizeof t); cfg_put_nets(&b, n); CHECK(sb_end(&b) >= 0);
+        CHECK(strcmp(t, good[i].back) == 0);
+    }
+    for (i = 0; i < sizeof bad / sizeof *bad; i++) {
+        memcpy(n, was, sizeof n);
+        CHECK_EQ_I(cfg_parse_nets(bad[i].text, n, why), -1);
+        CHECK(strstr(why, bad[i].why) != NULL);
+        if (!strstr(why, bad[i].why)) printf("    %s: %s\n", bad[i].text, why);
+        CHECK(memcmp(n, was, sizeof n) == 0);
+    }
+    /* the longest list has room everywhere; one entry more is named */
+    for (i = 0; i < CFG_NETS_MAX; i++) sprintf(many + strlen(many), "%s192.168.%d.128/25", i ? ", " : "", 100 + (int)i);
+    CHECK_EQ_I(cfg_parse_nets(many, n, why), 0);
+    sb_init(&b, t, sizeof t); cfg_put_nets(&b, n); CHECK(sb_end(&b) > 0); CHECK(strcmp(t, many) == 0);
+    strcat(many, " 10.9.9.9");
+    CHECK_EQ_I(cfg_parse_nets(many, n, why), -1);
+    CHECK(strcmp(why, "'10.9.9.9' is one too many: 16 entries at most") == 0);
+    /* who is let in */
+    CHECK_EQ_I(cfg_parse_nets("192.168.1.20 10.4.0.0/14", n, why), 0);
+    CHECK_EQ_I(cfg_nets_have(n, 0xC0A80114), 1); CHECK_EQ_I(cfg_nets_have(n, 0xC0A80115), 0);
+    CHECK_EQ_I(cfg_nets_have(n, 0x0A07FFFF), 1); CHECK_EQ_I(cfg_nets_have(n, 0x0A080000), 0); CHECK_EQ_I(cfg_nets_have(n, 0x0A03FFFF), 0);
+    CHECK_EQ_I(cfg_parse_nets("", n, why), 0);
+    CHECK_EQ_I(cfg_nets_have(n, 0x08080808), 0);
+}
+
+/* a phone port's serial_port: off by default and then not written, each
+ * port's own, no other service's TCP port */
+static void test_serial_port(void)
+{
+    static char text[CFG_TEXT_MAX];
+    static const struct { const char *text; const char *what; } wrong[] = {
+        { "[line]\nserial_port = 65536\n", "[line] serial_port: 65536 is out of range 0..65535" },
+        { "[line]\nserial_allow = 10.0.0\n", "[line] serial_allow: '10.0.0' is not an IP address or subnet" },
+        { "[line2]\nserial_allow = 10.0.0.1, 10.0.0.0/33\n", "[line2] serial_allow: '10.0.0.0/33' is not a subnet: the prefix is /1 to /32" },
+        { "[line]\nserial_port = 80\n", "[line] serial_port: 80 is [status] port too" },
+        { "[line2]\nserial_port = 80\n", "[line2] serial_port: 80 is [status] port too" },
+        { "[line]\nserial_port = 7\n[dialout]\nraw_port = 7\n", "[line] serial_port: 7 is [dialout] raw_port too" },
+        { "[dialout]\nrfc2217_port = 7\n[line2]\nserial_port = 7\n", "[line2] serial_port: 7 is [dialout] rfc2217_port too" },
+        { "[line]\nserial_port = 7\n[line2]\nserial_port = 7\n", "[line2] serial_port: 7 is [line] serial_port too" },
+    };
+    const char *older = "[line]\nnumber = 5551234\ntones = eu\n[line2]\nnumber = 5551235\n";
+    const char *src = "[line]\nserial_port = 2301\n[line2]\nserial_port = 2302\nserial_allow = 192.168.7.9\n";
+    cfg_t c, d;
+    char err[CFG_ERR_MAX];
+    size_t i;
+    cfg_default(&c);
+    CHECK_EQ_I(c.serial_port, 0); CHECK_EQ_I(c.port2.serial_port, 0);
+    CHECK_EQ_I(c.serial_allow[0].mask, 0); CHECK_EQ_I(c.port2.serial_allow[0].mask, 0);
+    /* a file from before the keys: off */
+    c.serial_port = c.port2.serial_port = 7;
+    CHECK_EQ_I(cfg_parse(&c, "t", older, strlen(older), err, sizeof err), CFG_OK);
+    CHECK_EQ_I(c.serial_port, 0); CHECK_EQ_I(c.port2.serial_port, 0); CHECK_EQ_I(c.serial_allow[0].mask, 0);
+    CHECK(cfg_write(&c, 1, text, sizeof text) > 0);
+    CHECK(strstr(text, "serial_") == NULL);
+    CHECK_EQ_I(cfg_parse(&c, "t", src, strlen(src), err, sizeof err), CFG_OK);
+    CHECK_EQ_I(c.serial_port, 2301); CHECK_EQ_I(c.port2.serial_port, 2302);
+    cfg_for_port(&c, 1, &d);
+    CHECK_EQ_I(d.serial_port, 2302); CHECK_EQ_I(d.serial_allow[0].addr, 0xC0A80709); CHECK(d.serial_allow[0].mask == 0xFFFFFFFFu); CHECK_EQ_I(c.serial_allow[0].mask, 0);
+    CHECK(cfg_write(&c, 1, text, sizeof text) > 0);
+    CHECK_EQ_I(cfg_parse(&d, "t", text, strlen(text), err, sizeof err), CFG_OK);
+    CHECK(memcmp(&c, &d, sizeof c) == 0);
+    for (i = 0; i < sizeof wrong / sizeof wrong[0]; i++) {
+        CHECK_EQ_I(cfg_parse(&d, "t", wrong[i].text, strlen(wrong[i].text), err, sizeof err), CFG_ERR);
+        CHECK(strstr(err, wrong[i].what) != NULL);
+        if (!strstr(err, wrong[i].what)) printf("    %s\n", err);
+    }
+}
+
 /* [radius]: the defaults, a whole section and its round trip, the secret
  * redacted, and each rule with its line */
 static void test_radius(void)
@@ -1726,6 +1822,8 @@ int main(void)
     test_fax();
     test_radius();
     test_dialout();
+    test_nets();
+    test_serial_port();
     test_exact_modes();
     test_v34_precoding();
     test_dc_servers();

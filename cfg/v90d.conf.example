@@ -109,6 +109,12 @@ service = internet
 # for service = saturn, off unless asked for: pair players through the
 # match server at saturn.dreampipe.net (makes the box a client of it)
 #saturn_matchmaking = off
+# a TCP port on the LAN where a computer has this phone port as its modem
+# (telnet with RFC 2217, no password, not encrypted), 0 = off; and the IPs
+# that may connect: up to 16 addresses or subnets such as
+# 192.168.1.20, 192.168.2.0/24, or none: any of the box's own network
+#serial_port = 0
+#serial_allow = none
 
 [status]
 # lan (default) or off

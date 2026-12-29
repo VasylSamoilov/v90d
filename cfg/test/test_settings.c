@@ -345,6 +345,9 @@ static void worst(cfg_t *c)
     c->rings = c->busy_chance = c->drop_mean_min = c->session_limit_min = -2147483647 - 1;
     c->idle_timeout_min = c->max_down = c->max_up = c->tx_level = -2147483647 - 1;
     memset(c->admin_password, 'p', CFG_SECRET_MAX);
+    { int k; for (k = 0; k < CFG_NETS_MAX; k++) { c->serial_allow[k].addr = 0xC0A86480u + ((uint32_t)k << 8); c->serial_allow[k].mask = 0xFFFFFF80u; } }
+    memcpy(c->port2.serial_allow, c->serial_allow, sizeof c->serial_allow);
+    c->serial_port = 65533; c->port2.serial_port = 65534;
 }
 
 static void test_bounds(void)
@@ -1393,7 +1396,7 @@ static void test_port2(void)
     /* untouched forms of port 2 post back to the config they came from */
     CHECK(settings_render_page(&c, SETTINGS_LINE2, 0, NULL, html, sizeof html) > 0);
     n = submit(html, body, sizeof body);
-    CHECK_EQ_I(n, 9);                       /* the three switches of the Dreamcast tab are not among them */
+    CHECK_EQ_I(n, 11);                      /* the three switches of the Dreamcast tab are not among them */
     CHECK_EQ_I(apply(&c, body, &out), SETTINGS_OK);
     CHECK(memcmp(&out, &c, sizeof c) == 0);
     CHECK(settings_render_page(&c, SETTINGS_MODEM2, 0, NULL, html, sizeof html) > 0);
@@ -1815,6 +1818,47 @@ static void test_malformed(void)
     CHECK_EQ_I(settings_apply(&cur, "rings=3&bogus=1", 0, &out, err, sizeof err), SETTINGS_OK);
 }
 
+/* a phone port as a serial port: each port's own field */
+static void test_serial_port(void)
+{
+    cfg_t c, out;
+    cfg_default(&c);
+    CHECK(settings_render_page(&c, SETTINGS_LINE, 0, NULL, html, sizeof html) > 0);
+    CHECK(has(html, "name=\"serial_port\""));
+    CHECK_EQ_I(apply(&c, "serial_port=2301", &out), SETTINGS_OK);
+    CHECK_EQ_I(out.serial_port, 2301); CHECK_EQ_I(out.port2.serial_port, 0);
+    CHECK_EQ_I(apply(&out, "port=2&serial_port=2302", &c), SETTINGS_OK);
+    CHECK_EQ_I(c.serial_port, 2301); CHECK_EQ_I(c.port2.serial_port, 2302);
+    CHECK_EQ_I(apply(&c, "port=2&serial_port=2301", &out), SETTINGS_INVALID);
+    CHECK(strcmp(err, "[line2] serial_port: 2301 is [line] serial_port too") == 0);
+    CHECK_EQ_I(apply(&c, "serial_port=65536", &out), SETTINGS_INVALID);
+    /* the one computer allowed; empty: any */
+    CHECK(has(html, "name=\"serial_allow\"") && has(html, "Not encrypted"));
+    CHECK_EQ_I(apply(&c, "serial_allow=192.168.7.9", &out), SETTINGS_OK);
+    CHECK_EQ_I(out.serial_allow[0].addr, 0xC0A80709); CHECK_EQ_I(out.port2.serial_allow[0].mask, 0);
+    CHECK_EQ_I(apply(&out, "port=2&serial_allow=192.168.7.10%2C+192.168.8.5%2F24", &c), SETTINGS_OK);
+    CHECK_EQ_I(c.serial_allow[0].addr, 0xC0A80709); CHECK_EQ_I(c.port2.serial_allow[0].addr, 0xC0A8070A);
+    CHECK_EQ_I(c.port2.serial_allow[1].addr, 0xC0A80800); CHECK(c.port2.serial_allow[1].mask == 0xFFFFFF00u);
+    CHECK(settings_render_page(&c, SETTINGS_LINE2, 0, NULL, html, sizeof html) > 0);
+    CHECK(has(html, "Allowed IPs") && has(html, "value=\"192.168.7.10, 192.168.8.0/24\""));
+    CHECK_EQ_I(apply(&c, "port=2&serial_allow=192.168.7.10+192.168.1.300", &out), SETTINGS_INVALID);
+    CHECK(strcmp(err, "[line2] serial_allow: '192.168.1.300' is not an IP address or subnet") == 0);
+    CHECK(memcmp(out.port2.serial_allow, c.port2.serial_allow, sizeof c.port2.serial_allow) == 0);
+    {   /* one entry too many, and a text that has no room */
+        char post[900] = "serial_allow=";
+        int i;
+        for (i = 0; i < 17; i++) sprintf(post + strlen(post), "192.168.%d.128%%2F25+", 100 + i);
+        CHECK_EQ_I(apply(&c, post, &out), SETTINGS_INVALID);
+        CHECK(strcmp(err, "[line] serial_allow: '192.168.116.128/25' is one too many: 16 entries at most") == 0);
+        strcpy(post, "serial_allow="); memset(post + 13, '+', 700); strcpy(post + 713, "10.0.0.1");
+        CHECK_EQ_I(apply(&c, post, &out), SETTINGS_INVALID);
+        CHECK(strcmp(err, "[line] serial_allow: longer than 640 characters") == 0);
+    }
+    CHECK_EQ_I(apply(&c, "serial_allow=", &out), SETTINGS_OK);
+    CHECK_EQ_I(out.serial_allow[0].mask, 0);
+    CHECK_EQ_I(apply(&c, "serial_allow=192.168.7", &out), SETTINGS_INVALID);
+}
+
 /* ---- page and decoder together --------------------------------------------- */
 
 static void test_round_trip(void)
@@ -1826,7 +1870,7 @@ static void test_round_trip(void)
     cfg_default(&c);
     CHECK(settings_render_html(&c, 0, NULL, html, sizeof html) > 0);
     n = submit(html, body, sizeof body);
-    CHECK_EQ_I(n, 7 + 1 + 1 + 6 + 2 + 2 * 1 + 6 + 1 + 1 + 1 + 1 + 5 + 1 + 1 + 1 + 1 + 1 + 4 + 4 + 1 + 1);     /* no user: the new row only; + the Modem page's v42, v42bis, bell103, bell212a, v23, mnp, hst, tx_level and v90_level */     /* service, v92, x2, k56, compression, mschap1_lm_ok, the Dreamcast server fields and switches, the Saturn one, dns_relay, ipv6 */
+    CHECK_EQ_I(n, 9 + 1 + 1 + 6 + 2 + 2 * 1 + 6 + 1 + 1 + 1 + 1 + 5 + 1 + 1 + 1 + 1 + 1 + 4 + 4 + 1 + 1);     /* no user: the new row only; + the Modem page's v42, v42bis, bell103, bell212a, v23, mnp, hst, tx_level and v90_level */     /* service, v92, x2, k56, compression, mschap1_lm_ok, the Dreamcast server fields and switches, the Saturn one, dns_relay, ipv6 */
     CHECK_EQ_I(apply(&c, body, &out), SETTINGS_OK);
     CHECK(memcmp(&c, &out, sizeof c) == 0);
 
@@ -1848,7 +1892,7 @@ static void test_round_trip(void)
     strcpy(c.users[1].name, "caf\xe9\x01");
     CHECK(settings_render_html(&c, 0, NULL, html, sizeof html) > 0);
     n = submit(html, body, sizeof body);
-    CHECK_EQ_I(n, 7 + 1 + 1 + 1 + 2 + 2 * 3 - 1 + 6 + 1 + 1 + 1 + 1 + 5 + 1 + 1 + 1 + 1 + 1 + 4 + 4 + 1 + 1);     /* the three users; + the Modem page's seven, tx_level and v90_level */     /* + x2, k56, compression, mschap1_lm_ok, dns_relay, ipv6 */
+    CHECK_EQ_I(n, 9 + 1 + 1 + 1 + 2 + 2 * 3 - 1 + 6 + 1 + 1 + 1 + 1 + 5 + 1 + 1 + 1 + 1 + 1 + 4 + 4 + 1 + 1);     /* the three users; + the Modem page's seven, tx_level and v90_level */     /* + x2, k56, compression, mschap1_lm_ok, dns_relay, ipv6 */
     CHECK_EQ_I(apply(&c, body, &out), SETTINGS_OK);
     CHECK(memcmp(&c, &out, sizeof c) == 0);
 
@@ -2334,6 +2378,7 @@ int main(void)
     test_invalid();
     test_malformed();
     test_round_trip();
+    test_serial_port();
     test_modem_switches();
     test_fuzz();
     T_REPORT("test_settings");
