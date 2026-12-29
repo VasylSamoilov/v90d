@@ -15,7 +15,7 @@
 #define STEP_DROPS (-2)          /* dropped */
 
 typedef struct {
-    int       strict;               /* the strict one */
+    int       strict;           /* the strict one */
     uint8_t   start[16], key[16];
     ppp_rc4_t rc4;
     unsigned  next;             /* the count it waits for */

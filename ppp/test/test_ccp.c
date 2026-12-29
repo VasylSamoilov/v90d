@@ -3456,6 +3456,63 @@ static void test_client_growth(void)
     }
 }
 
+/* A full-size IP packet that does not shrink, as a client sends it with
+ * MPPE, MPPC or both on: its frame is longer than the MRU by the 2-octet header
+ * and by a Protocol field of one or two octets inside. With and without
+ * Address, Control and the long Protocol field outside. */
+static void test_full_packets(void)
+{
+    static uint8_t p[1501], in[1503], f[1520], w[3100];
+    unsigned alg, inner, outer, n, i;
+    gen_t g;
+
+    gen_init(&g, 1500);
+    gen_fill(&g, GEN_RANDOM, p, sizeof p);
+    p[0] = 0x45;
+    for (alg = 0; alg < 4; alg++) for (inner = 1; inner <= 2; inner++) for (outer = 1; outer <= 4; outer++) {
+        static const uint8_t head[4] = { 0xff, 0x03, 0x00, 0xfd };
+        static ppp_mppe_t peer;
+        ppp_config_t cfg;
+
+        if (alg == 2) {
+            ccp_open(PPP_COMP_MPPC, 0, 0);
+        } else if (alg == 3) {
+            both_up(0x41, BOTH, 0);
+        } else {
+            uint8_t ompe[6] = { 18, 6, (uint8_t)!alg, 0, 0, 0x40 };
+            for (i = 0; i < 16; i++) { inj_s[i] = (uint8_t)(i + 1); inj_r[i] = (uint8_t)(i + 101); }
+            base_cfg(&cfg);
+            inject_mppe = 1;
+            up(&cfg);
+            inject_mppe = 0;
+            push_cp(P_CCP, PPP_CONF_REQ, 20, ompe, 6);
+            pull();
+            push_cp(P_CCP, PPP_CONF_ACK, scr.d[1], scr.d + 4, scr.n - 4);
+            pull();
+            tick(10);
+            CHECK_EQ_I(status()->comp_rx, PPP_COMP_MPPE);
+            ppp_mppe_begin(&peer, inj_r, inj_s, 16, PPP_MPPE_FORCE_NONE);
+            ppp_mppe_stateful(&peer, (int)alg, (int)alg);
+        }
+        CHECK_EQ_I(ppp_link_mss(&S), 1456);
+        for (n = 1500, i = 0; n <= 1501; n++, i++) {
+            size_t k;
+            in[0] = 0; in[inner - 1] = 0x21;
+            memcpy(in + inner, p, n);
+            if (alg == 2) { f[0] = 0x80; f[1] = (uint8_t)i; memcpy(f + 2, in, inner + n); k = inner + n + 2; }
+            else if (alg == 3) k = far_send(&far_tx, in, inner + n, f, 1);
+            else k = ppp_mppe_encrypt(&peer, in, inner + n, f, sizeof f);
+            k = ppp_hdlc_encode(w, sizeof w, head + 4 - (outer == 3 ? 4 : outer), outer == 3 ? 4 : outer, f, k, 0, 1);
+            CHECK(k > 0);
+            ip_count = 0;
+            ppp_input_bytes(&S, w, k);
+            CHECK_EQ_I(ip_count, n == 1500);        /* and no packet above the MRU */
+            if (ip_count) CHECK(ip_len == 1500 && memcmp(ip_got, p, 1500) == 0);
+        }
+        CHECK_EQ_I(status()->end_reason, PPP_END_NONE);
+    }
+}
+
 /* What a client may send on CCP while packets are encrypted, without the
  * call or the packets suffering: its Configure-Request again (a copy that
  * waited in its modem, which gets the same Ack), Reset-Acks nobody waits
@@ -3715,6 +3772,7 @@ static void test_both_garbage(void)
 
 int main(void)
 {
+    test_full_packets();
     test_negotiation();
     test_mppe_by_login();
     test_mppe();

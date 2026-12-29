@@ -39,7 +39,7 @@ void    tun_flush(int fd);
  * (EAGAIN: not one octet of it went, or a rest still waits; nothing of it
  * is kept). tun_tail_flush: the rest written as far as fd takes it; 0 when
  * none is left, 1 while some waits, -1 with errno (the rest dropped). */
-#define TUN_TAIL_MAX (2 * 1506 + 8)     /* a whole frame, every octet escaped (ppp_hdlc.h) */
+#define TUN_TAIL_MAX (2 * 1516 + 8)     /* a whole frame, every octet escaped (ppp_hdlc.h) */
 typedef struct { uint8_t buf[TUN_TAIL_MAX]; size_t n, off; } tun_tail_t;
 ssize_t tun_tail_write(tun_tail_t *t, int fd, const uint8_t *f, size_t n);
 int     tun_tail_flush(tun_tail_t *t, int fd);

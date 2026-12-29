@@ -8,6 +8,10 @@
 static const uint8_t *clamp_syn(ppp_t *p, const uint8_t *pkt, size_t len);
 void net_input(ppp_t *p, uint16_t proto, const uint8_t *info, size_t n, int encrypted)
 {
+    if (n > PPP_MAX_MRU) {
+        p->cnt.rx_bad_header++;
+        return;
+    }
     switch (proto) {
     case PPP_PROTO_IPCP:
         ppp_fsm_input(&p->ipcp, info, n);
@@ -378,7 +382,10 @@ int ppp_mss_clamp(uint8_t *ip, size_t len, unsigned mss)
 unsigned ppp_link_mss(const ppp_t *p)
 {
     unsigned m = p->peer_mru < p->mru ? p->peer_mru : p->mru;
-    if (p->tx_alg == PPP_COMP_MPPE || p->rx_alg == PPP_COMP_MPPE) m -= PPP_MPPE_OVERHEAD;
+    /* the header and the Protocol field of a packet that does not shrink;
+     * MPPC's are as long as MPPE's */
+    if (p->tx_alg == PPP_COMP_MPPE || p->rx_alg == PPP_COMP_MPPE ||
+        p->tx_alg == PPP_COMP_MPPC || p->rx_alg == PPP_COMP_MPPC) m -= PPP_MPPE_OVERHEAD;
     m = m > 40 ? m - 40 : 0;
     if (p->cfg.mss_max && m > p->cfg.mss_max) m = p->cfg.mss_max;
     return m;

@@ -597,8 +597,8 @@ int ppp_send_ip(ppp_t *p, const uint8_t *pkt, size_t len);
  * configured MRU, so a caller that agreed a smaller MRU would never get a
  * full-size segment (ppp_send_ip refuses it, and nothing tells the sender).
  * The MSS option of every TCP SYN, either way, is therefore lowered to
- * ppp_link_mss: the smaller MRU of the two ends, less MPPE's 4 octets when
- * MPPE is on, less 40 for the IPv4 and TCP headers.
+ * ppp_link_mss: the smaller MRU of the two ends, less the 4 octets of MPPE
+ * or MPPC when one is on, less 40 for the IPv4 and TCP headers.
  * ppp_mss_clamp lowers it in an IPv4 packet in place, fixing the TCP
  * checksum: 1 = changed, 0 = left alone (not a TCP SYN, a fragment, no MSS
  * option, already small enough, malformed). */

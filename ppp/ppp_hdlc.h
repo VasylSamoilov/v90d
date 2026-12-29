@@ -16,8 +16,11 @@
 #define PPP_FCS_GOOD  0xf0b8u   /* FCS after running over data plus FCS */
 
 #define PPP_MAX_MRU   1500
-/* largest decoded frame: address, control, 2 protocol, information, 2 FCS */
-#define PPP_HDLC_BUF  (PPP_MAX_MRU + 6)
+/* The largest decoded frame: 2 octets address and control, 2 protocol, the
+ * information, 2 FCS. Compression and encryption may put 4 more round a
+ * packet of a whole MRU, their header and the packet's own Protocol field,
+ * and multilink another 6, its header and the Protocol field within. */
+#define PPP_HDLC_BUF  (PPP_MAX_MRU + 16)
 
 /* Run the FCS-16 over n octets, continuing from fcs (start: PPP_FCS_INIT).
  * The transmitted FCS is the ones complement, least significant octet first. */
