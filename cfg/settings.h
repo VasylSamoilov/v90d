@@ -187,6 +187,18 @@ void settings_set_fxo(int fxo);
  * or were not shown. NULL (the default): no list. */
 typedef size_t (*settings_svc_rows_fn)(char *buf, size_t cap, int *shown, int *left);
 void settings_set_svc_rows(settings_svc_rows_fn fn);
+/* The numbers the daemon answers by itself, for the table "Built-in numbers"
+ * of the Dialplan page, after the lines' and the fax number: fn fills *n with
+ * entry i for the settings c, or returns 0 when there are no more. The row is
+ * at /services#id. NULL (the default): none. */
+typedef struct {
+    const char *id, *number, *name;
+    const char *href;           /* the page where it is set or shown */
+    int lines;                  /* bit 0: line 1 takes it, bit 1: line 2 */
+    const char *off;            /* why it does not answer now, NULL when it does */
+} settings_number_t;
+typedef int (*settings_numbers_fn)(const cfg_t *c, int i, settings_number_t *n);
+void settings_set_numbers(settings_numbers_fn fn);
 /* The received faxes for the Fax page: fn writes them as HTML into
  * buf[0..cap) and returns how many octets. NULL (the default): none. */
 typedef size_t (*settings_fax_fn)(char *buf, size_t cap);

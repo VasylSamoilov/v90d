@@ -2009,6 +2009,39 @@ static void test_routes(void)
     CHECK_EQ_I(c.services[1].mode, CFG_SVC_L2TP);
 }
 
+static int two_numbers(const cfg_t *c, int i, settings_number_t *n)
+{
+    static const settings_number_t fixed[] = {
+        { "time", "3034944774", "Time service", "/network", 3, "off: the clock is not set" },
+        { "bbs", "8002273425", "BBS directory", "/bbs", 2, NULL } };
+    (void)c;
+    if (i > 1) return 0;
+    *n = fixed[i];
+    return 1;
+}
+/* the Dialplan page: the built-in numbers, each at its own anchor and with a
+ * link to the page where it is set */
+static void test_built_in_numbers(void)
+{
+    cfg_t c;
+    base(&c);
+    strcpy(c.line_number, "5551234"); c.port2.line_number[0] = 0; c.fax_number[0] = 0;
+    c.service = CFG_SERVICE_INTERNET; c.port2.service = CFG_SERVICE_WEBTV; c.svc_netstalgia = 0;
+    settings_set_two_ports(1); settings_set_numbers(two_numbers);
+    CHECK(settings_render_page(&c, SETTINGS_SERVICES, 0, NULL, html, sizeof html) > 0);
+    CHECK(has(html, "<tr id=line1><td><a href=/line>5551234</a></td><td><a href=/line>Line 1: Internet</a></td><td>1</td></tr>"));
+    CHECK(has(html, "<tr id=line2><td><a href=/line2>any number</a></td><td><a href=/line2>Line 2: WebTV</a></td><td>2</td></tr>"));
+    CHECK(has(html, "<tr class=muted id=fax><td><a href=/fax>none</a></td><td><a href=/fax>Fax</a></td><td>off: no fax number set</td></tr>"));
+    CHECK(has(html, "<tr class=muted id=time><td><a href=/network>303 494 4774</a></td>"));
+    CHECK(has(html, "<tr id=bbs><td><a href=/bbs>800 227 3425</a></td><td><a href=/bbs>BBS directory</a></td><td>2</td></tr>"));
+    CHECK(has(html, "<tr class=muted id=netstalgia>"));
+    strcpy(c.fax_number, "5559999"); c.svc_netstalgia = 1;
+    CHECK(settings_render_page(&c, SETTINGS_SERVICES, 0, NULL, html, sizeof html) > 0);
+    CHECK(has(html, "<tr id=fax><td><a href=/fax>5559999</a></td><td><a href=/fax>Fax</a></td><td>1</td></tr>"));
+    CHECK(has(html, "<tr id=netstalgia>"));
+    settings_set_numbers(NULL);
+}
+
 static void test_services_page(void)
 {
     cfg_t c, out; int i, n;
@@ -2328,6 +2361,7 @@ int main(void)
     test_dcnow_page();
     test_dcnow_form();
     test_routes();
+    test_built_in_numbers();
     test_services_page();
     test_apply();
     test_users();

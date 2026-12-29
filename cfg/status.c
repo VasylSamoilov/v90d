@@ -466,10 +466,10 @@ int status_render_bbs(status_bbs_rows rows, void *ctx, const char *query, size_t
     sb_init(&b, buf, cap);
     page_top(&b, "bbs", "", PAGE_TAB_BBS, NULL);
     sb_puts(&b, "<div class=head><h1>BBS Directory</h1></div><section><h2>Bulletin boards</h2>\n"
-                "<p>Every board has a telephone number of its own: <b>227</b> (BBS on the keys of a telephone) and seven digits, "
+                "<p>Every board has a telephone number of its own: <a href=/services#board>227</a> (BBS on the keys of a telephone) and seven digits, "
                 "the board's name on the same keys. Dial it from a terminal program on any phone port of the box, whatever the port's service, "
-                "and the box joins the call to that board: <b>227 835 3422</b> is Telehack.</p>\n"
-                "<p><b>1 800 227 3425</b> (1 800 BBS DIAL) is the operator: the box asks <code>BBS:</code>. "
+                "and the box joins the call to that board: <a href=/services#board>227 835 3422</a> is Telehack.</p>\n"
+                "<p><a href=/services#bbs>1 800 227 3425</a> (1 800 BBS DIAL) is the operator: the box asks <code>BBS:</code>. "
                 "Type a board's name or number as the table gives it, or <code>?</code> and part of a name to search.</p>\n"
                 "<p>Both numbers work with or without a 1 in front. The modem connects without PPP, the box reaches the board over telnet, "
                 "and when the board logs you off the line is dropped.</p>\n"

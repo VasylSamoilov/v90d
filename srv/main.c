@@ -1717,6 +1717,7 @@ int main(int argc, char **argv)
     termsvc_want(menu_wanted(&live));
     relay_want(&live);
     settings_set_svc_rows(bbslink_svc_rows);
+    settings_set_numbers(bbslink_numbers);
     radsvc_set_nas(if_address(lan_if));
     radsvc_apply(&live);
     H.recording = rec_request;

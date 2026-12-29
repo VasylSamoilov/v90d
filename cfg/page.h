@@ -176,6 +176,7 @@
     "th{background:var(--head)}" \
     "footer,.bottom{background:var(--subtle)}" \
     "footer,.muted,.hint,small,header small{color:var(--mut)}" \
+    "tr.muted a{color:var(--mut)}" \
     ".c .help{background:var(--help)}" \
     ".c h2{background:#345364}" \
     ".fail{color:var(--warning)}" \
@@ -768,6 +769,7 @@ void page_rail(sbuf_t *b, const char *help);
     "   for(var k=0;k<8;k++)row.cells[k].hidden=on||!k||k===5||k===6;\n" \
     "   panel.hidden=!on;service();\n" \
     "   for(k=1;k<=4;k++)row.cells[k].textContent=k<3?fields[k].value:fields[k].options[fields[k].selectedIndex].text;\n" \
+    "   if(!on)for(k=1;k<3;k++){row.cells[k].textContent='';var a=make('a','',fields[k].value,row.cells[k]);a.href='#';a.onclick=function(e){e.preventDefault();edit.onclick();};}\n" \
     "   if(!on&&fields[5].value&&!fields[5].parentNode.hidden)make('small','',fields[5].value+':'+fields[6].value,row.cells[4]);\n" \
     "  }\n" \
     "  fields[4].onchange=service;\n" \

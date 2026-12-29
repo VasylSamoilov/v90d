@@ -9,6 +9,7 @@
 #define V90D_BBSLINK_H
 #include <stddef.h>
 #include <stdint.h>
+#include "settings.h"
 #include "wake.h"
 
 /* at start-up, before any other of these: no board connections and no list
@@ -51,6 +52,8 @@ void bbslink_svc_set_fetch(const char *cmd);
 void bbslink_svc_want(int on);
 int  bbslink_svc_known(const char *dialed);
 size_t bbslink_svc_rows(char *buf, size_t cap, int *shown, int *left);
+/* the numbers the server answers by itself (settings_set_numbers) */
+int    bbslink_numbers(const cfg_t *c, int i, settings_number_t *n);
 
 /* The terminal menu (srv/termsvc.c). want: a port has it, so the list of
  * boards and Netstalgia's board details ("v90d-bbsinfo 1", term/guide.h:

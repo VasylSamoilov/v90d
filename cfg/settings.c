@@ -358,6 +358,8 @@ int settings_page_of(const char *path, size_t len)
 
 static settings_svc_rows_fn svc_rows;
 void settings_set_svc_rows(settings_svc_rows_fn fn) { svc_rows = fn; }
+static settings_numbers_fn fixed_numbers;
+void settings_set_numbers(settings_numbers_fn fn) { fixed_numbers = fn; }
 static settings_fax_fn fax_list;
 void settings_set_fax(settings_fax_fn fn) { fax_list = fn; }
 #define FAX_FORM_MAX 5120       /* the rest of the Fax page, after the list */
@@ -454,6 +456,54 @@ static void profiles(sbuf_t *b, const cfg_t *c)
         sb_puts(b, "</select></td></tr>");
     }
     sb_puts(b, "</tbody></table></div><div class=bottom>Clear an unused profile's name to remove it.</div></section>");
+}
+
+/* one row of the built-in numbers; ten digits are shown as 3, 3 and 4 */
+static void number_row(sbuf_t *b, const settings_number_t *n)
+{
+    size_t i, len = strlen(n->number);
+    int digits = len == 10 && strspn(n->number, "0123456789") == len;
+    sb_puts(b, n->off ? "<tr class=muted id=" : "<tr id="); sb_puts(b, n->id);
+    sb_puts(b, "><td><a href="); sb_puts(b, n->href); sb_putc(b, '>');
+    for (i = 0; i < len; i++) {
+        if (digits && (i == 3 || i == 6)) sb_putc(b, ' ');
+        sb_html(b, n->number + i, 1, 0);
+    }
+    if (!len) sb_puts(b, "none");
+    sb_puts(b, "</a></td><td><a href="); sb_puts(b, n->href); sb_putc(b, '>'); sb_puts(b, n->name);
+    sb_puts(b, "</a></td><td>");
+    if (n->off) sb_puts(b, n->off);
+    else sb_puts(b, n->lines == 3 ? "1, 2" : n->lines == 2 ? "2" : "1");
+    sb_puts(b, "</td></tr>\n");
+}
+
+static void built_in(sbuf_t *b, const cfg_t *c)
+{
+    static const char *const service[CFG_SERVICE_COUNT] = { "Internet", "Archive", "Dreamcast", "Saturn", "WebTV" };
+    const int all = two_ports ? 3 : 1;
+    settings_number_t n;
+    int i, fax = 0;
+    sb_puts(b, "<section class=directory><h2>Built-in numbers</h2><div class=x><table>\n<tr><th>Number</th><th>Service</th><th>Lines</th></tr>\n");
+    for (i = 0; i <= two_ports; i++) {
+        const int s = i ? c->port2.service : c->service;
+        const char *own = i ? c->port2.line_number : c->line_number;
+        char name[40];
+        const int any = !own[0] || s == CFG_SERVICE_SATURN || s == CFG_SERVICE_WEBTV;
+        snprintf(name, sizeof name, "Line %d: %s", i + 1, (unsigned)s < CFG_SERVICE_COUNT ? service[s] : "-");
+        n.id = i ? "line2" : "line1"; n.number = any ? "any number" : own; n.name = name;
+        n.href = i ? "/line2" : "/line"; n.lines = 1 << i; n.off = NULL;
+        number_row(b, &n);
+        if (s != CFG_SERVICE_SATURN && s != CFG_SERVICE_WEBTV) fax |= 1 << i;
+    }
+    n.id = "fax"; n.number = c->fax_number; n.name = "Fax"; n.href = "/fax"; n.lines = fax;
+    n.off = !c->fax_number[0] ? "off: no fax number set" : !fax ? "off: no line takes faxes" : NULL;
+    number_row(b, &n);
+    for (i = 0; fixed_numbers && fixed_numbers(c, i, &n); i++) { n.lines &= all; number_row(b, &n); }
+    n.id = "netstalgia"; n.number = "listed below"; n.name = "Netstalgia"; n.href = "#dialing"; n.lines = 0;
+    for (i = 0; i <= two_ports; i++) if ((i ? c->port2.service : c->service) != CFG_SERVICE_WEBTV) n.lines |= 1 << i;
+    n.off = !c->svc_netstalgia ? "off under Dialing options" : !n.lines ? "off: every line is for WebTV" : NULL;
+    number_row(b, &n);
+    sb_puts(b, "</table></div></section>\n");
 }
 
 static void svc_row(sbuf_t *b, const cfg_t *c, int i, const cfg_service_t *e)
@@ -555,7 +605,7 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
             break;
         case SETTINGS_WEBTV:
             help = "<p><b>Set up WebTV</b><br>Choose a server here and save. Open Phone Lines, select the port connected to the box and choose WebTV under Service.</p>"
-                   "<p><b>Dialing and login</b><br>A WebTV line accepts any number and login. PPP encryption is off.</p>"
+                   "<p><b>Dialing and login</b><br>A WebTV line accepts any number and login, <a href=/services#webtv>WebTV's own numbers</a> at once. PPP encryption is off.</p>"
                    "<p><b>Using your own server</b><br>Select Other to enter its IPv4 address.</p>"
                    "<p><b>Modem compatibility</b><br>V.FC settings are under Modem Settings, separate from the WebTV server.</p><a href=/modem#advanced>Advanced modem settings</a>";
             break;
@@ -574,7 +624,7 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
         case SETTINGS_RADIUS: help = "<p><b>RADIUS server</b><br>The server checks remote accounts before the local list.</p>"
             "<p><b>Pre-authentication</b><br>Assign RADIUS to a number to check the dialed digits before answering. An authenticated accept selects local PPP or an IPv4 L2TP tunnel. Rejection or timeout returns busy.</p>"; break;
         case SETTINGS_FAX:
-            help = "<p><b>Receiving</b><br>Dial the fax number from a fax machine on either line. Black and white, V.27ter, V.29 and V.17 up to 14400 bit/s, with or without error correction.</p>"
+            help = "<p><b>Receiving</b><br>Dial the <a href=/services#fax>fax number</a> from a fax machine on either line. Black and white, V.27ter, V.29 and V.17 up to 14400 bit/s, with or without error correction.</p>"
                    "<p><b>Storage</b><br>Faxes are kept in memory only: a restart or a firmware update loses them. A fax you downloaded makes room for new ones, the oldest first. One you did not is never dropped for room: when none is left, callers hear busy tone. Set a time to keep faxes to have old ones deleted.</p>"; break;
         case SETTINGS_NETWORK: help = "<p><b>Ethernet</b><br>Use DHCP for automatic addressing. A new address can change how you reach this page.</p>"; break;
         case SETTINGS_PROFILES:
@@ -587,7 +637,8 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
         case SETTINGS_PPP:
             help = "<p><b>Local PPP</b><br>These settings apply to local Internet logins on both lines. Manage credentials under <a href=/users>Users</a> or configure <a href=/radius>RADIUS</a>.</p>"; break;
         case SETTINGS_SERVICES:
-            help = "<p><b>Local numbers</b><br>Enter 3 to 15 digits or a pattern. Local entries take priority over Netstalgia. Line and BBS numbers are reserved.</p>"
+            help = "<p><b>Order</b><br>A WebTV line takes every call. On the others: fax number, line number, BBS, your numbers, Netstalgia, Protoweb, time service.</p>"
+                   "<p><b>Local numbers</b><br>Enter 3 to 15 digits or a pattern. Local entries take priority over Netstalgia. Line and BBS numbers are reserved.</p>"
                    "<p><b>Patterns</b><br>Start with _. X matches any digit, Z matches 1 to 9, N matches 2 to 9. Use [1-5] for a range and a final dot for one or more digits. Exact numbers win.</p>"
                    "<p><b>Modem profile</b><br>Default uses the answering line. Create exceptions in <a href=/profiles>Modem Profiles</a>.</p>"
                    "<p><b>Service</b><br>Raw TCP and Telnet need a host and port. L2TP uses your LNS. RADIUS checks the number before answering.</p>"
@@ -631,7 +682,7 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
     row_open(&b, "Phone number");
     in_open(&b, "text", fields[F_NUMBER].name, -1, 22, CFG_NUMBER_MAX);
     sb_puts(&b, " value=\""); sb_html(&b, c->line_number, sizeof c->line_number, 0); sb_puts(&b, "\">");
-    row_close(&b, "digits, * and #; empty: every number connects");
+    row_close(&b, port2 ? "digits, * and #; empty: every number connects &middot; <a href=/services#line2>Dialplan</a>" : "digits, * and #; empty: every number connects &middot; <a href=/services#line1>Dialplan</a>");
     in_select(&b, "Service", F_SERVICE, c->service, cfg_n_service, t_service, CFG_SERVICE_COUNT);
     in_select(&b, "Tones", F_TONES, c->line_tones, cfg_n_tones, t_tones, 2);
     in_int(&b, "Rings before answer", F_RINGS, c->rings, "1 to 10");
@@ -834,7 +885,7 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
     row_open(&b, "Fax number");
     in_open(&b, "text", fields[F_FAXNUM].name, -1, 16, CFG_SVC_NUMBER_MAX);
     sb_puts(&b, " value=\""); sb_html(&b, c->fax_number, sizeof c->fax_number, 0); sb_puts(&b, "\">");
-    row_close(&b, "3 to 15 digits, on either line; empty: no faxes");
+    row_close(&b, "3 to 15 digits, on either line; empty: no faxes &middot; <a href=/services#fax>Dialplan</a>");
     row_open(&b, "Our identification");
     in_open(&b, "text", fields[F_FAXID].name, -1, 22, CFG_FAX_ID_MAX);
     sb_puts(&b, " value=\""); sb_html(&b, c->fax_id, sizeof c->fax_id, 0); sb_puts(&b, "\">");
@@ -992,10 +1043,11 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
         sb_puts(&b, "</tbody></table></div>\n");
         add_button(&b, "stpl", "srows", CFG_MAX_SERVICES, i >= CFG_MAX_SERVICES);
         sb_puts(&b, "<noscript>Clear all the fields in a row and save to remove it.</noscript></section>"
-                    "<section><h2>Dialing options</h2><table>");
+                    "<section id=dialing><h2>Dialing options</h2><table>");
         in_select(&b, "Netstalgia's numbers", F_SVCNET, c->svc_netstalgia, cfg_n_onoff, t_svcnet, 2);
         in_select(&b, "Terminal menu", F_SVCMENU, c->svc_menu, cfg_n_onoff, t_svcmenu, 2);
         sb_puts(&b, "</table></section>\n");
+        built_in(&b, c);
     }
     if (page == SETTINGS_WEBTV) {
     sb_puts(&b, "<section class=wide><h2>WebTV / MSN TV</h2><table>");
