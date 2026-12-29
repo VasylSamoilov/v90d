@@ -318,6 +318,35 @@ static void test_calls(void)
         F.service = 0;
     }
 
+    /* 6b. the server requires encryption for the user
+     * (MS-MPPE-Encryption-Policy 2). A login that makes no keys, or a
+     * caller that does not encrypt, is refused, and the log and the call
+     * list say why. Allowed (1), or no word of it, changes nothing. */
+    {
+        static const struct { int policy, types; unsigned auth; int no_keys, in; const char *log; } t[] = {
+            { 1, 6, PPPC_AUTH_MSCHAPV2, 0, 1, "login \"zed\" (MS-CHAPv2): RADIUS accepted\n" },
+            { 2, 4, PPPC_AUTH_CHAP, 0, 0, "(CHAP): RADIUS accepted; the server requires encryption for this user,"
+                                          " and this login gives no keys for it: refused\n" },
+            { 2, 4, PPPC_AUTH_MSCHAPV2, 1, 0, "(MS-CHAPv2): RADIUS accepted; the server requires encryption for this user,"
+                                              " and this login gives no keys for it: refused\n" },
+            { 2, 4, PPPC_AUTH_MSCHAPV2, 0, 0, "(MS-CHAPv2): RADIUS accepted; the server requires encryption for this user\n" },
+        };
+        unsigned i;
+        for (i = 0; i < sizeof t / sizeof t[0]; i++) {
+            const st_call_t *h;
+            F.policy = t[i].policy; F.types = t[i].types; F.no_keys = t[i].no_keys;
+            log_n = 0; logbuf[0] = 0;
+            ms = call(t[i].auth, "zed", "elsewhere");
+            CHECK_EQ_I(ms > 0, t[i].in);
+            CHECK(logged(t[i].log));
+            hang_up();
+            CHECK_EQ_I(last_login(), ST_LOGIN_RADIUS_OK);
+            h = status_call(&S.status, 0);
+            CHECK_EQ_I(h && h->end == ST_END_ENCRYPTION, !t[i].in);
+        }
+        F.policy = F.types = F.no_keys = 0;
+    }
+
     /* 7. RADIUS turned off: the server is not asked */
     c.radius_on = 0;
     srv_reconfigure(&S, &c);

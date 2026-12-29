@@ -1462,7 +1462,9 @@ st_end_t srv_end_of(const dce_status_t *d)
     case DCE_END_RETRAIN_FAILED: return ST_END_RETRAIN_FAILED;
     case DCE_END_AUTH_FAILED: return ST_END_AUTH_FAILED;
     case DCE_END_PEER_CLOSED: case DCE_END_V42_RELEASED: return ST_END_PPP_CLOSED;
-    case DCE_END_PPP_FAILED: return d->ppp_end == PPP_END_KEEPALIVE ? ST_END_ECHO_TIMEOUT : ST_END_ERROR;
+    case DCE_END_PPP_FAILED:
+        return d->ppp_end == PPP_END_KEEPALIVE ? ST_END_ECHO_TIMEOUT
+             : d->ppp_end == PPP_END_ENCRYPT_REQUIRED ? ST_END_ENCRYPTION : ST_END_ERROR;
     case DCE_END_LOCAL: return ST_END_LOCAL;
     case DCE_END_CLEARDOWN: return ST_END_CALLER_HANGUP;
     default: return ST_END_ERROR;
@@ -1492,7 +1494,11 @@ static void episode_end(srv_t *s)
         case TEL_END_DROP:  h.tel_result = ST_TEL_DROPPED; h.end = ST_END_LOCAL; break;
         case TEL_END_LIMIT: h.tel_result = ST_TEL_SESSION_LIMIT; h.end = ST_END_LOCAL; break;
         case TEL_END_IDLE:  h.tel_result = ST_TEL_IDLE; h.end = ST_END_LOCAL; break;
-        case TEL_END_CALLER: h.tel_result = ST_TEL_ANSWERED; h.end = ST_END_CALLER_HANGUP; break;
+        case TEL_END_CALLER:
+            /* refused for want of encryption, it may hang up before we do */
+            h.tel_result = ST_TEL_ANSWERED;
+            h.end = !s->fax_call && d->ppp_end == PPP_END_ENCRYPT_REQUIRED ? ST_END_ENCRYPTION : ST_END_CALLER_HANGUP;
+            break;
         default:
             h.tel_result = ST_TEL_ANSWERED;
             h.end = s->fax_call ? fax_end_of(s) : srv_end_of(d);

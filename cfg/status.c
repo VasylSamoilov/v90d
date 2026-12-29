@@ -26,18 +26,19 @@ static const char *const ppp_names[]   = { "dead", "establish", "authenticate", 
                                            "running", "terminate" };
 static const char *const end_json[]    = { "none", "caller_hangup", "carrier_lost", "train_failed",
                                            "auth_failed", "ppp_closed", "echo_timeout", "local",
-                                           "error", "retrain_failed", "operator_hangup" };
+                                           "error", "retrain_failed", "operator_hangup",
+                                           "encryption_required" };
 #define HUNG_UP_HERE "hung up from the web page"
 static const char *const end_html[]    = { "-", "caller hung up", "carrier lost", "negotiation failed",
                                            "authentication failed", "closed by peer",
                                            "echo timeout", "cleared locally", "error", "retrain failed",
-                                           HUNG_UP_HERE };
+                                           HUNG_UP_HERE, "encryption required, not agreed" };
 static const char *const tel_json[]    = { "answered", "busy", "wrong_number", "abandoned",
                                            "dropped", "session_limit", "idle", "dialed", "operator" };
 static const char *const tel_html[]    = { "answered", "busy", "wrong number", "abandoned",
                                            "line dropped", "session limit", "idle timeout", "dialed",
                                            HUNG_UP_HERE };
-typedef char end_names_whole[COUNT(end_json) == ST_END_OPERATOR + 1 && COUNT(end_html) == ST_END_OPERATOR + 1 ? 1 : -1];
+typedef char end_names_whole[COUNT(end_json) == ST_END_ENCRYPTION + 1 && COUNT(end_html) == ST_END_ENCRYPTION + 1 ? 1 : -1];
 typedef char tel_names_whole[COUNT(tel_json) == ST_TEL_OPERATOR + 1 && COUNT(tel_html) == ST_TEL_OPERATOR + 1 ? 1 : -1];
 
 static const char *const login_text[ST_LOGIN_COUNT] = {

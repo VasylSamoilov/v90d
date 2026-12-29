@@ -85,6 +85,7 @@ static void on_answer(void *ctx, int owner, const radius_result_t *r)
     uint32_t serial;
     srv_t *s;
     int verdict;
+    const char *more = "";
     (void)ctx;
     if (owner >= CFG_PORTS && owner < 2*CFG_PORTS) {
         owner -= CFG_PORTS;
@@ -124,10 +125,16 @@ static void on_answer(void *ctx, int owner, const radius_result_t *r)
               " taken as a reject (the caller would refuse our answer)", who(owner, w));
     srv_login_done(s, serial, verdict, &r->keys);
     name_of(s, name);
+    if (verdict == RADIUS_ACCEPT) {
+        int ms = P[owner].method == PPP_AUTH_MSCHAPV1 || P[owner].method == PPP_AUTH_MSCHAPV2;
+        if (r->keys.mppe_required)
+            more = r->keys.has_keys ? "; the server requires encryption for this user"
+                 : "; the server requires encryption for this user, and this login gives no keys for it: refused";
+        else if (ms && !r->keys.has_keys)
+            more = "; the server sent no MPPE keys: no encryption for this call";
+    }
     logf_(CFG_LOG_INFO, "%slogin %s(%s): %s%s", who(owner, w), name, method_name(P[owner].method),
-          status_login_text(srv_login_how(s)),
-          verdict == RADIUS_ACCEPT && (P[owner].method == PPP_AUTH_MSCHAPV1 || P[owner].method == PPP_AUTH_MSCHAPV2)
-          && !r->keys.has_keys ? "; the server sent no MPPE keys: no encryption for this call" : "");
+          status_login_text(srv_login_how(s)), more);
     if (r->verdict == RADIUS_NO_ANSWER)
         logf_(CFG_LOG_WARN, "%sRADIUS: no answer from the server after %d tries", who(owner, w), r->tries);
 }

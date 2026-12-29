@@ -29,6 +29,7 @@ typedef struct {
     int      no_success;        /* accept MS-CHAPv2 without MS-CHAP2-Success */
     int      service;           /* above 0: the Service-Type of an accept */
     int      login_service;     /* the same, for a login only (not a Call Check) */
+    int      policy, types;     /* above 0: MS-MPPE-Encryption-Policy and -Types of an accept */
     int      seen, answered, bad_ma;
     uint8_t  last[RADIUS_MAX]; size_t last_n;   /* the last request read */
 } radsrv_t;
@@ -151,6 +152,8 @@ static size_t radsrv_answer(radsrv_t *f, const uint8_t *req, size_t n, uint8_t *
             radsrv_put_ms(o, &on, 16, s, radius_salt_hide(keys_send, 16, sk, sl, req + 4, 0x8456, s));
         }
     }
+    if (o[0] == 2 && f->policy > 0) { uint8_t t[4] = { 0, 0, 0, (uint8_t)f->policy }; radsrv_put_ms(o, &on, 7, t, 4); }
+    if (o[0] == 2 && f->types > 0) { uint8_t t[4] = { 0, 0, 0, (uint8_t)f->types }; radsrv_put_ms(o, &on, 8, t, 4); }
     if (o[0] == 2 && kind == 1 && !f->no_keys) {
         uint8_t s[32];
         radius_hide(v1keys, 24, sk, sl, req + 4, s);

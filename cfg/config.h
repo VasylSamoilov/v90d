@@ -257,7 +257,9 @@
  *   in. When it rejects, or does not answer within timeout x tries
  *   seconds, the users of [ppp] decide, so a user listed there can always
  *   log in. An accept with a Service-Type other than Framed is a reject
- *   (RFC 2865 5.6). A WebTV port's built-in login is never asked about.
+ *   (RFC 2865 5.6). One with MS-MPPE-Encryption-Policy 2 requires MPPE for
+ *   that user (RFC 2548 2.4.4). A WebTV port's built-in login is never
+ *   asked about.
  *   enabled = off             on | off. on needs a server and a secret; it
  *                             also lets auth = pap | chap stand with no user
  *   server = none             the server's IPv4 address, or none

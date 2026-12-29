@@ -19,7 +19,8 @@ encryption readings are near the end, under "RFC 2759 / 3078 / 3079".
 Only these, kept in `refs/rfc/`: RFC 1962 (CCP), RFC 1979 (PPP Deflate),
 RFC 1951 (the deflate format), RFC 2118 (MPPC), RFC 1994 (CHAP), RFC 2433
 (MS-CHAP v1), RFC 2759 (MS-CHAPv2), RFC 3078 (MPPE) and RFC 3079 (deriving the MPPE keys), together
-with RFC 1661 for the automaton. No other implementation was read. Python's `zlib` module is
+with RFC 1661 for the automaton. Other implementations were read for how they
+behave; nothing was copied from them. Python's `zlib` module is
 used as a black box in `test/zlib_check.py`; a real pppd 2.5.1 is used as a
 black box in `srv/test/ns_pppd.c`, and its packet log is the source of the
 "observed" remarks below.
@@ -414,7 +415,10 @@ RFC 2759 / 3078 / 3079 (MS-CHAPv2 and MPPE):
     gave no keys, or if MPPE is still not up after CCP's whole retry span
     (restart time times one more than Max-Configure), the link is ended with
     `PPP_END_ENCRYPT_REQUIRED`. Meanwhile no cleartext IP is sent
-    (`ppp_send_ip` refuses) or accepted (dropped and counted). An IP packet
+    (`ppp_send_ip` refuses) or accepted (dropped and counted).
+    A login checked elsewhere (`ppp_login_done`) can require the same for
+    its user and limit the key lengths (`mppe_required`, `mppe_lens`); that
+    holds until LCP goes down. An IP packet
     must fit the peer's MRU with the 4 octets MPPE adds
     (`PPP_MPPE_OVERHEAD`); the daemon sets an encrypting port's TUN MTU that
     much lower.

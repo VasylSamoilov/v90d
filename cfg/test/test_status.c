@@ -609,7 +609,8 @@ static void test_calls(void)
             { 4294967295u, "2106-02-07T06:28:15Z" },
         };
         static const char *const ends[] = { "none", "caller_hangup", "carrier_lost", "train_failed",
-            "auth_failed", "ppp_closed", "echo_timeout", "local", "error", "retrain_failed", "operator_hangup", "unknown" };
+            "auth_failed", "ppp_closed", "echo_timeout", "local", "error", "retrain_failed", "operator_hangup",
+            "encryption_required", "unknown" };
         char want[64];
         for (i = 0; i < sizeof d / sizeof d[0]; i++) {
             status_init(&s);
@@ -621,11 +622,11 @@ static void test_calls(void)
             CHECK(has(json, want));
             if (!has(json, want)) printf("  want %s\n", want);
         }
-        for (i = 0; i < 12; i++) {
+        for (i = 0; i < 13; i++) {
             status_init(&s);
             memset(&c, 0, sizeof c);
             c.end = (st_end_t)i;
-            c.modulation = (st_mod_t)(i == 11 ? 99 : 0);
+            c.modulation = (st_mod_t)(i == 12 ? 99 : 0);
             status_add_call(&s, &c);
             CHECK(status_render_json(&s, json, sizeof json) > 0);
             CHECK(json_ok(json));
@@ -1901,9 +1902,26 @@ static void test_hang_up(void)
     CHECK(has(html, "<td>3</td><td>hung up from the web page</td></tr>"));
 }
 
+/* a call that ended because encryption was required and not agreed */
+static void test_encryption_end(void)
+{
+    status_t s;
+    st_call_t c;
+
+    status_init(&s);
+    memset(&c, 0, sizeof c);
+    c.end = ST_END_ENCRYPTION; c.modulation = ST_MOD_V34; c.down_bps = 28800; c.up_bps = 26400;
+    status_add_call(&s, &c);
+    CHECK(status_render_json(&s, json, sizeof json) > 0 && json_ok(json));
+    CHECK(has(json, "\"tel_result\":\"answered\",") && has(json, "\"end\":\"encryption_required\""));
+    CHECK(status_render_html(&s, html, sizeof html) > 0);
+    CHECK(has(html, "encryption required, not agreed"));
+}
+
 int main(void)
 {
     test_hang_up();
+    test_encryption_end();
     test_startup_rec();
     test_terbo_name();
     test_report();

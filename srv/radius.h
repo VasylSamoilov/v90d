@@ -10,6 +10,11 @@
  *                bring MS-CHAP2-Success (the authenticator response for the
  *                caller), and may bring MS-MPPE-Send-Key and -Recv-Key
  *
+ * An accept of any login may bring MS-MPPE-Encryption-Policy and -Types (RFC
+ * 2548 2.4.4 and 2.4.5): whether this user's link must be encrypted, and the
+ * key lengths allowed. PAP and CHAP-MD5 make no keys, so with encryption
+ * required such a login does not get in.
+ *
  * Every request carries a Message-Authenticator (RFC 3579 3.2, HMAC-MD5),
  * first, as servers since the BlastRADIUS fixes want it; and NAS-Identifier
  * "v90d", NAS-IP-Address when the box knows its address, NAS-Port (the

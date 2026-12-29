@@ -26,6 +26,8 @@
 /* Microsoft's (RFC 2548), vendor 311 */
 #define MS_VENDOR          311u
 #define MS_CHAP_RESPONSE   1
+#define MS_MPPE_POLICY     7
+#define MS_MPPE_TYPES      8
 #define MS_CHAP_MPPE_KEYS  12
 #define MS_CHAP_CHALLENGE  11
 #define MS_MPPE_SEND_KEY   16
@@ -417,6 +419,19 @@ int radius_reply(const uint8_t *pkt, size_t n, const uint8_t *req,
                     }
                     wipe(p, sizeof p);
                 }
+                break;
+            case MS_MPPE_POLICY:
+                /* RFC 2548 2.4.4: 1 = allowed, 2 = required */
+                if (vl == 4 && !v[0] && !v[1] && !v[2] && v[3] == 2) r->keys.mppe_required = 1;
+                break;
+            case MS_MPPE_TYPES:
+                /* RFC 2548 2.4.5: 2 = 40-bit, 4 = 128-bit. The RFC has no
+                 * bit for 56-bit keys; servers use 8, and where the weaker
+                 * 40 is allowed so are they. No type named: any. */
+                if (vl == 4)
+                    r->keys.mppe_lens = (uint8_t)((v[3] & 2 ? PPP_MPPE_LEN_40 | PPP_MPPE_LEN_56 : 0)
+                                                  | (v[3] & 4 ? PPP_MPPE_LEN_128 : 0)
+                                                  | (v[3] & 8 ? PPP_MPPE_LEN_56 : 0));
                 break;
             default:
                 break;

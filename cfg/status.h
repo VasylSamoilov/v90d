@@ -84,7 +84,8 @@ typedef enum {
     ST_END_LOCAL,           /* daemon shut down or cleared the call */
     ST_END_ERROR,
     ST_END_RETRAIN_FAILED,  /* a retrain or rate renegotiation could not complete */
-    ST_END_OPERATOR         /* appended: hung up from the web page (POST /hangup) */
+    ST_END_OPERATOR,        /* appended: hung up from the web page (POST /hangup) */
+    ST_END_ENCRYPTION       /* appended: encryption was required and not agreed */
 } st_end_t;
 
 /* How a call ended at the telephone level, before or apart from what the

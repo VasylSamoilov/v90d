@@ -710,8 +710,52 @@ static void test_service(void)
     }
 }
 
+/* MS-MPPE-Encryption-Policy and -Types (RFC 2548 2.4.4, 2.4.5) */
+static void test_policy(void)
+{
+#define POLICY(v) 26, 12, 0, 0, 1, 0x37, 7, 6, 0, 0, 0, v
+#define TYPES(v)  26, 12, 0, 0, 1, 0x37, 8, 6, 0, 0, 0, v
+    static const struct { uint8_t a[24]; size_t n; int must; unsigned lens; } t[] = {
+        { { 18, 3, 'x' }, 3, 0, 0 },
+        { { POLICY(1) }, 12, 0, 0 },
+        { { POLICY(2) }, 12, 1, 0 },
+        { { POLICY(2), TYPES(4) }, 24, 1, PPP_MPPE_LEN_128 },
+        { { TYPES(4), POLICY(2) }, 24, 1, PPP_MPPE_LEN_128 },
+        /* 56-bit keys have no bit in the RFC: allowed with the weaker 40 */
+        { { POLICY(1), TYPES(6) }, 24, 0, PPP_MPPE_LEN_40 | PPP_MPPE_LEN_56 | PPP_MPPE_LEN_128 },
+        { { POLICY(1), TYPES(2) }, 24, 0, PPP_MPPE_LEN_40 | PPP_MPPE_LEN_56 },
+        { { POLICY(1), TYPES(8) }, 24, 0, PPP_MPPE_LEN_56 },
+        { { POLICY(2), TYPES(0) }, 24, 1, 0 },
+        /* both in one Vendor-Specific attribute */
+        { { 26, 18, 0, 0, 1, 0x37, 7, 6, 0, 0, 0, 2, 8, 6, 0, 0, 0, 4 }, 18, 1, PPP_MPPE_LEN_128 },
+        /* a value of three octets says nothing */
+        { { 26, 11, 0, 0, 1, 0x37, 7, 5, 0, 0, 2 }, 11, 0, 0 },
+        /* another vendor's 7 is not Microsoft's */
+        { { 26, 12, 0, 0, 0, 9, 7, 6, 0, 0, 0, 2 }, 12, 0, 0 },
+    };
+    uint8_t ra[16], req[RADIUS_REQ_MAX], rep[RADIUS_MAX];
+    ppp_login_t l;
+    radius_result_t r;
+    size_t n, m, i;
+
+    for (i = 0; i < 16; i++) ra[i] = (uint8_t)(i + 3);
+    memset(&l, 0, sizeof l);
+    l.method = PPP_AUTH_PAP; l.user = (const uint8_t *)"nemo"; l.ulen = 4;
+    l.value = (const uint8_t *)"arctangent"; l.vlen = 10;
+    n = mk_req(req, &l, 9, ra, NULL);
+    CHECK(n > 0);
+    for (i = 0; i < sizeof t / sizeof t[0]; i++) {
+        m = seal_reply(rep, 2, req, t[i].a, t[i].n, 1);
+        CHECK_EQ_I(radius_reply(rep, m, req, SECRET, SL, PPP_AUTH_PAP, 0, 1, &r), 0);
+        CHECK_EQ_I(r.verdict, RADIUS_ACCEPT);
+        CHECK_EQ_I(r.keys.mppe_required, t[i].must);
+        CHECK_EQ_I(r.keys.mppe_lens, t[i].lens);
+    }
+}
+
 int main(void)
 {
+    test_policy();
     test_service();
     test_hmac();
     test_rfc2865();

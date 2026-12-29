@@ -27,7 +27,8 @@ echo_interval = 30
 # or MPPC (Windows). Works on top of v42bis; off = never negotiated.
 compression = on
 # Encryption has no setting: a caller that asks for it (Windows "require
-# data encryption") gets MPPE (RFC 3078), any other is served in the clear.
+# data encryption") gets MPPE (RFC 3078), any other is served in the clear,
+# unless a RADIUS server requires encryption for that user ([radius]).
 # Either login offers MS-CHAP first, which MPPE needs (MS-CHAPv2; v1 to
 # Windows 98, which needs it); a caller that cannot do it gets CHAP or PAP
 # as before. (The encryption and encryption2
@@ -150,6 +151,8 @@ webtv_server = redialed
 # there, or no answer within timeout x tries seconds: the users above
 # decide, so a user listed in [ppp] can always log in. An accept for a
 # service other than PPP (a Service-Type that is not Framed) is a reject.
+# The server can require encryption for a user (MS-MPPE-Encryption-Policy):
+# that user's call is encrypted or it ends.
 enabled = off
 # the server's IPv4 address (none: no server), its port, and the shared
 # secret (as its clients.conf has it for this box)

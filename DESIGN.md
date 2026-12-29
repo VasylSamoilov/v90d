@@ -184,11 +184,12 @@ shown as "Bell 212A". Bell 103 has no error control, as V.21.
   packets, above V.42 bis / V.44, which then find nothing left to remove;
   the gain over V.44 alone comes from the larger window and the Huffman
   coding. Readings and figures: `ppp/README.md`.
-- PPP encryption (MPPE, RFC 3078/3079) is optional, off by default, and set
-  per port (`[ppp] encryption` and `encryption2`). On, it forces MS-CHAPv2,
-  keys 128-bit stateless MPPE from the authentication, replaces CCP
-  compression, and fails closed: a caller that will not do MPPE is refused,
-  never carried in the clear. Clean-room from the RFCs (`ppp_crypto.c`,
+- PPP encryption (MPPE, RFC 3078/3079) has no setting: a caller that asks for
+  it after an MS-CHAP login gets it, stateless or stateful, with 128-, 56- or
+  40-bit keys made from that login, and it replaces CCP compression. A RADIUS
+  server can require it for a user and limit the key lengths. Once asked for
+  or required it fails closed: a caller that does not agree on MPPE is
+  refused, never carried in the clear. Written from the RFCs (`ppp_crypto.c`,
   `ppp_mppe.c`).
 - `dce/`: pumps bits and octets between the three, converts the sample clock
   to milliseconds, turns carrier loss into a clean PPP teardown and a call-end

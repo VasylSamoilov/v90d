@@ -397,7 +397,7 @@ static void rec_save(int port, uint32_t now_ms)
         rec.automatic = 0;
     } else switch (c->end) {
     case ST_END_TRAIN_FAILED: case ST_END_RETRAIN_FAILED: case ST_END_CARRIER_LOST:
-    case ST_END_AUTH_FAILED: case ST_END_ECHO_TIMEOUT: case ST_END_ERROR: break;
+    case ST_END_AUTH_FAILED: case ST_END_ECHO_TIMEOUT: case ST_END_ERROR: case ST_END_ENCRYPTION: break;
     case ST_END_CALLER_HANGUP: case ST_END_PPP_CLOSED:
         if (!c->neg.valid || !c->neg.data_reached || c->neg.retrains < 2) return;
         rec.automatic = 0;
@@ -963,7 +963,8 @@ static void log_last_call(int port)
         return;
     }
     modem_event(port, CFG_LOG_INFO, "call ended: %s, %u/%u bit/s, duration %u s",
-                h->end == ST_END_OPERATOR ? "hung up from the web page" : dce_end_name(S[port].ds.end_reason), (unsigned)h->down_bps, (unsigned)h->up_bps, (unsigned)h->duration_s);
+                h->end == ST_END_OPERATOR ? "hung up from the web page"
+                : h->end == ST_END_ENCRYPTION ? "encryption required, not agreed" : dce_end_name(S[port].ds.end_reason), (unsigned)h->down_bps, (unsigned)h->up_bps, (unsigned)h->duration_s);
     if (h->neg.valid)
         modem_event(port, CFG_LOG_INFO, "%s  negotiation: V.8 %s, reached %s, chose %s, last on %s%s, error %s",
               who, h->neg.used_v8 ? "yes" : "no", h->neg.stage, h->neg.modulation, h->neg.trying,
