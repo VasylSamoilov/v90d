@@ -1662,7 +1662,7 @@ int main(int argc, char **argv)
                 time_t t = time(NULL);                 /* the call's; from here it runs on the samples */
                 if (t > 1600000000) srv_set_clock(&S[p], (uint32_t)t);
             }
-            if (is_lin) for (i = 0; i < LINE_BLOCK; i++) tx[i] = srv_tick_lin(&S[p], offhook, lin[i]);
+            if (is_lin) srv_run_lin(&S[p], offhook, lin, tx, LINE_BLOCK);
             else for (i = 0; i < LINE_BLOCK; i++) tx[i] = srv_tick(&S[p], offhook, rx[i]);
             log_stops(p);
             log_decisions(p);

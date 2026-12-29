@@ -153,6 +153,9 @@ uint8_t srv_tick(srv_t *s, int offhook, uint8_t rx);
  * +/-32256 at full scale), the result is still the codeword to send. Tell
  * the server with srv_set_rx_linear() before the call begins. */
 uint8_t srv_tick_lin(srv_t *s, int offhook, int16_t rx);
+/* n samples, with the same result as srv_tick_lin for each. In data mode,
+ * when nothing is due between them, the modem takes up to 8 at once. */
+void srv_run_lin(srv_t *s, int offhook, const int16_t *rx, uint8_t *tx, int n);
 /* An IP packet for the caller. 0 = queued; PPP_ERR_DOWN (nobody there),
  * PPP_ERR_SIZE, PPP_ERR_FULL (try again later). */
 int     srv_send_ip(srv_t *s, const uint8_t *pkt, size_t len);

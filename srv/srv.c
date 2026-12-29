@@ -1647,6 +1647,50 @@ uint8_t srv_tick_lin(srv_t *s, int offhook, int16_t lin)
     return out;
 }
 
+/* How many samples srv_run_lin may give the modem at once; 0 when srv_tick_lin has something to do in one of them. */
+static int run_len(const srv_t *s, int left)
+{
+    int n;
+    if (!s->in_call || s->last_tel != TEL_ANSWERED || s->dce.state != DCE_ONLINE || s->ds.state != DCE_ONLINE) return 0;
+    if (s->forward_login || (s->tel.want_hangup && !s->hangup_sent)) return 0;
+    if (s->rec_now && (!s->rec->full_limit || s->rec->data_at == DIAGCAP_NO_DATA)) return 0;
+    n = dce_run_len(&s->dce);
+    if (n > left) n = left;
+    return s->sub + n < 8000 ? n : 0;
+}
+
+void srv_run_lin(srv_t *s, int offhook, const int16_t *rx, uint8_t *tx, int n)
+{
+    int alaw = s->cfg.law == CFG_LAW_ALAW, i = 0, j, k, alive;
+    while (i < n) {
+        k = run_len(s, n - i);
+        if (!k || !tel_run(&s->tel, offhook, k)) {
+            tx[i] = srv_tick_lin(s, offhook, rx[i]);
+            i++;
+            continue;
+        }
+        s->work = 0;
+        alive = dce_run_lin(&s->dce, &rx[i], &tx[i], k);
+        for (j = i; j < i + k; j++) {
+            if (s->rec_now) {
+                diagcap_put(s->rec, rx[j], tx[j]);
+                if (s->rec->state != DIAGCAP_RECORDING) s->rec_now = 0;    /* the recorder is full */
+            }
+            linerep_sample(&s->linerep, rx[j], tx[j], alaw);
+            s->rx_pow += (int32_t)rx[j] * rx[j];
+        }
+        s->sub += k;
+        if (!alive) {
+            if (s->rec_now) rec_stop(s, DIAGCAP_CUT_END);
+            call_over(s);
+            tel_call_ended(&s->tel);
+            s->last_tel = s->tel.state;
+            refresh(s);
+        }
+        i += k;
+    }
+}
+
 int srv_spec(const srv_t *s, const callspec_t **p)
 {
     if (!s->spec_last) return 0;
