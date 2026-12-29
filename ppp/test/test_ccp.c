@@ -708,7 +708,7 @@ static void test_deflate_window(void)
     int i;
 
 #if PPP_DEFLATE_RX_MAX_WBITS <= 12
-    CHECK(sizeof S.cdec.d <= sizeof S.cdec.m);
+    CHECK(sizeof S.own.cdec.d <= sizeof S.own.cdec.m);
 #endif
 #if PPP_DEFLATE_RX_MAX_WBITS < 15
     ccp_open(PPP_COMP_DEFLATE, 15, 0);
@@ -1694,7 +1694,7 @@ static void vjr_run(int how, int refuse)
         ccp_open(PPP_COMP_DEFLATE, 15, 0);
     }
     peer_vj = 0;
-    CHECK_EQ_I(S.vj.tx_slots, 16);
+    CHECK_EQ_I(S.b->vj.tx_slots, 16);
     vjr_n[refuse] = 0;
     if (how == VJR_QUEUE) ppp_set_comp_queue(&S, 200);
     for (i = 0; i < 40; i++) {
@@ -1729,14 +1729,14 @@ static void vjr_run(int how, int refuse)
         vjr_udp(ip, 1);
         while (ppp_send_ip(&S, ip, 1) == 0)
             ;
-        if (how == VJR_ROOM_CCP) CHECK(S.comp_credit > 0 && S.comp_queue == 0);
+        if (how == VJR_ROOM_CCP) CHECK(S.b->comp_credit > 0 && S.comp_queue == 0);
         break;
     }
     len = vjr_packet(40, ip);
     if (refuse) {
-        memcpy(&before, &S.vj, sizeof before);
+        memcpy(&before, &S.b->vj, sizeof before);
         CHECK_EQ_I(ppp_send_ip(&S, ip, len), PPP_ERR_FULL);
-        CHECK(memcmp(&before, &S.vj, sizeof before) == 0);
+        CHECK(memcmp(&before, &S.b->vj, sizeof before) == 0);
     }
     /* what lets it through: time, or the line taking what waits */
     if (how == VJR_CREDIT) tick(40);
@@ -1783,7 +1783,7 @@ static void test_fuzz(void)
             size_t n = (size_t)(gen_next(&g) % (i % 50 ? 60 : 1500));
             uint32_t r = gen_next(&g);
             mk(&g, GEN_RANDOM, pkt, n);
-            if (i % 16 == 0 && S.ccp.state != PPP_FSM_OPENED) {
+            if (i % 16 == 0 && S.b->ccp.state != PPP_FSM_OPENED) {
                 /* the peer brings CCP back up, so that most of the run
                  * meets a decompressor that is on */
                 const uint8_t d[] = { O26(15) }, m[] = { OMPPC };
@@ -1805,7 +1805,7 @@ static void test_fuzz(void)
                 push(P_CCP, pkt, n);
                 break;
             case 1:
-                if (n >= 2) { pkt[0] = (uint8_t)(S.rx_seq >> 8) | (uint8_t)(alg == PPP_COMP_MPPC ? (r >> 8 & 0xe0) : 0); pkt[1] = (uint8_t)S.rx_seq; }
+                if (n >= 2) { pkt[0] = (uint8_t)(S.b->rx_seq >> 8) | (uint8_t)(alg == PPP_COMP_MPPC ? (r >> 8 & 0xe0) : 0); pkt[1] = (uint8_t)S.b->rx_seq; }
                 push(P_COMP, pkt, n);
                 break;
             case 2:
@@ -1816,7 +1816,7 @@ static void test_fuzz(void)
                 break;
             default:
                 tick(r / 5 % 4000);
-                if (S.ccp.state == PPP_FSM_OPENED) (void)ppp_send_ip(&S, pkt, n);
+                if (S.b->ccp.state == PPP_FSM_OPENED) (void)ppp_send_ip(&S, pkt, n);
                 break;
             }
             pull();
@@ -3343,14 +3343,14 @@ static void test_both_data(void)
             int r, fresh;
             (void)both_to_caller(p, n, 1);
             n = both_packet(&g, i + 1, p);
-            fresh = ppp_mppe_tx_fresh(&S.mppe);
+            fresh = ppp_mppe_tx_fresh(&S.b->mppe);
             r = both_to_caller(p, n, 0);
             if (hless) { CHECK(r > 0); continue; }
             CHECK_EQ_I(r > 0, fresh);       /* it had the A bit without being asked */
             if (r > 0) continue;
             CHECK_EQ_I(r, -1);
             resets++;
-            sent = S.mppe.tx.coherency;
+            sent = S.b->mppe.tx.coherency;
             push_cp(P_CCP, RESET_REQ, (uint8_t)(100 + i), NULL, 0);
             pull();
             far_rx.asked = 1;
@@ -3644,7 +3644,7 @@ static void test_ccp_while_open(void)
                 far_rx.asked = 1;
                 pull();
                 CHECK_EQ_I(n_out, 0);
-                S.ccp.rejected_codes = 0;
+                S.b->ccp.rejected_codes = 0;
                 break;
             default:            /* a Length beyond the packet */
                 push(P_CCP, (const uint8_t *)"\1\11\1\0\22\6\0\0\0\100", 10);
@@ -3707,7 +3707,7 @@ static void step_one(gen_t *g, int kind, size_t n, int lose)
     step_take(p, &n, 1, lose ? ~0u : 0);
 }
 
-static unsigned step_count(void) { return S.mppe.tx.coherency; }
+static unsigned step_count(void) { return S.b->mppe.tx.coherency; }
 
 static void test_step_receiver(void)
 {

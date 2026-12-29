@@ -10,6 +10,12 @@ MPPC (`ppp_mppc.c`); and encryption: MS-CHAP v1 or v2 with the MPPE cipher
 (`ppp_crypto.c`, `ppp_mppe.c`). Portable C99, integer only, no allocation,
 no OS calls.
 
+The session has two halves. The link (`ppp_t`) is what belongs to one line:
+framing, LCP, the login, the transmit buffer. The bundle (`ppp_bundle_t`) is
+what belongs to the client whatever line it is on: IPCP and the addresses,
+Van Jacobson's slots, CCP, the compressors and MPPE. Each `ppp_t` holds the
+storage of one bundle and uses that one.
+
 This file is about the compression and encryption part: what was built, from
 what, how it is bounded, and every place where the RFCs leave a choice. The
 encryption readings are near the end, under "RFC 2759 / 3078 / 3079".
@@ -78,10 +84,10 @@ the caller Acks governs what we send.
 
 ## Bounds
 
-- RAM per port, `ppp_t` complete: 176288 octets on ARM (32-bit, EABI)
-  and 176432 on a 64-bit host, with the window limit at 15
-  (`PPP_DEFLATE_MAX_WBITS`); `dce_t`, which holds it, is 349632 and
-  350560. The compressors of the two algorithms share a union, and so do
+- RAM per port, `ppp_t` complete: 176900 octets on ARM (32-bit, EABI)
+  and 177120 on a 64-bit host, with the window limit at 15
+  (`PPP_DEFLATE_MAX_WBITS`); `dce_t`, which holds it, is 350344 and
+  351360. The compressors of the two algorithms share a union, and so do
   the decompressors: of `ppp_t` the Deflate compressor is 146296 (the MPPC
   one, 32772, fits in it), the decompressors 8196 on ARM (MPPC's 8194;
   Deflate's is smaller, see below), and the Van Jacobson slots 4196. The
@@ -89,10 +95,10 @@ the caller Acks governs what we send.
 
   | `PPP_DEFLATE_MAX_WBITS` | compressor | `ppp_t` ARM | `ppp_t` host | HTML ratio | text ratio |
   |---|---|---|---|---|---|
-  | 15 | 146296 | 176288 | 176432 | 3.30 | 3.04 |
-  | 14 | 97144 | 127136 | 127280 | 3.18 | 2.96 |
-  | 13 | 72568 | 102560 | 102704 | 3.03 | 2.86 |
-  | 12 | 60280 | 90272 | 90416 | 2.87 | 2.73 |
+  | 15 | 146296 | 176900 | 177120 | 3.30 | 3.04 |
+  | 14 | 97144 | 127748 | 127968 | 3.18 | 2.96 |
+  | 13 | 72568 | 103172 | 103392 | 3.03 | 2.86 |
+  | 12 | 60280 | 90884 | 91104 | 2.87 | 2.73 |
 
   The ARM sizes are the compiler's layout for the ARM target (clang,
   `--target=armv5te-unknown-linux-gnueabi`), not a build for the unit.

@@ -123,9 +123,10 @@ static size_t lcp_build_cr(ppp_fsm_t *f, uint8_t *o, size_t max)
     return n;
 }
 
-static int lcp_judge(ppp_t *p, uint8_t type, const uint8_t *val, size_t vlen,
+static int lcp_judge(ppp_fsm_t *f, uint8_t type, const uint8_t *val, size_t vlen,
                      uint8_t *sugg, size_t *slen)
 {
+    ppp_t *p = (ppp_t *)f->ctx;
     switch (type) {
     case LCP_OPT_MRU: {
         unsigned mru = vlen == 2 ? ((unsigned)val[0] << 8) | val[1] : 0;
@@ -209,7 +210,7 @@ static int lcp_recv_cr(ppp_fsm_t *f, const uint8_t *opts, size_t len,
             p->loop_count = 0;
         }
     }
-    return negotiate(p, f, lcp_judge, opts, len, out, max, outlen);
+    return negotiate(f, lcp_judge, opts, len, out, max, outlen);
 }
 
 /* The peer will not do the method we asked for. Pick another one we are
@@ -335,11 +336,11 @@ static void lcp_up(ppp_fsm_t *f)
     p->tx_pfc = p->pend_pfc;
     p->tx_acfc = p->pend_acfc;
     p->lcp.peer_mru = p->peer_mru;
-    p->ipcp.peer_mru = p->peer_mru;
-    p->ccp.peer_mru = p->peer_mru;
+    p->b->ipcp.peer_mru = p->peer_mru;
+    p->b->ccp.peer_mru = p->peer_mru;
     p->cnt.peer_mru = p->peer_mru;
     p->cnt.our_mru = p->mru;
-    p->cnt.mss = (uint16_t)ppp_link_mss(p);
+    p->b->cnt.mss = (uint16_t)ppp_link_mss(p);
     /* ... and what we asked for governs what we accept */
     p->rx.rx_accm = p->w_accm ? p->accm : 0xffffffffu;
     p->rx_pfc = p->w_pfc;
@@ -362,7 +363,7 @@ static void lcp_down(ppp_fsm_t *f)
 {
     ppp_t *p = (ppp_t *)f->ctx;
 
-    network_stop(p);
+    network_stop(p->b);
     p->auth_proto = PPP_AUTH_NONE;
     p->auth_done = p->auth_ok = 0;
     p->login_wait = 0;
@@ -370,15 +371,13 @@ static void lcp_down(ppp_fsm_t *f)
     p->mppe_have = 0;
     p->mppe_v1 = 0;
     p->login_mppe = p->login_lens = 0;
-    p->mppe_started = 0;
-    p->enc_wait_ms = 0;
     /* the keys of this login do not outlive it */
     ppp_wipe(p->mppe_send, sizeof p->mppe_send);
     ppp_wipe(p->mppe_recv, sizeof p->mppe_recv);
     ppp_wipe(p->mppe_short_send, sizeof p->mppe_short_send);
     ppp_wipe(p->mppe_short_recv, sizeof p->mppe_short_recv);
     ppp_wipe(p->mschap2_resp, sizeof p->mschap2_resp);
-    ppp_mppe_reset(&p->mppe);
+    bundle_forget(p->b);
     /* back to the default framing */
     p->peer_mru = PPP_MAX_MRU;
     p->tx_accm = 0xffffffffu;
@@ -425,24 +424,24 @@ static int lcp_ext_code(ppp_fsm_t *f, uint8_t code, uint8_t id,
             return PPP_FSM_EXT_RXJ_BAD;
         if (proto == PPP_PROTO_VJC || proto == PPP_PROTO_VJUC) {
             /* it will not take VJ after all: plain IP from now on */
-            ppp_vj_tx_init(&p->vj, 0, 0);
-            p->cnt.vj_tx_slots = 0;
+            ppp_vj_tx_init(&p->b->vj, 0, 0);
+            p->b->cnt.vj_tx_slots = 0;
             return PPP_FSM_EXT_NONE;
         }
         if (proto == PPP_PROTO_IPCP || proto == PPP_PROTO_IP) {
             /* without IP this link has no purpose */
             if (p->phase == PPP_PHASE_NETWORK)
-                ppp_fsm_protocol_rejected(&p->ipcp);
+                ppp_fsm_protocol_rejected(&p->b->ipcp);
             request_close(p, PPP_END_IPCP_FAILED);
         } else if (proto == PPP_PROTO_CCP) {
             /* the peer has no CCP: the link goes on uncompressed -- unless
              * we require encryption, which only CCP can bring */
-            ppp_fsm_protocol_rejected(&p->ccp);
-            if (mppe_need(p))
+            ppp_fsm_protocol_rejected(&p->b->ccp);
+            if (login_must_encrypt(p))
                 request_close(p, PPP_END_ENCRYPT_REQUIRED);
         } else if (proto == PPP_PROTO_COMP) {
             /* it will not take compressed datagrams after all */
-            ppp_fsm_close(&p->ccp);
+            ppp_fsm_close(&p->b->ccp);
         } else if ((proto == PPP_PROTO_PAP && p->auth_proto == PPP_AUTH_PAP) ||
                    (proto == PPP_PROTO_CHAP && is_chap(p->auth_proto))) {
             if (!p->auth_ok)

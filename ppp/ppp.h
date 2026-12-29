@@ -347,14 +347,30 @@ typedef struct {
     uint32_t rx_bad_header;    /* malformed or non-negotiated compression */
     uint32_t rx_discards;      /* valid frames not acceptable in this phase */
     uint32_t rx_unknown_proto; /* answered with Protocol-Reject */
-    uint32_t rx_ip;
     uint32_t tx_frames;
-    uint32_t tx_ip;
     uint32_t tx_dropped;       /* control frames lost to a full tx buffer */
-    uint32_t tx_too_big;       /* IP datagrams over the peer's MRU: dropped */
-    uint32_t mss_clamped;      /* TCP SYNs (either way) whose MSS was lowered to fit */
     uint16_t peer_mru, our_mru;  /* the MRUs as LCP last agreed them (0: never opened);
                                     kept after the link goes down, for the call's log */
+    uint8_t  win98;            /* the caller's first LCP request was Windows 98's
+                                  (MS-CHAP v1 offered first) */
+    uint8_t  auth_why;         /* why the login failed: PPP_AUTH_WHY_* */
+    uint8_t  auth_via;         /* who decided the last login: PPP_LOGIN_LOCAL, or
+                                  check_cb's verdict (ACCEPT, or REJECT / NO_ANSWER
+                                  and then the user table) */
+    uint8_t  auth_result;      /* the last login: 0 none yet, 1 accepted, 2 refused */
+    uint8_t  auth_lm;          /* the login was taken from an MS-CHAP v1 LM-only
+                                  response (cfg.mschap1_lm_ok): for the log */
+    uint32_t echo_tx, echo_rx;          /* LCP echoes: ours sent, and answered */
+    uint32_t echo_ms;                   /* what the last answer took */
+    uint32_t echo_peer;                 /* the peer's */
+    uint32_t tx_again, rx_again;        /* requests sent again without an answer, and the
+                                           peer's Configure-Requests that came again */
+    uint32_t ip_up_ms;                  /* ppp_init to the first time IP was up, 0 = not yet */
+
+    /* from here on: the bundle's */
+    uint32_t rx_ip, tx_ip;
+    uint32_t tx_too_big;       /* IP datagrams over the peer's MRU: dropped */
+    uint32_t mss_clamped;      /* TCP SYNs (either way) whose MSS was lowered to fit */
     uint16_t mss;              /* the MSS SYNs were last held to (ppp_link_mss) */
     /* packet compression. The algorithms are the last ones agreed in this
      * session (PPP_COMP_*): they stay when CCP or the link goes down, so
@@ -384,15 +400,6 @@ typedef struct {
                                   its key and count (stays at 255) */
     uint8_t  mppe_v1;          /* that MPPE was keyed from MS-CHAP v1: the same key
                                   both ways (RFC 3079), so weak */
-    uint8_t  win98;            /* the caller's first LCP request was Windows 98's
-                                  (MS-CHAP v1 offered first) */
-    uint8_t  auth_why;         /* why the login failed: PPP_AUTH_WHY_* */
-    uint8_t  auth_via;         /* who decided the last login: PPP_LOGIN_LOCAL, or
-                                  check_cb's verdict (ACCEPT, or REJECT / NO_ANSWER
-                                  and then the user table) */
-    uint8_t  auth_result;      /* the last login: 0 none yet, 1 accepted, 2 refused */
-    uint8_t  auth_lm;          /* the login was taken from an MS-CHAP v1 LM-only
-                                  response (cfg.mschap1_lm_ok): for the log */
     /* Van Jacobson header compression: slots agreed towards / from the peer
      * (0: not in use that way), and the TCP packets each way */
     uint8_t  vj_tx_slots, vj_rx_slots;
@@ -400,12 +407,6 @@ typedef struct {
     uint32_t vj_rx_comp, vj_rx_uncomp;  /* received and rebuilt */
     uint32_t vj_errors;                 /* received and dropped: tossed after a lost
                                            frame, or malformed */
-    uint32_t echo_tx, echo_rx;          /* LCP echoes: ours sent, and answered */
-    uint32_t echo_ms;                   /* what the last answer took */
-    uint32_t echo_peer;                 /* the peer's */
-    uint32_t tx_again, rx_again;        /* requests sent again without an answer, and the
-                                           peer's Configure-Requests that came again */
-    uint32_t ip_up_ms;                  /* ppp_init to the first time IP was up, 0 = not yet */
 } ppp_counters_t;
 #define PPP_MPPE_SEEN_REQ 1u
 #define PPP_MPPE_SEEN_NAK 2u
@@ -428,14 +429,103 @@ typedef struct {
     ppp_counters_t counters;
 } ppp_status_t;
 
-/* The session object. Treat the contents as private; it is defined here
- * only so the caller can allocate it statically. */
-typedef struct ppp {
+typedef struct ppp ppp_t;
+
+/* What belongs to the client's session and not to the line it came on: the
+ * addresses, header compression, packet compression and encryption. */
+typedef struct {
+    ppp_t       *link;         /* the link its packets go out on */
+    ppp_config_t cfg;
+    ppp_fsm_t    ipcp, ccp;
+    uint8_t      scratch[256];
+
+    /* the MPPE start keys and rules of the login that began the bundle, as
+     * in ppp_t */
+    uint8_t  mppe_send[16], mppe_recv[16];
+    uint8_t  mppe_short_send[8], mppe_short_recv[8];
+    uint8_t  mppe_have, mppe_v1, login_mppe, login_lens;
+
+    /* IPCP */
+    uint8_t  w_addr, ipcp_closing, addr_naks;
+    uint8_t  w_vj;             /* VJ asked for in our next IPCP request */
+    uint8_t  pend_vj_slots, pend_vj_cid;   /* the peer's VJ option we Acked (0 slots: none) */
+    ppp_vj_t vj;               /* the header compression state, both ways */
+    uint8_t  vjbuf[PPP_MAX_MRU];
+    uint8_t  mssbuf[PPP_MAX_MRU];   /* a SYN being clamped (ppp_mss_clamp) */
+    uint32_t our_ip, peer_ip, pend_peer_ip;
+
+    /* CCP: what we ask for (our receive direction), one algorithm at a
+     * time; what the peer's last acceptable request asked for (our
+     * transmit direction); what is in force while Opened */
+    uint8_t  cw_opt;           /* option type of our request, 0 = none */
+    uint8_t  cw_wbits, cw_tried, cw_naks;
+    uint8_t  cpend_opt, cpend_wbits, cchosen;
+    uint8_t  tx_alg, rx_alg;   /* PPP_COMP_* */
+    uint8_t  cw_mppe, cpend_mppe;  /* our request / the peer's offers MPPE on option 18 */
+    uint8_t  cw_mppc, cpend_mppc;  /* ... with MPPC inside it */
+    uint8_t  mppc_asked;       /* the peer has shown that it does MPPC inside MPPE */
+    uint8_t  mppc_refused;     /* ... and refused it in our request */
+    uint8_t  tx_mppc, rx_mppc; /* MPPC runs inside MPPE, towards / from the peer */
+    uint8_t  cw_want_h;        /* ask for stateless MPPE (H bit) in our next request */
+    uint8_t  cw_mppe_h, cpend_mppe_h;  /* the H bit of our last request / of the
+                                  peer's request we accepted */
+    uint32_t mppe_key;         /* the MPPE key length bit (S, M or L) we ask for
+                                  and accept: 128-bit until the peer shows it
+                                  has only shorter ones, then its strongest */
+    uint32_t mppe_floor;       /* the strongest key bit of the peer's own
+                                  request (0: none yet): no Nak goes below it */
+    uint32_t cw_mppe_key, cpend_mppe_key;  /* that bit in our last request / in
+                                  the peer's request we accepted */
+    uint8_t  mppe_asked;       /* on request: the caller asked for MPPE (with
+                                  our keys in hand): it gets MPPE, nothing in
+                                  the clear */
+    uint8_t  ccp_switch;       /* ... while our request was for compression:
+                                  make the next one MPPE */
+    uint8_t  mppe_redos;       /* CCP renegotiated for want of MPPE both ways */
+    uint32_t ccp_wait_ms;      /* on request: CCP not opened yet, waiting this
+                                  much longer for the caller's request */
+    uint8_t  ccp_redo;         /* the two directions came up at different key
+                                  lengths: negotiate CCP again (not keyed yet) */
+    uint8_t  mppe_started;     /* MPPE was keyed once this authentication; a CCP
+                                  re-open must not re-key it (RC4 keystream reuse) */
+    uint32_t mppe_to, mppe_from;   /* option 18 as agreed then, towards and from
+                                  the peer: a CCP re-open must agree the same */
+    ppp_mppe_t mppe;           /* the encryption session, keyed at ccp_up */
+    uint32_t enc_wait_ms;      /* with encryption required: time in the network
+                                  phase without MPPE up; the link ends when it
+                                  passes CCP's whole retry span */
+    uint16_t tx_seq, rx_seq;   /* Deflate sequence number / MPPC coherency count */
+    uint8_t  rx_wait;          /* out of step: waiting for the peer to start afresh */
+    uint8_t  rr_id, rr_tries;
+    uint32_t rr_timer;
+    int32_t  comp_credit;
+
+    ppp_counters_t cnt;        /* the bundle's part of them, from rx_ip on */
+
+    /* compressor (transmit) and decompressor (receive) of the algorithm
+     * agreed for each direction, and one packet's worth of work area each */
+    union { ppp_deflate_enc_t d; ppp_mppc_enc_t m; } cenc;
+    union {
+        struct {
+            ppp_deflate_dec_t s;
+            uint8_t win[PPP_DEFLATE_RX_WSIZE];   /* s.win points here, set when
+                                                    CCP comes up */
+        } d;
+        ppp_mppc_dec_t m;
+    } cdec;
+    uint8_t  cbuf_tx[PPP_MAX_MRU + 8], cbuf_rx[PPP_MAX_MRU + 8];
+} ppp_bundle_t;
+
+/* The session object: the link to one client, and the storage of a bundle.
+ * Treat the contents as private; it is defined here only so the caller can
+ * allocate it statically. It must not be moved after ppp_init. */
+struct ppp {
+    ppp_bundle_t *b;           /* the bundle this link belongs to: own, below */
     ppp_config_t cfg;
     ppp_phase_t  phase;
     ppp_end_t    end_reason;
     ppp_end_t    pending_close;
-    ppp_fsm_t    lcp, ipcp, ccp;
+    ppp_fsm_t    lcp;
     uint8_t      scratch[256];
 
     /* LCP: what we request */
@@ -449,6 +539,9 @@ typedef struct ppp {
     uint32_t pend_accm, pend_magic;
     uint8_t  pend_pfc, pend_acfc;
     uint8_t  loop_count;
+    uint32_t lcp_wait_ms;      /* both MS-CHAP versions allowed: our first LCP
+                                  request waits this much longer for the
+                                  caller's, which says whether it is Windows 98 */
     /* LCP: in force while Opened */
     uint16_t peer_mru;
     uint32_t tx_accm, peer_magic;
@@ -485,64 +578,7 @@ typedef struct ppp {
     uint8_t  login_user[PPP_NAME_MAX];
     uint8_t  login_val[PPP_LOGIN_VAL_MAX];
 
-    /* IPCP */
-    uint8_t  w_addr, ipcp_closing, addr_naks;
-    uint8_t  w_vj;             /* VJ asked for in our next IPCP request */
-    uint8_t  pend_vj_slots, pend_vj_cid;   /* the peer's VJ option we Acked (0 slots: none) */
-    ppp_vj_t vj;               /* the header compression state, both ways */
-    uint8_t  vjbuf[PPP_MAX_MRU];
-    uint8_t  mssbuf[PPP_MAX_MRU];   /* a SYN being clamped (ppp_mss_clamp) */
     uint32_t vj_lost_seen;     /* frames lost on the way in, as last told to VJ */
-    uint32_t our_ip, peer_ip, pend_peer_ip;
-
-    /* CCP: what we ask for (our receive direction), one algorithm at a
-     * time; what the peer's last acceptable request asked for (our
-     * transmit direction); what is in force while Opened */
-    uint8_t  cw_opt;           /* option type of our request, 0 = none */
-    uint8_t  cw_wbits, cw_tried, cw_naks;
-    uint8_t  cpend_opt, cpend_wbits, cchosen;
-    uint8_t  tx_alg, rx_alg;   /* PPP_COMP_* */
-    uint8_t  cw_mppe, cpend_mppe;  /* our request / the peer's offers MPPE on option 18 */
-    uint8_t  cw_mppc, cpend_mppc;  /* ... with MPPC inside it */
-    uint8_t  mppc_asked;       /* the peer has shown that it does MPPC inside MPPE */
-    uint8_t  mppc_refused;     /* ... and refused it in our request */
-    uint8_t  tx_mppc, rx_mppc; /* MPPC runs inside MPPE, towards / from the peer */
-    uint8_t  cw_want_h;        /* ask for stateless MPPE (H bit) in our next request */
-    uint8_t  cw_mppe_h, cpend_mppe_h;  /* the H bit of our last request / of the
-                                  peer's request we accepted */
-    uint32_t mppe_key;         /* the MPPE key length bit (S, M or L) we ask for
-                                  and accept: 128-bit until the peer shows it
-                                  has only shorter ones, then its strongest */
-    uint32_t mppe_floor;       /* the strongest key bit of the peer's own
-                                  request (0: none yet): no Nak goes below it */
-    uint32_t cw_mppe_key, cpend_mppe_key;  /* that bit in our last request / in
-                                  the peer's request we accepted */
-    uint8_t  mppe_asked;       /* on request: the caller asked for MPPE (with
-                                  our keys in hand): it gets MPPE, nothing in
-                                  the clear */
-    uint8_t  ccp_switch;       /* ... while our request was for compression:
-                                  make the next one MPPE */
-    uint8_t  mppe_redos;       /* CCP renegotiated for want of MPPE both ways */
-    uint32_t ccp_wait_ms;      /* on request: CCP not opened yet, waiting this
-                                  much longer for the caller's request */
-    uint32_t lcp_wait_ms;      /* both MS-CHAP versions allowed: our first LCP
-                                  request waits this much longer for the
-                                  caller's, which says whether it is Windows 98 */
-    uint8_t  ccp_redo;         /* the two directions came up at different key
-                                  lengths: negotiate CCP again (not keyed yet) */
-    uint8_t  mppe_started;     /* MPPE was keyed once this authentication; a CCP
-                                  re-open must not re-key it (RC4 keystream reuse) */
-    uint32_t mppe_to, mppe_from;   /* option 18 as agreed then, towards and from
-                                  the peer: a CCP re-open must agree the same */
-    ppp_mppe_t mppe;           /* the encryption session, keyed at ccp_up */
-    uint32_t enc_wait_ms;      /* with encryption required: time in the network
-                                  phase without MPPE up; the link ends when it
-                                  passes CCP's whole retry span */
-    uint16_t tx_seq, rx_seq;   /* Deflate sequence number / MPPC coherency count */
-    uint8_t  rx_wait;          /* out of step: waiting for the peer to start afresh */
-    uint8_t  rr_id, rr_tries;
-    uint32_t rr_timer;
-    int32_t  comp_credit;
     size_t   comp_queue;       /* ppp_set_comp_queue() */
 
     /* nonce generator */
@@ -555,19 +591,8 @@ typedef struct ppp {
     size_t   tx_head, tx_tail;
     uint8_t  txbuf[PPP_TX_BUF];
 
-    /* compressor (transmit) and decompressor (receive) of the algorithm
-     * agreed for each direction, and one packet's worth of work area each */
-    union { ppp_deflate_enc_t d; ppp_mppc_enc_t m; } cenc;
-    union {
-        struct {
-            ppp_deflate_dec_t s;
-            uint8_t win[PPP_DEFLATE_RX_WSIZE];   /* s.win points here, set when
-                                                    CCP comes up */
-        } d;
-        ppp_mppc_dec_t m;
-    } cdec;
-    uint8_t  cbuf_tx[PPP_MAX_MRU + 8], cbuf_rx[PPP_MAX_MRU + 8];
-} ppp_t;
+    ppp_bundle_t own;
+};
 
 /* Fill cfg with the defaults described above. */
 void ppp_config_default(ppp_config_t *cfg);

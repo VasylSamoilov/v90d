@@ -294,7 +294,7 @@ void tx_purge_compressed(ppp_t *p)
         k = hn >= 2 && hd[0] == 0xff && hd[1] == 0x03 ? 2 : 0;
         if (hn > k && (hd[k] == PPP_PROTO_COMP ||
                        (hn > k + 1 && hd[k] == 0 && hd[k + 1] == PPP_PROTO_COMP))) {
-            p->cnt.comp_tx_purged++;
+            p->b->cnt.comp_tx_purged++;
         } else {
             memmove(p->txbuf + wr, p->txbuf + rd, e + 1 - rd);
             wr += e + 1 - rd;
@@ -327,10 +327,16 @@ void tx_cp_next(ppp_t *p, uint16_t proto, uint8_t code, uint8_t id)
 void fsm_send(ppp_fsm_t *f, uint8_t code, uint8_t id,
                      const uint8_t *a, size_t an, const uint8_t *b, size_t bn)
 {
-    ppp_t *p = (ppp_t *)f->ctx;
+    tx_cp((ppp_t *)f->ctx, PPP_PROTO_LCP, code, id, a, an, b, bn);
+}
 
-    tx_cp(p, f == &p->lcp ? PPP_PROTO_LCP : f == &p->ipcp ? PPP_PROTO_IPCP : PPP_PROTO_CCP,
-          code, id, a, an, b, bn);
+/* the same for the bundle's protocols */
+void ncp_send(ppp_fsm_t *f, uint8_t code, uint8_t id,
+              const uint8_t *a, size_t an, const uint8_t *b, size_t bn)
+{
+    ppp_bundle_t *u = (ppp_bundle_t *)f->ctx;
+
+    tx_cp(u->link, f == &u->ipcp ? PPP_PROTO_IPCP : PPP_PROTO_CCP, code, id, a, an, b, bn);
 }
 
 /* ---------------------------------------------------------------- */
@@ -340,7 +346,7 @@ void fsm_send(ppp_fsm_t *f, uint8_t code, uint8_t id,
  * listing only those options; otherwise, if anything is unacceptable,
  * a Nak listing only those with acceptable values; otherwise Ack. Once
  * Max-Failure Naks have gone out, further Naks become Rejects (4.6). */
-int negotiate(ppp_t *p, ppp_fsm_t *f, judge_fn judge,
+int negotiate(ppp_fsm_t *f, judge_fn judge,
                      const uint8_t *opts, size_t len,
                      uint8_t *out, size_t max, size_t *outlen)
 {
@@ -362,7 +368,7 @@ int negotiate(ppp_t *p, ppp_fsm_t *f, judge_fn judge,
             int v;
 
             slen = 0;
-            v = judge(p, type, val, vlen, sugg, &slen);
+            v = judge(f, type, val, vlen, sugg, &slen);
             if (v == PPP_CONF_NAK && exhausted)
                 v = PPP_CONF_REJ;
             if (pass == 0) {
@@ -394,55 +400,85 @@ int negotiate(ppp_t *p, ppp_fsm_t *f, judge_fn judge,
 /* ---------------------------------------------------------------- */
 /* network phase: IPCP and CCP */
 
+/* the bundle works with the keys and rules of this login */
+static void bundle_login(ppp_bundle_t *b, const ppp_t *p)
+{
+    memcpy(b->mppe_send, p->mppe_send, sizeof b->mppe_send);
+    memcpy(b->mppe_recv, p->mppe_recv, sizeof b->mppe_recv);
+    memcpy(b->mppe_short_send, p->mppe_short_send, sizeof b->mppe_short_send);
+    memcpy(b->mppe_short_recv, p->mppe_short_recv, sizeof b->mppe_short_recv);
+    b->mppe_have = p->mppe_have;
+    b->mppe_v1 = p->mppe_v1;
+    b->login_mppe = p->login_mppe;
+    b->login_lens = p->login_lens;
+}
+
+/* the login is over: its keys do not outlive it */
+void bundle_forget(ppp_bundle_t *b)
+{
+    ppp_wipe(b->mppe_send, sizeof b->mppe_send);
+    ppp_wipe(b->mppe_recv, sizeof b->mppe_recv);
+    ppp_wipe(b->mppe_short_send, sizeof b->mppe_short_send);
+    ppp_wipe(b->mppe_short_recv, sizeof b->mppe_short_recv);
+    b->mppe_have = b->mppe_v1 = 0;
+    b->login_mppe = b->login_lens = 0;
+    b->mppe_started = 0;
+    b->enc_wait_ms = 0;
+    ppp_mppe_reset(&b->mppe);
+}
+
 void network_start(ppp_t *p)
 {
-    if (p->cfg.mppe_off || !mppe_allowed(p))
+    ppp_bundle_t *b = p->b;
+
+    if (p->cfg.mppe_off || !mppe_allowed(p->cfg.mppe_lens, p->login_lens))
         p->mppe_have = 0;       /* as if the login had given no keys */
-    if (mppe_need(p) && !p->mppe_have) {
+    if (login_must_encrypt(p) && !p->mppe_have) {
         /* encryption required, but the login gave no MPPE keys (it was not
          * MS-CHAPv2): nothing could ever be carried, so do not open IPCP */
         request_close(p, PPP_END_ENCRYPT_REQUIRED);
         return;
     }
+    bundle_login(b, p);
     set_phase(p, PPP_PHASE_NETWORK);
-    ppp_fsm_open(&p->ipcp);
-    ppp_fsm_up(&p->ipcp);
+    ppp_fsm_open(&b->ipcp);
+    ppp_fsm_up(&b->ipcp);
     /* RFC 1962 section 2: CCP belongs to the Network-Layer Protocol phase */
-    p->cw_tried = 0;
-    p->cw_want_h = 1;           /* stateless first, as pppd asks */
-    p->mppe_key = mppe_first(p);    /* 128-bit until the peer shows it has less */
-    p->mppe_floor = 0;          /* no request from the peer yet */
-    p->mppe_asked = 0;
-    p->mppc_asked = p->mppc_refused = 0;
-    p->ccp_switch = 0;
-    p->mppe_redos = 0;
-    p->ccp_redo = 0;
-    p->enc_wait_ms = 0;
-    p->ccp_wait_ms = 0;
-    if (ccp_wanted(p)) {
-        if (p->mppe_have && (!mppe_need(p) || !p->mppe_key))
+    b->cw_tried = 0;
+    b->cw_want_h = 1;           /* stateless first, as pppd asks */
+    b->mppe_key = mppe_first(b);    /* 128-bit until the peer shows it has less */
+    b->mppe_floor = 0;          /* no request from the peer yet */
+    b->mppe_asked = 0;
+    b->mppc_asked = b->mppc_refused = 0;
+    b->ccp_switch = 0;
+    b->mppe_redos = 0;
+    b->ccp_redo = 0;
+    b->enc_wait_ms = 0;
+    b->ccp_wait_ms = 0;
+    if (ccp_wanted(b)) {
+        if (b->mppe_have && (!mppe_need(b) || !b->mppe_key))
             /* encryption on request: wait (a Restart period at most) for
              * the caller's request, so that ours can be MPPE if it asks
              * for it -- pppd with require-mppe ends the link on a server
              * whose first request is anything else. The same where only
              * 56-bit keys are allowed (mppe_first). */
-            p->ccp_wait_ms = p->ccp.restart_ms ? p->ccp.restart_ms : 3000;
+            b->ccp_wait_ms = b->ccp.restart_ms ? b->ccp.restart_ms : 3000;
         else
-            ccp_start(p);
+            ccp_start(b);
     }
 }
 
 /* take IPCP and CCP all the way back to Initial, whatever state they are in */
-void network_stop(ppp_t *p)
+void network_stop(ppp_bundle_t *b)
 {
-    p->ipcp_closing = 1;
-    ppp_fsm_down(&p->ipcp);
-    ppp_fsm_close(&p->ipcp);
-    p->ipcp_closing = 0;
-    p->peer_ip = 0;
-    ppp_fsm_down(&p->ccp);
-    ppp_fsm_close(&p->ccp);
-    p->ccp_wait_ms = 0;         /* a wait for the caller's CCP request ends too */
+    b->ipcp_closing = 1;
+    ppp_fsm_down(&b->ipcp);
+    ppp_fsm_close(&b->ipcp);
+    b->ipcp_closing = 0;
+    b->peer_ip = 0;
+    ppp_fsm_down(&b->ccp);
+    ppp_fsm_close(&b->ccp);
+    b->ccp_wait_ms = 0;         /* a wait for the caller's CCP request ends too */
 }
 
 /* ---------------------------------------------------------------- */
@@ -465,6 +501,7 @@ void protocol_reject(ppp_t *p, uint16_t proto,
 
 static void handle_frame(ppp_t *p)
 {
+    ppp_bundle_t *b = p->b;
     const uint8_t *info;
     uint16_t proto;
     size_t off, n;
@@ -546,7 +583,7 @@ static void handle_frame(ppp_t *p)
      * from 0x0000 to 0x3FFF except the two for compressed datagrams. The
      * Protocol field is taken in its one-octet form where it has one
      * (RFC 1979 2.1), however it came. */
-    if (p->rx_alg == PPP_COMP_DEFLATE && !p->rx_wait && proto < 0x4000 &&
+    if (b->rx_alg == PPP_COMP_DEFLATE && !b->rx_wait && proto < 0x4000 &&
         proto != PPP_PROTO_COMP && proto != 0x00fb) {
         uint8_t pf[2];
         size_t pl = 0;
@@ -554,50 +591,50 @@ static void handle_frame(ppp_t *p)
         if (proto > 0xff)
             pf[pl++] = (uint8_t)(proto >> 8);
         pf[pl++] = (uint8_t)proto;
-        ppp_deflate_dec_add(&p->cdec.d.s, pf, pl, info, n);
-        p->rx_seq++;
-        p->cnt.comp_rx_in += (uint32_t)n;
-        p->cnt.comp_rx_out += (uint32_t)n;
+        ppp_deflate_dec_add(&b->cdec.d.s, pf, pl, info, n);
+        b->rx_seq++;
+        b->cnt.comp_rx_in += (uint32_t)n;
+        b->cnt.comp_rx_out += (uint32_t)n;
     }
     switch (proto) {
     case PPP_PROTO_CCP:
-        if (ccp_wanted(p)) {
-            if (p->ccp_wait_ms) {
-                ccp_prescan(p, info, n);
-                ccp_start(p);
+        if (ccp_wanted(b)) {
+            if (b->ccp_wait_ms) {
+                ccp_prescan(b, info, n);
+                ccp_start(b);
             }
-            if (ccp_repeated(p, info, n))
+            if (ccp_repeated(b, info, n))
                 break;
-            ppp_fsm_input(&p->ccp, info, n);
-            if (p->ccp_redo) {
-                p->ccp_redo = 0;
-                p->ccp_switch = 0;
-                ccp_renegotiate(p);
-            } else if (p->ccp_switch) {
+            ppp_fsm_input(&b->ccp, info, n);
+            if (b->ccp_redo) {
+                b->ccp_redo = 0;
+                b->ccp_switch = 0;
+                ccp_renegotiate(b);
+            } else if (b->ccp_switch) {
                 /* the caller asked for MPPE while our request is still for
                  * compression: the next one we send is MPPE */
-                p->ccp_switch = 0;
-                if (p->ccp.state != PPP_FSM_OPENED) {
+                b->ccp_switch = 0;
+                if (b->ccp.state != PPP_FSM_OPENED) {
                     /* send it now: back to Starting and up again (nothing
                      * was Opened, so nothing is torn down) */
-                    p->cw_tried &= (uint8_t)~cw_bit(CCP_OPT_MPPC);
-                    ppp_fsm_down(&p->ccp);
-                    ppp_fsm_up(&p->ccp);
+                    b->cw_tried &= (uint8_t)~cw_bit(CCP_OPT_MPPC);
+                    ppp_fsm_down(&b->ccp);
+                    ppp_fsm_up(&b->ccp);
                 }
             }
         } else
             protocol_reject(p, proto, info, n);
         break;
     case PPP_PROTO_COMP:
-        if (p->rx_alg != PPP_COMP_NONE)
-            comp_input(p, info, n);
-        else if (ccp_wanted(p))
+        if (b->rx_alg != PPP_COMP_NONE)
+            comp_input(b, info, n);
+        else if (ccp_wanted(b))
             p->cnt.rx_discards++;       /* RFC 1962 2.1: not before CCP is Opened */
         else
             protocol_reject(p, proto, info, n);
         break;
     default:
-        net_input(p, proto, info, n, 0);        /* cleartext off the wire */
+        net_input(b, proto, info, n, 0);        /* cleartext off the wire */
         break;
     }
 }
@@ -618,13 +655,14 @@ void ppp_config_default(ppp_config_t *c)
     c->comp = PPP_COMP_DEFLATE | PPP_COMP_MPPC;
 }
 
-static void fsm_setup(ppp_t *p, ppp_fsm_t *f, const ppp_fsm_ops_t *ops)
+static void fsm_setup(const ppp_config_t *c, ppp_fsm_t *f, const ppp_fsm_ops_t *ops,
+                      void *ctx, uint8_t *scratch, size_t n)
 {
-    ppp_fsm_init(f, ops, p, p->scratch, sizeof p->scratch);
-    f->restart_ms = p->cfg.restart_ms;
-    f->max_configure = p->cfg.max_configure;
-    f->max_terminate = p->cfg.max_terminate;
-    f->max_failure = p->cfg.max_failure;
+    ppp_fsm_init(f, ops, ctx, scratch, n);
+    f->restart_ms = c->restart_ms;
+    f->max_configure = c->max_configure;
+    f->max_terminate = c->max_terminate;
+    f->max_failure = c->max_failure;
 }
 
 void ppp_init(ppp_t *p, const ppp_config_t *cfg)
@@ -635,6 +673,7 @@ void ppp_init(ppp_t *p, const ppp_config_t *cfg)
 
 void ppp_init_zeroed(ppp_t *p, const ppp_config_t *cfg)
 {
+    ppp_bundle_t *b = &p->own;
     uint8_t seed[4];
 
     p->cfg = *cfg;
@@ -649,13 +688,16 @@ void ppp_init_zeroed(ppp_t *p, const ppp_config_t *cfg)
     if (p->cfg.mru < PPP_MIN_MRU) p->cfg.mru = PPP_MIN_MRU;
     if (!p->cfg.users) p->cfg.n_users = 0;
 
-    fsm_setup(p, &p->lcp, &lcp_ops);
-    fsm_setup(p, &p->ipcp, &ipcp_ops);
-    fsm_setup(p, &p->ccp, &ccp_ops);
     p->cfg.comp &= PPP_COMP_DEFLATE | PPP_COMP_MPPC;
     /* no larger than the decompressor's window (ppp_deflate.h) */
     if (p->cfg.deflate_wbits < PPP_DEFLATE_MIN_WBITS || p->cfg.deflate_wbits > PPP_DEFLATE_RX_MAX_WBITS)
         p->cfg.deflate_wbits = PPP_DEFLATE_RX_MAX_WBITS;
+    p->b = b;
+    b->link = p;
+    b->cfg = p->cfg;
+    fsm_setup(&p->cfg, &p->lcp, &lcp_ops, p, p->scratch, sizeof p->scratch);
+    fsm_setup(&b->cfg, &b->ipcp, &ipcp_ops, b, b->scratch, sizeof b->scratch);
+    fsm_setup(&b->cfg, &b->ccp, &ccp_ops, b, b->scratch, sizeof b->scratch);
     ppp_hdlc_rx_init(&p->rx, PPP_HDLC_BUF);
     p->peer_mru = PPP_MAX_MRU;
     p->tx_accm = 0xffffffffu;
@@ -672,9 +714,11 @@ void ppp_init_zeroed(ppp_t *p, const ppp_config_t *cfg)
 
 void ppp_set_timers(ppp_t *p, uint32_t restart_ms, uint32_t comp_reset_ms)
 {
-    p->cfg.restart_ms = restart_ms ? restart_ms : 3000;
-    p->cfg.comp_reset_ms = comp_reset_ms;
-    p->lcp.restart_ms = p->ipcp.restart_ms = p->ccp.restart_ms = p->cfg.restart_ms;
+    ppp_bundle_t *b = p->b;
+
+    p->cfg.restart_ms = b->cfg.restart_ms = restart_ms ? restart_ms : 3000;
+    p->cfg.comp_reset_ms = b->cfg.comp_reset_ms = comp_reset_ms;
+    p->lcp.restart_ms = b->ipcp.restart_ms = b->ccp.restart_ms = p->cfg.restart_ms;
 }
 
 void ppp_lower_up(ppp_t *p)
@@ -686,12 +730,13 @@ void ppp_lower_up(ppp_t *p)
     ppp_hdlc_rx_init(&p->rx, PPP_HDLC_BUF);
     p->rx.rx_accm = p->cfg.accm;    /* see lcp_down */
     memset(&p->cnt, 0, sizeof p->cnt);
+    memset(&p->b->cnt, 0, sizeof p->b->cnt);
     p->tx_head = p->tx_tail = 0;
     p->end_reason = PPP_END_NONE;
     p->pending_close = PPP_END_NONE;
     p->peer_name[0] = 0;
-    p->peer_ip = 0;
-    p->our_ip = p->cfg.our_ip;
+    p->b->peer_ip = 0;
+    p->b->our_ip = p->b->cfg.our_ip;
 
     set_phase(p, PPP_PHASE_ESTABLISH);
     ppp_fsm_open(&p->lcp);
@@ -710,7 +755,7 @@ void ppp_lower_down(ppp_t *p)
     if (p->phase != PPP_PHASE_DEAD)
         set_end(p, PPP_END_LOWER_DOWN);
     ppp_fsm_down(&p->lcp);        /* This-Layer-Down if it was Opened */
-    network_stop(p);
+    network_stop(p->b);
     ppp_fsm_close(&p->lcp);       /* settle in Initial */
     p->lcp_wait_ms = 0;
     p->pending_close = PPP_END_NONE;
@@ -730,7 +775,7 @@ static void vj_check_lost(ppp_t *p)
     uint32_t lost = p->rx.bad_fcs + p->rx.aborts + p->rx.overlong + p->rx.runts;
     if (lost != p->vj_lost_seen) {
         p->vj_lost_seen = lost;
-        ppp_vj_rx_lost(&p->vj);
+        ppp_vj_rx_lost(&p->b->vj);
     }
 }
 
@@ -770,6 +815,8 @@ size_t ppp_output_bytes(ppp_t *p, uint8_t *buf, size_t max)
 
 void ppp_tick(ppp_t *p, uint32_t ms)
 {
+    ppp_bundle_t *b = p->b;
+
     if (p->phase == PPP_PHASE_DEAD)
         return;
     p->uptime_ms += ms;
@@ -779,17 +826,17 @@ void ppp_tick(ppp_t *p, uint32_t ms)
         else
             p->lcp_wait_ms -= ms;
     }
-    if (p->ccp_wait_ms) {
-        if (ms >= p->ccp_wait_ms)
-            ccp_start(p);           /* the caller sent no request: ours */
+    if (b->ccp_wait_ms) {
+        if (ms >= b->ccp_wait_ms)
+            ccp_start(b);           /* the caller sent no request: ours */
         else
-            p->ccp_wait_ms -= ms;
+            b->ccp_wait_ms -= ms;
     }
     ppp_fsm_tick(&p->lcp, ms);
-    ppp_fsm_tick(&p->ipcp, ms);
-    ppp_fsm_tick(&p->ccp, ms);
-    ccp_tick(p, ms);
-    encrypt_tick(p, ms);
+    ppp_fsm_tick(&b->ipcp, ms);
+    ppp_fsm_tick(&b->ccp, ms);
+    ccp_tick(b, ms);
+    encrypt_tick(b, ms);
     auth_tick(p, ms);
     keepalive_tick(p, ms);
     run_pending(p);
@@ -797,24 +844,26 @@ void ppp_tick(ppp_t *p, uint32_t ms)
 
 void ppp_get_status(const ppp_t *p, ppp_status_t *st)
 {
+    const ppp_bundle_t *b = p->b ? p->b : &p->own;     /* NULL before ppp_init */
+    const size_t part = offsetof(ppp_counters_t, rx_ip);
     int lcp_open = p->lcp.state == PPP_FSM_OPENED;
 
     memset(st, 0, sizeof *st);
     st->phase = p->phase;
     st->end_reason = p->end_reason;
     st->lcp_state = p->lcp.state;
-    st->ipcp_state = p->ipcp.state;
-    st->ccp_state = p->ccp.state;
-    st->comp_tx = p->tx_alg;
-    st->comp_rx = p->rx_alg;
+    st->ipcp_state = b->ipcp.state;
+    st->ccp_state = b->ccp.state;
+    st->comp_tx = b->tx_alg;
+    st->comp_rx = b->rx_alg;
     st->auth = p->auth_proto;
     st->authenticated = p->auth_done && p->auth_ok;
     memcpy(st->peer_name, p->peer_name, sizeof st->peer_name);
-    st->ip_up = p->phase == PPP_PHASE_NETWORK && p->ipcp.state == PPP_FSM_OPENED;
-    st->our_ip = p->our_ip;
-    st->peer_ip = st->ip_up ? p->peer_ip : 0;
-    st->dns1 = p->cfg.dns1;
-    st->dns2 = p->cfg.dns2;
+    st->ip_up = p->phase == PPP_PHASE_NETWORK && b->ipcp.state == PPP_FSM_OPENED;
+    st->our_ip = b->our_ip;
+    st->peer_ip = st->ip_up ? b->peer_ip : 0;
+    st->dns1 = b->cfg.dns1;
+    st->dns2 = b->cfg.dns2;
     st->our_mru = lcp_open ? p->mru : PPP_MAX_MRU;
     st->peer_mru = p->peer_mru;
     st->tx_accm = p->tx_accm;
@@ -822,11 +871,12 @@ void ppp_get_status(const ppp_t *p, ppp_status_t *st)
     st->our_magic = p->w_magic ? p->magic : 0;
     st->peer_magic = p->peer_magic;
     st->counters = p->cnt;
+    memcpy((uint8_t *)&st->counters + part, (const uint8_t *)&b->cnt + part, sizeof b->cnt - part);
     st->counters.rx_frames = p->rx.frames_ok;
     st->counters.rx_bad_fcs = p->rx.bad_fcs;
     st->counters.rx_runts = p->rx.runts;
     st->counters.rx_overlong = p->rx.overlong;
     st->counters.rx_aborts = p->rx.aborts;
-    st->counters.tx_again = (uint32_t)p->lcp.again + p->ipcp.again + p->ccp.again;
-    st->counters.rx_again = (uint32_t)p->lcp.peer_again + p->ipcp.peer_again + p->ccp.peer_again;
+    st->counters.tx_again = (uint32_t)p->lcp.again + b->ipcp.again + b->ccp.again;
+    st->counters.rx_again = (uint32_t)p->lcp.peer_again + b->ipcp.peer_again + b->ccp.peer_again;
 }

@@ -75,13 +75,13 @@ static ppp_t *begin(ppp_config_t *c)
     ppp_init(p, c);
     s->in_call = 1; s->clock = 1798554328u; s->status.calls_total = 11; s->call_start = 1798554066u;
     s->status.modulation = ST_MOD_V34; s->status.down_bps = 28800; s->status.up_bps = 26400;
-    p->phase = PPP_PHASE_NETWORK; p->ipcp.state = PPP_FSM_OPENED; p->lcp.state = PPP_FSM_OPENED;
+    p->phase = PPP_PHASE_NETWORK; p->b->ipcp.state = PPP_FSM_OPENED; p->lcp.state = PPP_FSM_OPENED;
     p->auth_proto = PPP_AUTH_MSCHAPV2; p->auth_done = p->auth_ok = 1; p->mppe_have = 1;
     p->cnt.auth_result = 1; strcpy(p->peer_name, "guest");
-    p->peer_ip = c->peer_ip; p->uptime_ms = 252600; p->cnt.ip_up_ms = 2600; p->cnt.our_mru = p->cnt.peer_mru = 1500;
+    p->b->peer_ip = c->peer_ip; p->uptime_ms = 252600; p->cnt.ip_up_ms = 2600; p->cnt.our_mru = p->cnt.peer_mru = 1500;
     p->rx_pfc = p->rx_acfc = p->tx_pfc = p->tx_acfc = 1;
-    p->cnt.vj_tx_slots = p->cnt.vj_rx_slots = 16;
-    p->cnt.comp_tx = p->cnt.comp_rx = PPP_COMP_MPPE; p->cnt.mppe_keybits = 128; p->cnt.mppe_stateful = p->cnt.mppe_mppc = 3;
+    p->b->cnt.vj_tx_slots = p->b->cnt.vj_rx_slots = 16;
+    p->b->cnt.comp_tx = p->b->cnt.comp_rx = PPP_COMP_MPPE; p->b->cnt.mppe_keybits = 128; p->b->cnt.mppe_stateful = p->b->cnt.mppe_mppc = 3;
     return p;
 }
 
@@ -103,13 +103,13 @@ static void test_words(void)
 
 static void test_counters(void)
 {
-    ppp_config_t c; ppp_t *p = begin(&c); ppp_counters_t *k = &p->cnt;
-    k->comp_tx_in = 300; k->comp_tx_out = 200; PAGE(0); CHECK(strstr(h, "300 octets sent as 200, 1.5 to 1</td>") != NULL);
+    ppp_config_t c; ppp_t *p = begin(&c); ppp_counters_t *k = &p->cnt, *b = &p->b->cnt;
+    b->comp_tx_in = 300; b->comp_tx_out = 200; PAGE(0); CHECK(strstr(h, "300 octets sent as 200, 1.5 to 1</td>") != NULL);
     IS("Bad frames", "Counted by the client|0|"); IS("Echo", "0 sent, 0 answered|0|"); IS("Largest TCP segment", "&mdash;|&mdash;|");
-    k->tx_ip = 4611; k->rx_ip = 3790; k->comp_tx = k->comp_rx = PPP_COMP_MPPC;
-    k->comp_tx_in = 2913400; k->comp_tx_out = 1387300; k->comp_rx_in = 317600; k->comp_rx_out = 412900;
-    k->vj_tx_comp = 4102; k->vj_tx_uncomp = 128; k->vj_rx_comp = 3370; k->vj_rx_uncomp = 142; k->vj_errors = 1; k->mss = 1456;
-    p->rx.bad_fcs = 2; p->rx.aborts = 1; k->comp_tx_resets = 1; k->comp_rx_errors = 3; k->comp_tx_purged = 2; k->comp_rx_dropped = 4;
+    b->tx_ip = 4611; b->rx_ip = 3790; b->comp_tx = b->comp_rx = PPP_COMP_MPPC;
+    b->comp_tx_in = 2913400; b->comp_tx_out = 1387300; b->comp_rx_in = 317600; b->comp_rx_out = 412900;
+    b->vj_tx_comp = 4102; b->vj_tx_uncomp = 128; b->vj_rx_comp = 3370; b->vj_rx_uncomp = 142; b->vj_errors = 1; b->mss = 1456;
+    p->rx.bad_fcs = 2; p->rx.aborts = 1; b->comp_tx_resets = 1; b->comp_rx_errors = 3; b->comp_tx_purged = 2; b->comp_rx_dropped = 4;
     p->lcp.again = 1; k->echo_tx = 48; k->echo_rx = 48; k->echo_ms = 182;
     PAGE(0);
     IS("IP packets", "4611|3790|");
@@ -121,7 +121,7 @@ static void test_counters(void)
     IS("Packets dropped until in step", "2|4|"); IS("Requests sent again", "1|0|");
     IS("Echo", "48 sent, 48 answered, last after 182 ms|0|");
     /* figures as large as they get, and the page still fits */
-    memset(k, 0xff, sizeof *k); k->comp_tx = k->comp_rx = PPP_COMP_DEFLATE; k->auth_result = 1; memset(p->peer_name, '<', PPP_NAME_MAX);
+    memset(k, 0xff, sizeof *k); memset(b, 0xff, sizeof *b); b->comp_tx = b->comp_rx = PPP_COMP_DEFLATE; k->auth_result = 1; memset(p->peer_name, '<', PPP_NAME_MAX);
     PAGE(0); printf("  largest status page %d of %d octets\n", (int)strlen(h), HTTPD_BODY_MAX);
 }
 
@@ -259,7 +259,7 @@ static void test_past(void)
 {
     ppp_config_t c; ppp_t *p; st_call_t e; int i; ppplog_sum_t f; char user[PPP_NAME_MAX + 1];
     ppplog_init(NULL); p = begin(&c); line[0].status.calls_total = 11;
-    p->cnt.ip_up_ms = 3030; p->cnt.tx_ip = 4611; p->cnt.rx_ip = 3790; p->rx.bad_fcs = 2; p->cnt.comp_tx_resets = 1; p->cnt.comp_rx_errors = 3;
+    p->cnt.ip_up_ms = 3030; p->b->cnt.tx_ip = 4611; p->b->cnt.rx_ip = 3790; p->rx.bad_fcs = 2; p->b->cnt.comp_tx_resets = 1; p->b->cnt.comp_rx_errors = 3;
     exchange(11); version_client(12);
     PAGE(0); CHECK(strstr(h, "<h2>Options<a href=\"/ppp/log?port=1&amp;call=12\">All messages</a></h2>") && strstr(h, "user guest accepted") && !strstr(h, "Last call"));
     memset(&e, 0, sizeof e); e.start_time = 1798554066u; e.duration_s = 262; e.end = ST_END_CALLER_HANGUP;
@@ -348,12 +348,12 @@ static void test_log(void)
 /* a status page to look at; its figures are examples, and the file says so */
 static void pages(void)
 {
-    ppp_config_t c; ppp_t *p = begin(&c); ppp_counters_t *k = &p->cnt;
+    ppp_config_t c; ppp_t *p = begin(&c); ppp_counters_t *k = &p->cnt, *b = &p->b->cnt;
     ppplog_init(NULL); version_client(12);
     p->uptime_ms = 1452600; line[0].clock = 1798555518u;
-    k->tx_ip = 4611; k->rx_ip = 3790; k->vj_tx_slots = k->vj_rx_slots = 0;
-    k->mss = 1456; p->rx.bad_fcs = 2; p->rx.aborts = 1; k->comp_tx_resets = 1; k->comp_rx_errors = 3; k->comp_tx_purged = 2; k->comp_rx_dropped = 4;
-    k->comp_tx_in = 2913400; k->comp_tx_out = 1387300; k->comp_rx_in = 317600; k->comp_rx_out = 412900;
+    b->tx_ip = 4611; b->rx_ip = 3790; b->vj_tx_slots = b->vj_rx_slots = 0;
+    b->mss = 1456; p->rx.bad_fcs = 2; p->rx.aborts = 1; b->comp_tx_resets = 1; b->comp_rx_errors = 3; b->comp_tx_purged = 2; b->comp_rx_dropped = 4;
+    b->comp_tx_in = 2913400; b->comp_tx_out = 1387300; b->comp_rx_in = 317600; b->comp_rx_out = 412900;
     p->lcp.again = 1; k->echo_tx = k->echo_rx = 48; k->echo_ms = 182;
     status_side(&line[0].status, &line[1].status); line[0].status.line = ST_LINE_CONNECTED;
     PAGE(0); save("status.html");

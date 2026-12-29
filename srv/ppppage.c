@@ -80,7 +80,7 @@ static int figures(int p, uint32_t call, ppplog_sum_t *f, char user[PPP_NAME_MAX
     ppp_status_t st;
     memset(f, 0, sizeof *f);
     if (kept) { *f = *kept; return 1; }
-    if (call != S[p]->status.calls_total + !!S[p]->in_call) return 0;
+    if (call != S[p]->status.calls_total + !!S[p]->in_call || !ppp->b) return 0;
     ppp_get_status(ppp, &st);
     f->up_ms = st.counters.ip_up_ms;
     f->tx_ip = st.counters.tx_ip; f->rx_ip = st.counters.rx_ip; f->bad = bad_frames(&st.counters);

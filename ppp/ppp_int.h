@@ -70,6 +70,12 @@ static inline uint16_t get16(const uint8_t *p)
     return (uint16_t)(((unsigned)p[0] << 8) | p[1]);
 }
 
+/* encryption required: by the settings, or by this login */
+static inline int login_must_encrypt(const ppp_t *p)
+{
+    return p->cfg.encrypt || p->login_mppe;
+}
+
 /* the three CHAP variants: MD5, MS-CHAP v1, MS-CHAPv2 */
 static inline int is_chap(unsigned a)
 {
@@ -92,7 +98,7 @@ static inline void put32(uint8_t *p, uint32_t v)
 
 /* Verdict on one option of the peer's request. For PPP_CONF_NAK the value
  * we would accept is written to sugg (at most 8 octets) and *slen. */
-typedef int (*judge_fn)(ppp_t *p, uint8_t type, const uint8_t *val, size_t vlen,
+typedef int (*judge_fn)(ppp_fsm_t *f, uint8_t type, const uint8_t *val, size_t vlen,
                         uint8_t *sugg, size_t *slen);
 
 /* ppp.c */
@@ -112,11 +118,14 @@ void tx_purge_compressed(ppp_t *p);
 void tx_cp_next(ppp_t *p, uint16_t proto, uint8_t code, uint8_t id);
 void fsm_send(ppp_fsm_t *f, uint8_t code, uint8_t id,
               const uint8_t *a, size_t an, const uint8_t *b, size_t bn);
-int negotiate(ppp_t *p, ppp_fsm_t *f, judge_fn judge,
+int negotiate(ppp_fsm_t *f, judge_fn judge,
               const uint8_t *opts, size_t len,
               uint8_t *out, size_t max, size_t *outlen);
+void ncp_send(ppp_fsm_t *f, uint8_t code, uint8_t id,
+              const uint8_t *a, size_t an, const uint8_t *b, size_t bn);
 void network_start(ppp_t *p);
-void network_stop(ppp_t *p);
+void network_stop(ppp_bundle_t *b);
+void bundle_forget(ppp_bundle_t *b);
 void protocol_reject(ppp_t *p, uint16_t proto,
                      const uint8_t *info, size_t n);
 
@@ -136,25 +145,25 @@ void chap_input(ppp_t *p, const uint8_t *pkt, size_t n);
 extern const ppp_fsm_ops_t ipcp_ops;
 
 /* ppp_ccp.c */
-int ccp_wanted(const ppp_t *p);
-int mppe_need(const ppp_t *p);
-uint32_t mppe_first(const ppp_t *p);
-int mppe_hold(const ppp_t *p);
-uint32_t mppe_allowed(const ppp_t *p);
+int ccp_wanted(const ppp_bundle_t *b);
+int mppe_need(const ppp_bundle_t *b);
+uint32_t mppe_first(const ppp_bundle_t *b);
+int mppe_hold(const ppp_bundle_t *b);
+uint32_t mppe_allowed(unsigned lens, unsigned login_lens);
 unsigned cw_bit(unsigned opt);
-void ccp_renegotiate(ppp_t *p);
-void comp_rx_error(ppp_t *p);
-void comp_reset_again(ppp_t *p);
-void mppe_rx_error(ppp_t *p);
-void encrypt_tick(ppp_t *p, uint32_t ms);
-void ccp_tick(ppp_t *p, uint32_t ms);
+void ccp_renegotiate(ppp_bundle_t *b);
+void comp_rx_error(ppp_bundle_t *b);
+void comp_reset_again(ppp_bundle_t *b);
+void mppe_rx_error(ppp_bundle_t *b);
+void encrypt_tick(ppp_bundle_t *b, uint32_t ms);
+void ccp_tick(ppp_bundle_t *b, uint32_t ms);
 extern const ppp_fsm_ops_t ccp_ops;
-void ccp_start(ppp_t *p);
-int ccp_repeated(ppp_t *p, const uint8_t *info, size_t n);
-void ccp_prescan(ppp_t *p, const uint8_t *info, size_t n);
+void ccp_start(ppp_bundle_t *b);
+int ccp_repeated(ppp_bundle_t *b, const uint8_t *info, size_t n);
+void ccp_prescan(ppp_bundle_t *b, const uint8_t *info, size_t n);
 
 /* ppp_data.c */
-void net_input(ppp_t *p, uint16_t proto, const uint8_t *info, size_t n, int encrypted);
-void comp_input(ppp_t *p, const uint8_t *info, size_t n);
+void net_input(ppp_bundle_t *b, uint16_t proto, const uint8_t *info, size_t n, int encrypted);
+void comp_input(ppp_bundle_t *b, const uint8_t *info, size_t n);
 
 #endif
