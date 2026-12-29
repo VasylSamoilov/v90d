@@ -370,6 +370,12 @@ static int pattern(const char *p, const char *d, int *specificity)
     return *d ? 0 : result;
 }
 
+int cfg_pattern_begins(const char *p, const char *dialed)
+{
+    int score;
+    return pattern(p, dialed, &score);
+}
+
 const cfg_service_t *cfg_route(const cfg_t *c, const char *number, int *progress)
 {
     const cfg_service_t *best = NULL;

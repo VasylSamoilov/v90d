@@ -51,7 +51,11 @@ void bbslink_svc_set_live(const char *path);
 void bbslink_svc_set_fetch(const char *cmd);
 void bbslink_svc_want(int on);
 int  bbslink_svc_known(const char *dialed);
-size_t bbslink_svc_rows(char *buf, size_t cap, int *shown, int *left);
+/* the number of entry i of that list, NULL behind the last */
+const char *bbslink_svc_number(int i);
+/* another number whenever the list is another one */
+unsigned bbslink_svc_gen(void);
+size_t bbslink_svc_rows(const cfg_t *c, char *buf, size_t cap, int *shown, int *left);
 /* the numbers the server answers by itself (settings_set_numbers) */
 int    bbslink_numbers(const cfg_t *c, int i, settings_number_t *n);
 

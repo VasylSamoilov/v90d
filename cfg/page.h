@@ -176,7 +176,7 @@
     "th{background:var(--head)}" \
     "footer,.bottom{background:var(--subtle)}" \
     "footer,.muted,.hint,small,header small{color:var(--mut)}" \
-    "tr.muted a{color:var(--mut)}" \
+    "tr.muted a{color:var(--mut)}.mark a{color:inherit;text-decoration:underline}.never{color:var(--warning)}" \
     ".c .help{background:var(--help)}" \
     ".c h2{background:#345364}" \
     ".fail{color:var(--warning)}" \
@@ -227,7 +227,7 @@
     ".routes .remove{color:var(--warning)}.routes tr:focus-within{background:var(--help)}" \
     ".routegrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;align-items:end;padding:5px}" \
     ".routegrid label{display:block;font-weight:bold}.routegrid label:nth-child(5){grid-column:span 2}" \
-    ".routegrid input,.routegrid select{display:block;margin-top:4px}.routeactions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}" \
+    ".routegrid .mark{grid-column:1/-1}.routegrid input,.routegrid select{display:block;margin-top:4px}.routeactions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}" \
     ".routes:not(.ready){min-width:720px}.profiles th:first-child{width:34px}" \
     "@media(max-width:700px){" \
     ".routegrid{grid-template-columns:repeat(2,minmax(0,1fr))}.routeactions{grid-column:1/-1}" \
@@ -753,6 +753,7 @@ void page_rail(sbuf_t *b, const char *help);
     " heads[0].hidden=heads[5].hidden=heads[6].hidden=true;heads[7].hidden=false;\n" \
     " function prepare(row){\n" \
     "  var fields=[],action=row.insertCell(-1),panel=row.insertCell(-1),grid=make('div','routegrid','',panel);\n" \
+    "  var marks=[].slice.call(row.cells[1].querySelectorAll('.mark'));\n" \
     "  var edit=make('button','','Edit',action),done=make('button','secondary','Done',grid),remove=make('button','remove','Remove',grid);\n" \
     "  edit.type=done.type=remove.type='button';panel.colSpan=5;\n" \
     "  for(var k=1;k<=6;k++){\n" \
@@ -760,6 +761,7 @@ void page_rail(sbuf_t *b, const char *help);
     "   td.setAttribute('data-label',heads[k].textContent);\n" \
     "   fields[k]=td.firstChild;label.appendChild(fields[k]);\n" \
     "  }\n" \
+    "  marks.forEach(function(m){grid.appendChild(m.cloneNode(true));});\n" \
     "  var actions=make('div','routeactions','',grid);actions.appendChild(done);actions.appendChild(remove);\n" \
     "  function service(){\n" \
     "   var direct=fields[4].value==='raw'||fields[4].value==='telnet';\n" \
@@ -770,6 +772,7 @@ void page_rail(sbuf_t *b, const char *help);
     "   panel.hidden=!on;service();\n" \
     "   for(k=1;k<=4;k++)row.cells[k].textContent=k<3?fields[k].value:fields[k].options[fields[k].selectedIndex].text;\n" \
     "   if(!on)for(k=1;k<3;k++){row.cells[k].textContent='';var a=make('a','',fields[k].value,row.cells[k]);a.href='#';a.onclick=function(e){e.preventDefault();edit.onclick();};}\n" \
+    "   if(!on&&marks[0]&&fields[1].value===fields[1].defaultValue)row.cells[1].appendChild(marks[0]);\n" \
     "   if(!on&&fields[5].value&&!fields[5].parentNode.hidden)make('small','',fields[5].value+':'+fields[6].value,row.cells[4]);\n" \
     "  }\n" \
     "  fields[4].onchange=service;\n" \

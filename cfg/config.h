@@ -719,6 +719,9 @@ int cfg_svc_number_match(const char *listed, const char *dialed);
 /* Dialling so far: 2 = dialed calls listed (cfg_svc_number_match), 1 =
  * dialed begins a number that would, 0 = neither. */
 int cfg_svc_number_begins(const char *listed, const char *dialed);
+/* The digits dialled against a pattern: 0 = they do not match, 1 = they begin
+ * a number that does, 2 = they match, 3 = they match and more may follow. */
+int cfg_pattern_begins(const char *pattern, const char *dialed);
 /* 1 if number is one the box answers by itself: 1 800 227 3425 and the
  * board numbers 227 + seven digits (srv/bbs.h), with or without a 1 */
 int cfg_svc_number_taken(const char *number);

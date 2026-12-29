@@ -55,6 +55,7 @@
 #include <sched.h>
 #include <sys/mman.h>
 #include <sys/klog.h>
+#include <sys/timerfd.h>
 #include <sys/wait.h>
 #include <sys/stat.h>
 #include <netdb.h>
@@ -79,6 +80,7 @@
 #include "job.h"
 #include "satlink.h"
 #include "bbslink.h"
+#include "dialmark.h"
 #include "termsvc.h"
 #include "dialsvc.h"
 #include "actsvc.h"
@@ -1247,6 +1249,33 @@ static void addr_wait(wake_t *w)
     if (addr_fd < 0 || (live.status_listen == CFG_LISTEN_LAN && H.listen_fd < 0)) wake_in(w, 1000);
 }
 
+/* The marks of the Dialplan page: worked out while the lines are on hook, when
+ * what they depend on has changed. The first setting of the clock, which the
+ * time service waits for, is told by a timer that a jump of the clock ends. */
+#ifndef TFD_TIMER_CANCEL_ON_SET
+#define TFD_TIMER_CANCEL_ON_SET 2       /* the kernel's value; uClibc's header has no name for it */
+#endif
+static int clock_ok, clock_fd = -1;
+static int clock_is_set(void) { return clock_ok; }
+static void clock_look(void)
+{
+    static const struct itimerspec far = { { 0, 0 }, { INT32_MAX, 0 } };
+    uint64_t v;
+    if (clock_ok) return;
+    if (clock_fd < 0 && (clock_fd = timerfd_create(CLOCK_REALTIME, TFD_NONBLOCK | TFD_CLOEXEC)) >= 0)
+        (void)timerfd_settime(clock_fd, TFD_TIMER_ABSTIME | TFD_TIMER_CANCEL_ON_SET, &far, NULL);
+    if (clock_fd >= 0 && read(clock_fd, &v, sizeof v) < 0) { }
+    clock_ok = time(NULL) > 1600000000;
+    if (clock_ok && clock_fd >= 0) { close(clock_fd); clock_fd = -1; }
+}
+static void marks_poll(uint32_t now) { (void)now; clock_look(); if (all_onhook()) (void)dialmark_step(&live); }
+static void marks_wait(wake_t *w)
+{
+    if (!clock_ok) wake_fd(w, clock_fd, POLLIN);
+    if (all_onhook() && dialmark_wanted(&live)) wake_in(w, 0);
+}
+static void marks_page(const cfg_t *c) { clock_look(); dialmark_page(c); }
+
 static void web_poll(uint32_t now)
 {
     int i;
@@ -1282,7 +1311,7 @@ static void web_wait(wake_t *w) { httpd_wait(&H, w); }
  * X_wait() does not compare. tells: another service whose answer a run may
  * change; 0, the first, none, since that one is asked after every run. */
 enum { SVC_APPLY, SVC_SAT, SVC_BBS, SVC_MENU, SVC_FXO, SVC_TIME, SVC_L2TP, SVC_DNS, SVC_RADIUS, SVC_RA, SVC_CLAT, SVC_UPDATE, SVC_NET,
-       SVC_TUN, SVC_MEMORY, SVC_ROWS, SVC_FAX, SVC_BAND, SVC_DIAG, SVC_FW, SVC_ADDR, SVC_WEB, SVC_REAP, SVC_COUNT };
+       SVC_TUN, SVC_MEMORY, SVC_ROWS, SVC_FAX, SVC_BAND, SVC_DIAG, SVC_FW, SVC_ADDR, SVC_WEB, SVC_MARKS, SVC_REAP, SVC_COUNT };
 static const struct {
     const char *name;
     void (*poll)(uint32_t now_ms);
@@ -1310,7 +1339,8 @@ static const struct {
     [SVC_DIAG]   = { "upload",  diag_poll,     diag_wait,        0, 0 },
     [SVC_FW]     = { "flash",   fw_poll,       fw_wait,          0, 0 },
     [SVC_ADDR]   = { "address", addr_poll,     addr_wait,        0, 0 },
-    [SVC_WEB]    = { "web",     web_poll,      web_wait,         0, 0 },
+    [SVC_WEB]    = { "web",     web_poll,      web_wait,         0, SVC_MARKS },
+    [SVC_MARKS]  = { "marks",   marks_poll,    marks_wait,       0, 0 },
     [SVC_REAP]   = { "reap",    reap_poll,     reap_wait,        0, 0 },
 };
 static wake_t   wake[SVC_COUNT];
@@ -1366,6 +1396,7 @@ static void services(void)
     }
     ask(SVC_APPLY, 0);
     ask(SVC_REAP, 0);
+    ask(SVC_MARKS, 0);
     next_timed = 0;
     for (i = 0; i < SVC_COUNT; i++) {
         if (!wake[i].timed) continue;
@@ -1718,6 +1749,12 @@ int main(int argc, char **argv)
     relay_want(&live);
     settings_set_svc_rows(bbslink_svc_rows);
     settings_set_numbers(bbslink_numbers);
+    {
+        static const dialmark_from_t marks_from = { bbslink_svc_number, bbslink_svc_gen, clock_is_set };
+        clock_look();
+        dialmark_init(S, n_ports, &marks_from);
+        settings_set_marks(dialmark_row, marks_page);
+    }
     radsvc_set_nas(if_address(lan_if));
     radsvc_apply(&live);
     H.recording = rec_request;

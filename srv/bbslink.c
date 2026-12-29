@@ -15,6 +15,7 @@
 #include <sys/wait.h>
 #include "daemon.h"
 #include "bbslink.h"
+#include "dialmark.h"
 #include "bbs.h"
 #include "telnet.h"
 #include "bbsdial.h"
@@ -118,7 +119,9 @@ static int svc_check_line(lister_t *L, const char *line, size_t n)
     svc_tab[nx][svc_n[nx]++] = e;
     return LK_OK;
 }
-static void svc_taken(lister_t *L) { (void)L; svc_cur = !svc_cur; }
+static unsigned svc_gen;
+static void svc_taken(lister_t *L) { (void)L; svc_cur = !svc_cur; svc_gen++; }
+unsigned bbslink_svc_gen(void) { return svc_gen; }
 
 /* the terminal menu's directory reads the lists themselves (srv/termsvc.c):
  * it is told when one is taken */
@@ -270,6 +273,7 @@ int bbslink_svc_known(const char *dialed)
         if ((m = cfg_svc_number_begins(svc_tab[svc_cur][i].number, dialed)) > best) best = m;
     return best;
 }
+const char *bbslink_svc_number(int i) { return i >= 0 && i < svc_n[svc_cur] ? svc_tab[svc_cur][i].number : NULL; }
 void bbslink_svc_want(int on) { svc_list.wanted = on != 0; }
 
 /* ---- one caller ---- */
@@ -623,18 +627,24 @@ size_t bbslink_rows(void *ctx, const char *q, int skip, int max, char *buf, size
 }
 
 /* ---- the Services page: Netstalgia's numbers as rows ---- */
-size_t bbslink_svc_rows(char *buf, size_t cap, int *shown, int *left)
+#define MARK_ROOM 180          /* octets of a row's mark */
+size_t bbslink_svc_rows(const cfg_t *c, char *buf, size_t cap, int *shown, int *left)
 {
+    const int marks = settings_marks_on() && c->svc_netstalgia;
+    settings_mark_t m[SETTINGS_MARKS];
     struct rows r = { buf, cap, 0, 0, 0, 0, 0, "" };
     int i;
     *shown = 0; *left = 0;
     for (i = 0; i < svc_n[svc_cur]; i++) {
         const cfg_service_t *e = &svc_tab[svc_cur][i];
         char port[8];
-        if (r.cap - r.n < 130 + 6 * (CFG_SVC_NAME_MAX + CFG_SVC_HOST_MAX + CFG_SVC_NUMBER_MAX)) { (*left)++; continue; }
+        if (r.cap - r.n < 140 + MARK_ROOM + 6 * (CFG_SVC_NAME_MAX + CFG_SVC_HOST_MAX + CFG_SVC_NUMBER_MAX)) { (*left)++; continue; }
 #define PUT(lit) do { memcpy(r.buf + r.n, lit, sizeof(lit) - 1); r.n += sizeof(lit) - 1; } while (0)
-        PUT("<tr><td><a href=#dialing>"); r.n += esc(r.buf + r.n, 6 * CFG_SVC_NUMBER_MAX, e->number);
-        PUT("</a></td><td><a href=#dialing>"); r.n += esc(r.buf + r.n, 6 * CFG_SVC_NAME_MAX, e->name);
+        r.n += (size_t)snprintf(r.buf + r.n, r.cap - r.n, "<tr id=s%d>", i + 1);
+        PUT("<td><a href=#dialing>"); r.n += esc(r.buf + r.n, 6 * CFG_SVC_NUMBER_MAX, e->number);
+        PUT("</a>");
+        if (marks && dialmark_row(c, SETTINGS_ROW_LIST, i, m)) r.n += settings_mark_html(r.buf + r.n, MARK_ROOM, &m[0]);
+        PUT("</td><td><a href=#dialing>"); r.n += esc(r.buf + r.n, 6 * CFG_SVC_NAME_MAX, e->name);
         PUT("</a></td><td>"); r.n += esc(r.buf + r.n, 6, e->mode == CFG_SVC_TELNET ? "telnet" : "raw");
         PUT("</td><td>"); r.n += esc(r.buf + r.n, 6 * CFG_SVC_HOST_MAX, e->host);
         snprintf(port, sizeof port, ":%u", (unsigned)e->port);
