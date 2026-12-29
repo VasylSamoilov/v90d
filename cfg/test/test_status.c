@@ -191,14 +191,14 @@ static void test_idle(void)
         }
         /* The header, navigation, help and port links all stay local. */
 
-        CHECK_EQ_I(n_links, 26);
+        CHECK_EQ_I(n_links, 27);
     }
     CHECK(has(html, "<meta http-equiv=\"refresh\" content=\"5\">"));
     /* the look: the router's frame, the line in a box with its state in
      * the title bar, the last calls, the buttons at the foot */
     CHECK(has(html, "<link rel=\"stylesheet\" href=\"/ui.css?v=" V90D_VERSION "\">"));
-    CHECK(has(html, "<nav class=\"tb\"><a class=\"sel\" href=\"/\">Status</a><a href=\"/line\">Phone Lines</a>"
-                    "<a href=\"/modem\">Modem</a><a href=\"/users\">Users</a><a href=\"/services\">Services</a>"
+    CHECK(has(html, "<nav class=\"tb\"><a class=\"sel\" href=\"/\">Status</a><a href=\"/services\">Dialplan</a><a href=\"/line\">Phone Lines</a>"
+                    "<a href=\"/modem\">Modem</a><a href=\"/users\">Users</a><a href=\"/profiles\">Services</a>"
                     "<a href=\"/network\">Administration</a></nav>"));
     CHECK(has(html, "href=\"/\">Lines</a><a href=\"/calls\">Call Log</a><a href=\"/fax\">Fax</a><a href=\"/syslog\">System Log</a>"));
 

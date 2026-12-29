@@ -436,7 +436,7 @@ busy draw or a drop is its business; this code stores and checks the values.
 
 ### Number routing and modem profiles
 
-**Services → Numbers** maps up to 16 numbers or patterns to a service and
+The **Dialplan** page maps up to 16 numbers or patterns to a service and
 modem profile. Choose **Edit** to change a mapping. **Done** closes the
 editor. **Save Settings** applies all changes, and **Cancel** reloads the
 saved table. Existing TCP and Telnet rows keep their targets and use the

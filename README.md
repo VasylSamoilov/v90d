@@ -309,11 +309,11 @@ Neverwinter Nights dials **1 696 738 4825** (NWN-REV-IVAL) and reaches the reviv
 **Telnet** says `Calling` and the name, then joins a board or text service.
 The call ends when the service hangs up.
 
-Put up to 16 numbers of your own under **Services**, on the **Numbers** page (number, host,
+Put up to 16 numbers of your own on the **Dialplan** page (number, host,
 port, raw or telnet, a name); a host on your own network is fine. The box
 also answers the numbers in [Netstalgia](https://netstalgia.online)'s
 signed list of services, which it fetches once a day (switch it off on the
-same tab and it never asks). Your numbers come first. The list as it was
+same page and it never asks). Your numbers come first. The list as it was
 at the release ([lists/services.txt](lists/services.txt)) is in the image.
 
 ## The callers' names
@@ -348,7 +348,7 @@ has IPv4 the callers' IPv4 goes out as IPv4 as before.
 
 ## The terminal menu
 
-With **Terminal menu** on (Services, Numbers page), a caller who dials a
+With **Terminal menu** on (Dialplan page), a caller who dials a
 port's Internet number with a terminal program (HyperTerminal, Telix,
 minicom) gets Netstalgia's main menu instead of silence: the planet and
 the wordmark in ANSI art, "ANSI colour? Y/n" (n: plain ASCII), then a

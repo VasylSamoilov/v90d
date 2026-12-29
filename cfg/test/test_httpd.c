@@ -1996,14 +1996,14 @@ static void test_two_ports(void)
     /* the Consoles tab shows for a dreamcast or a saturn port, and the page
      * carries both the dreamcast switches and the saturn one */
     C.port2.service = CFG_SERVICE_DREAMCAST;
-    len = exchange("GET /services HTTP/1.0\r\n\r\n", resp, sizeof resp);
+    len = exchange("GET /profiles HTTP/1.0\r\n\r\n", resp, sizeof resp);
     CHECK(strstr(resp, "<a href=\"/dreamcast\">Consoles</a>") != NULL);         /* down the side of the Services pages */
     len = exchange("GET /dreamcast2 HTTP/1.0\r\n\r\n", resp, sizeof resp);
     CHECK(parse_resp(resp, len, &r) && r.code == 200 && strstr(resp, "<select name=\"dreamcast_lan\">") != NULL
           && strstr(resp, "<select name=\"saturn_matchmaking\">") != NULL);
     C.port2.service = CFG_SERVICE_INTERNET;
     C.service = CFG_SERVICE_SATURN;
-    len = exchange("GET /services HTTP/1.0\r\n\r\n", resp, sizeof resp);
+    len = exchange("GET /profiles HTTP/1.0\r\n\r\n", resp, sizeof resp);
     CHECK(strstr(resp, "<a href=\"/dreamcast\">Consoles</a>") != NULL);         /* down the side of the Services pages */
     len = exchange("GET /bbs HTTP/1.0\r\n\r\n", resp, sizeof resp);
     CHECK(strstr(resp, "<a href=\"/l2tp\">L2TP</a><a href=\"/webtv\">WebTV</a><a class=\"sel\" aria-current=page href=\"/bbs\">BBS Directory</a><a href=\"/dreamcast\">Consoles</a>") != NULL);
@@ -3807,8 +3807,8 @@ static void test_bbs_page(void)
     CHECK_EQ_I(code_of("POST /bbs HTTP/1.0\r\nContent-Length: 0\r\n\r\n"), 405);
     /* the other pages lead to it (the Services section) */
     len = exchange("GET / HTTP/1.0\r\n\r\n", resp, sizeof resp);
-    CHECK(strstr(resp, "<a href=\"/services\">Services</a>") != NULL);
-    len = exchange("GET /services HTTP/1.0\r\n\r\n", resp, sizeof resp);
+    CHECK(strstr(resp, "<a href=\"/profiles\">Services</a>") != NULL);
+    len = exchange("GET /profiles HTTP/1.0\r\n\r\n", resp, sizeof resp);
     CHECK(strstr(resp, "<a href=\"/bbs\">BBS Directory</a>") != NULL);
     httpd_on_bbs(&H, NULL, NULL);
 }

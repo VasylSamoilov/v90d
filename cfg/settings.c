@@ -380,7 +380,7 @@ void settings_set_vpn(const char *remote)
     snprintf(vpn_remote, sizeof vpn_remote, "%s", remote ? remote : "");
 }
 
-/* empty rows to show on the Users and Numbers pages beyond those that are
+/* empty rows to show on the Users and Dialplan pages beyond those that are
  * always there (settings_render_page_add) */
 static int add_rows;
 
@@ -529,7 +529,7 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
     if (page) {
         static const char *const titles[SETTINGS_PAGES] = {
             "Settings", "Line Settings", "Modem Settings", "PPP Users", "Network", "System", "", "",
-            "Consoles", "", "Numbers", "Modem (FXO)", "RADIUS", "Diagnostics", "WebTV", "Modem Profiles", "Internet / PPP", "L2TP", "Fax"
+            "Consoles", "", "Dialplan", "Modem (FXO)", "RADIUS", "Diagnostics", "WebTV", "Modem Profiles", "Internet / PPP", "L2TP", "Fax"
         };
         sb_puts(&b, "<div class=head><h1>"); sb_puts(&b, titles[page]); sb_puts(&b, "</h1>");
         if (page == SETTINGS_USERS) sb_puts(&b, "<a href=/radius>RADIUS settings</a>");
@@ -580,9 +580,9 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
         case SETTINGS_PROFILES:
             help = "<p><b>Default</b><br>Use the settings of the line that answered.</p>"
                    "<p><b>Named profiles</b><br>Enter a name and override modulation or ring count. Other settings follow the line. A fixed modulation disables extra protocols such as x2 and V.92.</p>"
-                   "<p>Save here, then assign a profile under <a href=/services>Numbers</a>.</p>"; break;
+                   "<p>Save here, then assign a profile under <a href=/services>Dialplan</a>.</p>"; break;
         case SETTINGS_L2TP:
-            help = "<p><b>Remote PPP</b><br>The remote LNS handles login, addressing and routing. Save its IPv4 address, then select L2TP under <a href=/services>Numbers</a>.</p>"
+            help = "<p><b>Remote PPP</b><br>The remote LNS handles login, addressing and routing. Save its IPv4 address, then select L2TP under <a href=/services>Dialplan</a>.</p>"
                    "<p><b>Privacy</b><br>L2TP does not encrypt traffic. Use a trusted network or a protected path. The optional shared secret authenticates the tunnel.</p>"; break;
         case SETTINGS_PPP:
             help = "<p><b>Local PPP</b><br>These settings apply to local Internet logins on both lines. Manage credentials under <a href=/users>Users</a> or configure <a href=/radius>RADIUS</a>.</p>"; break;

@@ -534,13 +534,13 @@ static void test_consoles_page(void)
     /* a saturn port alone brings the tab up too */
     c.port2.service = CFG_SERVICE_SATURN;
     CHECK(settings_render_page(&c, SETTINGS_LINE, 0, NULL, html, sizeof html) > 0);
-    CHECK(settings_render_page(&c, SETTINGS_SERVICES, 0, NULL, html, sizeof html) > 0 && has(html, "<a href=\"/dreamcast\">Consoles</a>"));   /* beside the Services pages */
+    CHECK(settings_render_page(&c, SETTINGS_PROFILES, 0, NULL, html, sizeof html) > 0 && has(html, "<a href=\"/dreamcast\">Consoles</a>"));   /* beside the Services pages */
     base(&c);
     c.service = CFG_SERVICE_DREAMCAST; c.dc_lan = 1;
     c.port2.service = CFG_SERVICE_SATURN; c.port2.sat_match = 1;
     CHECK(settings_render_page(&c, SETTINGS_LINE, 0, NULL, html, sizeof html) > 0);
     CHECK(!has(html, "name=\"dreamcast_now\"")); CHECK(!has(html, "name=\"saturn_matchmaking\""));
-    CHECK(settings_render_page(&c, SETTINGS_SERVICES, 0, NULL, html, sizeof html) > 0 && has(html, "<a href=\"/dreamcast\">Consoles</a>"));   /* beside the Services pages */
+    CHECK(settings_render_page(&c, SETTINGS_PROFILES, 0, NULL, html, sizeof html) > 0 && has(html, "<a href=\"/dreamcast\">Consoles</a>"));   /* beside the Services pages */
     /* the page itself: both sections, the Dreamcast switches and the Saturn one */
     CHECK(settings_render_page(&c, SETTINGS_CONSOLES, 0, NULL, html, sizeof html) > 0);
     CHECK(has(html, "<b>Consoles</b>")); CHECK(!has(html, "<a href=\"/dreamcast\">Consoles</a>"));
@@ -603,7 +603,7 @@ static void test_one_port(void)
     settings_set_two_ports(1);                                  /* back for the other tests */
 }
 
-/* The Numbers page, the longest, as the daemon shows it: with the left
+/* The Dialplan page, the longest, as the daemon shows it: with the left
  * side of both lines, the model and a look of its own, 16 rows and an error.
  * A post it refuses comes back as it was typed, quotes and all. */
 static size_t no_rows(char *buf, size_t cap, int *shown, int *left) { (void)buf; (void)cap; *shown = 0; *left = 99999; return 0; }
@@ -634,7 +634,7 @@ static void test_numbers_page_fits(void)
     status_side(&st[0], &st[1]); status_model("Grandstream HT802"); page_theme = 2;
     settings_set_svc_rows(no_rows); settings_set_fxo(1); settings_set_two_ports(1);
     n = settings_render_page(&c, SETTINGS_SERVICES, 0, msg, html, sizeof html);
-    printf("  worst-case Numbers page %d of %d bytes\n", n, SETTINGS_HTML_MAX);
+    printf("  worst-case Dialplan page %d of %d bytes\n", n, SETTINGS_HTML_MAX);
     CHECK(n > 0 && n < SETTINGS_HTML_MAX);
     page_side = NULL; page_model = NULL; page_theme = 0;
     settings_set_svc_rows(NULL); settings_set_fxo(0);
@@ -862,7 +862,7 @@ static void test_radius_page(void)
     CHECK(has(html, "<h2>RADIUS</h2>"));
     CHECK(has(html, "<form method=\"post\" action=\"/radius\">"));
     /* in the Users section: its tab is on, its menu has both pages */
-    CHECK(has(html, "<a class=\"sel\" href=\"/services\">Services</a>"));
+    CHECK(has(html, "<a class=\"sel\" href=\"/profiles\">Services</a>"));
     CHECK(has(html, "<a href=\"/dreamcast\">Consoles</a><a class=\"sel\" aria-current=page href=\"/radius\">RADIUS</a>"));
     CHECK(has(html, "<select name=\"radius\"><option value=\"off\" selected>"));
     CHECK(has(html, "name=\"radius_server\" size=\"16\" maxlength=\"15\" value=\"\">"));
@@ -2017,9 +2017,9 @@ static void test_services_page(void)
     CHECK(strcmp(settings_page_path(SETTINGS_SERVICES), "/services") == 0);
     /* nothing of it on the page of all settings, the tab on every page */
     CHECK(settings_render_html(&c, 0, NULL, html, sizeof html) > 0);
-    CHECK(!has(html, "snum0") && has(html, "<a href=\"/services\">Services</a>"));
+    CHECK(!has(html, "snum0") && has(html, "<a href=\"/services\">Dialplan</a>"));
     CHECK(settings_render_page(&c, SETTINGS_SERVICES, 0, NULL, html, sizeof html) > 0);
-    CHECK(has(html, "aria-current=page href=\"/services\">Numbers</a><a href=\"/profiles\">Modem Profiles</a>"));
+    CHECK(has(html, "aria-current=page href=\"/services\">Dialplan</a></div>") && has(html, "<h1>Dialplan</h1>"));
     settings_set_svc_rows(NULL);
     CHECK(settings_render_page(&c, SETTINGS_SERVICES, 0, NULL, html, sizeof html) > 0);
     /* Add on this page too: the numbers there are and one more row */
@@ -2059,10 +2059,10 @@ static void test_services_page(void)
     }
     CHECK(settings_render_page(&c, SETTINGS_SERVICES, 0, NULL, html, sizeof html) > 0);
     /* none yet: one empty row, and Add for more */
-    CHECK(has(html, "<a class=\"sel\" href=\"/services\">Services</a>") && has(html, "name=\"snum0\"") && !has(html, "snum1"));
+    CHECK(has(html, "<a class=\"sel\" href=\"/services\">Dialplan</a>") && has(html, "name=\"snum0\"") && !has(html, "snum1"));
     CHECK(has(html, "name=\"add\" value=\"Add Number\" data-tpl="));
     CHECK(has(html, "class=routes") && has(html, "class=directory") && has(html, "Dialing options"));
-    CHECK(!has(html, "WebTV settings") && !has(html, "WebTV server:") && has(html, "href=\"/webtv\">WebTV</a>"));
+    CHECK(!has(html, "WebTV settings") && !has(html, "WebTV server:"));
     CHECK(has(html, "<select name=\"netstalgia\"><option value=\"off\">Off") && has(html, "<option value=\"on\" selected>On"));
     CHECK(has(html, "No list."));
     CHECK(has(html, "<select name=\"menu\"><option value=\"off\" selected>Off - PPP only"));

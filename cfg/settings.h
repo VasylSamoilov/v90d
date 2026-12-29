@@ -8,7 +8,7 @@
  *
  * Plain HTML: a few tables of text inputs, selects and checkboxes, a Save
  * button below the settings (and one out of sight first, for Enter), the Add
- * buttons of the Users and Numbers tables (/ui.js adds a row at once; without
+ * buttons of the Users and Dialplan tables (/ui.js adds a row at once; without
  * it Add posts), nothing from elsewhere. It posts application/x-www-form-urlencoded with these
  * fields:
  *
@@ -35,7 +35,7 @@
  *   compression       on | off (PPP compression, [ppp])
  *   admin_password    new password of this page, empty = keep
  *   admin_clear       1 = remove the password of this page
- *   add               the Add button of the Users and Numbers pages (any
+ *   add               the Add button of the Users and Dialplan pages (any
  *                     value): saved as ever, then the page with an empty row
  *   netstalgia        on | off: answer the numbers of Netstalgia's list of
  *                     services too ([services])
@@ -124,7 +124,7 @@ enum { SETTINGS_ALL, SETTINGS_LINE, SETTINGS_MODEM, SETTINGS_USERS, SETTINGS_NET
        /* the Consoles page (/dreamcast, /dreamcast2): the dreamcast switches
         * and the saturn matchmaking switch, per port */
        SETTINGS_CONSOLES, SETTINGS_CONSOLES2,
-       /* the Numbers page (/services, under Services): the owner's numbers that connect
+       /* the Dialplan page (/services): the owner's numbers that connect
         * straight to a service, the switch for Netstalgia's, and
         * Netstalgia's list as it is (settings_set_svc_rows). Not on the
         * page of all settings. */
@@ -140,7 +140,7 @@ enum { SETTINGS_ALL, SETTINGS_LINE, SETTINGS_MODEM, SETTINGS_USERS, SETTINGS_NET
         * (settings_set_fax) and the settings of [fax] */
        SETTINGS_FAX, SETTINGS_PAGES };
 int settings_render_page(const cfg_t *c, int page, int saved, const char *error, char *buf, size_t cap);
-/* The same with add: one more empty row on the Users and Numbers pages (the
+/* The same with add: one more empty row on the Users and Dialplan pages (the
  * Add button: the page saved, then shown again with a row to fill in). Those
  * pages show their entries, and one empty row while there is none. */
 int settings_render_page_add(const cfg_t *c, int page, int saved, int add, const char *error, char *buf, size_t cap);
@@ -181,7 +181,7 @@ void settings_set_two_ports(int two);
  * ports' Modem page is called Modem (FXS); without, /dialout does not
  * resolve and no page shows the dial-out settings. The default is none. */
 void settings_set_fxo(int fxo);
-/* Netstalgia's numbers for the Numbers page: fn writes them as <tr> rows
+/* Netstalgia's numbers for the Dialplan page: fn writes them as <tr> rows
  * of four cells (number, name, mode, host:port) into buf[0..cap) and
  * returns how many octets, *left the number of entries that did not fit
  * or were not shown. NULL (the default): no list. */
