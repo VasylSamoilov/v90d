@@ -5,8 +5,8 @@
  * IPCP (RFC 1332) with the DNS options of RFC 1877. We assign the peer its
  * IP address. Van Jacobson TCP/IP header compression (RFC 1144) each way.
  * Packet compression: CCP (RFC 1962) with PPP Deflate (RFC 1979) and MPPC
- * (RFC 2118, without encryption), each direction negotiated on its own;
- * see README.md.
+ * (RFC 2118), each direction negotiated on its own; and encryption, MPPE
+ * (RFC 3078), with or without MPPC inside it. See README.md.
  *
  * Portable C99, no floating point, no allocation, no OS calls.
  * All state lives in a caller-provided ppp_t. The library is not
@@ -249,7 +249,9 @@ typedef struct {
     uint8_t  encrypt;          /* 0 (default): MPPE on request -- a caller
                                   that asks for it in CCP, after an MS-CHAPv2
                                   login, gets it, and then nothing goes in
-                                  the clear; any other caller gets the
+                                  the clear (with MPPC inside it when the
+                                  caller asks for both and comp has it); any
+                                  other caller gets the
                                   compression it asks for. Nonzero: MPPE
                                   required (RFC 3078) in CCP, keyed from
                                   MS-CHAPv2 (needs cfg.auth &
@@ -358,6 +360,7 @@ typedef struct {
     uint32_t mppe_peer_req, mppe_peer_nak;
     uint8_t  mppe_seen;
     uint8_t  mppe_stateful;    /* MPPE agreed stateful: 1 towards, 2 from the peer */
+    uint8_t  mppe_mppc;        /* MPPC inside MPPE agreed: 1 towards, 2 from the peer */
     uint8_t  mppe_keybits;     /* MPPE key length agreed: 40, 56 or 128 (0: none) */
     uint8_t  mppe_v1;          /* that MPPE was keyed from MS-CHAP v1: the same key
                                   both ways (RFC 3079), so weak */
@@ -473,6 +476,10 @@ typedef struct ppp {
     uint8_t  cpend_opt, cpend_wbits, cchosen;
     uint8_t  tx_alg, rx_alg;   /* PPP_COMP_* */
     uint8_t  cw_mppe, cpend_mppe;  /* our request / the peer's offers MPPE on option 18 */
+    uint8_t  cw_mppc, cpend_mppc;  /* ... with MPPC inside it */
+    uint8_t  mppc_asked;       /* the peer has shown that it does MPPC inside MPPE */
+    uint8_t  mppc_refused;     /* ... and refused it in our request */
+    uint8_t  tx_mppc, rx_mppc; /* MPPC runs inside MPPE, towards / from the peer */
     uint8_t  cw_want_h;        /* ask for stateless MPPE (H bit) in our next request */
     uint8_t  cw_mppe_h, cpend_mppe_h;  /* the H bit of our last request / of the
                                   peer's request we accepted */

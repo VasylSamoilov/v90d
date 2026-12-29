@@ -66,7 +66,8 @@ typedef struct {
 } st_link_t;
 
 /* PPP compression/encryption (CCP) in one direction; the values of PPP_COMP_* */
-typedef enum { ST_COMP_NONE = 0, ST_COMP_DEFLATE, ST_COMP_MPPC, ST_COMP_MPPE = 4 } st_comp_t;
+typedef enum { ST_COMP_NONE = 0, ST_COMP_DEFLATE, ST_COMP_MPPC, ST_COMP_MPPE = 4,
+               ST_COMP_MPPC_MPPE /* compressed, then encrypted */ } st_comp_t;
 
 typedef enum {
     ST_PPP_DEAD = 0, ST_PPP_ESTABLISH, ST_PPP_AUTHENTICATE, ST_PPP_NETWORK,

@@ -411,6 +411,7 @@ void network_start(ppp_t *p)
     p->mppe_key = mppe_first(p);    /* 128-bit until the peer shows it has less */
     p->mppe_floor = 0;          /* no request from the peer yet */
     p->mppe_asked = 0;
+    p->mppc_asked = p->mppc_refused = 0;
     p->ccp_switch = 0;
     p->mppe_redos = 0;
     p->ccp_redo = 0;

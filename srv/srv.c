@@ -154,6 +154,11 @@ void srv_ppp_trace_text(int out, uint32_t ms, uint16_t proto, const uint8_t *pkt
         snprintf(buf + at, n - at, " ...");
 }
 
+int srv_ppp_comp(const ppp_counters_t *k, unsigned alg, int rx)
+{
+    return alg == PPP_COMP_MPPE && (k->mppe_mppc & (rx ? 2 : 1)) ? ST_COMP_MPPC_MPPE : (int)alg;
+}
+
 const char *srv_mppe_weak(const ppp_counters_t *k)
 {
     return k && k->mppe_keybits && k->mppe_v1 ? " (weak: MS-CHAPv1 keys)" : "";
@@ -1445,7 +1450,8 @@ static void refresh(srv_t *s)
     st->peer_ip = d->ip_up ? d->peer_ip : 0;
     st->local_ip = d->ip_up ? d->our_ip : 0;
     /* PPP compression: what is agreed now, and what went through it in this call */
-    st->ppp_comp_tx = (int)d->ppp_comp_tx; st->ppp_comp_rx = (int)d->ppp_comp_rx;
+    st->ppp_comp_tx = srv_ppp_comp(&d->ppp_counters, d->ppp_comp_tx, 0);
+    st->ppp_comp_rx = srv_ppp_comp(&d->ppp_counters, d->ppp_comp_rx, 1);
     st->comp_tx_in = d->ppp_counters.comp_tx_in; st->comp_tx_out = d->ppp_counters.comp_tx_out;
     st->comp_rx_in = d->ppp_counters.comp_rx_in; st->comp_rx_out = d->ppp_counters.comp_rx_out;
     /* MPPE's key length, and whether its keys came from MS-CHAP v1 (weak) */

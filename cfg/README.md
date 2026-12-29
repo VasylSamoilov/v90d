@@ -1194,8 +1194,8 @@ event.
   The existing fields include
   `compression` (the modem's: V.42bis or V.44 in use), `ppp` (`phase`,
   `peer_name`, `peer_ip`, `local_ip`, and for PPP compression in this call
-  `comp_tx` and `comp_rx`: `none`, `deflate`, `mppc` or `mppe` (encryption)
-  towards and from the
+  `comp_tx` and `comp_rx`: `none`, `deflate`, `mppc`, `mppe` (encryption) or
+  `mppc_mppe` (compressed, then encrypted) towards and from the
   caller, `comp_tx_in` / `comp_tx_out`: octets of IP given to the compressor
   and octets sent for them, `comp_rx_in` / `comp_rx_out`: octets received
   compressed and the IP in them, `mppe_weak`: `true` when the MPPE in use

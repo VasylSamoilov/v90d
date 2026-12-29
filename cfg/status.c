@@ -164,7 +164,7 @@ static void j_ip(sbuf_t *b, const char *k, uint32_t a, const char *tail)
     sb_puts(b, tail);
 }
 
-static const char *const comp_json[] = { "none", "deflate", "mppc", "unknown", "mppe" };
+static const char *const comp_json[] = { "none", "deflate", "mppc", "unknown", "mppe", "mppc_mppe" };
 
 /* the ratings the call has, by the key of each value, and under "limit" the
  * value that holds the line's rating down */
@@ -295,22 +295,22 @@ static void h_comp(sbuf_t *b, const char *label, int alg, uint64_t plain, uint64
                    const status_t *s)
 {
     h_open(b, label);
-    if (alg == ST_COMP_MPPE) {
-        /* MPPE encrypts, it does not compress: there is no ratio to show.
+    if (alg == ST_COMP_MPPE || alg == ST_COMP_MPPC_MPPE) {
+        /* MPPE encrypts, it does not compress: alone it has no ratio to show.
          * Keyed from MS-CHAP v1 it is weak (the same key both ways): say so */
-        sb_puts(b, "MPPE");
+        sb_puts(b, alg == ST_COMP_MPPE ? "MPPE" : "MPPC and MPPE");
         if (s->ppp_mppe_bits) { sb_putc(b, ' '); sb_u64(b, (uint64_t)s->ppp_mppe_bits); sb_puts(b, "-bit"); }
         sb_puts(b, s->ppp_mppe_weak ? " (weak: MS-CHAPv1 keys)" : " (encrypted)");
     } else if (alg != ST_COMP_DEFLATE && alg != ST_COMP_MPPC) {
         sb_puts(b, "no");
     } else {
         sb_puts(b, alg == ST_COMP_DEFLATE ? "Deflate" : "MPPC");
-        if (plain && packed) {
-            uint64_t r = plain / packed >= 1000u ? 9999u : plain * 10u / packed;
-            sb_puts(b, ": "); sb_u64(b, plain); sb_puts(b, " octets "); sb_puts(b, verb);
-            sb_puts(b, " as "); sb_u64(b, packed);
-            sb_puts(b, " ("); sb_fix1(b, (int32_t)r); sb_puts(b, " to 1)");
-        }
+    }
+    if ((alg == ST_COMP_DEFLATE || alg == ST_COMP_MPPC || alg == ST_COMP_MPPC_MPPE) && plain && packed) {
+        uint64_t r = plain / packed >= 1000u ? 9999u : plain * 10u / packed;
+        sb_puts(b, ": "); sb_u64(b, plain); sb_puts(b, " octets "); sb_puts(b, verb);
+        sb_puts(b, " as "); sb_u64(b, packed);
+        sb_puts(b, " ("); sb_fix1(b, (int32_t)r); sb_puts(b, " to 1)");
     }
     h_close(b);
 }

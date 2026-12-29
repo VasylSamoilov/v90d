@@ -77,8 +77,13 @@ void comp_input(ppp_t *p, const uint8_t *info, size_t n)
     hdr = (unsigned)info[0] << 8 | info[1];
     if (p->rx_alg == PPP_COMP_MPPE) {
         /* RFC 3078: decrypt; the plaintext begins with the PPP protocol
-         * field, parsed below as for the compressors. */
-        r = ppp_mppe_decrypt(&p->mppe, info, n, p->cbuf_rx, sizeof p->cbuf_rx);
+         * field, parsed below as for the compressors. With MPPC agreed as
+         * well it is an MPPC packet (RFC 2118), whose A, B and C bits stand
+         * in the same header. */
+        uint8_t packed[sizeof p->cbuf_rx];
+        uint8_t *to = p->rx_mppc ? packed : p->cbuf_rx;
+
+        r = ppp_mppe_decrypt(&p->mppe, info, n, to, sizeof p->cbuf_rx);
         if (r < 1) {
             /* a bad coherency count or header: drop it and count it. The
              * stateless cipher resynchronises on the next good packet; a
@@ -89,6 +94,22 @@ void comp_input(ppp_t *p, const uint8_t *info, size_t n)
         }
         p->rx_wait = 0;
         d = p->cbuf_rx;
+        if (p->rx_mppc) {
+            /* a stateless packet stands alone, so its history is empty */
+            if ((hdr & PPP_MPPC_FLUSHED) || !p->mppe.rx.stateful)
+                ppp_mppc_dec_flush(&p->cdec.m);
+            if (hdr & PPP_MPPC_COMPRESSED) {
+                r = ppp_mppc_decompress(&p->cdec.m, (hdr & PPP_MPPC_AT_FRONT) != 0, packed, (size_t)r,
+                                        p->cbuf_rx, sizeof p->cbuf_rx);
+                if (r < 1) {
+                    ppp_mppe_rx_lost(&p->mppe);
+                    mppe_rx_error(p);
+                    return;
+                }
+            } else {
+                memcpy(p->cbuf_rx, packed, (size_t)r);
+            }
+        }
     } else if (p->rx_alg == PPP_COMP_DEFLATE) {
         /* RFC 1979 section 2: everything is discarded between an error
          * and the Reset-Ack; the sequence number is checked before the
@@ -202,14 +223,33 @@ static int send_compressed(ppp_t *p, uint16_t proto, const uint8_t *pkt, size_t 
     if (p->tx_alg == PPP_COMP_MPPE) {
         /* RFC 3078: encrypt the PPP protocol (two octets) and the packet;
          * the 2-octet MPPE header (flags + coherency count) is the frame's
-         * header, the ciphertext its information field. */
+         * header, the ciphertext its information field. With MPPC agreed
+         * as well they are compressed first, if that makes them shorter. */
         uint8_t plain[PPP_MAX_MRU + 2];
-        size_t en;
+        size_t en, pn = 0;
+        unsigned bits = 0;
 
-        plain[0] = (uint8_t)(proto >> 8); plain[1] = (uint8_t)proto;
-        memcpy(plain + 2, pkt, len);
-        en = ppp_mppe_encrypt(&p->mppe, plain, len + 2, p->cbuf_tx, sizeof p->cbuf_tx);
+        if (p->tx_mppc) {
+            const uint8_t proto2[2] = { (uint8_t)(proto >> 8), (uint8_t)proto };
+            if (ppp_mppe_tx_fresh(&p->mppe))
+                ppp_mppc_enc_flush(&p->cenc.m);
+            pn = ppp_mppc_compress(&p->cenc.m, proto2, 2, pkt, len, plain, len + 2, &bits);
+            bits &= ~PPP_MPPC_FLUSHED;      /* set by ppp_mppe_encrypt_bits */
+            if (!pn)
+                p->cnt.comp_tx_native++;
+        }
+        if (!pn) {
+            plain[0] = (uint8_t)(proto >> 8); plain[1] = (uint8_t)proto;
+            memcpy(plain + 2, pkt, len);
+            pn = len + 2;
+        }
+        en = ppp_mppe_encrypt_bits(&p->mppe, bits, plain, pn, p->cbuf_tx, sizeof p->cbuf_tx);
         if (!en) { p->cnt.tx_dropped++; return PPP_ERR_FULL; }
+        /* RFC 2118 section 3, "Data Expansion": after a packet that did not
+         * compress the next one has FLUSHED, whatever it is, and RC4 starts
+         * again for it from the current key (RFC 3078 section 3) */
+        if (p->tx_mppc && !(bits & PPP_MPPC_COMPRESSED))
+            ppp_mppe_tx_resync(&p->mppe);
         r = tx_frame(p, PPP_PROTO_COMP, p->cbuf_tx, 2, p->cbuf_tx + 2, en - 2, NULL, 0, PPP_TX_RESERVE);
         sent = en;
     } else if (p->tx_alg == PPP_COMP_DEFLATE) {

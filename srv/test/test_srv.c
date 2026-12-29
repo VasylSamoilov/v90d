@@ -3307,6 +3307,21 @@ static void test_mppe_weak(void)
     CHECK(strcmp(srv_mppe_weak(NULL), "") == 0);
 }
 
+static void test_comp_kind(void)
+{
+    ppp_counters_t k;
+    memset(&k, 0, sizeof k);
+    CHECK_EQ_I(srv_ppp_comp(&k, PPP_COMP_NONE, 0), ST_COMP_NONE);
+    CHECK_EQ_I(srv_ppp_comp(&k, PPP_COMP_MPPC, 1), ST_COMP_MPPC);
+    CHECK_EQ_I(srv_ppp_comp(&k, PPP_COMP_MPPE, 0), ST_COMP_MPPE);
+    k.mppe_mppc = 1;                                                   /* towards the caller only */
+    CHECK_EQ_I(srv_ppp_comp(&k, PPP_COMP_MPPE, 0), ST_COMP_MPPC_MPPE);
+    CHECK_EQ_I(srv_ppp_comp(&k, PPP_COMP_MPPE, 1), ST_COMP_MPPE);
+    k.mppe_mppc = 2;
+    CHECK_EQ_I(srv_ppp_comp(&k, PPP_COMP_MPPE, 1), ST_COMP_MPPC_MPPE);
+    CHECK_EQ_I(srv_ppp_comp(&k, PPP_COMP_NONE, 1), ST_COMP_NONE);      /* not in force now */
+}
+
 /* one line of the PPP trace (srv_ppp_trace_text) */
 static void test_ppp_trace_text(void)
 {
@@ -4634,6 +4649,7 @@ int main(void)
     test_vj_text();
     test_mppe_note();
     test_mppe_weak();
+    test_comp_kind();
     test_ppp_trace_text();
     /* the same server on a line with linear receive (srv_tick_lin): whole
      * calls of each kind, with the same expectations */

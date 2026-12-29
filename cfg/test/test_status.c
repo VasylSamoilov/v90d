@@ -293,6 +293,17 @@ static void test_values(void)
     s.ppp_mppe_bits = 128;
     CHECK(status_render_html(&s, html, sizeof html) > 0);
     CHECK(has(html, "<tr><th>Compressed to caller</th><td>MPPE 128-bit (encrypted)</td></tr>"));
+    /* compressed inside the encryption: both names, and what it made of the octets */
+    s.ppp_comp_tx = ST_COMP_MPPC_MPPE;
+    CHECK(status_render_html(&s, html, sizeof html) > 0);
+    CHECK(has(html, "<tr><th>Compressed to caller</th><td>MPPC and MPPE 128-bit (encrypted)</td></tr>"));
+    s.comp_tx_in = 3000; s.comp_tx_out = 1000;
+    CHECK(status_render_html(&s, html, sizeof html) > 0);
+    CHECK(has(html, "<tr><th>Compressed to caller</th><td>MPPC and MPPE 128-bit (encrypted): 3000 octets sent as 1000 (3.0 to 1)</td></tr>"));
+    CHECK(has(html, "<tr><th>Compressed from caller</th><td>MPPE 128-bit (encrypted)</td></tr>"));
+    CHECK(status_render_json(&s, json, sizeof json) > 0);
+    CHECK(has(json, "\"comp_tx\":\"mppc_mppe\",\"comp_rx\":\"mppe\","));
+    s.ppp_comp_tx = ST_COMP_MPPE; s.comp_tx_in = s.comp_tx_out = 0;
     s.ppp_mppe_weak = 1;
     CHECK(status_render_html(&s, html, sizeof html) > 0);
     CHECK(has(html, "<tr><th>Compressed to caller</th><td>MPPE 128-bit (weak: MS-CHAPv1 keys)</td></tr>"));

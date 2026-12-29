@@ -48,11 +48,13 @@ the caller Acks governs what we send.
 - Encryption changes option 18. With `cfg.encrypt` 0 (the default, and
   what the daemon uses since 0.14) encryption is given on request: a caller
   whose option 18 carries MPPE key bits (0x20 / 0x40 / 0x80), and whose
-  login was MS-CHAP (v1 or v2, so the keys are in hand), gets MPPE, MPPC's
-  bit asked as well or not: we do not do both at once, and Windows XP with
+  login was MS-CHAP (v1 or v2, so the keys are in hand), gets MPPE. With
+  MPPC's bit asked as well it gets both, MPPC inside MPPE (item 30b), if
+  `comp` has MPPC, else MPPE alone: Windows XP with
   "Require data encryption" and software compression on asks 0xe1,
   Windows 98 0x71 (0x31 with the 40-bit driver), and XP hangs up (error 742)
-  on a Nak toward MPPC alone.
+  on a Nak toward MPPC alone. Our own request carries MPPC's bit only after
+  the client's has shown it, and drops it when the client Naks or Rejects it.
   Windows' unticked "Require data encryption" asks MPPC only (0x01), with
   or without "Require encrypted password", and keeps compression. That
   request ranks above any compression in it. With the keys in hand CCP waits (a
@@ -176,7 +178,8 @@ RFC 1962 (CCP):
 RFC 1979 (Deflate):
 
 10. Option length. Section 3 draws a four-octet option {type, 4, method and
-    window, check}; that is what we send and the only length we accept.
+    window, check}; that is what we send and the only length we accept, and
+    every implementation read uses it.
     Method must be 8 and the check field 0, anything else is Nak'd with our
     values.
 11. Window field. The window is `((w - 8) << 4) | 8`, w from 8 to 15. A peer
@@ -243,8 +246,8 @@ RFC 2118 (MPPC):
     imply. The last octet is padded with zero bits.
 21. Header bits (section 3.1): A (0x8000) history flushed before this
     packet, B (0x4000) packet starts at the front of the history, C
-    (0x2000) compressed, D (0x1000) is MPPE and must be zero; a packet with
-    D set is a decode error. The low 12 bits count every packet we send
+    (0x2000) compressed, D (0x1000) is MPPE and must be zero where MPPE was
+    not agreed; there a packet with D set is a decode error. The low 12 bits count every packet we send
     with the header, wrapping at 4095.
 22. Wrap of the history: when a packet would end at octet 8190 or later of
     the 8192, the compressor goes back to the front and sets B (Windows does
@@ -272,8 +275,7 @@ RFC 2118 (MPPC):
     while the peer is silent, and never leads to a renegotiation.
 26. The option is four octets of supported bits, 0x00000001 for MPPC. The
     other bits are encryption (MPPE); the MPPC module itself never Acks them,
-    and they are handled one layer up in `ppp_ccp.c` (see below) only when
-    `[ppp] encryption = on`.
+    and they are handled one layer up in `ppp_ccp.c` (see below).
 
 RFC 2759 / 3078 / 3079 (MS-CHAPv2 and MPPE):
 
@@ -413,6 +415,25 @@ RFC 2759 / 3078 / 3079 (MS-CHAPv2 and MPPE):
     an RC4 written apart from ours) that reproduces RFC 3079's samples, and
     `srv/test/ns_pppd.c` runs a whole call against pppd with
     `require-mppe-128` and the kernel's `ppp_mppe`.
+30b. MPPC and MPPE in one packet. The Protocol field and the packet are
+    compressed (RFC 2118), then encrypted (RFC 3078), behind one header of
+    two octets with one count; A stands for both, history and RC4 started
+    afresh. Each direction has MPPC or not by its own request. Stateless:
+    every packet has A, so each is compressed on its own. Stateful: the
+    history runs on, and is started afresh with A on the first packet, on
+    each flag packet, after a Reset-Request and after a packet that would
+    grow. That one goes encrypted with C clear, and the next one has A
+    (RFC 2118 section 3). In stateful mode A starts RC4 again from a key that
+    has been used, so several packets are encrypted with the same key stream
+    (RFC 3078 section 9), and whoever records the call can learn something
+    of their contents; stateless mode has a new key for every packet and is
+    without this. A stateful receiver that has lost a
+    packet waits for A: a flag packet alone brings the key, not the history.
+    A packet that decrypts but does not decompress counts as lost.
+    `test/test_ccp.c` runs this against a far end written apart from ours
+    (`test/far_mppx.h`), at every key length, stateless and stateful, with
+    loss, and with one packet worked out in Python. Windows XP asked for both
+    over a simulated modem, and its packets and ours were read at both ends.
 31. Fails closed. With `cfg.encrypt`: CCP offers and accepts option 18 with
     MPPE only, 128-bit or the short keys above (`comp` is cleared at `ppp_init`, so no
     Deflate or MPPC to fall back to); if MPPE is not agreed in both
@@ -533,6 +554,10 @@ the full length), `make bench` (ratios on the sample files).
   the MPPE path: a full encrypted session, the fail-closed cases (peer
   refuses MPPE, cleartext refused in and out), and a CCP re-open ending the
   link rather than re-keying.
+  Also MPPC and MPPE in one packet, against `test/far_mppx.h`.
+  The same with `test/far_step.h`, a model of how Windows 98 and XP keep in
+  step (one key change however many are due, a Reset-Request for every packet
+  out of step), with flag packets, resets and their answers lost.
 - `test/test_crypto.c`: the RFC 2759 and 3079 vectors (NT-Response,
   authenticator, master and session keys).
 - `test/test_mppe.c`: the RFC 3079 RC4 sample, round trips at 128/40/56-bit,

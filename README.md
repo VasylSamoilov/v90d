@@ -30,7 +30,7 @@ the stock firmware stays in the box, one click away.
   remote session much quicker at modem speeds;
   MPPE encryption for any caller that asks for it, with no setting (MS-CHAPv2
   is offered first; 128-bit keys, or 40/56-bit for Windows 9x/ME without
-  the 128-bit upgrade), NAT to the
+  the 128-bit upgrade), compressed first when the caller asks for both, NAT to the
   network on the Ethernet port, DNS handed to the
   caller. Logins can go to a RADIUS server first, with the box's own user
   list behind it (below).

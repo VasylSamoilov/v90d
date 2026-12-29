@@ -186,7 +186,8 @@ shown as "Bell 212A". Bell 103 has no error control, as V.21.
   coding. Readings and figures: `ppp/README.md`.
 - PPP encryption (MPPE, RFC 3078/3079) has no setting: a caller that asks for
   it after an MS-CHAP login gets it, stateless or stateful, with 128-, 56- or
-  40-bit keys made from that login, and it replaces CCP compression. A RADIUS
+  40-bit keys made from that login. MPPC runs inside it when the caller asks
+  for both; without that it replaces CCP compression. A RADIUS
   server can require it for a user and limit the key lengths. Once asked for
   or required it fails closed: a caller that does not agree on MPPE is
   refused, never carried in the clear. Written from the RFCs (`ppp_crypto.c`,

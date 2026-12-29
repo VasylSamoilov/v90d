@@ -68,6 +68,22 @@ static unsigned comp_allowed(const ppp_t *p)
     return mppe_need(p) ? 0 : p->cfg.comp;
 }
 
+/* MPPC inside MPPE: the packets are compressed and then encrypted, so it is
+ * good under required encryption too. Each direction has it or not by its
+ * own request, as RFC 1962 has it. */
+static int mppc_inside(const ppp_t *p)
+{
+    return (p->cfg.comp & PPP_COMP_MPPC) != 0;
+}
+
+/* whether our next request for MPPE asks for MPPC as well: only a peer that
+ * has shown it does both is asked, since one that does MPPE alone may take
+ * the unknown bit for a reason to refuse */
+static int mppc_want(const ppp_t *p)
+{
+    return mppc_inside(p) && !p->cfg.comp_no_rx && p->mppc_asked && !p->mppc_refused;
+}
+
 /* The peer has shown which key lengths it has. Its own Configure-Request
  * says so with authority: the length becomes the strongest it offers (and
  * that is the floor from then on). A Nak (one frame anyone on the line
@@ -104,7 +120,7 @@ int ccp_wanted(const ppp_t *p)
  * MPPE key length, and the keys are in hand. MPPC asked as well does not
  * change that: a client may ask for both at once and hang up when it is
  * Nak'd toward MPPC alone, and one that leaves encryption to us asks for
- * MPPC only. We do not do both at once, so such a client gets MPPE. */
+ * MPPC only. It gets both, or MPPE alone where MPPC is off. */
 static int mppe_asks(const ppp_t *p, uint32_t v)
 {
     return (v & MPPE_KEYS) && p->mppe_have;
@@ -192,7 +208,9 @@ static size_t ccp_build_cr(ppp_fsm_t *f, uint8_t *o, size_t max)
         /* the mode is that of this request: what an Ack of it agrees */
         p->cw_mppe_h = p->cw_want_h;
         p->cw_mppe_key = p->mppe_key;
-        put32(o + 2, p->cw_mppe ? (p->mppe_key | (p->cw_mppe_h ? MPPE_BIT_H : 0)) : MPPC_BIT);
+        p->cw_mppc = (uint8_t)(p->cw_mppe && mppc_want(p));
+        put32(o + 2, p->cw_mppe ? (p->mppe_key | (p->cw_mppe_h ? MPPE_BIT_H : 0) | (p->cw_mppc ? MPPC_BIT : 0))
+                                : MPPC_BIT);
         return 6;
     }
     if (p->cw_opt) {
@@ -217,10 +235,11 @@ static int ccp_judge(ppp_t *p, uint8_t type, const uint8_t *val, size_t vlen,
         return PPP_CONF_REJ;
     if (type == CCP_OPT_MPPC) {
         /* Option 18 carries MPPC (RFC 2118) and/or the MPPE encryption bits
-         * (RFC 3078). We accept exactly 128-bit MPPE, stateless or stateful
-         * (when we encrypt and have keys), or plain MPPC; anything else is
-         * Nak'd toward what we do. Every copy of the option is judged here,
-         * not only the one ccp_recv_cr chose, so the length is checked here. */
+         * (RFC 3078). We accept MPPE at one key length, stateless or stateful
+         * (when we encrypt and have keys), with MPPC inside it or not, or
+         * plain MPPC; anything else is Nak'd toward what we do. Every copy of
+         * the option is judged here, not only the one ccp_recv_cr chose, so
+         * the length is checked here. */
         uint32_t v = vlen == 4 ? get32(val) : 0;
         if (vlen == 4) {
             /* for the log, whether or not we encrypt: what the peer asked */
@@ -235,7 +254,7 @@ static int ccp_judge(ppp_t *p, uint8_t type, const uint8_t *val, size_t vlen,
             }
         }
         if (mppe_want(p)) {
-            uint32_t h = v & MPPE_BIT_H;
+            uint32_t h = v & MPPE_BIT_H, c = mppc_inside(p) && (v & MPPE_KEYS) ? v & MPPC_BIT : 0;
             if (vlen == 4 && (v & MPPE_KEYS) && !h)
                 /* a peer that asks for stateful MPPE (Windows on a modem
                  * link) gets asked for the same from now on: it would Nak
@@ -249,18 +268,23 @@ static int ccp_judge(ppp_t *p, uint8_t type, const uint8_t *val, size_t vlen,
             }
             if (!p->mppe_key)
                 return PPP_CONF_REJ;        /* no length to name in a Nak */
-            if (vlen == 4 && (v & ~MPPE_BIT_H) == p->mppe_key) {
+            if (c)
+                p->mppc_asked = 1;
+            if (vlen == 4 && (v & ~MPPE_BIT_H) == (p->mppe_key | c)) {
                 p->cpend_opt = type;
                 p->cpend_wbits = 0;
                 p->cpend_mppe = 1;
                 p->cpend_mppe_h = (uint8_t)(h != 0);
                 p->cpend_mppe_key = p->mppe_key;
+                p->cpend_mppc = (uint8_t)(c != 0);
                 return PPP_CONF_ACK;
             }
             /* RFC 3078 section 2: Nak with the one key length we do, in the
-             * mode the peer asked for; the others, MPPC and the obsolete D
-             * bit come off */
-            put32(sugg, p->mppe_key | h);
+             * mode the peer asked for, and MPPC if it asked and we have it;
+             * the others and the obsolete D bit come off */
+            if (mppc_want(p) && p->cw_opt == CCP_OPT_MPPC && p->cw_mppe && !p->cw_mppc)
+                p->ccp_switch = 1;          /* our own request gets MPPC too */
+            put32(sugg, p->mppe_key | h | c);
             *slen = 4;
             return PPP_CONF_NAK;
         }
@@ -345,6 +369,10 @@ static void ccp_recv_nak(ppp_fsm_t *f, const uint8_t *opts, size_t len)
             }
             if (vlen == 4)
                 mppe_settle(p, v, 0);
+            if (p->cw_mppc && !(v & MPPC_BIT))
+                p->mppc_refused = 1;        /* MPPE alone, then */
+            else if (v & MPPC_BIT)
+                p->mppc_asked = 1;
             if ((v & p->mppe_key) && ++p->cw_naks <= CW_NAK_LIMIT)
                 p->cw_want_h = (uint8_t)((v & MPPE_BIT_H) != 0);
             else
@@ -384,6 +412,10 @@ static void ccp_recv_rej(ppp_fsm_t *f, const uint8_t *opts, size_t len)
         if (type == CCP_OPT_MPPC && p->cw_mppe && p->cw_mppe_key != p->mppe_key &&
             ++p->cw_naks <= CW_NAK_LIMIT)
             continue;
+        if (type == CCP_OPT_MPPC && p->cw_mppc && !p->mppc_refused) {
+            p->mppc_refused = 1;            /* once more, for MPPE alone */
+            continue;
+        }
         ccp_drop_wish(p);
     }
 }
@@ -427,6 +459,17 @@ static void ccp_up(ppp_fsm_t *f)
          * request is our transmit direction, ours our receive */
         ppp_mppe_stateful(&p->mppe, !p->cpend_mppe_h, !p->cw_mppe_h);
         p->cnt.mppe_stateful = (uint8_t)((p->cpend_mppe_h ? 0 : 1) | (p->cw_mppe_h ? 0 : 2));
+        p->tx_mppc = p->cpend_mppc;
+        p->rx_mppc = p->cw_mppc;
+        if (p->tx_mppc) {
+            ppp_mppc_enc_init(&p->cenc.m);
+            ppp_mppe_tx_resync(&p->mppe);       /* the first packet has the A bit */
+        }
+        if (p->rx_mppc) {
+            ppp_mppc_dec_init(&p->cdec.m);
+            ppp_mppe_history(&p->mppe);
+        }
+        p->cnt.mppe_mppc = (uint8_t)(p->tx_mppc | p->rx_mppc << 1);
         p->mppe_started = 1;
         p->tx_alg = p->rx_alg = PPP_COMP_MPPE;
         p->tx_seq = p->rx_seq = 0;
@@ -489,6 +532,7 @@ static void ccp_down(ppp_fsm_t *f)
 
     /* RFC 1962 2.1: compressed datagrams only while CCP is Opened */
     p->tx_alg = p->rx_alg = PPP_COMP_NONE;
+    p->tx_mppc = p->rx_mppc = 0;
     p->rx_wait = 0;
     ppp_mppe_reset(&p->mppe);
 }
@@ -703,6 +747,8 @@ void ccp_prescan(ppp_t *p, const uint8_t *info, size_t n)
         if (!mppe_asks(p, v))
             continue;
         p->mppe_asked = 1;
+        if (v & MPPC_BIT)
+            p->mppc_asked = 1;
         mppe_settle(p, v, 1);
         p->cw_want_h = (uint8_t)((v & MPPE_BIT_H) != 0);
     }

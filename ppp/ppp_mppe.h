@@ -39,6 +39,8 @@ typedef struct {
     uint8_t  discard;       /* stateful receive: lost step, dropping until a
                                FLUSHED or flag packet (RFC 3078 8.2) */
     ppp_rc4_t rc4;          /* stateful: the running RC4 stream */
+    uint8_t  history;       /* stateful receive: a compression history goes with
+                               the stream (ppp_mppe_history) */
     uint16_t credit;        /* stateless receive: key changes that may be spent catching up
                                over lost packets (PPP_MPPE_CREDIT_*) */
     uint16_t late;          /* receive: packets dropped in a row as too far
@@ -87,7 +89,8 @@ void ppp_mppe_begin(ppp_mppe_t *m, const uint8_t send_start[16], const uint8_t r
  * the initial key itself, as the Linux kernel does. */
 void ppp_mppe_stateful(ppp_mppe_t *m, int tx, int rx);
 
-/* The peer sent a CCP Reset-Request. Stateless: nothing to do (every packet
+/* The peer sent a CCP Reset-Request, or an MPPC packet went uncompressed
+ * (RFC 2118 section 3). Stateless: nothing to do (every packet
  * is FLUSHED). Stateful (RFC 3078 8.2): the next packet has the next count
  * and FLUSHED, and RC4 starts again from the current key, so that the start
  * of its stream is used twice (section 9 there). */
@@ -113,6 +116,25 @@ unsigned ppp_mppe_rx_late(const ppp_mppe_t *m);
  * protocol and its payload). Writes the 2-octet MPPE header and the
  * ciphertext to out; returns the total length, or 0 if it does not fit. */
 size_t ppp_mppe_encrypt(ppp_mppe_t *m, const uint8_t *in, size_t len, uint8_t *out, size_t max);
+
+/* MPPC (RFC 2118) and MPPE in one packet. Both use the one header: MPPC's
+ * A, B and C bits stand in front of the count, and A (FLUSHED) says that
+ * the history and RC4 both start afresh.
+ *
+ * ppp_mppe_tx_fresh: nonzero when the next packet will carry FLUSHED, as
+ * every stateless one, every flag packet and the one after
+ * ppp_mppe_tx_resync does;
+ * MPPC's history must be initialised before that packet is compressed.
+ * ppp_mppe_encrypt_bits: ppp_mppe_encrypt with those bits for the header.
+ * It sets the A bit itself, so bits has B and C at most; `in` may be
+ * out + 2. */
+int ppp_mppe_tx_fresh(const ppp_mppe_t *m);
+size_t ppp_mppe_encrypt_bits(ppp_mppe_t *m, unsigned bits, const uint8_t *in, size_t len,
+                             uint8_t *out, size_t max);
+/* Receive with MPPC inside, after ppp_mppe_begin. Out of step, only a FLUSHED
+ * packet helps then: a flag packet has a new key, but what it was compressed
+ * against is lost. */
+void ppp_mppe_history(ppp_mppe_t *m);
 
 /* Decrypt one received MPPE datagram (2-octet header then ciphertext).
  * Writes the plaintext to out; returns its length, or -1 on a bad header, a

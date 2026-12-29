@@ -392,9 +392,11 @@ static void test_stateful_long(void)
         (void)ppp_mppe_encrypt(&a, msg, 8, ct, sizeof ct);
     ppp_mppe_tx_resync(&a);
     ppp_mppe_tx_resync(&a);
+    CHECK(ppp_mppe_tx_fresh(&a));
     n = ppp_mppe_encrypt(&a, msg, 8, ct, sizeof ct);
     CHECK_EQ_I(ct[0], 0x90); CHECK_EQ_I(ct[1], 10);
     CHECK(eq(ct + 2, old + 2, 8));
+    CHECK(!ppp_mppe_tx_fresh(&a));
     n = ppp_mppe_encrypt(&a, msg, 8, ct, sizeof ct);
     CHECK_EQ_I(ct[0], 0x10); CHECK_EQ_I(ct[1], 11);
     /* the flag packet as the answer: with its new key */

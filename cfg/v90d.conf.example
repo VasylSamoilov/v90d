@@ -29,6 +29,7 @@ compression = on
 # Encryption has no setting: a caller that asks for it (Windows "require
 # data encryption") gets MPPE (RFC 3078), any other is served in the clear,
 # unless a RADIUS server requires encryption for that user ([radius]).
+# A caller that asks for MPPC as well gets both: compressed, then encrypted.
 # Either login offers MS-CHAP first, which MPPE needs (MS-CHAPv2; v1 to
 # Windows 98, which needs it); a caller that cannot do it gets CHAP or PAP
 # as before. (The encryption and encryption2
