@@ -12,8 +12,10 @@
  *   LINGER  our side is shut down; discard what the client still sends
  *           until it closes, so that closing does not reset the connection
  *           under a response the client has not read yet
+ *   TURN    only during a call (httpd_in_call): something is to be answered
+ *           and waits until it is this connection's turn
  *
- * Each state has a deadline. All socket calls are non-blocking and a
+ * Each state but TURN has a deadline. All socket calls are non-blocking and a
  * connection gets a bounded amount of work per httpd_poll(). */
 #include <errno.h>
 #include <fcntl.h>
@@ -21,6 +23,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -33,7 +36,8 @@
 #include "page_gz.h"          /* made by mkpagegz.sh: /ui.css and /ui.js, gzipped */
 #include "vpn.h"
 
-enum { HC_FREE = 0, HC_RECV, HC_BODY, HC_SEND, HC_LINGER, HC_WAIT /* held for the owner: dcnow_wait */ };
+enum { HC_FREE = 0, HC_RECV, HC_BODY, HC_SEND, HC_LINGER, HC_WAIT /* held for the owner: dcnow_wait */, HC_TURN };
+enum { TURN_HEAD = 0, TURN_BODY, TURN_LATE /* 408 */, TURN_LONG /* 431 */ };     /* what is to be answered */
 enum { V_ERROR = 0, V_HTML, V_JSON, V_CONFIG, V_HTML2, V_JSON2 /* port 2 */, V_CALLS, V_BBS, V_LOG, V_CALL_LOG, V_CALL_JSON, V_SYSLOG, V_CALL_SPEC, V_LIVE, V_LIVE_LOG };
 enum { M_GET, M_HEAD, M_POST, M_OTHER };
 
@@ -1649,6 +1653,94 @@ bad:
     respond(h, c, 400, V_ERROR, 0, now);
 }
 
+/* ---- one answer at a time during a call ------------------------------------- */
+
+static uint64_t monotonic_us(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint64_t)t.tv_sec * 1000000u + (uint64_t)t.tv_nsec / 1000u;
+}
+
+/* Microseconds until the next answer may be made. More than the longest rest
+ * can only be a clock that was set back: no rest then. */
+static uint32_t rest_left(const httpd_t *h)
+{
+    uint64_t left = h->rest_until - h->clock_us();
+    return left <= HTTPD_REST_MAX_US ? (uint32_t)left : 0;
+}
+
+/* an answer was made, begun at t0 (h->clock_us) */
+static void rest_after(httpd_t *h, uint64_t t0, uint32_t now)
+{
+    uint64_t t1 = h->clock_us(), rest = (t1 - t0) * HTTPD_REST_TIMES;
+    if (rest > HTTPD_REST_MAX_US) rest = HTTPD_REST_MAX_US;
+    if (rest >= rest_left(h)) h->rest_until = t1 + rest;
+    /* now is from before the answer */
+    h->next_turn = now + (uint32_t)((h->rest_until - t0 + 999u) / 1000u);
+}
+
+/* The connection has something to be answered: at once, or during a call when
+ * its turn comes (turns). n: the length of the request's head, for TURN_HEAD. */
+static void answer(httpd_t *h, httpd_conn_t *c, int what, size_t n, uint32_t now)
+{
+    if (h->in_call && c->state != HC_TURN) {
+        c->state = HC_TURN;
+        c->turn_what = what;
+        c->turn_head = n;
+        c->turn_no = h->turn_no++;
+        c->turn_since = now;
+        c->turn_first = what == TURN_HEAD ? c->rx_len > 12 && (memcmp(c->rx, "POST /hangup ", 13) == 0 || memcmp(c->rx, "POST /hangup?", 13) == 0)
+                      : what == TURN_BODY && c->post_login == 3;
+        return;
+    }
+    switch (what) {
+    case TURN_HEAD: handle(h, c, n, now); break;
+    case TURN_BODY: post_done(h, c, now); break;
+    default:        respond(h, c, what == TURN_LATE ? 408 : 431, V_ERROR, 0, now); break;
+    }
+}
+
+/* whose turn it is: a Hang up, then the one that waits the longest */
+static httpd_conn_t *turn_of(httpd_t *h)
+{
+    httpd_conn_t *best = NULL;
+    int i;
+    for (i = 0; i < HTTPD_MAX_CONN; i++) {
+        httpd_conn_t *c = &h->conn[i];
+        if (c->state != HC_TURN) continue;
+        if (!best || c->turn_first > best->turn_first ||
+            (c->turn_first == best->turn_first && (int32_t)(c->turn_no - best->turn_no) < 0)) best = c;
+    }
+    return best;
+}
+
+/* During a call one answer is made, unless the rest after the last one is not
+ * over; a Hang up does not wait for that. After the call: all that wait. */
+static void turns(httpd_t *h, uint32_t now)
+{
+    httpd_conn_t *c;
+    while ((c = turn_of(h)) != NULL) {
+        uint32_t left = h->in_call && !c->turn_first ? rest_left(h) : 0;
+        uint64_t t0;
+        if (left) { h->next_turn = now + (left + 999u) / 1000u; return; }
+        t0 = h->clock_us();
+        c->deadline += now - c->turn_since;         /* the wait is not the client's */
+        answer(h, c, c->turn_what, c->turn_head, now);
+        if (!h->in_call) continue;
+        rest_after(h, t0, now);
+        c = turn_of(h);
+        if (c && c->turn_first) h->next_turn = now;
+        return;
+    }
+}
+
+/* During a call a further connection waits in the listening socket's queue
+ * until there is room for it, instead of being refused. */
+static int no_room(const httpd_t *h) { return h->in_call && httpd_active(h) == HTTPD_MAX_CONN; }
+
+void httpd_in_call(httpd_t *h, int on) { h->in_call = on; }
+
 static void do_recv(httpd_t *h, httpd_conn_t *c, uint32_t now)
 {
     size_t old = c->rx_len, n;
@@ -1660,8 +1752,8 @@ static void do_recv(httpd_t *h, httpd_conn_t *c, uint32_t now)
     if (r == 0) { conn_close(c); return; }      /* gone before finishing the head */
     c->rx_len += (size_t)r;
     n = head_end(c->rx, c->rx_len, old);
-    if (n) handle(h, c, n, now);
-    else if (c->rx_len >= HTTPD_REQ_MAX) respond(h, c, 431, V_ERROR, 0, now);
+    if (n) answer(h, c, TURN_HEAD, n, now);
+    else if (c->rx_len >= HTTPD_REQ_MAX) answer(h, c, TURN_LONG, 0, now);
 }
 
 static void do_body(httpd_t *h, httpd_conn_t *c, uint32_t now)
@@ -1673,7 +1765,7 @@ static void do_body(httpd_t *h, httpd_conn_t *c, uint32_t now)
     }
     if (r == 0) { conn_close(c); return; }      /* gone before finishing the body */
     c->body_len += (size_t)r;
-    if (c->body_len == c->body_want) post_done(h, c, now);
+    if (c->body_len == c->body_want) answer(h, c, TURN_BODY, 0, now);
 }
 
 static void do_linger(httpd_conn_t *c)
@@ -1707,6 +1799,7 @@ void httpd_init(httpd_t *h, cfg_t *cfg, const status_t *status)
         for (k = 0; k < 8; k++) page_mark[k] = hex[(m >> (28 - 4 * k)) & 15u];
         page_mark[8] = 0;
     }
+    h->clock_us = monotonic_us;
     h->listen_fd = -1;
     h->rx_timeout_ms = HTTPD_RX_TIMEOUT_MS;
     h->tx_timeout_ms = HTTPD_TX_TIMEOUT_MS;
@@ -1812,11 +1905,12 @@ int httpd_adopt_from(httpd_t *h, int fd, uint32_t peer, uint32_t now_ms)
 void httpd_wait(const httpd_t *h, wake_t *w)
 {
     int i;
-    wake_fd(w, h->listen_fd, POLLIN);
+    if (!no_room(h)) wake_fd(w, h->listen_fd, POLLIN);
     for (i = 0; i < HTTPD_MAX_CONN; i++) {
         const httpd_conn_t *c = &h->conn[i];
         if (c->state == HC_FREE) continue;
         if (c->state == HC_WAIT) { wake_in(w, WAKE_BLOCK_MS); continue; }
+        if (c->state == HC_TURN) { if (h->in_call) wake_at(w, h->next_turn); else wake_in(w, 0); continue; }
         wake_fd(w, c->fd, (short)(c->state == HC_SEND ? POLLOUT : POLLIN));
         wake_at(w, c->deadline);
     }
@@ -1828,26 +1922,30 @@ void httpd_poll(httpd_t *h, uint32_t now_ms)
     httpd_conn_t *who[HTTPD_MAX_CONN + 1];
     int n = 0, i, k;
 
-    if (h->listen_fd >= 0) {
+    if (h->listen_fd >= 0 && !no_room(h)) {
         p[n].fd = h->listen_fd; p[n].events = POLLIN; p[n].revents = 0;
         who[n++] = NULL;
     }
     for (i = 0; i < HTTPD_MAX_CONN; i++) {
         httpd_conn_t *c = &h->conn[i];
-        if (c->state == HC_WAIT) dcnow_wait(h, c, now_ms);     /* nothing to poll for while held */
-        if (c->state == HC_FREE || c->state == HC_WAIT) continue;
+        if (c->state == HC_WAIT && !(h->in_call && rest_left(h))) {    /* nothing to poll for while held */
+            uint64_t t0 = h->in_call ? h->clock_us() : 0;
+            dcnow_wait(h, c, now_ms);
+            if (h->in_call && c->state != HC_WAIT) rest_after(h, t0, now_ms);
+        }
+        if (c->state == HC_FREE || c->state == HC_WAIT || c->state == HC_TURN) continue;
         if (expired(now_ms, c->deadline)) {
             h->stats.timeouts++;
-            if (c->state == HC_RECV || c->state == HC_BODY) respond(h, c, 408, V_ERROR, 0, now_ms);
+            if (c->state == HC_RECV || c->state == HC_BODY) answer(h, c, TURN_LATE, 0, now_ms);
             else conn_close(c);
-            if (c->state == HC_FREE) continue;
+            if (c->state == HC_FREE || c->state == HC_TURN) continue;
         }
         p[n].fd = c->fd;
         p[n].events = (short)(c->state == HC_SEND ? POLLOUT : POLLIN);
         p[n].revents = 0;
         who[n++] = c;
     }
-    if (n == 0 || poll(p, (nfds_t)n, 0) <= 0) return;
+    if (n && poll(p, (nfds_t)n, 0) <= 0) n = 0;
 
     for (i = 0; i < n; i++) {
         httpd_conn_t *c = who[i];
@@ -1855,7 +1953,7 @@ void httpd_poll(httpd_t *h, uint32_t now_ms)
         if (!c) {
             /* the listening socket comes first in p[], so the slots handed
              * out here are ones no later entry of who[] points to */
-            for (k = 0; k < HTTPD_MAX_CONN; k++) {
+            for (k = 0; k < HTTPD_MAX_CONN && !no_room(h); k++) {
                 int fd = accept(h->listen_fd, NULL, NULL);
                 if (fd < 0) break;
                 httpd_adopt(h, fd, now_ms);
@@ -1871,6 +1969,7 @@ void httpd_poll(httpd_t *h, uint32_t now_ms)
         default: break;
         }
     }
+    turns(h, now_ms);
 }
 
 int httpd_active(const httpd_t *h)

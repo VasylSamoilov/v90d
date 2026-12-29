@@ -1245,6 +1245,7 @@ static void addr_wait(wake_t *w)
 static void web_poll(uint32_t now)
 {
     int i;
+    httpd_in_call(&H, !all_onhook());
     httpd_poll(&H, now);
     loop_changed = 1;                    /* a request may have changed anything */
     /* a line's Hang up button (POST /hangup): that port's call, if it is

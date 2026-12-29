@@ -379,6 +379,30 @@ static int http_n(const char *req, size_t reqlen, char *resp, size_t cap)
     return (int)got;
 }
 
+/* Four connections that say nothing take all the room there is; what a
+ * fifth, with a request, has got after 100 ms goes into full, and after one
+ * of the four was closed into resp. */
+static void http_fifth(char *full, char *resp, size_t cap)
+{
+    static const char req[] = "GET /status.json HTTP/1.0\r\n\r\n";
+    struct sockaddr_in sa; int fd[5], i; ssize_t r;
+    memset(&sa, 0, sizeof sa); sa.sin_family = AF_INET; sa.sin_port = htons(8080); sa.sin_addr.s_addr = htonl(0x7F000001);
+    run_ms(100);
+    for (i = 0; i < 5; i++) {
+        fd[i] = socket(AF_INET, SOCK_STREAM, 0);
+        CHECK(fd[i] >= 0 && connect(fd[i], (struct sockaddr *)&sa, sizeof sa) == 0);
+        run_ms(50);
+    }
+    CHECK(write(fd[4], req, sizeof req - 1) == (ssize_t)sizeof req - 1);
+    run_ms(100);
+    r = recv(fd[4], full, cap - 1, MSG_DONTWAIT); full[r > 0 ? r : 0] = 0;
+    close(fd[0]);
+    run_ms(200);
+    r = recv(fd[4], resp, cap - 1, MSG_DONTWAIT); resp[r > 0 ? r : 0] = 0;
+    for (i = 1; i < 5; i++) close(fd[i]);
+    run_ms(100);
+}
+
 static int file_has(const char *path, const char *needle)
 {
     static char buf[CFG_FILE_MAX + 1]; int fd = open(path, O_RDONLY); ssize_t n;
@@ -852,6 +876,11 @@ int main(int argc, char **argv)
         CHECK(strstr(resp, " 409 ") != NULL);                /* port 1 is idle */
         run_ms(500);
         CHECK(C.ppp.ip_up);                                 /* neither the GET nor the refused posts did it */
+        {   /* no room for a fifth connection: it waits during a call, on hook it is refused */
+            static char full[4096], after[4096];
+            http_fifth(full, after, sizeof full);
+            CHECK(full[0] == 0 && strstr(after, " 200 ") != NULL);
+        }
         CHECK(http(HANGUP_POST("http://127.0.0.1:8080", "port=2&call=3"), resp, sizeof resp) > 0);
 #undef HANGUP_POST
         CHECK(strstr(resp, " 303 ") != NULL && strstr(resp, "Location: /\r\n") != NULL);
@@ -868,6 +897,11 @@ int main(int argc, char **argv)
         CHECK(file_has(dclog, "call ended: hung up from the web page"));
         CHECK(http("GET /status2.json HTTP/1.0\r\n\r\n", resp, sizeof resp) > 0);
         CHECK(strstr(resp, "\"calls_total\":3") != NULL && strstr(resp, "\"end\":\"operator_hangup\"") != NULL);
+        {
+            static char full[4096], after[4096];
+            http_fifth(full, after, sizeof full);
+            CHECK(strstr(full, " 503 ") != NULL);
+        }
         CHECK(http("GET /status.json HTTP/1.0\r\n\r\n", resp, sizeof resp) > 0);
         CHECK(strstr(resp, "\"calls_total\":0") != NULL);
         CHECK_EQ_I(idle_noise, 0);
