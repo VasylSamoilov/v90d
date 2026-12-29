@@ -18,6 +18,7 @@
 #define LCP_ECHO_REQ     9
 #define LCP_ECHO_REP     10
 #define LCP_DISCARD_REQ  11
+#define LCP_TIME_LEFT    13  /* Time-Remaining (RFC 1570 1.2); 12 is Identification (1.1) */
 /* IPCP options (RFC 1332 section 3, RFC 1877 section 1) */
 #define IPCP_OPT_COMP    2   /* IP-Compression-Protocol (RFC 1332 3.2) */
 #define IPCP_OPT_ADDR    3

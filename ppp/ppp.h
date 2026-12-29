@@ -72,6 +72,7 @@
 #define PPP_PROTO_LCP   0xc021
 #define PPP_PROTO_PAP   0xc023
 #define PPP_PROTO_CHAP  0xc223
+#define PPP_PROTO_CBCP  0xc029
 
 /* link phases, RFC 1661 section 3.2 */
 typedef enum {
@@ -289,8 +290,13 @@ typedef struct {
      * IPCP, CCP, any protocol from 0x8000 up) received (out 0) or queued to
      * send (out 1), never IP. ms is the time since ppp_init (ppp_tick's
      * sum); pkt the packet from its Code octet, n octets of it (at most
-     * PPP_TRACE_MAX; the 4-octet header alone for PAP and CHAP, so no
-     * password, challenge answer or name is given); len its whole length.
+     * PPP_TRACE_MAX); len its whole length. So that no name, password or
+     * challenge answer is given, the content comes only with packets known
+     * to hold none: the options and callback fields of LCP, IPCP, CCP and
+     * CBCP, the magic number of LCP's Echo-Request to Time-Remaining (not
+     * the text after it), the error number some Terminate-Requests carry,
+     * and the header of a packet that a reject repeats. Every other packet
+     * or protocol, PAP and CHAP too, gives its 4-octet header alone.
      * Received packets are traced as they arrive, before they are judged
      * (also those discarded in the phase they came in). */
     void (*trace)(void *ctx, int out, uint32_t ms, uint16_t proto,

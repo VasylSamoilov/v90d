@@ -108,9 +108,49 @@ void run_pending(ppp_t *p)
 /* ---------------------------------------------------------------- */
 /* transmit path */
 
-/* Frame one packet into the transmit buffer. The information field is
- * h + a + b. Returns 0, or -1 if there is no room (leaving `reserve`
- * octets untouched). */
+/* How many of the n octets of a control packet the trace may show. A
+ * caller can send anything, a login protocol nobody asked for or text in
+ * an LCP packet, so the content is shown only where it is known to hold no
+ * name, password or text; of everything else the 4-octet header. */
+static size_t trace_shown(unsigned proto, const uint8_t *d, size_t n)
+{
+    size_t len, keep = 4;
+
+    if (n <= 4)
+        return n;
+    if (proto != PPP_PROTO_LCP && proto != PPP_PROTO_IPCP &&
+        proto != PPP_PROTO_CCP && proto != PPP_PROTO_CBCP)
+        return 4;
+    /* octets past the Length are padding (RFC 1661 section 5) */
+    len = (size_t)d[2] << 8 | d[3];
+    if (len < 4)
+        return 4;
+    if (n > len)
+        n = len;
+    if (proto == PPP_PROTO_CBCP) {
+        keep = n;                               /* callback types, delays and numbers */
+    } else if (d[0] >= PPP_CONF_REQ && d[0] <= PPP_CONF_REJ) {
+        keep = n;                               /* options */
+    } else if (d[0] == PPP_CODE_REJ) {
+        keep = 4 + 4;                           /* the header of the rejected packet */
+    } else if (proto == PPP_PROTO_LCP) {
+        static const uint8_t mark[4] = { 0x00, 0x3c, 0xcd, 0x74 };
+
+        if (d[0] == LCP_PROTO_REJ && n >= 6) {
+            /* the rejected protocol's number, then its packet: by the same
+             * rule, and nothing of a network-layer packet */
+            unsigned rp = (unsigned)d[4] << 8 | d[5];
+            keep = 6 + (rp >= 0x8000 ? trace_shown(rp, d + 6, n - 6) : 0);
+        } else if (d[0] >= LCP_ECHO_REQ && d[0] <= LCP_TIME_LEFT) {
+            keep = 4 + 4;                       /* the magic number */
+        } else if ((d[0] == PPP_TERM_REQ || d[0] == PPP_TERM_ACK) && n == 16 &&
+                   memcmp(d + 8, mark, 4) == 0) {
+            keep = n;                           /* magic number, this mark, error number */
+        }
+    }
+    return keep < n ? keep : n;
+}
+
 /* cfg.trace: a control packet in or out, in up to three pieces */
 static void trace(ppp_t *p, int out, uint16_t proto, const uint8_t *h, size_t hn,
                   const uint8_t *a, size_t an, const uint8_t *b, size_t bn)
@@ -120,21 +160,16 @@ static void trace(ppp_t *p, int out, uint16_t proto, const uint8_t *h, size_t hn
 
     if (!p->cfg.trace || proto < 0x8000)
         return;
-    if (proto == PPP_PROTO_PAP || proto == PPP_PROTO_CHAP)
-        cap = 4;                        /* no secrets in a log */
     k = hn < cap ? hn : cap; memcpy(buf, h, k); n = k;
     k = an < cap - n ? an : cap - n; if (k) memcpy(buf + n, a, k); n += k;
     k = bn < cap - n ? bn : cap - n; if (k) memcpy(buf + n, b, k); n += k;
-    /* a Protocol-Reject carries the packet it rejects: one of PAP or CHAP
-     * no further than that packet's own header */
-    if (proto == PPP_PROTO_LCP && n >= 6 && buf[0] == 8) {
-        unsigned rp = (unsigned)buf[4] << 8 | buf[5];
-        if ((rp == PPP_PROTO_PAP || rp == PPP_PROTO_CHAP) && n > 10)
-            n = 10;
-    }
+    n = trace_shown(proto, buf, n);
     p->cfg.trace(p->cfg.ctx, out, p->uptime_ms, proto, buf, n, len);
 }
 
+/* Frame one packet into the transmit buffer. The information field is
+ * h + a + b. Returns 0, or -1 if there is no room (leaving `reserve`
+ * octets untouched). */
 int tx_frame(ppp_t *p, uint16_t proto,
                     const uint8_t *h, size_t hn,
                     const uint8_t *a, size_t an,

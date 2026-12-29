@@ -428,9 +428,12 @@ RFC 2759 / 3078 / 3079 (MS-CHAPv2 and MPPE):
 34. A trace (`cfg.trace`, optional) of every control packet each way (any
     protocol from 0x8000: LCP, PAP, CHAP, IPCP, CCP), never IP: the time
     since `ppp_init`, the protocol, up to `PPP_TRACE_MAX` (64) octets from
-    the Code octet, and the whole length. PAP and CHAP give their 4-octet
-    header only: no password, challenge answer or name reaches a log, and
-    nor does one inside an LCP Protocol-Reject of a PAP or CHAP packet.
+    the Code octet, and the whole length. No password, challenge answer or
+    name reaches a log: the content is given only where it is known (the
+    options of LCP, IPCP and CCP, CBCP's fields, magic numbers, the error
+    number in Windows' Terminate-Request). PAP, CHAP, any protocol or code
+    we do not have (SPAP, EAP), text in an LCP packet and a packet repeated
+    in a Protocol-Reject or Code-Reject give their 4-octet header only.
     Received packets are traced on arrival, before they are judged.
     Configure-Nak and -Reject replies, like every other packet we send, fit
     the peer's MRU (whole options, as many as fit; the peer asks again
