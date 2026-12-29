@@ -224,7 +224,12 @@ and v2) is put to the RADIUS server first, as an Access-Request over UDP
 (`srv/radius.h`). When the server accepts, the caller is in, with MS-CHAP's
 answer and MPPE keys from the server. When it rejects, or does not answer
 within `timeout` x `tries` seconds, the `user` list decides, so a user listed
-there can always log in. A WebTV port's built-in login is never sent. The
+there can always log in. An accept with a Service-Type other than Framed (2)
+counts as a reject (RFC 2865 5.6); one without a Service-Type is taken.
+An accept with MS-MPPE-Encryption-Policy 2 (RFC 2548 2.4.4) requires
+encryption for that user: the call gets MPPE, at the key lengths of
+MS-MPPE-Encryption-Types, or it ends.
+A WebTV port's built-in login is never sent. The
 `secret` is written like a user secret and redacted in a dump like the
 admin password (`<redacted>`, which does not load; an empty one is `""`).
 Every answer must carry a right Message-Authenticator, checked first, unless
@@ -497,7 +502,8 @@ dedicated L2TP number.
 A `radius` row requests a call check before answering. Enable RADIUS and
 require Message-Authenticator. The request uses Service-Type Call-Check,
 the dialed digits as User-Name and Called-Station-Id, and an empty password.
-A rejection, timeout or invalid tunnel selection returns busy. An accept
+A rejection, timeout or invalid tunnel selection returns busy, and so does an
+accept with a Service-Type other than Framed (2) or Call Check (10). An accept
 without tunnel attributes continues with local PPP. On these rows a
 subsequent login accept can also select a tunnel.
 
@@ -1188,8 +1194,8 @@ event.
   The existing fields include
   `compression` (the modem's: V.42bis or V.44 in use), `ppp` (`phase`,
   `peer_name`, `peer_ip`, `local_ip`, and for PPP compression in this call
-  `comp_tx` and `comp_rx`: `none`, `deflate`, `mppc` or `mppe` (encryption)
-  towards and from the
+  `comp_tx` and `comp_rx`: `none`, `deflate`, `mppc`, `mppe` (encryption) or
+  `mppc_mppe` (compressed, then encrypted) towards and from the
   caller, `comp_tx_in` / `comp_tx_out`: octets of IP given to the compressor
   and octets sent for them, `comp_rx_in` / `comp_rx_out`: octets received
   compressed and the IP in them, `mppe_weak`: `true` when the MPPE in use
@@ -1224,7 +1230,9 @@ A call ended with the Hang up button has `end` `operator_hangup` ("hung up
 from the web page"), whatever happened on the line after it; the other
 values of `end` are `none`, `caller_hangup`, `carrier_lost`,
 `train_failed`, `auth_failed`, `ppp_closed`, `echo_timeout`, `local`,
-`error` and `retrain_failed` (`far_end_hangup` for a dial-out call the
+`error`, `retrain_failed` and `encryption_required` ("encryption required,
+not agreed": the RADIUS server required it for this user, or the caller asked
+for it, and it did not come up) (`far_end_hangup` for a dial-out call the
 other end hung up), and new ones are only ever added.
 
 The daemon fills both in and also adds calls that were never answered; the

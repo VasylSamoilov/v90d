@@ -19,7 +19,8 @@ encryption readings are near the end, under "RFC 2759 / 3078 / 3079".
 Only these, kept in `refs/rfc/`: RFC 1962 (CCP), RFC 1979 (PPP Deflate),
 RFC 1951 (the deflate format), RFC 2118 (MPPC), RFC 1994 (CHAP), RFC 2433
 (MS-CHAP v1), RFC 2759 (MS-CHAPv2), RFC 3078 (MPPE) and RFC 3079 (deriving the MPPE keys), together
-with RFC 1661 for the automaton. No other implementation was read. Python's `zlib` module is
+with RFC 1661 for the automaton. Other implementations were read for how they
+behave; nothing was copied from them. Python's `zlib` module is
 used as a black box in `test/zlib_check.py`; a real pppd 2.5.1 is used as a
 black box in `srv/test/ns_pppd.c`, and its packet log is the source of the
 "observed" remarks below.
@@ -47,11 +48,13 @@ the caller Acks governs what we send.
 - Encryption changes option 18. With `cfg.encrypt` 0 (the default, and
   what the daemon uses since 0.14) encryption is given on request: a caller
   whose option 18 carries MPPE key bits (0x20 / 0x40 / 0x80), and whose
-  login was MS-CHAP (v1 or v2, so the keys are in hand), gets MPPE, MPPC's
-  bit asked as well or not: we do not do both at once, and Windows XP with
+  login was MS-CHAP (v1 or v2, so the keys are in hand), gets MPPE. With
+  MPPC's bit asked as well it gets both, MPPC inside MPPE (item 30b), if
+  `comp` has MPPC, else MPPE alone: Windows XP with
   "Require data encryption" and software compression on asks 0xe1,
-  Windows 98 0x21 (or 0x31), and both hang up (error 742) on a Nak toward
-  MPPC alone (0.14.0 did that, taking such a request for "optional").
+  Windows 98 0x71 (0x31 with the 40-bit driver), and XP hangs up (error 742)
+  on a Nak toward MPPC alone. Our own request carries MPPC's bit only after
+  the client's has shown it, and drops it when the client Naks or Rejects it.
   Windows' unticked "Require data encryption" asks MPPC only (0x01), with
   or without "Require encrypted password", and keeps compression. That
   request ranks above any compression in it. With the keys in hand CCP waits (a
@@ -65,8 +68,8 @@ the caller Acks governs what we send.
   either way, as with encryption required. A caller that asks for no MPPE
   gets compression and the clear, as before; one that asks without the
   keys (another login) is Nak'd down to MPPC's 0x00000001. With
-  `cfg.encrypt` 1 (required) `comp` is empty (no Deflate, no MPPC), we
-  request and require
+  `cfg.encrypt` 1 (required) no compression is agreed alone (no Deflate, and
+  MPPC only inside MPPE, as above), and we request and require
   128-bit MPPE (option 18, bit 0x00000040), or for a caller that has only
   shorter keys the strongest of 56-bit (0x80) and 40-bit (0x20) it has
   (Windows 9x/ME without the 128-bit upgrade), stateless (| 0x01000000) unless
@@ -175,7 +178,8 @@ RFC 1962 (CCP):
 RFC 1979 (Deflate):
 
 10. Option length. Section 3 draws a four-octet option {type, 4, method and
-    window, check}; that is what we send and the only length we accept.
+    window, check}; that is what we send and the only length we accept, and
+    every implementation read uses it.
     Method must be 8 and the check field 0, anything else is Nak'd with our
     values.
 11. Window field. The window is `((w - 8) << 4) | 8`, w from 8 to 15. A peer
@@ -242,11 +246,12 @@ RFC 2118 (MPPC):
     imply. The last octet is padded with zero bits.
 21. Header bits (section 3.1): A (0x8000) history flushed before this
     packet, B (0x4000) packet starts at the front of the history, C
-    (0x2000) compressed, D (0x1000) is MPPE and must be zero; a packet with
-    D set is a decode error. The low 12 bits count every packet we send
+    (0x2000) compressed, D (0x1000) is MPPE and must be zero where MPPE was
+    not agreed; there a packet with D set is a decode error. The low 12 bits count every packet we send
     with the header, wrapping at 4095.
-22. Wrap of the history: when a packet does not fit in what is left of the
-    8192 octets, the compressor goes back to the front and sets B; the old
+22. Wrap of the history: when a packet would end at octet 8190 or later of
+    the 8192, the compressor goes back to the front and sets B (Windows does
+    the same, and XP refuses a packet that ends on the last octet); the old
     contents behind the new packet stay usable for copies. After a flush
     the packet is at the front too, and A and B are set together. The
     compressor never codes a copy that reaches across the front. The
@@ -270,8 +275,7 @@ RFC 2118 (MPPC):
     while the peer is silent, and never leads to a renegotiation.
 26. The option is four octets of supported bits, 0x00000001 for MPPC. The
     other bits are encryption (MPPE); the MPPC module itself never Acks them,
-    and they are handled one layer up in `ppp_ccp.c` (see below) only when
-    `[ppp] encryption = on`.
+    and they are handled one layer up in `ppp_ccp.c` (see below).
 
 RFC 2759 / 3078 / 3079 (MS-CHAPv2 and MPPE):
 
@@ -354,13 +358,15 @@ RFC 2759 / 3078 / 3079 (MS-CHAPv2 and MPPE):
     `PPP_MPPE_WINDOW` (2047, under half the counts, as the kernel does); a
     count at or behind the last one (a replay) or further ahead is dropped
     and changes nothing. The key changes for a run of lost packets are paid
-    out of a credit (8 a packet, at most 512 saved): a run longer than the
+    out of a credit (8 a packet, at most 64 saved): a run longer than the
     credit is caught up on over the next packets (the receiver steps as far
     as the credit goes and drops the packet), so a long burst of loss is
     always followed, while a peer that jumps ahead in every packet costs
-    only the credit. Past the window neither mode can get back in step
-    (re-keying would reuse the keystream): after `PPP_MPPE_LATE_MAX` (32)
-    such packets in a row the link ends with `PPP_END_MPPE_LOST`. A frame
+    only the credit. After `PPP_MPPE_LATE_FOLLOW` (16) packets in a row past
+    the window their count is taken as a longer loss and followed the same
+    way. A count that stays the same leads nowhere: after
+    `PPP_MPPE_LATE_MAX` (32) such packets in a row the link ends with
+    `PPP_END_MPPE_LOST`. A frame
     without D is refused. One key length both ways: we offer 128-bit (S,
     0x40) and accept 56-bit (M, 0x80) or 40-bit (L, 0x20) only from a peer
     whose request or Nak shows it has nothing longer (its strongest); the
@@ -378,6 +384,10 @@ RFC 2759 / 3078 / 3079 (MS-CHAPv2 and MPPE):
     test_short_vectors; its 40-bit initial key is RFC 3079 3.5's), and
     `srv/test/ns_pppd.c` runs a `require-mppe-40` call against the
     kernel's `ppp_mppe`.
+    56-bit alone is never named, in a request or a Nak, to a peer that has
+    not named it itself (Windows 98 has no such keys). Where a login allows
+    40 and 56 we ask for 40 first; where it allows only 56 our request waits
+    for the peer's, and the option of a peer without them is Rejected.
 30a. Stateful MPPE (H clear; RFC 3078 7.2, 8.2), per direction, which is
     the only mode a Windows client does on a modem or PPPoE link (issue #6;
     Windows does stateless on its VPN links only). We ask for stateless
@@ -391,11 +401,13 @@ RFC 2759 / 3078 / 3079 (MS-CHAPv2 and MPPE):
     packets). A gap in the counts puts the receiver out of step: one CCP
     Reset-Request, everything dropped until a FLUSHED or flag packet, then
     one key change per flag packet missed. A Reset-Request from the peer is
-    answered with a Reset-Ack (the kernel's receiver waits for one) until the
-    peer Code-Rejects that, as Windows does, and does NOT
-    restart RC4 on the current key as 8.2 has it (that would send a used
-    keystream again): the count jumps to the next flag packet, which changes
-    the key and goes out FLUSHED; the peer sees the skipped counts as lost.
+    answered with a Reset-Ack: RFC 1962 asks for one, and the Linux kernel's
+    receiver drops every packet until it comes. A peer that Code-Rejects it,
+    as Windows does, gets no more of them. The next packet has the next
+    count and FLUSHED, and RC4 starts again from the current key (8.2). So
+    after each reset the start of one key's stream encrypts two packets (RFC
+    3078 section 9); stateless mode has a new key for every packet and never
+    does this.
     `test/test_mppe.c` starts from RFC 3079's own "test message" sample
     (exactly a stateful packet 0); `test/test_ccp.c` has a Windows client
     modelled apart from ppp_mppe.c. The per-packet vectors in `test/test_mppe.c` and
@@ -403,20 +415,50 @@ RFC 2759 / 3078 / 3079 (MS-CHAPv2 and MPPE):
     an RC4 written apart from ours) that reproduces RFC 3079's samples, and
     `srv/test/ns_pppd.c` runs a whole call against pppd with
     `require-mppe-128` and the kernel's `ppp_mppe`.
+30b. MPPC and MPPE in one packet. The Protocol field and the packet are
+    compressed (RFC 2118), then encrypted (RFC 3078), behind one header of
+    two octets with one count; A stands for both, history and RC4 started
+    afresh. Each direction has MPPC or not by its own request. Stateless:
+    every packet has A, so each is compressed on its own. Stateful: the
+    history runs on, and is started afresh with A on the first packet, on
+    each flag packet, after a Reset-Request and after a packet that would
+    grow. That one goes encrypted with C clear, and the next one has A
+    (RFC 2118 section 3). In stateful mode A starts RC4 again from a key that
+    has been used, so several packets are encrypted with the same key stream
+    (RFC 3078 section 9), and whoever records the call can learn something
+    of their contents; stateless mode has a new key for every packet and is
+    without this. A stateful receiver that has lost a
+    packet waits for A: a flag packet alone brings the key, not the history.
+    A packet that decrypts but does not decompress counts as lost.
+    `test/test_ccp.c` runs this against a far end written apart from ours
+    (`test/far_mppx.h`), at every key length, stateless and stateful, with
+    loss, and with one packet worked out in Python. Windows XP asked for both
+    over a simulated modem, and its packets and ours were read at both ends.
 31. Fails closed. With `cfg.encrypt`: CCP offers and accepts option 18 with
-    MPPE only, 128-bit or the short keys above (`comp` is cleared at `ppp_init`, so no
-    Deflate or MPPC to fall back to); if MPPE is not agreed in both
+    MPPE, 128-bit or the short keys above, and MPPC only inside it (30b), so
+    there is no Deflate or MPPC alone to fall back to; if MPPE is not agreed in both
     directions when CCP opens, if the peer Protocol-Rejects CCP, if the login
     gave no keys, or if MPPE is still not up after CCP's whole retry span
     (restart time times one more than Max-Configure), the link is ended with
     `PPP_END_ENCRYPT_REQUIRED`. Meanwhile no cleartext IP is sent
-    (`ppp_send_ip` refuses) or accepted (dropped and counted). An IP packet
+    (`ppp_send_ip` refuses) or accepted (dropped and counted).
+    A login checked elsewhere (`ppp_login_done`) can require the same for
+    its user and limit the key lengths (`mppe_required`, `mppe_lens`); that
+    holds until LCP goes down. An IP packet
     must fit the peer's MRU with the 4 octets MPPE adds
     (`PPP_MPPE_OVERHEAD`); the daemon sets an encrypting port's TUN MTU that
-    much lower.
+    much below the smaller MRU of the two, so that the kernel fragments a
+    larger packet or tells its sender.
 32. A CCP re-open does not re-key. Starting the schedule again from the
     master key would reuse the keystream, so MPPE is keyed once per
-    authentication; a CCP re-open after it has run ends the link. A bad or
+    authentication. The RFCs do not say what a new CCP negotiation means for
+    MPPE that runs. When a client begins one and both options come out as
+    they were, key, count and history go on where they were, as in Windows
+    XP; with any other option the link ends. No IP packet goes or is taken
+    in the clear in between. The usual cause is an Ack of ours that came
+    late: a Windows client then asks again under a new identifier. A copy of
+    the peer's last Configure-Request (same identifier, same option), sent
+    before our Ack arrived, is not a re-open: it gets its Ack again. A bad or
     short MPPE frame is dropped and counted; stateless, never answered with a
     Reset-Request; stateful, only out of step (30a), and a Reset-Request
     never leads to a CCP renegotiation. The keys of a login are wiped when
@@ -428,9 +470,12 @@ RFC 2759 / 3078 / 3079 (MS-CHAPv2 and MPPE):
 34. A trace (`cfg.trace`, optional) of every control packet each way (any
     protocol from 0x8000: LCP, PAP, CHAP, IPCP, CCP), never IP: the time
     since `ppp_init`, the protocol, up to `PPP_TRACE_MAX` (64) octets from
-    the Code octet, and the whole length. PAP and CHAP give their 4-octet
-    header only: no password, challenge answer or name reaches a log, and
-    nor does one inside an LCP Protocol-Reject of a PAP or CHAP packet.
+    the Code octet, and the whole length. No password, challenge answer or
+    name reaches a log: the content is given only where it is known (the
+    options of LCP, IPCP and CCP, CBCP's fields, magic numbers, the error
+    number in Windows' Terminate-Request). PAP, CHAP, any protocol or code
+    we do not have (SPAP, EAP), text in an LCP packet and a packet repeated
+    in a Protocol-Reject or Code-Reject give their 4-octet header only.
     Received packets are traced on arrival, before they are judged.
     Configure-Nak and -Reject replies, like every other packet we send, fit
     the peer's MRU (whole options, as many as fit; the peer asks again
@@ -477,7 +522,7 @@ and the behaviour described in it:
 - with encryption, it authenticates with MS-CHAP (v1 on Windows 98),
   requests option 18 with stateful MPPE (H clear; 0x60 for "require",
   0x40 for "maximum strength"; with software compression on XP asks 0xe1,
-  Windows 98 0x21), Naks our stateless request down to
+  Windows 98 0x71, or 0x31 with the 40-bit driver), Naks our stateless request down to
   stateful, derives the same keys, and sends every IP packet encrypted with
   the ENCRYPT bit and a rising coherency count (30a). This was learnt the
   hard way: 0.8.0 offered stateless only and no Windows caller could
@@ -515,8 +560,12 @@ the full length), `make bench` (ratios on the sample files).
   Windows with and without MPPE, unknown options, rejects, Naks), data both
   ways, resets, loss, renegotiation, MRU limits, the processor budget, and
   the MPPE path: a full encrypted session, the fail-closed cases (peer
-  refuses MPPE, cleartext refused in and out), and a CCP re-open ending the
-  link rather than re-keying.
+  refuses MPPE, cleartext refused in and out), and a CCP re-open, which goes
+  on with the same key and count or ends the link.
+  Also MPPC and MPPE in one packet, against `test/far_mppx.h`.
+  The same with `test/far_step.h`, a model of how Windows 98 and XP keep in
+  step (one key change however many are due, a Reset-Request for every packet
+  out of step), with flag packets, resets and their answers lost.
 - `test/test_crypto.c`: the RFC 2759 and 3079 vectors (NT-Response,
   authenticator, master and session keys).
 - `test/test_mppe.c`: the RFC 3079 RC4 sample, round trips at 128/40/56-bit,

@@ -317,6 +317,24 @@ static void test_round_trips(int quick)
     CHECK(tot_out < tot_in);
 }
 
+/* a packet that would end within the last three octets of the history goes to
+ * the front of it, one that ends before them does not */
+static void test_history_end(void)
+{
+    static uint8_t in[1000], c[1200];
+    unsigned end, bits;
+
+    memset(in, 'e', sizeof in);
+    for (end = 8187; end <= 8192; end++) {
+        unsigned i;
+        ppp_mppc_enc_init(&E);
+        for (i = 0; i < 8; i++) CHECK(ppp_mppc_compress(&E, in, 1000, NULL, 0, c, sizeof c, &bits) > 0);
+        CHECK(ppp_mppc_compress(&E, in, end - 8000, NULL, 0, c, sizeof c, &bits) > 0);
+        CHECK_EQ_I((bits & PPP_MPPC_AT_FRONT) != 0, end >= 8190);
+        CHECK_EQ_I(E.hp, end >= 8190 ? end - 8000 : end);
+    }
+}
+
 /* the compressor's exact output for small inputs, bit for bit */
 static void test_encode_exact(void)
 {
@@ -419,6 +437,7 @@ int main(int argc, char **argv)
     test_rfc_examples();
     test_decode_vectors();
     test_encode_exact();
+    test_history_end();
     test_wrap();
     test_round_trips(quick);
     test_garbage(quick);

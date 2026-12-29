@@ -62,19 +62,37 @@ static void name_of(const srv_t *s, char out[PPP_NAME_MAX + 4])
     else out[0] = 0;
 }
 
+/* The verdict, by the service the server gives with an accept. RFC 2865 5.6:
+ * a service we do not have is treated as a reject. A login has PPP, Framed
+ * (2), or no Service-Type at all; the check of a number before the answer
+ * may repeat our Call Check (10). */
+static int verdict_of(const radius_result_t *r, int port, int check)
+{
+    char w[12], t[32];
+    if (r->verdict != RADIUS_ACCEPT || r->service == 0 || r->service == 2 || (check && r->service == 10))
+        return r->verdict;
+    if (r->service < 0) snprintf(t, sizeof t, "an unknown Service-Type");
+    else snprintf(t, sizeof t, "Service-Type %d", r->service);
+    logf_(CFG_LOG_WARN, "%sRADIUS: an Access-Accept with %s: only Framed (2) is given,"
+          " so it is taken as a reject", who(port, w), t);
+    return RADIUS_REJECT;
+}
+
 /* the server's verdict (or none) on port owner's login */
 static void on_answer(void *ctx, int owner, const radius_result_t *r)
 {
     char w[12], name[PPP_NAME_MAX + 4];
     uint32_t serial;
     srv_t *s;
+    int verdict;
+    const char *more = "";
     (void)ctx;
     if (owner >= CFG_PORTS && owner < 2*CFG_PORTS) {
         owner -= CFG_PORTS;
         s = P[owner].s;
         P[owner].checking = 0;
         if (!s || !s->tel.hold_answer || s->tel.state != TEL_CONNECTING) return;
-        if (r->verdict != RADIUS_ACCEPT || r->bad_tunnel) s->tel.will_busy = 1;
+        if (verdict_of(r, owner, 1) != RADIUS_ACCEPT || r->bad_tunnel) s->tel.will_busy = 1;
         else if (r->lns) {
             s->cfg.lns = r->lns;
             if (r->password[0]) memcpy(s->cfg.tunnel_secret, r->password, sizeof r->password);
@@ -94,7 +112,8 @@ static void on_answer(void *ctx, int owner, const radius_result_t *r)
         logf_(CFG_LOG_DEBUG, "%sRADIUS: an answer for a login that is over", who(owner, w));
         return;
     }
-    if (s->radius_route && r->verdict == RADIUS_ACCEPT && (r->lns || r->bad_tunnel)) {
+    verdict = verdict_of(r, owner, 0);
+    if (s->radius_route && verdict == RADIUS_ACCEPT && (r->lns || r->bad_tunnel)) {
         if (r->bad_tunnel) { srv_hangup(s); return; }
         s->cfg.lns = r->lns;
         if (r->password[0]) memcpy(s->cfg.tunnel_secret, r->password, sizeof r->password);
@@ -104,12 +123,18 @@ static void on_answer(void *ctx, int owner, const radius_result_t *r)
     if (r->no_success)
         logf_(CFG_LOG_WARN, "%sRADIUS: an Access-Accept for MS-CHAPv2 without MS-CHAP2-Success:"
               " taken as a reject (the caller would refuse our answer)", who(owner, w));
-    srv_login_done(s, serial, r->verdict, &r->keys);
+    srv_login_done(s, serial, verdict, &r->keys);
     name_of(s, name);
+    if (verdict == RADIUS_ACCEPT) {
+        int ms = P[owner].method == PPP_AUTH_MSCHAPV1 || P[owner].method == PPP_AUTH_MSCHAPV2;
+        if (r->keys.mppe_required)
+            more = r->keys.has_keys ? "; the server requires encryption for this user"
+                 : "; the server requires encryption for this user, and this login gives no keys for it: refused";
+        else if (ms && !r->keys.has_keys)
+            more = "; the server sent no MPPE keys: no encryption for this call";
+    }
     logf_(CFG_LOG_INFO, "%slogin %s(%s): %s%s", who(owner, w), name, method_name(P[owner].method),
-          status_login_text(srv_login_how(s)),
-          r->verdict == RADIUS_ACCEPT && (P[owner].method == PPP_AUTH_MSCHAPV1 || P[owner].method == PPP_AUTH_MSCHAPV2)
-          && !r->keys.has_keys ? "; the server sent no MPPE keys: no encryption for this call" : "");
+          status_login_text(srv_login_how(s)), more);
     if (r->verdict == RADIUS_NO_ANSWER)
         logf_(CFG_LOG_WARN, "%sRADIUS: no answer from the server after %d tries", who(owner, w), r->tries);
 }

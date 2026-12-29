@@ -1573,6 +1573,69 @@ static void test_pending_chap(void)
     CHECK_EQ_I(status()->counters.auth_why, PPP_AUTH_WHY_FORMAT);
 }
 
+/* an accept from elsewhere that requires encryption: refused where the
+ * login makes no keys, held to MPPE where it does, and gone with the login */
+static void test_pending_mppe_required(void)
+{
+    static const uint8_t ip[20] = { 0x45, 0, 0, 20 };
+    ppp_config_t c;
+    ppp_login_keys_t k;
+    frame_t *ch;
+    int i;
+
+    for (i = 0; i < 4; i++) {
+        memset(&k, 0, sizeof k);
+        k.mppe_required = 1;
+        k.mppe_lens = PPP_MPPE_LEN_40 | PPP_MPPE_LEN_128;
+        pending_cfg(&c, i == 0 ? PPP_AUTH_PAP : i == 1 ? PPP_AUTH_CHAP : PPP_AUTH_MSCHAPV2);
+        start(&c);
+        lcp_up(peer_lcp, sizeof peer_lcp);
+        ch = find(PPP_PROTO_CHAP, 1);
+        if (i == 0) {
+            pap_request(7, "zed", "elsewhere");
+        } else {
+            CHECK(ch != NULL);
+            if (!ch) return;
+            if (i == 1) chap_answer(ch, "zed", "elsewhere");
+            else mschap2_answer_as(ch, "zed", "zed", "elsewhere");
+            k.has_resp = 1;
+            memcpy(k.auth_resp, "S=0123456789ABCDEF0123456789ABCDEF01234567", 42);
+            k.has_keys = i == 3;
+        }
+        ppp_auth_done(&S, asked.serial, PPP_LOGIN_ACCEPT, &k);
+        ppp_tick(&S, 10);
+        pull();
+        if (i < 3) {                                /* no keys: PAP, CHAP, MS-CHAPv2 without them */
+            CHECK_EQ_I(status()->end_reason, PPP_END_ENCRYPT_REQUIRED);
+            CHECK(find(PPP_PROTO_IPCP, 0) == NULL);
+        } else {
+            CHECK_EQ_I(status()->end_reason, PPP_END_NONE);
+            CHECK_EQ_I(status()->phase, PPP_PHASE_NETWORK);
+            ipcp_up();
+            CHECK_EQ_I(ppp_send_ip(&S, ip, sizeof ip), PPP_ERR_DOWN);
+            CHECK_EQ_I(S.login_mppe, 1);
+            CHECK_EQ_I(S.login_lens, PPP_MPPE_LEN_40 | PPP_MPPE_LEN_128);
+        }
+    }
+    /* the caller negotiates LCP again: the next login starts without it */
+    push_cp(PPP_PROTO_LCP, PPP_CONF_REQ, 9, peer_lcp, sizeof peer_lcp);
+    pull();
+    CHECK_EQ_I(S.login_mppe, 0);
+    CHECK_EQ_I(S.login_lens, 0);
+    /* a reject leaves the login to the user table, and nothing required */
+    memset(&k, 0, sizeof k);
+    k.mppe_required = 1;
+    pending_cfg(&c, PPP_AUTH_PAP);
+    start(&c);
+    lcp_up(peer_lcp, sizeof peer_lcp);
+    pap_request(7, "alice", "wonderland");
+    ppp_auth_done(&S, asked.serial, PPP_LOGIN_REJECT, &k);
+    ppp_tick(&S, 10);
+    pull();
+    CHECK_EQ_I(status()->end_reason, PPP_END_NONE);
+    CHECK_EQ_I(status()->phase, PPP_PHASE_NETWORK);
+}
+
 static void test_encrypt_needs_keys(void)
 {
     ppp_config_t c;
@@ -2530,6 +2593,120 @@ static void test_trace(void)
     CHECK_EQ_I(trs[0].ms, 0);
 }
 
+/* the most octets the trace gave of a packet of protocol proto and code
+ * code in direction out, -1 when there was none; none of them may hold the
+ * text "s3cr" */
+static int traced(int out, uint16_t proto, uint8_t code)
+{
+    int i, best = -1;
+    size_t k;
+
+    for (i = 0; i < n_trs; i++) {
+        const tr_t *t = &trs[i];
+        for (k = 0; k + 4 <= t->n; k++)
+            CHECK(memcmp(t->d + k, "s3cr", 4) != 0);
+        if (t->out == out && t->proto == proto && t->code == code && (int)t->n > best)
+            best = (int)t->n;
+    }
+    return best;
+}
+
+/* What a caller sends unasked reaches the trace without its content: login
+ * protocols we do not have, text in LCP packets, and the rejects that
+ * repeat either */
+static void test_trace_secrets(void)
+{
+    static const uint16_t other[] = { 0xc027, 0xc227, 0xc025, 0xc281, 0x8057, 0xc223 };
+    static const uint8_t login[] = { 5, 'a', 'l', 'i', 'c', 'e', 8, 's', '3', 'c', 'r', '3', 't', '~', '}' };
+    static const uint8_t ident[] = { 0x11, 0x22, 0x33, 0x44, 's', '3', 'c', 'r', '3', 't' };
+    static const uint8_t win_term[] = { 0x11, 0x22, 0x33, 0x44, 0, 0x3c, 0xcd, 0x74, 0, 0, 0x02, 0xe6 };
+    static const uint8_t mppe[] = { 18, 6, 0, 0, 0, 0x40 };
+    ppp_config_t c;
+    uint8_t rej[2 + 4 + sizeof login];
+    unsigned i;
+
+    base_cfg(&c);
+    c.trace = on_trace;
+    for (i = 0; i < sizeof other / sizeof other[0]; i++) {
+        /* before the login, in place of the one asked for */
+        c.auth = PPP_AUTH_PAP;
+        n_trs = 0;
+        start(&c);
+        push_cp(other[i], 1, 3, login, sizeof login);       /* before LCP is up */
+        lcp_up(peer_lcp, sizeof peer_lcp);
+        push_cp(other[i], 1, 4, login, sizeof login);
+        pull();
+        CHECK_EQ_I(traced(0, other[i], 1), 4);
+        /* after it: answered with a Protocol-Reject that repeats it */
+        pap_request(7, "bob", "s3cret~}");
+        push_cp(other[i], 1, 5, login, sizeof login);
+        pull();
+        CHECK_EQ_I(traced(0, other[i], 1), 4);
+        if (other[i] != 0xc223) CHECK_EQ_I(traced(1, PPP_PROTO_LCP, 8), 4 + 2 + 4);
+    }
+
+    /* in the network phase */
+    c.auth = PPP_AUTH_CHAP;
+    start(&c);
+    to_network(peer_lcp, sizeof peer_lcp);
+    n_trs = 0;
+    /* Identification: the magic number only; we have no such code, so it
+     * comes back in a Code-Reject */
+    push_cp(PPP_PROTO_LCP, 12, 1, ident, sizeof ident);
+    pull();
+    CHECK_EQ_I(traced(0, PPP_PROTO_LCP, 12), 8);
+    CHECK_EQ_I(traced(1, PPP_PROTO_LCP, PPP_CODE_REJ), 4 + 4);
+    push_cp(PPP_PROTO_LCP, 9, 2, ident, sizeof ident);      /* Echo-Request, and our reply */
+    push_cp(PPP_PROTO_LCP, 11, 3, ident, sizeof ident);     /* Discard-Request */
+    push_cp(PPP_PROTO_LCP, 77, 4, login, sizeof login);     /* a code nobody has */
+    push_cp(PPP_PROTO_CCP, 77, 5, login, sizeof login);
+    push_cp(PPP_PROTO_CCP, 14, 6, login, sizeof login);
+    pull();
+    CHECK_EQ_I(traced(0, PPP_PROTO_LCP, 9), 8);
+    CHECK_EQ_I(traced(1, PPP_PROTO_LCP, 10), 8);
+    CHECK_EQ_I(traced(0, PPP_PROTO_LCP, 11), 8);
+    CHECK_EQ_I(traced(0, PPP_PROTO_LCP, 77), 4);
+    CHECK_EQ_I(traced(0, PPP_PROTO_CCP, 77), 4);
+    CHECK_EQ_I(traced(0, PPP_PROTO_CCP, 14), 4);
+    /* a network-layer protocol we do not have is not traced; the reject
+     * that repeats it names its number and no more */
+    n_trs = 0;
+    push(0x0057, login, sizeof login);
+    pull();
+    CHECK_EQ_I(traced(0, 0x0057, login[0]), -1);
+    CHECK_EQ_I(traced(1, PPP_PROTO_LCP, 8), 4 + 2);
+    /* rejects from the peer, of a login protocol and of a reject of one */
+    rej[0] = 0xc0; rej[1] = 0x27; rej[2] = 1; rej[3] = 1; rej[4] = 0; rej[5] = 4 + sizeof login;
+    memcpy(rej + 6, login, sizeof login);
+    n_trs = 0;
+    push_cp(PPP_PROTO_LCP, 8, 7, rej, sizeof rej);
+    push_cp(PPP_PROTO_LCP, PPP_CODE_REJ, 8, rej + 2, sizeof rej - 2);
+    pull();
+    CHECK_EQ_I(traced(0, PPP_PROTO_LCP, 8), 4 + 2 + 4);
+    CHECK_EQ_I(traced(0, PPP_PROTO_LCP, PPP_CODE_REJ), 4 + 4);
+    /* what we know is still whole: options, those in a Protocol-Reject too */
+    rej[0] = 0x80; rej[1] = 0xfd; rej[2] = 1; rej[3] = 1; rej[4] = 0; rej[5] = 4 + sizeof mppe;
+    memcpy(rej + 6, mppe, sizeof mppe);
+    n_trs = 0;
+    push_cp(PPP_PROTO_CCP, PPP_CONF_REQ, 9, mppe, sizeof mppe);
+    push_cp(PPP_PROTO_LCP, 8, 10, rej, 6 + sizeof mppe);
+    pull();
+    CHECK_EQ_I(traced(0, PPP_PROTO_CCP, PPP_CONF_REQ), 4 + (int)sizeof mppe);
+    CHECK_EQ_I(traced(0, PPP_PROTO_LCP, 8), 4 + 6 + (int)sizeof mppe);
+
+    /* Terminate-Request: text is left out, an error number (a magic
+     * number, 00 3c cd 74, the number) is kept */
+    for (i = 0; i < 2; i++) {
+        start(&c);
+        to_network(peer_lcp, sizeof peer_lcp);
+        n_trs = 0;
+        if (i == 0) push_cp(PPP_PROTO_LCP, PPP_TERM_REQ, 1, login, sizeof login);
+        else push_cp(PPP_PROTO_LCP, PPP_TERM_REQ, 1, win_term, sizeof win_term);
+        pull();
+        CHECK_EQ_I(traced(0, PPP_PROTO_LCP, PPP_TERM_REQ), i == 0 ? 4 : 4 + 12);
+    }
+}
+
 /* ---- Van Jacobson TCP/IP header compression (RFC 1144, RFC 1332) ---- */
 
 /* a TCP/IP datagram: 20 + 20 octets of headers, `data` of payload */
@@ -2843,6 +3020,7 @@ int main(void)
     test_pap();
     test_pending_pap();
     test_pending_chap();
+    test_pending_mppe_required();
     test_ipcp();
     test_data_and_lcp_codes();
     test_bare_control_octets();
@@ -2856,6 +3034,7 @@ int main(void)
     test_no_peer_and_loopback();
     test_reply_fits_mru();
     test_trace();
+    test_trace_secrets();
     test_vj_negotiation();
     test_vj_data();
     test_fuzz();

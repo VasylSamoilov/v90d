@@ -61,6 +61,7 @@ int main(void)
     struct sockaddr_in a;
     socklen_t al = sizeof a;
     uint8_t b[512], hash[16], challenge[16] = {1,2,3};
+    static uint8_t big[1508], wire[4096];
     int n, i;
     memset(&a, 0, sizeof a); a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     peer.fd = socket(AF_INET, SOCK_DGRAM, 0);
@@ -98,6 +99,15 @@ int main(void)
     wr16(b+4, peer.peer_s); transmit(&peer, b, n);
     for (i = 0; i < 20; i++) l2tp_poll(1010+i);
     assert(modem.frames_ok == 1 && modem.len == sizeof frame && !memcmp(modem.buf, frame, sizeof frame));
+    /* the longest frame a client sends, 1508 octets and the FCS, both ways */
+    memset(big, 0x55, sizeof big); big[0] = 0xff; big[1] = 3; big[2] = 0; big[3] = 0xfd;
+    n = ppp_hdlc_encode(wire, sizeof wire, big, sizeof big, NULL, 0, 0, 1);
+    l2tp_from_modem(S, wire, n); l2tp_poll(1050);
+    assert(recv(peer.fd, wire, sizeof wire, 0) == sizeof big+6 && !memcmp(wire+6, big, sizeof big));
+    modem.rx_accm = 0;
+    wr16(wire+2, peer.peer_t); wr16(wire+4, peer.peer_s); transmit(&peer, wire, sizeof big+6);
+    for (i = 0; i < 400; i++) l2tp_poll(1050);
+    assert(modem.frames_ok == 2 && modem.len == sizeof big && !memcmp(modem.buf, big, sizeof big));
     begin(&peer, CDN); number(&peer, 14, 321, 2); number(&peer, 1, 1, 2);
     commit(&peer, 1100, peer.peer_s); l2tp_poll(1101);
     assert(ended == 1); l2tp_stop();

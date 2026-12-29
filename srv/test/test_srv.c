@@ -3325,6 +3325,21 @@ static void test_mppe_weak(void)
     CHECK(strcmp(srv_mppe_weak(NULL), "") == 0);
 }
 
+static void test_comp_kind(void)
+{
+    ppp_counters_t k;
+    memset(&k, 0, sizeof k);
+    CHECK_EQ_I(srv_ppp_comp(&k, PPP_COMP_NONE, 0), ST_COMP_NONE);
+    CHECK_EQ_I(srv_ppp_comp(&k, PPP_COMP_MPPC, 1), ST_COMP_MPPC);
+    CHECK_EQ_I(srv_ppp_comp(&k, PPP_COMP_MPPE, 0), ST_COMP_MPPE);
+    k.mppe_mppc = 1;                                                   /* towards the caller only */
+    CHECK_EQ_I(srv_ppp_comp(&k, PPP_COMP_MPPE, 0), ST_COMP_MPPC_MPPE);
+    CHECK_EQ_I(srv_ppp_comp(&k, PPP_COMP_MPPE, 1), ST_COMP_MPPE);
+    k.mppe_mppc = 2;
+    CHECK_EQ_I(srv_ppp_comp(&k, PPP_COMP_MPPE, 1), ST_COMP_MPPC_MPPE);
+    CHECK_EQ_I(srv_ppp_comp(&k, PPP_COMP_NONE, 1), ST_COMP_NONE);      /* not in force now */
+}
+
 /* one line of the PPP trace (srv_ppp_trace_text) */
 static void test_ppp_trace_text(void)
 {
@@ -3446,6 +3461,39 @@ static void test_tun_mss(void)
     place_call("5551234", 9000);
     CHECK_EQ_I(S.dce.cfg.ppp.mss_max, 1460);
     hang_up();
+}
+
+/* The MTU of the interface follows the call: no IP packet that the client's
+ * MRU cannot take, with the 4 octets of the header off where the port may
+ * encrypt. The kernel then fragments a packet or tells its sender. */
+static void test_call_mtu(void)
+{
+    static const struct { int auth, mru, peer, up, want; } t[] = {
+        { CFG_AUTH_CHAP, 1500, 1500, 1, 1496 },
+        { CFG_AUTH_CHAP, 1500, 1500, 0, 1496 },
+        { CFG_AUTH_CHAP, 1500, 1400, 1, 1396 },
+        { CFG_AUTH_CHAP, 1500, 576, 1, 572 },
+        { CFG_AUTH_CHAP, 1500, 576, 0, 1496 },          /* not agreed yet, or the call has ended */
+        { CFG_AUTH_CHAP, 576, 1500, 1, 572 },           /* the port's own setting is the smaller */
+        { CFG_AUTH_CHAP, 1500, 68, 1, 68 },             /* IPv4 has no smaller one (RFC 791) */
+        { CFG_AUTH_NONE, 1500, 1500, 1, 1500 },
+        { CFG_AUTH_NONE, 1500, 576, 1, 576 },
+    };
+    unsigned i;
+    cfg_t c;
+
+    for (i = 0; i < sizeof t / sizeof t[0]; i++) {
+        base_cfg(&c);
+        c.auth = t[i].auth;
+        c.mru = t[i].mru;
+        line_init();
+        srv_init(&S, &c, 31, lan_rx, NULL);
+        S.in_call = t[i].up;
+        S.dce.state = DCE_ONLINE;
+        S.ds.ip_up = t[i].up;
+        S.dce.ppp.peer_mru = (uint16_t)t[i].peer;
+        CHECK_EQ_I(srv_call_mtu(&S), t[i].want);
+    }
 }
 
 /* what a decision's log line adds: the rate asked for, under the name of
@@ -4805,10 +4853,12 @@ int main(int argc, char **argv)
     test_decision_text();
     test_tun_mss();
     test_mtu_note();
+    test_call_mtu();
     test_data_end_text();
     test_vj_text();
     test_mppe_note();
     test_mppe_weak();
+    test_comp_kind();
     test_ppp_trace_text();
     /* the same server on a line with linear receive (srv_tick_lin): whole
      * calls of each kind, with the same expectations */

@@ -5,8 +5,8 @@
  * IPCP (RFC 1332) with the DNS options of RFC 1877. We assign the peer its
  * IP address. Van Jacobson TCP/IP header compression (RFC 1144) each way.
  * Packet compression: CCP (RFC 1962) with PPP Deflate (RFC 1979) and MPPC
- * (RFC 2118, without encryption), each direction negotiated on its own;
- * see README.md.
+ * (RFC 2118), each direction negotiated on its own; and encryption, MPPE
+ * (RFC 3078), with or without MPPC inside it. See README.md.
  *
  * Portable C99, no floating point, no allocation, no OS calls.
  * All state lives in a caller-provided ppp_t. The library is not
@@ -72,6 +72,7 @@
 #define PPP_PROTO_LCP   0xc021
 #define PPP_PROTO_PAP   0xc023
 #define PPP_PROTO_CHAP  0xc223
+#define PPP_PROTO_CBCP  0xc029
 
 /* link phases, RFC 1661 section 3.2 */
 typedef enum {
@@ -119,8 +120,8 @@ typedef enum {
     PPP_END_LOOPBACK,          /* we are hearing ourselves */
     PPP_END_IPCP_FAILED,       /* IPCP did not converge or was closed */
     PPP_END_ENCRYPT_REQUIRED,  /* encryption is required but MPPE was not agreed */
-    PPP_END_MPPE_LOST          /* MPPE fell out of step past recovery (a long
-                                  outage: ppp_mppe_rx_late) */
+    PPP_END_MPPE_LOST          /* the peer's MPPE count does not move
+                                  (ppp_mppe_rx_late) */
 } ppp_end_t;
 
 typedef struct {
@@ -163,7 +164,15 @@ typedef struct {
     uint8_t lm_key[8], nt_key[16];   /* MS-CHAP v1: the LAN Manager hash's first 8
                                         octets and the NT hash's hash (RFC 2548
                                         MS-CHAP-MPPE-Keys) */
+    /* what the check says of this user's encryption, with or without keys */
+    uint8_t mppe_required;     /* the link must run MPPE or end, as with
+                                  ppp_config_t.encrypt (RFC 2548 2.4.4) */
+    uint8_t mppe_lens;         /* the key lengths allowed, PPP_MPPE_LEN_*;
+                                  0 = any (RFC 2548 2.4.5) */
 } ppp_login_keys_t;
+#define PPP_MPPE_LEN_40   1u
+#define PPP_MPPE_LEN_56   2u
+#define PPP_MPPE_LEN_128  4u
 /* the verdicts of ppp_auth_done, and ppp_counters_t.auth_via */
 #define PPP_LOGIN_LOCAL     0  /* (auth_via) checked here alone */
 #define PPP_LOGIN_ACCEPT    1  /* accepted elsewhere: keys as given. For
@@ -240,17 +249,21 @@ typedef struct {
     uint8_t  encrypt;          /* 0 (default): MPPE on request -- a caller
                                   that asks for it in CCP, after an MS-CHAPv2
                                   login, gets it, and then nothing goes in
-                                  the clear; any other caller gets the
+                                  the clear (with MPPC inside it when the
+                                  caller asks for both and comp has it); any
+                                  other caller gets the
                                   compression it asks for. Nonzero: MPPE
                                   required (RFC 3078) in CCP, keyed from
                                   MS-CHAPv2 (needs cfg.auth &
-                                  PPP_AUTH_MSCHAPV2). When
-                                  on, option 18 carries the MPPE bits in
-                                  place of MPPC: 128-bit keys, or the
+                                  PPP_AUTH_MSCHAPV2); with MPPC inside it
+                                  as above, never compression alone.
+                                  Option 18 then asks for 128-bit keys, or the
                                   strongest of 56 and 40 a peer without them
                                   has (Windows 9x/ME); stateless asked for
                                   first, stateful taken when the peer wants it
-                                  (a Windows client on a modem). Default off. */
+                                  (a Windows client on a modem). Default off.
+                                  A login checked elsewhere can require MPPE
+                                  for its caller alone (ppp_login_keys_t). */
     uint8_t  comp_no_rx;       /* nonzero: compress what we send only; ask
                                   the peer for nothing */
     uint8_t  deflate_wbits;    /* Deflate window we ask the peer to use
@@ -289,8 +302,13 @@ typedef struct {
      * IPCP, CCP, any protocol from 0x8000 up) received (out 0) or queued to
      * send (out 1), never IP. ms is the time since ppp_init (ppp_tick's
      * sum); pkt the packet from its Code octet, n octets of it (at most
-     * PPP_TRACE_MAX; the 4-octet header alone for PAP and CHAP, so no
-     * password, challenge answer or name is given); len its whole length.
+     * PPP_TRACE_MAX); len its whole length. So that no name, password or
+     * challenge answer is given, the content comes only with packets known
+     * to hold none: the options and callback fields of LCP, IPCP, CCP and
+     * CBCP, the magic number of LCP's Echo-Request to Time-Remaining (not
+     * the text after it), the error number some Terminate-Requests carry,
+     * and the header of a packet that a reject repeats. Every other packet
+     * or protocol, PAP and CHAP too, gives its 4-octet header alone.
      * Received packets are traced as they arrive, before they are judged
      * (also those discarded in the phase they came in). */
     void (*trace)(void *ctx, int out, uint32_t ms, uint16_t proto,
@@ -342,7 +360,10 @@ typedef struct {
     uint32_t mppe_peer_req, mppe_peer_nak;
     uint8_t  mppe_seen;
     uint8_t  mppe_stateful;    /* MPPE agreed stateful: 1 towards, 2 from the peer */
+    uint8_t  mppe_mppc;        /* MPPC inside MPPE agreed: 1 towards, 2 from the peer */
     uint8_t  mppe_keybits;     /* MPPE key length agreed: 40, 56 or 128 (0: none) */
+    uint8_t  mppe_again;       /* times CCP opened again under MPPE, which went on with
+                                  its key and count (stays at 255) */
     uint8_t  mppe_v1;          /* that MPPE was keyed from MS-CHAP v1: the same key
                                   both ways (RFC 3079), so weak */
     uint8_t  win98;            /* the caller's first LCP request was Windows 98's
@@ -429,6 +450,8 @@ typedef struct ppp {
                                   is the send key (RFC 3079), so both directions
                                   run the same RC4 keystream, which is weak
                                   (Windows 98 has nothing better) */
+    uint8_t  login_mppe;       /* this login must encrypt (ppp_login_keys_t) */
+    uint8_t  login_lens;       /* the MPPE key lengths it may use, 0 = any */
     /* a login with check_cb (ppp_login_t): its answer is awaited */
     uint8_t  login_wait;
     uint8_t  login_id;         /* the identifier our answer will carry */
@@ -455,6 +478,10 @@ typedef struct ppp {
     uint8_t  cpend_opt, cpend_wbits, cchosen;
     uint8_t  tx_alg, rx_alg;   /* PPP_COMP_* */
     uint8_t  cw_mppe, cpend_mppe;  /* our request / the peer's offers MPPE on option 18 */
+    uint8_t  cw_mppc, cpend_mppc;  /* ... with MPPC inside it */
+    uint8_t  mppc_asked;       /* the peer has shown that it does MPPC inside MPPE */
+    uint8_t  mppc_refused;     /* ... and refused it in our request */
+    uint8_t  tx_mppc, rx_mppc; /* MPPC runs inside MPPE, towards / from the peer */
     uint8_t  cw_want_h;        /* ask for stateless MPPE (H bit) in our next request */
     uint8_t  cw_mppe_h, cpend_mppe_h;  /* the H bit of our last request / of the
                                   peer's request we accepted */
@@ -480,6 +507,8 @@ typedef struct ppp {
                                   lengths: negotiate CCP again (not keyed yet) */
     uint8_t  mppe_started;     /* MPPE was keyed once this authentication; a CCP
                                   re-open must not re-key it (RC4 keystream reuse) */
+    uint32_t mppe_to, mppe_from;   /* option 18 as agreed then, towards and from
+                                  the peer: a CCP re-open must agree the same */
     ppp_mppe_t mppe;           /* the encryption session, keyed at ccp_up */
     uint32_t enc_wait_ms;      /* with encryption required: time in the network
                                   phase without MPPE up; the link ends when it
@@ -569,11 +598,11 @@ void ppp_set_timers(ppp_t *p, uint32_t restart_ms, uint32_t comp_reset_ms);
 int ppp_send_ip(ppp_t *p, const uint8_t *pkt, size_t len);
 
 /* TCP MSS clamping. Every caller's IP shares one tunnel whose MTU is our
- * configured MRU, so a caller that agreed a smaller MRU would never get a
- * full-size segment (ppp_send_ip refuses it, and nothing tells the sender).
+ * configured MRU, or the caller's where that is smaller; ppp_send_ip refuses
+ * a packet over the MRU, and a sender may never see the ICMP that names it.
  * The MSS option of every TCP SYN, either way, is therefore lowered to
- * ppp_link_mss: the smaller MRU of the two ends, less MPPE's 4 octets when
- * MPPE is on, less 40 for the IPv4 and TCP headers.
+ * ppp_link_mss: the smaller MRU of the two ends, less the 4 octets of MPPE
+ * or MPPC when one is on, less 40 for the IPv4 and TCP headers.
  * ppp_mss_clamp lowers it in an IPv4 packet in place, fixing the TCP
  * checksum: 1 = changed, 0 = left alone (not a TCP SYN, a fragment, no MSS
  * option, already small enough, malformed). */

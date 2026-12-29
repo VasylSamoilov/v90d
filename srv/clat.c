@@ -20,7 +20,7 @@
 static const uint8_t CLAT96[16] = { 0xfd, 0x00, 0x09, 0x0d, 0xc1, 0xa7, 0, 0, 0, 0, 0, 0 };
 
 static struct {
-    int want, up, fd, v4, run;  /* run: the times below hold */
+    int want, up, fd, v4, run, mtu;  /* run: the times below hold */
     char lan[16];
     uint32_t next_route, next_try;
     secs_t   s;
@@ -92,7 +92,8 @@ static void bring_up(uint32_t now)
     /* forwarding stops the kernel taking advertisements unless accept_ra is 2 */
     snprintf(p, sizeof p, "/proc/sys/net/ipv6/conf/%s/accept_ra", C.lan);
     put(p, "2");
-    C.fd = tun_open6(CLAT_IF, 1500, CLAT96, 96);
+    C.mtu = 1500;
+    C.fd = tun_open6(CLAT_IF, C.mtu, CLAT96, 96);
     if (C.fd < 0) { logf_(CFG_LOG_WARN, "ipv6: no translator for the callers: %s %s", CLAT_IF, strerror(errno)); return; }
     if (nat_clat6(1, CLAT96) < 0) {
         logf_(CFG_LOG_WARN, "ipv6: no translator for the callers: the IPv6 masquerade: %s", strerror(errno));
@@ -117,7 +118,7 @@ void clat_wait(wake_t *w)
 void clat_poll(uint32_t now)
 {
     const ra6_info *r = ra6_now();
-    int i;
+    int i, mtu = 1500;
     if (!C.want || (!C.up && !r->pref64_len)) { C.run = 0; C.pref64_len = 0; return; }     /* nothing to translate to */
     if (!C.run) { C.run = 1; C.next_route = C.next_try = C.next_log = now; }                /* at once */
     if ((int32_t)(now - C.next_route) >= 0) {
@@ -152,6 +153,17 @@ void clat_poll(uint32_t now)
             logf_(CFG_LOG_INFO, "ipv6: translator: %lu out, %lu back, %lu dropped, %lu answered on the spot, %lu not written",
                   C.n_out, C.n_back, C.n_drop, C.n_answer, C.n_werr);
         }
+    }
+    /* no packet comes back that a caller cannot take: the kernel answers it
+     * "packet too big". One device serves all the ports: the smallest counts */
+    for (i = 0; i < n_ports; i++) {
+        int m = xlat_mtu6(srv_call_mtu(&S[i]));
+        if (m < mtu) mtu = m;
+    }
+    if (mtu != C.mtu) {
+        C.mtu = mtu;
+        if (tun_set_mtu(CLAT_IF, mtu) < 0)
+            logf_(CFG_LOG_WARN, "ipv6: %s: cannot set the packet size to %d: %s", CLAT_IF, mtu, strerror(errno));
     }
     /* what comes back, for the callers */
     for (i = 0; i < 16; i++) {

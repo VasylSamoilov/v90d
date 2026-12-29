@@ -9,6 +9,8 @@
 #include "ppp_vj.h"
 #include "ppp_md5.h"
 #include "gen.h"
+#include "far_mppx.h"
+#include "far_step.h"
 
 #define OUR_IP   PPP_IP4(10, 0, 0, 1)
 #define PEER_IP  PPP_IP4(10, 0, 0, 2)
@@ -22,6 +24,7 @@ static ppp_t S;
 /* MPPE keys injected after ppp_init (this harness authenticates with PAP,
  * which does not derive them; MS-CHAPv2 would). inject_mppe turns it on. */
 static int inject_mppe;
+static uint8_t inj_must, inj_lens;   /* with them: what the login says of encryption */
 static int peer_vj;          /* the peer asks for VJ header compression in IPCP */
 static uint8_t inj_s[16], inj_r[16];
 
@@ -164,6 +167,8 @@ static void up_mru(const ppp_config_t *c, unsigned mru)
         memcpy(S.mppe_recv, inj_r, 16);
         memcpy(S.mppe_short_send, inj_s, 8);     /* as MS-CHAPv2 has them (RFC 3079 3.3) */
         memcpy(S.mppe_short_recv, inj_r, 8);
+        S.login_mppe = inj_must;
+        S.login_lens = inj_lens;
     }
     ppp_hdlc_rx_init(&dec, PPP_HDLC_BUF);
     dec.rx_accm = 0;
@@ -1891,9 +1896,8 @@ static void test_mppe(void)
     CHECK_EQ_I((int)ip_len, (int)sizeof ip);
     CHECK(memcmp(ip_got, ip, sizeof ip) == 0);
 
-    /* a CCP re-open must not re-key MPPE (that would reuse the RC4
-     * keystream over new data): the link ends instead. A Configure-Request
-     * in Opened makes CCP renegotiate; completing it drives ccp_up again. */
+    /* a CCP re-open does not key MPPE again (new data under a used RC4 key
+     * stream): the count goes on */
     push_cp(P_CCP, PPP_CONF_REQ, 40, ompe, 6);
     pull();
     if (scr_new)
@@ -1901,7 +1905,12 @@ static void test_mppe(void)
     pull();
     ppp_tick(&S, 10);
     pull();
-    CHECK_EQ_I(status()->end_reason, PPP_END_ENCRYPT_REQUIRED);
+    CHECK_EQ_I(status()->end_reason, PPP_END_NONE);
+    CHECK_EQ_I(status()->comp_tx, PPP_COMP_MPPE);
+    CHECK_EQ_I(ppp_send_ip(&S, ip, sizeof ip), 0);
+    pull();
+    f = find(P_COMP, 0x90);
+    CHECK(f && ppp_mppe_decrypt(&peer, f->d, f->n, pt, sizeof pt) == (int)sizeof ip + 2);
 }
 
 /* bring MPPE up both ways on a fresh session (keys injected) */
@@ -1922,10 +1931,9 @@ static void mppe_open(ppp_config_t *cfg)
 }
 
 /* the corners of MPPE found in review */
-/* MPPE that can no longer get back in step (the peer's count went further
- * than the window from the last packet we decrypted, after a long outage)
- * ends the link: it would stay up carrying nothing, and re-keying would
- * reuse the keystream. A few such packets are only dropped. */
+/* An outage longer than the window: the first packets after it are dropped,
+ * then the peer's count is followed and the call goes on. A count that never
+ * moves ends the link, which would stay up carrying nothing. */
 static void test_mppe_lost(void)
 {
     ppp_config_t cfg;
@@ -1957,18 +1965,23 @@ static void test_mppe_lost(void)
     CHECK_EQ_I(ip_count, 1);
     for (i = 0; i < PPP_MPPE_WINDOW; i++)                  /* a long outage */
         (void)ppp_mppe_encrypt(&peer, plain, sizeof plain, enc, sizeof enc);
-    for (i = 0; i < PPP_MPPE_LATE_MAX - 1; i++) {
+    for (i = 0; i < 700; i++) {
         n = ppp_mppe_encrypt(&peer, plain, sizeof plain, enc, sizeof enc);
         push(P_COMP, enc, n);
+        if (i % 20 == 0) pull();
     }
     pull();
-    CHECK_EQ_I(status()->end_reason, PPP_END_NONE);         /* dropped so far */
-    CHECK_EQ_I(ip_count, 1);
-    n = ppp_mppe_encrypt(&peer, plain, sizeof plain, enc, sizeof enc);
+    CHECK_EQ_I(status()->end_reason, PPP_END_NONE);
+    CHECK(ip_count > 300);
+    ip_count = 0;
+    for (i = 0; i < PPP_MPPE_LATE_MAX - 1; i++)
+        push(P_COMP, enc, n);
+    pull();
+    CHECK_EQ_I(status()->end_reason, PPP_END_NONE);
     push(P_COMP, enc, n);
     pull();
     CHECK_EQ_I(status()->end_reason, PPP_END_MPPE_LOST);
-    CHECK_EQ_I(ip_count, 1);
+    CHECK_EQ_I(ip_count, 0);
 }
 
 /* What the peer asked for on option 18 is kept for the log whether or not
@@ -2120,13 +2133,10 @@ static void test_mppe_on_request(void)
     CHECK_EQ_I(status()->comp_tx, PPP_COMP_MPPE);
     CHECK_EQ_I(status()->comp_rx, PPP_COMP_MPPE);
 
-    /* (e) MPPE and MPPC asked in one request: Windows XP with "Require data
-     * encryption" and software compression on asks 0xe1, Windows 98 0x21,
-     * and both hang up (error 742) on a Nak toward MPPC alone; XP does not
-     * ask twice. We do not do both at once: a caller that asks for MPPE at
-     * all gets MPPE (Windows' optional encryption asks for MPPC only) */
+    /* (e) MPPE and MPPC asked in one request, by a client that hangs up on
+     * a Nak toward MPPC alone: it gets both, at one key length */
     {
-        static const uint8_t xp_e1[6] = { 18, 6, 0, 0, 0, 0xe1 };
+        static const uint8_t xp_e1[6] = { 18, 6, 0, 0, 0, 0xe1 }, both[6] = { 18, 6, 0, 0, 0, 0x41 };
         base_cfg(&cfg);
         cfg.comp = BOTH;
         inject_mppe = 1;
@@ -2135,8 +2145,8 @@ static void test_mppe_on_request(void)
         push_cp(P_CCP, PPP_CONF_REQ, 5, xp_e1, 6);
         pull();
         f = find(P_CCP, PPP_CONF_NAK);
-        CHECK(f && same(f, s128, 6));                              /* toward 128-bit, its mode */
-        CHECK(scr_new && same(&scr, s128, 6));                     /* ours MPPE from the first */
+        CHECK(f && same(f, both, 6));                              /* toward 128-bit, its mode */
+        CHECK(scr_new && same(&scr, both, 6));                     /* ours the same from the first */
         CHECK(ppp_send_ip(&S, ip, sizeof ip) != 0);                /* nothing in the clear */
     }
     {
@@ -2483,6 +2493,7 @@ static void test_mppe_windows(void)
     for (k = 0; k < 3; k++) {
         for (i = 0; i < 16; i++) { inj_s[i] = (uint8_t)(i + 1); inj_r[i] = (uint8_t)(i + 101); }
         base_cfg(&cfg);
+        cfg.comp = 0;
         cfg.encrypt = 1;
         inject_mppe = 1;
         up(&cfg);
@@ -2563,8 +2574,7 @@ static void test_mppe_windows(void)
 
     /* the client lost one of ours and asks for a reset: no Reset-Ack (it
      * would Code-Reject one), and the server's next packet resynchronises
-     * it. RC4 is not started over on the old key (the same keystream again):
-     * the server moves on to the next flag packet, with a new key. */
+     * it: the next count, RC4 started again from the current key. */
     CHECK_EQ_I(ppp_send_ip(&S, ip, sizeof ip), 0);
     pull();                                     /* this one is lost */
     CHECK_EQ_I(ppp_send_ip(&S, ip, sizeof ip), 0);
@@ -2594,7 +2604,7 @@ static void test_mppe_windows(void)
     if (f) {
         unsigned hdr = (unsigned)f->d[0] << 8 | f->d[1];
         CHECK(hdr & PPP_MPPE_FLUSHED);
-        CHECK_EQ_I(hdr & 0xff, 0xff);           /* a flag packet: a new key */
+        CHECK_EQ_I(hdr & 0xfff, (wrx.count + 3) & 0xfff);
         CHECK_EQ_I(win_decrypt(&wrx, f->d, f->n, pt), 0);
         CHECK(pt[0] == 0 && pt[1] == 0x21 && memcmp(pt + 2, ip, sizeof ip) == 0);
     }
@@ -2864,9 +2874,1090 @@ static void test_mppe_required(void)
     CHECK_EQ_I(ppp_send_ip(&S, (const uint8_t *)"abcd", 4), PPP_ERR_DOWN);
 }
 
+static uint32_t opt18(const uint8_t *o)
+{
+    return (uint32_t)o[2] << 24 | (uint32_t)o[3] << 16 | (uint32_t)o[4] << 8 | o[5];
+}
+
+/* a session whose login brought keys and the key lengths allowed. Encryption
+ * is on request (must 0), required by the login (1) or by the settings (2) */
+static void up_login(int must, unsigned lens)
+{
+    ppp_config_t cfg;
+    unsigned i;
+
+    for (i = 0; i < 16; i++) { inj_s[i] = (uint8_t)(i + 1); inj_r[i] = (uint8_t)(i + 101); }
+    base_cfg(&cfg);
+    cfg.comp = BOTH;
+    cfg.encrypt = must == 2;
+    inject_mppe = 1;
+    inj_must = must == 1; inj_lens = (uint8_t)lens;
+    up(&cfg);
+    inject_mppe = 0;
+    inj_must = inj_lens = 0;
+}
+
+/* Encryption required, by the login (1) or by the settings with compression on
+ * as well (2) */
+static void mppe_must(int must)
+{
+    static const uint8_t h128[6] = { 18, 6, 0x01, 0, 0, 0x40 }, s128[6] = { 18, 6, 0, 0, 0, 0x40 };
+    static const uint8_t d15[4] = { O26(15) }, mppc[6] = { OMPPC };
+    static const uint8_t ip[40] = { 0x45, 0x00, 0x00, 0x28 };
+    frame_t *f;
+    unsigned k, sent;
+
+    /* required: our request is MPPE from the first, nothing goes in the
+     * clear, compression alone is refused, and MPPE comes up */
+    up_login(must, 0);
+    CHECK(scr_new && same(&scr, h128, 6));
+    CHECK_EQ_I(ppp_send_ip(&S, ip, sizeof ip), PPP_ERR_DOWN);
+    ip_count = 0;
+    push(PPP_PROTO_IP, ip, sizeof ip);
+    CHECK_EQ_I(ip_count, 0);
+    push_cp(P_CCP, PPP_CONF_REQ, 5, d15, 4);
+    pull();
+    CHECK(find(P_CCP, PPP_CONF_REJ) != NULL);
+    push_cp(P_CCP, PPP_CONF_REQ, 6, mppc, 6);
+    pull();
+    f = find(P_CCP, PPP_CONF_NAK);
+    CHECK(f && same(f, s128, 6));
+    push_cp(P_CCP, PPP_CONF_REQ, 7, h128, 6);
+    push_cp(P_CCP, PPP_CONF_ACK, scr.d[1], scr.d + 4, scr.n - 4);
+    pull();
+    ppp_tick(&S, 10);
+    pull();
+    CHECK_EQ_I(status()->end_reason, PPP_END_NONE);
+    CHECK_EQ_I(status()->comp_tx, PPP_COMP_MPPE);
+    CHECK_EQ_I(status()->comp_rx, PPP_COMP_MPPE);
+
+    /* required, and the caller will not: it has no CCP, it rejects the
+     * option, or it never answers. The link ends each time, with nothing
+     * sent in the clear */
+    for (k = 0; k < 3; k++) {
+        up_login(must, 0);
+        sent = status()->counters.tx_ip;
+        CHECK(scr_new);
+        if (k == 0) {
+            uint8_t rej[2 + 10] = { 0x80, 0xfd };
+            memcpy(rej + 2, scr.d, 10);
+            push_cp(PPP_PROTO_LCP, 8, 9, rej, sizeof rej);
+        } else if (k == 1) {
+            push_cp(P_CCP, PPP_CONF_REJ, scr.d[1], scr.d + 4, scr.n - 4);
+            pull();
+            push_cp(P_CCP, PPP_CONF_ACK, scr.d[1], scr.d + 4, scr.n - 4);
+            push_cp(P_CCP, PPP_CONF_REQ, 30, NULL, 0);
+        } else {
+            unsigned ms;
+            for (ms = 0; ms < 3000u * 12u && status()->end_reason == PPP_END_NONE; ms += 100) {
+                (void)ppp_send_ip(&S, ip, sizeof ip);
+                ppp_tick(&S, 100);
+                pull();
+                CHECK(find(PPP_PROTO_IP, 0) == NULL);
+            }
+        }
+        pull();
+        ppp_tick(&S, 10);
+        pull();
+        CHECK_EQ_I(status()->end_reason, PPP_END_ENCRYPT_REQUIRED);
+        CHECK_EQ_I(status()->counters.tx_ip, sent);
+    }
+}
+
+/* The login itself requires encryption, or allows only some key lengths */
+static void test_mppe_by_login(void)
+{
+    static const uint8_t h40[6] = { 18, 6, 0x01, 0, 0, 0x20 };
+    static const uint8_t l40[6] = { 18, 6, 0, 0, 0, 0x20 }, all[6] = { 18, 6, 0x01, 0, 0, 0xe0 };
+    static const uint8_t s128[6] = { 18, 6, 0, 0, 0, 0x40 }, h56[6] = { 18, 6, 0x01, 0, 0, 0x80 }, w98[6] = { 18, 6, 0, 0, 0, 0x71 };
+    static const uint8_t d15[4] = { O26(15) };
+    static const uint8_t ip[40] = { 0x45, 0x00, 0x00, 0x28 };
+    frame_t *f;
+    unsigned k;
+
+    mppe_must(1);
+    mppe_must(2);
+
+    /* 40-bit keys only: ours asks for them, and a caller that offers all
+     * three lengths gets them */
+    up_login(1, PPP_MPPE_LEN_40);
+    CHECK(scr_new && same(&scr, h40, 6));
+    push_cp(P_CCP, PPP_CONF_REQ, 5, all, 6);
+    pull();
+    f = find(P_CCP, PPP_CONF_NAK);
+    CHECK(f && same(f, h40, 6));
+    push_cp(P_CCP, PPP_CONF_REQ, 6, h40, 6);
+    push_cp(P_CCP, PPP_CONF_ACK, scr.d[1], scr.d + 4, scr.n - 4);
+    pull();
+    ppp_tick(&S, 10);
+    pull();
+    CHECK_EQ_I(status()->end_reason, PPP_END_NONE);
+    CHECK_EQ_I(status()->comp_tx, PPP_COMP_MPPE);
+    CHECK_EQ_I(status()->counters.mppe_keybits, 40);
+
+    /* 56-bit keys are named only to a caller that has asked for them. 40 and
+     * 56 allowed: ours asks for 40 */
+    up_login(1, PPP_MPPE_LEN_40 | PPP_MPPE_LEN_56);
+    CHECK(scr_new && same(&scr, h40, 6));
+    push_cp(P_CCP, PPP_CONF_REQ, 5, all, 6);
+    pull();
+    f = find(P_CCP, PPP_CONF_NAK);
+    CHECK(f && same(f, h56, 6));
+    /* only 56 allowed, and a caller that has none: the option is rejected and
+     * the link ends; k 1: a caller that never sends a request */
+    for (k = 0; k < 2; k++) {
+        unsigned ms;
+        up_login(1, PPP_MPPE_LEN_56);
+        CHECK(!scr_new);
+        if (k == 0) {
+            push_cp(P_CCP, PPP_CONF_REQ, 5, w98, 6);
+            pull();
+            CHECK(find(P_CCP, PPP_CONF_REJ) != NULL && find(P_CCP, PPP_CONF_NAK) == NULL);
+        }
+        for (ms = 0; ms < 3000u * 12u && status()->end_reason == PPP_END_NONE; ms += 100) {
+            if (scr_new) CHECK_EQ_I((long)scr.n, 4);
+            CHECK(ppp_send_ip(&S, ip, sizeof ip) != 0);
+            ppp_tick(&S, 100);
+            pull();
+        }
+        CHECK_EQ_I(status()->end_reason, PPP_END_ENCRYPT_REQUIRED);
+    }
+    /* and one that has them, at once or in its second request */
+    for (k = 0; k < 2; k++) {
+        up_login(1, PPP_MPPE_LEN_56);
+        if (k) { push_cp(P_CCP, PPP_CONF_REQ, 4, w98, 6); pull(); }
+        push_cp(P_CCP, PPP_CONF_REQ, 5, all, 6);
+        pull();
+        f = find(P_CCP, PPP_CONF_NAK);
+        CHECK(f && same(f, h56, 6));
+        CHECK(scr_new && scr.n == 10 && (opt18(scr.d + 4) & 0xe0) == 0x80);
+        push_cp(P_CCP, PPP_CONF_REQ, 6, h56, 6);
+        push_cp(P_CCP, PPP_CONF_ACK, scr.d[1], scr.d + 4, scr.n - 4);
+        pull();
+        ppp_tick(&S, 10);
+        CHECK_EQ_I(status()->comp_tx, PPP_COMP_MPPE);
+        CHECK_EQ_I(status()->counters.mppe_keybits, 56);
+    }
+
+    /* encryption on request, 128-bit keys only: a caller that asks for
+     * 40-bit gets a Nak to 128, and if it has no more than 40 the link ends
+     * and is never in the clear */
+    up_login(0, PPP_MPPE_LEN_128);
+    push_cp(P_CCP, PPP_CONF_REQ, 5, l40, 6);
+    pull();
+    f = find(P_CCP, PPP_CONF_NAK);
+    CHECK(f && same(f, s128, 6));
+    CHECK(scr_new && same(&scr, s128, 6));
+    CHECK_EQ_I(ppp_send_ip(&S, ip, sizeof ip), PPP_ERR_DOWN);
+    for (k = 0; k < 400 && status()->end_reason == PPP_END_NONE; k++) {
+        if (scr_new) {
+            scr_new = 0;
+            if (scr.n > 4) push_cp(P_CCP, PPP_CONF_NAK, scr.d[1], l40, 6);
+            else push_cp(P_CCP, PPP_CONF_ACK, scr.d[1], NULL, 0);
+        }
+        push_cp(P_CCP, PPP_CONF_REQ, (uint8_t)(k + 6), l40, 6);
+        ppp_tick(&S, 100);
+        pull();
+        CHECK(find(P_CCP, PPP_CONF_ACK) == NULL);
+        CHECK(ppp_send_ip(&S, ip, sizeof ip) != 0);
+    }
+    CHECK_EQ_I(status()->end_reason, PPP_END_ENCRYPT_REQUIRED);
+
+    /* a caller that asks for no encryption is served as before */
+    up_login(0, PPP_MPPE_LEN_128);
+    push_cp(P_CCP, PPP_CONF_REQ, 5, d15, 4);
+    pull();
+    push_cp(P_CCP, PPP_CONF_ACK, scr.d[1], scr.d + 4, scr.n - 4);
+    pull();
+    CHECK_EQ_I(status()->comp_tx, PPP_COMP_DEFLATE);
+    CHECK_EQ_I(ppp_send_ip(&S, ip, sizeof ip), 0);
+}
+
+/* ================================================================== */
+/* MPPC and MPPE in one packet (RFC 2118, RFC 3078): the caller asks for
+ * both on option 18, a packet is compressed first and then encrypted, under
+ * one coherency count. The far end is far_mppx.h's. */
+
+static far_t far_tx, far_rx;
+
+/* CCP with a caller whose request is `ask`, which it repeats as our Nak says,
+ * and that Acks our request, or first Naks it toward the mode of its own,
+ * naming no MPPC there. The bits agreed are left in both_to and both_from. */
+static uint32_t both_to, both_from;
+static void both_ccp(uint32_t ask)
+{
+    uint8_t req[6] = { 18, 6 };
+    int i;
+
+    both_to = both_from = 0;
+    for (i = 0; i < 4 && !both_to; i++) {
+        frame_t *f;
+        req[2] = (uint8_t)(ask >> 24); req[3] = (uint8_t)(ask >> 16); req[4] = (uint8_t)(ask >> 8); req[5] = (uint8_t)ask;
+        push_cp(P_CCP, PPP_CONF_REQ, (uint8_t)(5 + i), req, 6);
+        pull();
+        if (find(P_CCP, PPP_CONF_ACK)) both_to = ask;
+        else if ((f = find(P_CCP, PPP_CONF_NAK)) != NULL) ask = opt18(f->d + 4);
+    }
+    CHECK(scr_new && scr.n == 10 && scr.d[4] == 18);
+    if ((opt18(scr.d + 4) ^ both_to) & 0x01000000u) {
+        scr_new = 0;
+        req[5] &= 0xfe;
+        push_cp(P_CCP, PPP_CONF_NAK, scr.d[1], req, 6);
+        pull();
+        CHECK(scr_new && scr.n == 10 && scr.d[4] == 18);
+    }
+    both_from = opt18(scr.d + 4);
+    push_cp(P_CCP, PPP_CONF_ACK, scr.d[1], scr.d + 4, scr.n - 4);
+    pull();
+    tick(10);
+    pull();
+    CHECK_EQ_I(status()->end_reason, PPP_END_NONE);
+    CHECK_EQ_I(status()->ccp_state, PPP_FSM_OPENED);
+    CHECK_EQ_I(status()->comp_tx, PPP_COMP_MPPE);
+    CHECK_EQ_I(status()->comp_rx, PPP_COMP_MPPE);
+}
+
+/* must: the caller's login requires encryption (1), or the settings do (2) */
+static void both_up(uint32_t ask, unsigned comp, int must)
+{
+    ppp_config_t cfg;
+    unsigned i, bits;
+    size_t kl;
+    int force;
+
+    for (i = 0; i < 16; i++) { inj_s[i] = (uint8_t)(i * 5 + 1); inj_r[i] = (uint8_t)(i * 3 + 101); }
+    base_cfg(&cfg);
+    cfg.comp = comp;
+    cfg.encrypt = must == 2;
+    inject_mppe = 1; inj_must = must == 1;
+    up(&cfg);
+    inject_mppe = 0; inj_must = 0;
+    both_ccp(ask);
+    bits = both_to & 0xe0;
+    kl = bits == 0x40 ? 16 : 8;
+    force = bits == 0x40 ? PPP_MPPE_FORCE_NONE : bits == 0x80 ? PPP_MPPE_FORCE_56 : PPP_MPPE_FORCE_40;
+    far_begin(&far_tx, inj_r, kl, force, (both_from & 0x01000000u) != 0);
+    far_begin(&far_rx, inj_s, kl, force, (both_to & 0x01000000u) != 0);
+    far_rx.mppc = both_to & 1;
+}
+
+static void test_both_negotiation(void)
+{
+    static const struct { uint32_t ask; unsigned comp; int must; uint32_t to, from; } t[] = {
+        /* both asked and compression on: one key length with MPPC */
+        { 0x00000021, BOTH, 0, 0x00000021, 0x00000021 },
+        { 0x00000031, BOTH, 0, 0x00000021, 0x00000021 },
+        { 0x00000061, BOTH, 0, 0x00000041, 0x00000041 },
+        { 0x00000071, BOTH, 0, 0x00000041, 0x00000041 },
+        { 0x000000e1, BOTH, 0, 0x00000041, 0x00000041 },
+        { 0x01000061, BOTH, 0, 0x01000041, 0x01000041 },
+        { 0x01000081, BOTH, 0, 0x01000081, 0x01000081 },
+        { 0x000000e1, PPP_COMP_MPPC, 0, 0x00000041, 0x00000041 },
+        /* the login requires encryption: compression inside it is still good */
+        { 0x000000e1, BOTH, 1, 0x00000041, 0x00000041 },
+        { 0x00000040, BOTH, 1, 0x00000040, 0x00000040 },
+        /* the settings require it: the same */
+        { 0x000000e1, BOTH, 2, 0x00000041, 0x00000041 },
+        { 0x00000041, BOTH, 2, 0x00000041, 0x00000041 },
+        { 0x00000071, PPP_COMP_MPPC, 2, 0x00000041, 0x00000041 },
+        { 0x00000031, BOTH, 2, 0x00000021, 0x00000021 },
+        { 0x01000061, BOTH, 2, 0x01000041, 0x01000041 },
+        { 0x00000060, BOTH, 2, 0x00000040, 0x00000040 },
+        { 0x01000040, BOTH, 2, 0x01000040, 0x01000040 },
+        { 0x000000e1, 0, 2, 0x00000040, 0x00000040 },
+        { 0x000000e1, PPP_COMP_DEFLATE, 2, 0x00000040, 0x00000040 },
+        /* no MPPC here: encryption alone */
+        { 0x000000e1, 0, 0, 0x00000040, 0x00000040 },
+        { 0x000000e1, PPP_COMP_DEFLATE, 0, 0x00000040, 0x00000040 },
+        /* not asked for: encryption alone */
+        { 0x00000060, BOTH, 0, 0x00000040, 0x00000040 },
+        { 0x01000040, BOTH, 0, 0x01000040, 0x01000040 },
+        { 0x00000020, BOTH, 0, 0x00000020, 0x00000020 },
+    };
+    unsigned i;
+
+    for (i = 0; i < sizeof t / sizeof t[0]; i++) {
+        both_up(t[i].ask, t[i].comp, t[i].must);
+        CHECK_EQ_I(both_to, t[i].to);
+        CHECK_EQ_I(both_from, t[i].from);
+        CHECK_EQ_I(status()->counters.mppe_mppc, (both_to & 1u) | (both_from & 1u) << 1);
+    }
+
+    /* a caller that takes no MPPC from us, or has none for us: a Nak or a
+     * Reject of both together leaves encryption, in one more request; on
+     * request, and with encryption required by the settings */
+    for (i = 0; i < 4; i++) {
+        static const uint8_t both[6] = { 18, 6, 0, 0, 0, 0x41 }, enc[6] = { 18, 6, 0, 0, 0, 0x40 };
+        static const uint8_t first[6] = { 18, 6, 0, 0, 0, 0x61 };
+        ppp_config_t cfg;
+        base_cfg(&cfg);
+        cfg.comp = BOTH;
+        cfg.encrypt = i >= 2;
+        inject_mppe = 1;
+        up(&cfg);
+        inject_mppe = 0;
+        if (i >= 2) push_cp(P_CCP, PPP_CONF_REQ, 4, first, 6);
+        push_cp(P_CCP, PPP_CONF_REQ, 5, both, 6);
+        pull();
+        CHECK(find(P_CCP, PPP_CONF_ACK) != NULL);
+        CHECK(scr_new && same(&scr, both, 6));
+        scr_new = 0;
+        push_cp(P_CCP, i & 1 ? PPP_CONF_REJ : PPP_CONF_NAK, scr.d[1], i & 1 ? both : enc, 6);
+        pull();
+        CHECK(scr_new && same(&scr, enc, 6));
+        push_cp(P_CCP, PPP_CONF_ACK, scr.d[1], scr.d + 4, scr.n - 4);
+        pull();
+        tick(10);
+        CHECK_EQ_I(status()->ccp_state, PPP_FSM_OPENED);
+        CHECK_EQ_I(status()->comp_tx, PPP_COMP_MPPE);
+        CHECK_EQ_I(status()->counters.mppe_mppc, 1);
+    }
+
+    /* encryption required, and a caller that asks for both and Acks our first
+     * request, which was sent before and names encryption alone: ours is sent
+     * again with both */
+    {
+        static const uint8_t h1[6] = { 18, 6, 0x01, 0, 0, 0x40 }, hboth[6] = { 18, 6, 0x01, 0, 0, 0x41 };
+        ppp_config_t cfg;
+        base_cfg(&cfg);
+        cfg.comp = BOTH;
+        cfg.encrypt = 1;
+        inject_mppe = 1;
+        up(&cfg);
+        inject_mppe = 0;
+        CHECK(scr_new && same(&scr, h1, 6));
+        scr_new = 0;
+        push_cp(P_CCP, PPP_CONF_REQ, 5, hboth, 6);
+        push_cp(P_CCP, PPP_CONF_ACK, scr.d[1], h1, 6);
+        pull();
+        CHECK(find(P_CCP, PPP_CONF_ACK) != NULL);
+        for (i = 0; i < 40 && !scr_new; i++) { ppp_tick(&S, 100); pull(); }
+        CHECK(scr_new && same(&scr, hboth, 6));
+        push_cp(P_CCP, PPP_CONF_REQ, 6, hboth, 6);
+        push_cp(P_CCP, PPP_CONF_ACK, scr.d[1], scr.d + 4, scr.n - 4);
+        pull();
+        tick(10);
+        CHECK_EQ_I(status()->ccp_state, PPP_FSM_OPENED);
+        CHECK_EQ_I(status()->counters.mppe_mppc, 3);
+        CHECK_EQ_I(status()->end_reason, PPP_END_NONE);
+    }
+}
+
+/* the kinds of traffic: most of it compresses, some does not */
+static size_t both_packet(gen_t *g, unsigned i, uint8_t *p)
+{
+    static const int kind[8] = { GEN_HTML, GEN_TEXT, GEN_RANDOM, GEN_HTML, GEN_BINARY, GEN_ZERO, GEN_TEXT, GEN_RANDOM };
+    size_t n = i % 11 == 0 ? 1496 : i % 7 == 0 ? 40 : 60 + gen_next(g) % 900;
+    mk(g, kind[(i / 3 + i) % 8], p, n);
+    p[0] = 0x45;
+    return n;
+}
+
+/* one packet to the caller; what its receiver makes of it */
+static int both_to_caller(const uint8_t *p, size_t n, int lose)
+{
+    static uint8_t got[1600];
+    frame_t *f = server_send(p, n);
+    int r;
+
+    if (!f || lose) return 0;
+    CHECK_EQ_I(f->proto, P_COMP);
+    CHECK(f->n <= n + PPP_MPPE_OVERHEAD);
+    r = far_recv(&far_rx, f->d, f->n, got);
+    if (r >= 0)
+        CHECK(r == (int)n + 2 && got[0] == 0 && got[1] == 0x21 && memcmp(got + 2, p, n) == 0);
+    return r;
+}
+
+static int both_from_caller(const uint8_t *p, size_t n, int pack, int lose)
+{
+    static uint8_t t[1600], f[1700];
+    size_t k;
+
+    t[0] = 0; t[1] = 0x21;
+    memcpy(t + 2, p, n);
+    k = far_send(&far_tx, t, n + 2, f, pack);
+    if (lose) return 0;
+    ip_count = 0;
+    push(P_COMP, f, k);
+    if (ip_count) CHECK(ip_count == 1 && ip_len == n && memcmp(ip_got, p, n) == 0);
+    return ip_count;
+}
+
+static void test_both_data(void)
+{
+    static const uint32_t asks[] = { 0x41, 0x21, 0x81, 0x01000041, 0x01000021, 0x01000081 };
+    static uint8_t p[1500];
+    unsigned m, i, c;
+    gen_t g;
+
+    /* c: the caller empties its history on an uncompressed packet, or leaves
+     * it alone */
+    for (c = 0; c < 2; c++) for (m = 0; m < sizeof asks / sizeof asks[0]; m++) {
+        int hless = (asks[m] >> 24) != 0, resets = 0;
+        ppp_counters_t *k = &status()->counters;
+
+        /* no loss: across flag packets and the ends of the history */
+        both_up(asks[m], BOTH, 0);
+        CHECK_EQ_I(both_to, asks[m]);
+        far_rx.clears = (int)c;
+        gen_init(&g, 100 + m);
+        for (i = 0; i < 700; i++) {
+            size_t n = both_packet(&g, i, p);
+            int r = both_to_caller(p, n, 0);
+            CHECK(r > 0);
+            if (r <= 0) { printf("    ask %08lx, packet %u: %d\n", (unsigned long)asks[m], i, r); break; }
+        }
+        CHECK(far_rx.n_plain > 100);
+        status();
+        if (hless) {
+            CHECK_EQ_I(far_rx.n_a, 700); CHECK(far_rx.n_c > 400);
+            CHECK(k->comp_tx_out < k->comp_tx_in * 9 / 10);
+        } else {
+            /* the count goes on by one a packet: a flag packet every 256 */
+            CHECK_EQ_I(far_rx.count, 699); CHECK_EQ_I(far_rx.n_flag, 2);
+            /* and after one that grew the next has the A bit */
+            CHECK(far_rx.n_a > 100);
+            CHECK(far_rx.n_c > 400); CHECK(far_rx.n_b > 100);
+            CHECK(k->comp_tx_out < k->comp_tx_in * 6 / 10);
+        }
+        if (!c) printf("  MPPC and MPPE %08lx: %lu octets to the caller as %lu\n", (unsigned long)asks[m],
+               (unsigned long)k->comp_tx_in, (unsigned long)k->comp_tx_out);
+        for (i = 0; i < 700; i++) {
+            size_t n = both_packet(&g, i, p);
+            CHECK_EQ_I(both_from_caller(p, n, i % 13 != 5, 0), 1);
+        }
+        pull();
+        CHECK(find(P_CCP, RESET_REQ) == NULL);
+        CHECK_EQ_I(status()->counters.comp_rx_errors, 0);
+
+        /* one lost towards the caller: stateless goes on with the next;
+         * stateful asks for a reset, and the answer, with the next count,
+         * starts the history and RC4 afresh */
+        for (i = 0; i < 40; i++) {
+            size_t n = both_packet(&g, i, p);
+            unsigned sent;
+            int r, fresh;
+            (void)both_to_caller(p, n, 1);
+            n = both_packet(&g, i + 1, p);
+            fresh = ppp_mppe_tx_fresh(&S.mppe);
+            r = both_to_caller(p, n, 0);
+            if (hless) { CHECK(r > 0); continue; }
+            CHECK_EQ_I(r > 0, fresh);       /* it had the A bit without being asked */
+            if (r > 0) continue;
+            CHECK_EQ_I(r, -1);
+            resets++;
+            sent = S.mppe.tx.coherency;
+            push_cp(P_CCP, RESET_REQ, (uint8_t)(100 + i), NULL, 0);
+            pull();
+            far_rx.asked = 1;
+            r = both_to_caller(p, n, 0);
+            CHECK(r > 0);
+            CHECK_EQ_I(far_rx.count, (sent + 1) & 0xfff);
+            r = both_to_caller(p, both_packet(&g, i + 2, p), 0);
+            CHECK(r > 0);
+        }
+
+        CHECK(hless || resets > 10);
+        /* a long run of packets that do not compress is lost towards the
+         * caller, and ones that do; the count must not have gone so far
+         * round that the caller misses changes of the key */
+        for (i = 0; i < 150; i++) {
+            size_t n = 1400;
+            mk(&g, i < 120 ? GEN_RANDOM : GEN_TEXT, p, n);
+            p[0] = 0x45;
+            (void)both_to_caller(p, n, 1);
+        }
+        push_cp(P_CCP, RESET_REQ, 200, NULL, 0);
+        pull();
+        far_rx.asked = 1;
+        for (i = 0; i < 3; i++)
+            CHECK(both_to_caller(p, both_packet(&g, i, p), 0) > 0);
+
+        /* one lost from the caller */
+        for (i = 0; i < 40; i++) {
+            size_t n = both_packet(&g, i, p);
+            (void)both_from_caller(p, n, 1, 1);
+            n = both_packet(&g, i + 1, p);
+            if (hless) { CHECK_EQ_I(both_from_caller(p, n, 1, 0), 1); continue; }
+            if (far_tx.flush) {
+                /* the packet after one sent as it was starts afresh anyway */
+                CHECK_EQ_I(both_from_caller(p, n, 1, 0), 1);
+                continue;
+            }
+            CHECK_EQ_I(both_from_caller(p, n, 1, 0), 0);
+            pull();
+            CHECK(find(P_CCP, RESET_REQ) != NULL);
+            far_tx.flush = 1;
+            CHECK_EQ_I(both_from_caller(p, n, 1, 0), 1);
+            CHECK_EQ_I(both_from_caller(p, n, 1, 0), 1);
+        }
+        CHECK_EQ_I(status()->end_reason, PPP_END_NONE);
+        CHECK_EQ_I(status()->ip_up, 1);
+    }
+
+    /* A packet that goes to the front of the history and does not get
+     * shorter: the caller never sees it in its history, so nothing after it
+     * may be copied from there, nor from what it has written over */
+    both_up(0x41, BOTH, 0);
+    gen_init(&g, 5);
+    for (i = 0; i < 20; i++) {
+        static uint8_t r[1400], q[300];
+        unsigned end = 7000 + 40 * i;
+        while (far_rx.hp < end || far_rx.hp > 7850) {
+            memset(p, (int)i, sizeof p);
+            CHECK(both_to_caller(p, far_rx.hp + 1100 < end ? 1000 : 60, 0) > 0);
+        }
+        gen_fill(&g, GEN_RANDOM, r, sizeof r);
+        m = far_rx.n_plain;
+        CHECK(both_to_caller(r, sizeof r, 0) > 0);
+        CHECK_EQ_I(far_rx.n_plain, m + 1);
+        memset(q, 'x', sizeof q);
+        memcpy(q, r + 50 * i, 100);
+        CHECK(both_to_caller(q, sizeof q, 0) > 0);
+        CHECK(both_to_caller(q, sizeof q, 0) > 0);
+    }
+
+    /* Stateful and out of step, a flag packet without the A bit has a new
+     * key but goes on with the history that was lost: it is no way back */
+    both_up(0x41, BOTH, 0);
+    gen_init(&g, 7);
+    memset(p, 'a', sizeof p);
+    for (i = 0; i < 0xfe; i++)
+        CHECK_EQ_I(both_from_caller(p, 200, 1, i == 0xfd), i != 0xfd);
+    CHECK_EQ_I(far_tx.count, 0xfd);
+    CHECK_EQ_I(both_from_caller(p, 200, 1, 0), 0);
+    CHECK_EQ_I(both_from_caller(p, 200, 1, 0), 0);
+    CHECK_EQ_I(far_tx.count, 0xff);
+    CHECK_EQ_I(both_from_caller(p, 200, 1, 0), 0);
+    far_tx.flush = 1;
+    CHECK_EQ_I(both_from_caller(p, 200, 1, 0), 1);
+}
+
+/* Stateful, packets that grow: one, two in a row, just before a flag packet,
+ * and the flag packet itself; then 1 packet in 100 lost. The packet after
+ * each has the A bit, compressed or not (RFC 2118 section 3), and one that
+ * compresses starts at the front. */
+static void test_both_growth(void)
+{
+    static uint8_t p[1500];
+    static const struct { unsigned at, n; } w[] = { { 0x20, 1 }, { 0x40, 2 }, { 0xfe, 1 }, { 0xfd, 2 }, { 0xff, 1 }, { 0xfe, 2 }, { 0xff, 3 } };
+    unsigned c, i, j, k;
+    gen_t g;
+
+    for (c = 0; c < 2; c++) {
+        both_up(0x41, BOTH, 0);
+        far_rx.clears = (int)c;
+        gen_init(&g, 60 + c);
+        for (i = 0; i < sizeof w / sizeof w[0]; i++) {
+            for (k = 0; k < 600 && (k == 0 || ((far_rx.count + 1) & 0xff) != w[i].at); k++) {
+                mk(&g, GEN_TEXT, p, 300); p[0] = 0x45;
+                CHECK(both_to_caller(p, 300, 0) > 0);
+            }
+            for (j = 0; j < w[i].n; j++) {
+                unsigned a = far_rx.n_a;
+                k = far_rx.n_plain;
+                mk(&g, GEN_RANDOM, p, 300); p[0] = 0x45;
+                CHECK(both_to_caller(p, 300, 0) > 0);
+                CHECK_EQ_I(far_rx.n_plain, k + 1);
+                CHECK_EQ_I(far_rx.n_a, a + (j > 0 || (far_rx.count & 0xff) == 0xff));
+            }
+            for (j = 0; j < 2; j++) {
+                unsigned a = far_rx.n_a, b = far_rx.n_b;
+                k = far_rx.n_c;
+                mk(&g, GEN_TEXT, p, 300); p[0] = 0x45;
+                CHECK(both_to_caller(p, 300, 0) > 0);
+                CHECK_EQ_I(far_rx.n_c, k + 1);
+                CHECK_EQ_I(far_rx.n_a, a + (j == 0 || (far_rx.count & 0xff) == 0xff));
+                CHECK_EQ_I(far_rx.n_b, b + (j == 0 || (far_rx.count & 0xff) == 0xff));
+            }
+        }
+        k = 0;
+        for (i = 0; i < 5000; i++) {
+            size_t n = both_packet(&g, i, p);
+            int r = both_to_caller(p, n, gen_next(&g) % 100 == 0);
+            CHECK(r != -2);
+            if (r == -2) break;
+            if (r > 0) k++;
+            if (r != -1) continue;
+            push_cp(P_CCP, RESET_REQ, (uint8_t)i, NULL, 0);
+            pull();
+            far_rx.asked = 1;
+        }
+        CHECK(k > 4850);
+        CHECK_EQ_I(status()->end_reason, PPP_END_NONE);
+    }
+}
+
+/* Every way a client may go on after a packet that would grow, with the A
+ * bit and the B bit or the A bit alone, and a packet that ends on the last
+ * octet of the history: each packet arrives and no reset is asked for.
+ * alone: MPPC without MPPE. */
+static void test_client_growth(void)
+{
+    static const uint32_t asks[] = { 0x41, 0x21, 0x01000041, 0 };
+    static uint8_t p[1500];
+    unsigned m, w, nob, i, ends, lost;
+    gen_t g;
+
+    for (m = 0; m < 4; m++) for (w = FAR_NEXT; w <= FAR_KEEP; w++) for (nob = 0; nob < 2; nob++) {
+        if (asks[m]) {
+            both_up(asks[m], BOTH, 0);
+        } else {
+            static const uint8_t none[16];
+            ccp_open(PPP_COMP_MPPC, 0, 0);
+            far_begin(&far_tx, none, 16, PPP_MPPE_FORCE_NONE, 0);
+            far_tx.bare = 1;
+        }
+        far_tx.grow = (int)w; far_tx.no_b = (int)nob;
+        gen_init(&g, 400 + m);
+        ends = lost = 0;
+        for (i = 0; i < 1500; i++) {
+            size_t n = both_packet(&g, i % 4 ? i : i / 4, p);
+            unsigned room = 8192 - far_tx.hp;
+            if (i > 700) { mk(&g, i % 50 == 9 ? GEN_RANDOM : GEN_TEXT, p, sizeof p); p[0] = 0x45; n = 300; }
+            if (i > 700 && !far_tx.flush && room >= 62 && room < 362) n = room - 2;
+            lost += both_from_caller(p, n, 1, 0) != 1;
+            if (far_tx.hp == 8192) ends++;
+        }
+        CHECK_EQ_I(lost, 0);
+        CHECK(ends > 5 || asks[m] >> 24);
+        pull();
+        CHECK(find(P_CCP, RESET_REQ) == NULL);
+        CHECK_EQ_I(status()->counters.comp_rx_errors, 0);
+        CHECK_EQ_I(status()->end_reason, PPP_END_NONE);
+    }
+}
+
+/* A full-size IP packet that does not shrink, as a client sends it with
+ * MPPE, MPPC or both on: its frame is longer than the MRU by the 2-octet header
+ * and by a Protocol field of one or two octets inside. With and without
+ * Address, Control and the long Protocol field outside. */
+static void test_full_packets(void)
+{
+    static uint8_t p[1501], in[1503], f[1520], w[3100];
+    unsigned alg, inner, outer, n, i;
+    gen_t g;
+
+    gen_init(&g, 1500);
+    gen_fill(&g, GEN_RANDOM, p, sizeof p);
+    p[0] = 0x45;
+    for (alg = 0; alg < 4; alg++) for (inner = 1; inner <= 2; inner++) for (outer = 1; outer <= 4; outer++) {
+        static const uint8_t head[4] = { 0xff, 0x03, 0x00, 0xfd };
+        static ppp_mppe_t peer;
+        ppp_config_t cfg;
+
+        if (alg == 2) {
+            ccp_open(PPP_COMP_MPPC, 0, 0);
+        } else if (alg == 3) {
+            both_up(0x41, BOTH, 0);
+        } else {
+            uint8_t ompe[6] = { 18, 6, (uint8_t)!alg, 0, 0, 0x40 };
+            for (i = 0; i < 16; i++) { inj_s[i] = (uint8_t)(i + 1); inj_r[i] = (uint8_t)(i + 101); }
+            base_cfg(&cfg);
+            inject_mppe = 1;
+            up(&cfg);
+            inject_mppe = 0;
+            push_cp(P_CCP, PPP_CONF_REQ, 20, ompe, 6);
+            pull();
+            push_cp(P_CCP, PPP_CONF_ACK, scr.d[1], scr.d + 4, scr.n - 4);
+            pull();
+            tick(10);
+            CHECK_EQ_I(status()->comp_rx, PPP_COMP_MPPE);
+            ppp_mppe_begin(&peer, inj_r, inj_s, 16, PPP_MPPE_FORCE_NONE);
+            ppp_mppe_stateful(&peer, (int)alg, (int)alg);
+        }
+        CHECK_EQ_I(ppp_link_mss(&S), 1456);
+        for (n = 1500, i = 0; n <= 1501; n++, i++) {
+            size_t k;
+            in[0] = 0; in[inner - 1] = 0x21;
+            memcpy(in + inner, p, n);
+            if (alg == 2) { f[0] = 0x80; f[1] = (uint8_t)i; memcpy(f + 2, in, inner + n); k = inner + n + 2; }
+            else if (alg == 3) k = far_send(&far_tx, in, inner + n, f, 1);
+            else k = ppp_mppe_encrypt(&peer, in, inner + n, f, sizeof f);
+            k = ppp_hdlc_encode(w, sizeof w, head + 4 - (outer == 3 ? 4 : outer), outer == 3 ? 4 : outer, f, k, 0, 1);
+            CHECK(k > 0);
+            ip_count = 0;
+            ppp_input_bytes(&S, w, k);
+            CHECK_EQ_I(ip_count, n == 1500);        /* and no packet above the MRU */
+            if (ip_count) CHECK(ip_len == 1500 && memcmp(ip_got, p, 1500) == 0);
+        }
+        CHECK_EQ_I(status()->end_reason, PPP_END_NONE);
+    }
+}
+
+/* What a client may send on CCP while packets are encrypted, without the
+ * call or the packets suffering: its Configure-Request again (a copy that
+ * waited in its modem, which gets the same Ack), Reset-Acks nobody waits
+ * for, Reset-Requests in a row and with data, codes we do not have. */
+static void test_ccp_while_open(void)
+{
+    static const uint32_t asks[] = { 0x41, 0x20, 0x01000041, 0x01000080 };
+    static uint8_t p[1500];
+    static const uint8_t junk[5] = { 1, 2, 3, 4, 5 };
+    unsigned m, i, k;
+    uint8_t req[6] = { 18, 6 };
+    frame_t *f;
+    gen_t g;
+
+    for (m = 0; m < 4; m++) {
+        int pack = asks[m] & 1;
+        both_up(asks[m], BOTH, 0);
+        gen_init(&g, 77 + m);
+        req[2] = (uint8_t)(asks[m] >> 24); req[5] = (uint8_t)asks[m];
+        for (i = 0; i < 60; i++) {
+            mk(&g, i % 3 ? GEN_TEXT : GEN_RANDOM, p, 300); p[0] = 0x45;
+            CHECK(both_to_caller(p, 300, 0) > 0);
+            CHECK_EQ_I(both_from_caller(p, 300, pack, 0), 1);
+            pull();
+            switch (i % 6) {
+            case 0:
+                push_cp(P_CCP, PPP_CONF_REQ, 5, req, 6);
+                pull();
+                CHECK_EQ_I(n_out, 1);
+                f = find(P_CCP, PPP_CONF_ACK);
+                CHECK(f && f->d[1] == 5 && same(f, req, 6));
+                break;
+            case 1:
+                push_cp(P_CCP, RESET_ACK, (uint8_t)i, i & 8 ? junk : NULL, i & 8 ? 5 : 0);
+                pull();
+                CHECK_EQ_I(n_out, 0);
+                break;
+            case 2:
+                for (k = 0; k < 5; k++) push_cp(P_CCP, RESET_REQ, (uint8_t)(i + k / 2), junk, k);
+                pull();
+                CHECK_EQ_I(n_out, 5);
+                for (k = 0; k < 5; k++) CHECK(out[k].d[0] == RESET_ACK && out[k].d[1] == (uint8_t)(i + k / 2) && out[k].n == 4);
+                far_rx.asked = 1;
+                break;
+            case 3:
+                push_cp(P_CCP, 99, 3, junk, 5);
+                pull();
+                CHECK(find(P_CCP, PPP_CODE_REJ) != NULL);
+                break;
+            case 4:             /* our Reset-Ack is not known there */
+                push_cp(P_CCP, PPP_CODE_REJ, 9, (const uint8_t *)"\17\1\0\4", 4);
+                push_cp(P_CCP, RESET_REQ, 200, NULL, 0);
+                far_rx.asked = 1;
+                pull();
+                CHECK_EQ_I(n_out, 0);
+                S.ccp.rejected_codes = 0;
+                break;
+            default:            /* a Length beyond the packet */
+                push(P_CCP, (const uint8_t *)"\1\11\1\0\22\6\0\0\0\100", 10);
+                pull();
+                CHECK_EQ_I(n_out, 0);
+                break;
+            }
+            CHECK_EQ_I(status()->ccp_state, PPP_FSM_OPENED);
+            CHECK_EQ_I(status()->end_reason, PPP_END_NONE);
+        }
+    }
+}
+
+/* ---- the receiver that keeps in step in a simpler way (far_step.h) ---- */
+
+static far_step_t stp;
+static int step_asks;                /* Reset-Requests it has not sent yet */
+static unsigned step_ok, step_wrong, step_bad_run;    /* the last: packets in a row that did not get through */
+
+/* the frames the server has sent since the last pull(), lost when lose has
+ * their bit set; each is one of the packets p, told apart by octets 4 and 5 */
+static void step_take(uint8_t (*p)[1500], const size_t *n, unsigned np, unsigned lose)
+{
+    static uint8_t got[1700];
+    int i;
+
+    for (i = 0; i < n_out; i++) {
+        int r;
+        unsigned k;
+        if (out[i].proto != P_COMP || (lose >> i & 1)) continue;
+        r = step_recv(&stp, out[i].d, out[i].n, got);
+        if (r == STEP_ASKS) step_asks++;
+        if (r < 0) { step_bad_run++; continue; }
+        for (k = 0; k < np && !(r == (int)n[k] + 2 && got[1] == 0x21 && memcmp(got + 2, p[k], n[k]) == 0); k++) ;
+        if (k < np) { step_ok++; step_bad_run = 0; }
+        else { step_wrong++; step_bad_run++; }
+    }
+}
+
+static void step_ask(void)
+{
+    static uint8_t id;
+    for (; step_asks; step_asks--) push_cp(P_CCP, RESET_REQ, ++id, NULL, 0);
+}
+
+static void step_up(int strict)
+{
+    both_up(0x41, BOTH, 0);
+    step_begin(&stp, inj_s, strict);
+    step_asks = 0;
+    step_ok = step_wrong = step_bad_run = 0;
+}
+
+/* one packet of a kind through the server */
+static void step_one(gen_t *g, int kind, size_t n, int lose)
+{
+    static uint8_t p[1][1500];
+    mk(g, kind, p[0], n);
+    CHECK(server_send(p[0], n) != NULL);
+    step_take(p, &n, 1, lose ? ~0u : 0);
+}
+
+static unsigned step_count(void) { return S.mppe.tx.coherency; }
+
+static void test_step_receiver(void)
+{
+    static uint8_t p[4][1500];
+    unsigned c, i, k, strict;
+    gen_t g;
+
+    for (strict = 0; strict < 2; strict++) {
+        /* no loss, every kind of packet, twice round the key changes */
+        step_up((int)strict);
+        gen_init(&g, 31 + strict);
+        for (i = 0; i < 700; i++) step_one(&g, i % 5 == 4 ? GEN_RANDOM : i % 5, 60 + i, 0);
+        CHECK_EQ_I(step_ok, 700); CHECK_EQ_I(stp.keys, 2);
+
+        /* c 0: a flag packet is lost; 1: and the answer to the reset; 2: and
+         * two resets come at once; 3: a packet that grows just before the
+         * flag packet, which is lost; 4: the flag packet itself grows; 5: and
+         * is lost; 6: two packets that grow in the middle, and then a lost
+         * flag packet */
+        for (c = 0; c < 7; c++) {
+            step_up((int)strict);
+            for (k = 1; k < 4; k++) {               /* at three key changes in a row */
+                while ((step_count() & 0xff) != 0xfd) step_one(&g, c == 6 && (step_count() & 0x7e) == 0x40 ? GEN_RANDOM : GEN_TEXT, 100, 0);
+                step_one(&g, c == 3 ? GEN_RANDOM : GEN_TEXT, 100, 0);
+                step_one(&g, c >= 4 ? GEN_RANDOM : GEN_TEXT, 100, c != 4);
+                CHECK_EQ_I(step_count() & 0xff, 0xff);
+                step_one(&g, GEN_TEXT, 100, 0);
+                if (c == 2) { step_one(&g, GEN_TEXT, 100, 0); CHECK_EQ_I(step_asks, 2); }
+                step_ask();
+                if (c == 1) {
+                    step_one(&g, GEN_TEXT, 100, 1);
+                    step_one(&g, GEN_TEXT, 100, 0);
+                    step_ask();
+                }
+                step_one(&g, GEN_TEXT, 100, 0);
+                CHECK_EQ_I(step_bad_run, 0);
+                CHECK_EQ_I(stp.keys, k);
+            }
+            CHECK_EQ_I(step_wrong, 0);
+        }
+
+        /* 1 packet in 100 lost, and 1 Reset-Request in 100; up to four
+         * packets wait in the server's buffer when a reset comes */
+        step_up((int)strict);
+        for (i = 0, k = 0; i < 20000; i += c) {
+            size_t n[4];
+            unsigned lose = 0, j;
+            c = 1 + gen_next(&g) % 4;
+            tick(40);
+            for (j = 0; j < c; j++) {
+                n[j] = 40 + gen_next(&g) % 200;
+                mk(&g, gen_next(&g) % 8 == 0 ? GEN_RANDOM : GEN_TEXT, p[j], n[j]);
+                CHECK_EQ_I(ppp_send_ip(&S, p[j], n[j]), 0);
+            }
+            if (gen_next(&g) % 100 == 0) step_asks = 0;
+            step_ask();
+            for (j = 0; j < 8; j++) if (gen_next(&g) % 100 == 0) lose |= 1u << j;
+            pull();
+            step_take(p, n, c, lose);
+            if (step_bad_run > k) k = step_bad_run;
+            if (step_bad_run > 100) break;
+        }
+        printf("  %s receiver, 1 %% lost: %u of %u packets through, %u wrong, at most %u in a row not\n",
+               strict ? "strict" : "simple", step_ok, i, step_wrong, k);
+        CHECK(i >= 20000); CHECK_EQ_I(step_wrong, 0); CHECK(step_ok > 18000); CHECK(k < 30);
+        CHECK_EQ_I(status()->end_reason, PPP_END_NONE);
+    }
+}
+
+static void again_ack(void)
+{
+    if (!scr_new) return;
+    scr_new = 0;
+    push_cp(P_CCP, PPP_CONF_ACK, scr.d[1], scr.d + 4, scr.n - 4);
+    pull();
+}
+
+/* the client begins CCP again with `ask` under the number id, and Acks what
+ * the server then asks for */
+static void again(uint32_t ask, uint8_t id)
+{
+    uint8_t req[6] = { 18, 6 };
+    static uint8_t ip[60] = { 0x45 };
+
+    req[2] = (uint8_t)(ask >> 24); req[5] = (uint8_t)ask;
+    scr_new = 0;
+    push_cp(P_CCP, PPP_CONF_REQ, id, req, 6);
+    /* nothing goes in the clear, or is taken in the clear, meanwhile */
+    CHECK_EQ_I(ppp_send_ip(&S, ip, sizeof ip), PPP_ERR_DOWN);
+    ip_count = 0;
+    push(PPP_PROTO_IP, ip, sizeof ip);
+    CHECK_EQ_I(ip_count, 0);
+    pull();
+    CHECK(find(PPP_PROTO_IP, 0x45) == NULL && find(P_COMP, 0x90) == NULL);
+    again_ack();
+    tick(10);
+}
+
+/* A client that begins CCP again while packets are encrypted, with the same
+ * option: key, count and history go on where they were, at the client too,
+ * so no part of a key stream is used twice. With another option the call
+ * ends. */
+static void test_ccp_again(void)
+{
+    static const uint32_t asks[] = { 0x41, 0x40, 0x21, 0x20, 0x01000041, 0x01000080 };
+    static const uint32_t other[][2] = { { 0x41, 0x40 }, { 0x40, 0x41 }, { 0x41, 0x21 }, { 0x41, 0x01000041 }, { 0x01000040, 0x40 } };
+    static uint8_t p[1500];
+    unsigned m, i, k;
+    gen_t g;
+
+    for (m = 0; m <= sizeof asks / sizeof asks[0]; m++) {
+        int must = m == sizeof asks / sizeof asks[0];     /* the login requires encryption */
+        uint32_t ask = must ? 0x41 : asks[m];
+        int pack = ask & 1;
+        both_up(must ? 0xe1 : ask, BOTH, must);
+        gen_init(&g, 7 + m);
+        for (k = 0; k < 4; k++) {
+            for (i = 0; i < 90; i++) {
+                unsigned was = far_rx.count;
+                mk(&g, i % 5 == 4 ? GEN_RANDOM : GEN_TEXT, p, 300); p[0] = 0x45;
+                CHECK(both_to_caller(p, 300, 0) > 0);
+                CHECK((k == 0 && i == 0) || far_rx.count == ((was + 1) & 0xfff));
+                CHECK_EQ_I(both_from_caller(p, 300, pack, 0), 1);
+            }
+            again(ask, (uint8_t)(40 + k));
+            CHECK_EQ_I(status()->ccp_state, PPP_FSM_OPENED);
+            CHECK_EQ_I(status()->comp_tx, PPP_COMP_MPPE);
+            CHECK_EQ_I(status()->end_reason, PPP_END_NONE);
+            CHECK_EQ_I(status()->counters.ccp_opens, k + 2);
+            CHECK_EQ_I(status()->counters.mppe_again, k + 1);
+        }
+        CHECK_EQ_I(status()->counters.comp_rx_errors, 0);
+    }
+    for (m = 0; m < sizeof other / sizeof other[0]; m++) {
+        both_up(other[m][0], BOTH, 0);
+        CHECK(both_to_caller(p, 300, 0) > 0);
+        again(other[m][1], 40);
+        /* at once, with the next request of ours, or, when the client's is
+         * answered with a Nak and it does not follow, by the time limit */
+        for (i = 0; i < 1200 && status()->end_reason == PPP_END_NONE; i++) { tick(100); pull(); again_ack(); }
+        CHECK(i < 40 || other[m][1] == 0x21);
+        CHECK_EQ_I(status()->end_reason, PPP_END_ENCRYPT_REQUIRED);
+        CHECK(status()->comp_tx != PPP_COMP_MPPE);
+    }
+}
+
+/* The Ack of the client's request comes late: the client has asked again,
+ * under a new number, before it arrived. For the server CCP was open by
+ * then and it may have sent packets, which the client, whose CCP was not
+ * open, has dropped. */
+static void test_ccp_asked_twice(void)
+{
+    static uint8_t p[1500];
+    unsigned sent, i, strict;
+    uint8_t req[6] = { 18, 6, 0, 0, 0, 0x41 };
+    gen_t g;
+
+    for (strict = 0; strict < 2; strict++) for (sent = 0; sent < 4; sent += 3) {
+        both_up(0x41, BOTH, 0);
+        step_begin(&stp, inj_s, (int)strict);
+        step_asks = 0; step_ok = step_wrong = step_bad_run = 0;
+        gen_init(&g, 3);
+        for (i = 0; i < sent; i++) step_one(&g, GEN_TEXT, 200, 1);
+        scr_new = 0;
+        push_cp(P_CCP, PPP_CONF_REQ, 6, req, 6);
+        pull();
+        CHECK(find(P_CCP, PPP_CONF_ACK) != NULL && scr_new);
+        push_cp(P_CCP, PPP_CONF_ACK, scr.d[1], scr.d + 4, scr.n - 4);
+        pull();
+        tick(10);
+        CHECK_EQ_I(status()->end_reason, PPP_END_NONE);
+        CHECK_EQ_I(status()->ccp_state, PPP_FSM_OPENED);
+        for (i = 0; i < 300; i++) { step_one(&g, GEN_TEXT, 200, 0); step_ask(); }
+        CHECK(step_ok >= 299); CHECK_EQ_I(step_wrong, 0);
+        mk(&g, GEN_TEXT, p, 300); p[0] = 0x45;
+        CHECK_EQ_I(both_from_caller(p, 300, 1, 0), 1);
+    }
+}
+
+/* A packet worked out apart from this code: RFC 3079 3.5.3's 128-bit start
+ * key, whose session key and RC4 output for "test message" are printed
+ * there, and the example sentence of RFC 2118 section 4 in an IP packet */
+static void test_both_vector(void)
+{
+    static const uint8_t start[16] = { 0x8b, 0x7c, 0xdc, 0x14, 0x9b, 0x99, 0x3a, 0x1b,
+                                       0xa1, 0x18, 0xcb, 0x15, 0x3f, 0x56, 0xdc, 0xcb };
+    static const uint8_t wirev[55] = {
+        0xf0, 0x00, 0xf5, 0xc0, 0xb5, 0x63, 0xff, 0x40, 0xe1, 0x10, 0x01, 0x9a, 0x7d, 0x65, 0x1f, 0xc2,
+        0xe7, 0xb8, 0xdf, 0x6a, 0x48, 0x3a, 0x1b, 0x40, 0xb8, 0x40, 0xb2, 0xf5, 0x6f, 0x3a, 0xaf, 0xab,
+        0xc1, 0xd0, 0x47, 0x9b, 0x67, 0xd8, 0x52, 0x51, 0xde, 0xcf, 0x5d, 0x3f, 0x1b, 0x0b, 0x3c, 0x81,
+        0x75, 0x9e, 0xad, 0x0a, 0x9a, 0x2a, 0x05 };
+    static const uint8_t head[20] = { 0x45, 0x00, 0x00, 0x45, 0x00, 0x01, 0x00, 0x00, 0x40, 0xfd,
+                                      0x00, 0x00, 0x0a, 0x00, 0x00, 0x02, 0x0a, 0x00, 0x00, 0x01 };
+    static const char text[] = "for whom the bell tolls, the bell tolls for thee.";
+    ppp_config_t cfg;
+    uint8_t got[1600];
+    int r;
+
+    memcpy(inj_s, start, 16); memcpy(inj_r, start, 16);
+    base_cfg(&cfg);
+    cfg.comp = BOTH;
+    inject_mppe = 1;
+    up(&cfg);
+    inject_mppe = 0;
+    both_ccp(0x41);
+    ip_count = 0;
+    push(P_COMP, wirev, sizeof wirev);
+    CHECK_EQ_I(ip_count, 1);
+    CHECK_EQ_I(ip_len, 69);
+    CHECK(ip_count == 1 && ip_len == 69 && memcmp(ip_got, head, 20) == 0 && memcmp(ip_got + 20, text, 49) == 0);
+    /* and the test's own receiver takes it */
+    far_begin(&far_rx, start, 16, PPP_MPPE_FORCE_NONE, 0);
+    r = far_recv(&far_rx, wirev, sizeof wirev, got);
+    CHECK(r == 71 && memcmp(got + 2, head, 20) == 0 && memcmp(got + 22, text, 49) == 0);
+}
+
+/* noise under the encryption becomes noise for the decompressor */
+static void test_both_garbage(void)
+{
+    static uint8_t p[1500], f[1700];
+    unsigned m, i, k;
+    gen_t g;
+
+    for (m = 0; m < 2; m++) {
+        both_up(m ? 0x01000041 : 0x41, BOTH, 0);
+        gen_init(&g, 77 + m);
+        for (i = 0; i < 6000; i++) {
+            size_t n = 3 + gen_next(&g) % (i % 20 ? 80 : 1490);
+            mk(&g, GEN_RANDOM, p, n);
+            if (i % 3) {
+                n = far_send(&far_tx, p, n, f, 0);
+                f[0] |= (uint8_t)(gen_next(&g) & 0xe0);
+                push(P_COMP, f, n);
+            } else {
+                k = gen_next(&g) & 7;
+                far_tx.flush = 1;       /* the noise went into the history */
+                (void)both_from_caller(p, n, k != 0, k == 1);
+            }
+            if (i % 50 == 0) { far_tx.flush = 1; tick(100); }
+            pull();
+        }
+        CHECK_EQ_I(status()->end_reason, PPP_END_NONE);
+        CHECK_EQ_I(status()->ip_up, 1);
+        far_tx.flush = 1;
+        CHECK_EQ_I(both_from_caller(p, 100, 1, 0), 1);
+    }
+}
+
 int main(void)
 {
+    test_full_packets();
     test_negotiation();
+    test_mppe_by_login();
     test_mppe();
     test_mppe_required();
     test_mppe_edges();
@@ -2876,6 +3967,16 @@ int main(void)
     test_mppe_on_request();
     test_vj_mppe();
     test_mppe_windows();
+    test_both_negotiation();
+    test_both_vector();
+    test_both_data();
+    test_both_growth();
+    test_client_growth();
+    test_ccp_while_open();
+    test_ccp_again();
+    test_ccp_asked_twice();
+    test_both_garbage();
+    test_step_receiver();
     test_deflate_data();
     test_only_ip_is_compressed();
     test_deflate_reset();

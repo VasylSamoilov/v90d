@@ -401,7 +401,7 @@ static void rec_save(int port, uint32_t now_ms)
         rec.automatic = 0;
     } else switch (c->end) {
     case ST_END_TRAIN_FAILED: case ST_END_RETRAIN_FAILED: case ST_END_CARRIER_LOST:
-    case ST_END_AUTH_FAILED: case ST_END_ECHO_TIMEOUT: case ST_END_ERROR: break;
+    case ST_END_AUTH_FAILED: case ST_END_ECHO_TIMEOUT: case ST_END_ERROR: case ST_END_ENCRYPTION: break;
     case ST_END_CALLER_HANGUP: case ST_END_PPP_CLOSED:
         if (!c->neg.valid || !c->neg.data_reached || c->neg.retrains < 2) return;
         rec.automatic = 0;
@@ -721,17 +721,18 @@ static void log_ppp_win98(const char *who, const ppp_t *ppp)
 /* PPP compression (CCP) of the call that ended: one line, only if it was used */
 static void log_ppp_comp(const char *who, const ppp_t *ppp)
 {
-    static const char *const alg[] = { "none", "Deflate", "MPPC", "?", "MPPE", "MPPE stateful" };
+    static const char *const alg[] = { "none", "Deflate", "MPPC", "?", "MPPE", "MPPC and MPPE",
+                                        "MPPE stateful", "MPPC and MPPE stateful" };
     ppp_status_t ps;
     const ppp_counters_t *k = &ps.counters;
     unsigned at, ar;
     ppp_get_status(ppp, &ps);
     if (!k->ccp_opens) return;
-    at = k->comp_tx < 5 ? k->comp_tx : 0;
-    ar = k->comp_rx < 5 ? k->comp_rx : 0;
+    at = k->comp_tx < 5 ? (unsigned)srv_ppp_comp(k, k->comp_tx, 0) : 0;
+    ar = k->comp_rx < 5 ? (unsigned)srv_ppp_comp(k, k->comp_rx, 1) : 0;
     char key[48] = "";
-    if (at == PPP_COMP_MPPE && (k->mppe_stateful & 1)) at = 5;
-    if (ar == PPP_COMP_MPPE && (k->mppe_stateful & 2)) ar = 5;
+    if (at >= ST_COMP_MPPE && (k->mppe_stateful & 1)) at += 2;
+    if (ar >= ST_COMP_MPPE && (k->mppe_stateful & 2)) ar += 2;
     if (k->mppe_keybits) snprintf(key, sizeof key, ", %u-bit keys%s", (unsigned)k->mppe_keybits, srv_mppe_weak(k));
     logf_(CFG_LOG_INFO, "%s  PPP compression: to caller %s %lu -> %lu octets (%lu packets sent as they were), from caller %s %lu -> %lu;"
           " resets asked of us %lu, by us %lu (%lu packets dropped), CCP opened %lu time(s)%s",
@@ -740,6 +741,9 @@ static void log_ppp_comp(const char *who, const ppp_t *ppp)
           (unsigned long)k->comp_rx_in, (unsigned long)k->comp_rx_out,
           (unsigned long)k->comp_tx_resets, (unsigned long)k->comp_rx_errors, (unsigned long)k->comp_rx_dropped,
           (unsigned long)k->ccp_opens, key);
+    if (k->mppe_again)
+        logf_(CFG_LOG_INFO, "%s  PPP: the client negotiated encryption again during the call, %u time(s); it went on with the"
+              " same key", who, (unsigned)k->mppe_again);
 }
 
 /* Only use with fixed modem vocabulary and numeric fields. Never copy
@@ -967,7 +971,8 @@ static void log_last_call(int port)
         return;
     }
     modem_event(port, CFG_LOG_INFO, "call ended: %s, %u/%u bit/s, duration %u s",
-                h->end == ST_END_OPERATOR ? "hung up from the web page" : dce_end_name(S[port].ds.end_reason), (unsigned)h->down_bps, (unsigned)h->up_bps, (unsigned)h->duration_s);
+                h->end == ST_END_OPERATOR ? "hung up from the web page"
+                : h->end == ST_END_ENCRYPTION ? "encryption required, not agreed" : dce_end_name(S[port].ds.end_reason), (unsigned)h->down_bps, (unsigned)h->up_bps, (unsigned)h->duration_s);
     if (h->neg.valid)
         modem_event(port, CFG_LOG_INFO, "%s  negotiation: V.8 %s, reached %s, chose %s, last on %s%s, error %s",
               who, h->neg.used_v8 ? "yes" : "no", h->neg.stage, h->neg.modulation, h->neg.trying,
@@ -1812,6 +1817,7 @@ int main(int argc, char **argv)
             /* packets for the caller; one that does not fit yet is kept */
             if (S[p].tel.state == TEL_ONHOOK) { pending_n[p] = 0; tun_busy[p] = 1; }
             else if (tun_fd[p] >= 0) {
+                netsvc_mtu(p);
                 tun_flush(tun_fd[p]);               /* (the rest of a frame to the kernel, the PPP way) */
                 for (i = 0; i < 16 && tun_busy[p]; i++) {
                     if (pending_n[p] <= 0) pending_n[p] = tun_read(tun_fd[p], pending[p], sizeof pending[p]);

@@ -317,6 +317,10 @@ void        srv_stop_mods(int modulation, int conn, const dce_stop_t *k, st_mod_
  * an encrypted frame always fits. Every call's TCP MSS is held to it less
  * 40, so no server sends a segment the tunnel would turn away. */
 int     srv_tun_mtu(const cfg_t *c);
+/* The MTU for the call there is: srv_tun_mtu's, or less when the client's
+ * MRU is smaller, less MPPE's 4 octets in the same way. srv_tun_mtu's while
+ * no call carries IP. */
+int     srv_call_mtu(const srv_t *s);
 /* the packet sizes of a call for its log: each side's MRU, the TCP SYNs
  * clamped to fit (ppp_mss_clamp) and the packets too big for the caller;
  * "" (0) when both took 1500 and nothing was clamped or dropped */
@@ -333,6 +337,9 @@ size_t  srv_mppe_note(const ppp_counters_t *k, char *buf, size_t n);
  * from MS-CHAP v1, which gives the same key both ways (RFC 3079), so both
  * directions run the same RC4 keystream; "" otherwise. */
 const char *srv_mppe_weak(const ppp_counters_t *k);
+/* PPP_COMP_* of one direction (rx: from the caller) as ST_COMP_*, which has
+ * MPPC inside MPPE as a value of its own */
+int srv_ppp_comp(const ppp_counters_t *k, unsigned alg, int rx);
 /* One line of a call's PPP trace (ppp_config_t.trace): the time since PPP
  * started, the direction, the protocol and code by name, the identifier,
  * the length and the octets after the header that were given (cut, with

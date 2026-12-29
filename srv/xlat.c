@@ -218,6 +218,12 @@ static int icmp_map_4to6(int t, int c, int *t6, int *c6, uint32_t *ptr)
     }
 }
 
+int xlat_mtu6(int mtu4)
+{
+    int m = mtu4 + 20;                                  /* the headers' difference */
+    return m < XLAT_MTU6 ? XLAT_MTU6 : m > LAN_MTU ? LAN_MTU : m;
+}
+
 int xlat_4to6(xlat_t *x, const uint8_t *p, size_t n, uint8_t *out, size_t cap, size_t *out_n, uint32_t now)
 {
     size_t ihl, tot, plen, h;

@@ -154,6 +154,21 @@ int tun_readdress(const char *name, uint32_t local, uint32_t peer, int mtu)
     return if_setup(name, local, peer, mtu);
 }
 
+int tun_set_mtu(const char *name, int mtu)
+{
+    struct ifreq ifr;
+    int s = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0), r, err;
+    if (s < 0) return -1;
+    memset(&ifr, 0, sizeof ifr);
+    strncpy(ifr.ifr_name, name, IFNAMSIZ - 1);
+    ifr.ifr_mtu = mtu;
+    r = ioctl(s, SIOCSIFMTU, &ifr);
+    err = errno;
+    close(s);
+    errno = err;
+    return r < 0 ? -1 : 0;
+}
+
 int tun_open(const char *name, uint32_t local, uint32_t peer, int mtu)
 {
     struct ifreq ifr;

@@ -1,6 +1,7 @@
 /* Microsoft Point-to-Point Compression (RFC 2118): the "software
  * compression" of Windows dial-up networking. Compression only; the
- * encryption that shares its option (MPPE, RFC 3078) is ppp_mppe.h.
+ * encryption that shares its option and its header (MPPE, RFC 3078) is
+ * ppp_mppe.h, and a link may use both: compressed first, then encrypted.
  *
  * Written from RFC 2118. A compressor for the direction we transmit and a
  * decompressor for the direction we receive, one packet per call, 8192
@@ -24,7 +25,7 @@
 #define PPP_MPPC_FLUSHED    0x8000u   /* A: history initialised before this packet */
 #define PPP_MPPC_AT_FRONT   0x4000u   /* B: this packet starts at the front of the history */
 #define PPP_MPPC_COMPRESSED 0x2000u   /* C */
-#define PPP_MPPC_ENCRYPTED  0x1000u   /* D: must be 0 (it is MPPE's bit, RFC 3078) */
+#define PPP_MPPC_ENCRYPTED  0x1000u   /* D: MPPE's bit (RFC 3078), 0 without it */
 #define PPP_MPPC_COUNT_MASK 0x0fffu
 
 #ifndef PPP_MPPC_HASH_BITS

@@ -30,7 +30,7 @@ the stock firmware stays in the box, one click away.
   remote session much quicker at modem speeds;
   MPPE encryption for any caller that asks for it, with no setting (MS-CHAPv2
   is offered first; 128-bit keys, or 40/56-bit for Windows 9x/ME without
-  the 128-bit upgrade), NAT to the
+  the 128-bit upgrade), compressed first when the caller asks for both, NAT to the
   network on the Ethernet port, DNS handed to the
   caller. Logins can go to a RADIUS server first, with the box's own user
   list behind it (below).
@@ -201,7 +201,8 @@ settings is the fix. On every call, WebTV or not, the MSS of each TCP
 connection's opening packets is lowered to fit the smaller of the two
 sides' packet sizes (MRU), so a caller that takes packets under 1500 octets
 still gets whole pages and images (up to 0.14.5 the full-size packets of a
-download were dropped and it stalled); the log line `packet size: ...`
+download were dropped and it stalled). Other packets too large for it go in
+pieces, or their sender is told the size. The log line `packet size: ...`
 after the call shows both sizes, the connections held and any packet still
 too big. The box answers no PPP echo request, so a WebTV port
 sends it none (up to 0.14.1 a busy box was cut off after about 2 minutes,
@@ -381,11 +382,23 @@ listed there can always log in, server or no server. With RADIUS on, the
 list may be empty. The line never waits for the server: other calls and
 the pages go on while it thinks.
 
+An accept may name the service it is for (Service-Type). Only PPP is given:
+Framed-User and no Service-Type at all are taken; an accept for anything
+else (Login-User, Administrative-User and so on) counts as a reject, as RFC
+2865 asks, and the log says so. A `radius` number's check before the answer
+may also be accepted with Call-Check.
+
 All four logins work through it: PAP (User-Password), CHAP-MD5
 (CHAP-Password and CHAP-Challenge), MS-CHAP v1 and MS-CHAPv2 (Microsoft's
 attributes of RFC 2548). For MS-CHAPv2 the server's MS-CHAP2-Success is
 what the caller gets back, and MPPE is keyed from its MS-MPPE-Send-Key and
 -Recv-Key (v1: MS-CHAP-MPPE-Keys), so encryption works as with the list.
+The server can also require encryption for a user
+(MS-MPPE-Encryption-Policy = Encryption-Required) and limit the key lengths
+(MS-MPPE-Encryption-Types). Such a user's call is encrypted or it ends: one
+whose program does not encrypt, or that logged in with PAP or CHAP-MD5, which
+make no keys, is refused, and the log and the call list say "encryption
+required, not agreed".
 Every request carries a Message-Authenticator (first), and every answer must
 carry a right one too, checked before anything else in it, then its Response
 Authenticator; one that does not check out is dropped as if it never came
@@ -417,7 +430,8 @@ With FreeRADIUS 3, for a box at 192.168.1.2:
 
 A cleartext (or NT-Password) entry serves all four logins; `mschap` and
 `chap` are in the default site's authorize and authenticate sections, and
-`mschap` sends the MPPE keys (`use_mppe = yes`, its default). FreeRADIUS
+`mschap` sends the MPPE keys (`use_mppe = yes`, its default); its
+`require_encryption = yes` has every MS-CHAP user encrypt. FreeRADIUS
 3.2.5 and later put a Message-Authenticator in every answer; an older one
 may not, and its answers then count as none until it is upgraded or the
 switch above is turned off. `radiusd -X`

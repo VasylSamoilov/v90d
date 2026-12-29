@@ -93,6 +93,12 @@ int main(void)
     ip6(clat, "fd90:d::");
     xlat_init(&x, clat);
 
+    /* the largest IPv6 packet for a caller that takes so much IPv4 */
+    CHECK_EQ_I(xlat_mtu6(1500), 1500);
+    CHECK_EQ_I(xlat_mtu6(1496), 1500);
+    CHECK_EQ_I(xlat_mtu6(1396), 1416);
+    CHECK_EQ_I(xlat_mtu6(572), 1280);
+
     /* NAT64 addresses at every length (RFC 6052 2.4's examples) */
     {
         static const struct { const char *pre; int len; const char *want; } t[] = {

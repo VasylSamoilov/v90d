@@ -10,6 +10,11 @@
  *                bring MS-CHAP2-Success (the authenticator response for the
  *                caller), and may bring MS-MPPE-Send-Key and -Recv-Key
  *
+ * An accept of any login may bring MS-MPPE-Encryption-Policy and -Types (RFC
+ * 2548 2.4.4 and 2.4.5): whether this user's link must be encrypted, and the
+ * key lengths allowed. PAP and CHAP-MD5 make no keys, so with encryption
+ * required such a login does not get in.
+ *
  * Every request carries a Message-Authenticator (RFC 3579 3.2, HMAC-MD5),
  * first, as servers since the BlastRADIUS fixes want it; and NAS-Identifier
  * "v90d", NAS-IP-Address when the box knows its address, NAS-Port (the
@@ -66,6 +71,8 @@ typedef struct {
     char     password[RADIUS_SECRET_MAX + 1];
     int      verdict;            /* RADIUS_* */
     int      code;               /* the reply's code, 0 when none came */
+    int      service;            /* with an accept: its Service-Type (RFC 2865 5.6),
+                                    0 = none, -1 = above 255 or malformed */
     int      no_success;         /* an MS-CHAPv2 Access-Accept without a usable
                                     MS-CHAP2-Success: counted as a reject */
     int      tries;              /* requests sent for this login */

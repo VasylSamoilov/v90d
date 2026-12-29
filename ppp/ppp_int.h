@@ -18,6 +18,7 @@
 #define LCP_ECHO_REQ     9
 #define LCP_ECHO_REP     10
 #define LCP_DISCARD_REQ  11
+#define LCP_TIME_LEFT    13  /* Time-Remaining (RFC 1570 1.2); 12 is Identification (1.1) */
 /* IPCP options (RFC 1332 section 3, RFC 1877 section 1) */
 #define IPCP_OPT_COMP    2   /* IP-Compression-Protocol (RFC 1332 3.2) */
 #define IPCP_OPT_ADDR    3
@@ -133,6 +134,8 @@ extern const ppp_fsm_ops_t ipcp_ops;
 
 /* ppp_ccp.c */
 int ccp_wanted(const ppp_t *p);
+int mppe_need(const ppp_t *p);
+uint32_t mppe_first(const ppp_t *p);
 int mppe_hold(const ppp_t *p);
 unsigned cw_bit(unsigned opt);
 void ccp_renegotiate(ppp_t *p);
@@ -143,6 +146,7 @@ void encrypt_tick(ppp_t *p, uint32_t ms);
 void ccp_tick(ppp_t *p, uint32_t ms);
 extern const ppp_fsm_ops_t ccp_ops;
 void ccp_start(ppp_t *p);
+int ccp_repeated(ppp_t *p, const uint8_t *info, size_t n);
 void ccp_prescan(ppp_t *p, const uint8_t *info, size_t n);
 
 /* ppp_data.c */

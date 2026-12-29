@@ -390,6 +390,10 @@ void ppp_auth_done(ppp_t *p, uint32_t serial, int verdict, const ppp_login_keys_
         verdict = PPP_LOGIN_REJECT;
     if (verdict == PPP_LOGIN_ACCEPT) {
         ok = 1;
+        if (k) {
+            p->login_mppe = k->mppe_required;
+            p->login_lens = k->mppe_lens;
+        }
         if (is_chap(p->auth_proto) && p->auth_proto != PPP_AUTH_CHAP) {
             /* the name without a domain, as the user table would log it */
             size_t n = ul;

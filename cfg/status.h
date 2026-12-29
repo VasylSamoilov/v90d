@@ -66,7 +66,8 @@ typedef struct {
 } st_link_t;
 
 /* PPP compression/encryption (CCP) in one direction; the values of PPP_COMP_* */
-typedef enum { ST_COMP_NONE = 0, ST_COMP_DEFLATE, ST_COMP_MPPC, ST_COMP_MPPE = 4 } st_comp_t;
+typedef enum { ST_COMP_NONE = 0, ST_COMP_DEFLATE, ST_COMP_MPPC, ST_COMP_MPPE = 4,
+               ST_COMP_MPPC_MPPE /* compressed, then encrypted */ } st_comp_t;
 
 typedef enum {
     ST_PPP_DEAD = 0, ST_PPP_ESTABLISH, ST_PPP_AUTHENTICATE, ST_PPP_NETWORK,
@@ -84,7 +85,8 @@ typedef enum {
     ST_END_LOCAL,           /* daemon shut down or cleared the call */
     ST_END_ERROR,
     ST_END_RETRAIN_FAILED,  /* a retrain or rate renegotiation could not complete */
-    ST_END_OPERATOR         /* appended: hung up from the web page (POST /hangup) */
+    ST_END_OPERATOR,        /* appended: hung up from the web page (POST /hangup) */
+    ST_END_ENCRYPTION       /* appended: encryption was required and not agreed */
 } st_end_t;
 
 /* How a call ended at the telephone level, before or apart from what the

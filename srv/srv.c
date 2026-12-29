@@ -154,6 +154,11 @@ void srv_ppp_trace_text(int out, uint32_t ms, uint16_t proto, const uint8_t *pkt
         snprintf(buf + at, n - at, " ...");
 }
 
+int srv_ppp_comp(const ppp_counters_t *k, unsigned alg, int rx)
+{
+    return alg == PPP_COMP_MPPE && (k->mppe_mppc & (rx ? 2 : 1)) ? ST_COMP_MPPC_MPPE : (int)alg;
+}
+
 const char *srv_mppe_weak(const ppp_counters_t *k)
 {
     return k && k->mppe_keybits && k->mppe_v1 ? " (weak: MS-CHAPv1 keys)" : "";
@@ -212,9 +217,20 @@ static void tenths(char *b, size_t n, int v)
     snprintf(b, n, "%s%d.%d", v < 0 ? "-" : "", a / 10, a % 10);
 }
 
-int srv_tun_mtu(const cfg_t *c)
+/* the IP packet that fits an MRU on this port; not under 68, the least an
+ * IPv4 interface may have (RFC 791) */
+static int fit_mtu(const cfg_t *c, int mru)
 {
-    return c->mru - (c->auth != CFG_AUTH_NONE ? PPP_MPPE_OVERHEAD : 0);
+    int m = mru - (c->auth != CFG_AUTH_NONE ? PPP_MPPE_OVERHEAD : 0);
+    return m < 68 ? 68 : m;
+}
+
+int srv_tun_mtu(const cfg_t *c) { return fit_mtu(c, c->mru); }
+
+int srv_call_mtu(const srv_t *s)
+{
+    int peer = srv_ip_up(s) ? s->dce.ppp.peer_mru : PPP_MAX_MRU;
+    return fit_mtu(&s->cfg, peer < s->cfg.mru ? peer : s->cfg.mru);
 }
 
 const char *srv_retrain_whose(int cause)
@@ -1445,7 +1461,8 @@ static void refresh(srv_t *s)
     st->peer_ip = d->ip_up ? d->peer_ip : 0;
     st->local_ip = d->ip_up ? d->our_ip : 0;
     /* PPP compression: what is agreed now, and what went through it in this call */
-    st->ppp_comp_tx = (int)d->ppp_comp_tx; st->ppp_comp_rx = (int)d->ppp_comp_rx;
+    st->ppp_comp_tx = srv_ppp_comp(&d->ppp_counters, d->ppp_comp_tx, 0);
+    st->ppp_comp_rx = srv_ppp_comp(&d->ppp_counters, d->ppp_comp_rx, 1);
     st->comp_tx_in = d->ppp_counters.comp_tx_in; st->comp_tx_out = d->ppp_counters.comp_tx_out;
     st->comp_rx_in = d->ppp_counters.comp_rx_in; st->comp_rx_out = d->ppp_counters.comp_rx_out;
     /* MPPE's key length, and whether its keys came from MS-CHAP v1 (weak) */
@@ -1462,7 +1479,9 @@ st_end_t srv_end_of(const dce_status_t *d)
     case DCE_END_RETRAIN_FAILED: return ST_END_RETRAIN_FAILED;
     case DCE_END_AUTH_FAILED: return ST_END_AUTH_FAILED;
     case DCE_END_PEER_CLOSED: case DCE_END_V42_RELEASED: return ST_END_PPP_CLOSED;
-    case DCE_END_PPP_FAILED: return d->ppp_end == PPP_END_KEEPALIVE ? ST_END_ECHO_TIMEOUT : ST_END_ERROR;
+    case DCE_END_PPP_FAILED:
+        return d->ppp_end == PPP_END_KEEPALIVE ? ST_END_ECHO_TIMEOUT
+             : d->ppp_end == PPP_END_ENCRYPT_REQUIRED ? ST_END_ENCRYPTION : ST_END_ERROR;
     case DCE_END_LOCAL: return ST_END_LOCAL;
     case DCE_END_CLEARDOWN: return ST_END_CALLER_HANGUP;
     default: return ST_END_ERROR;
@@ -1492,7 +1511,11 @@ static void episode_end(srv_t *s)
         case TEL_END_DROP:  h.tel_result = ST_TEL_DROPPED; h.end = ST_END_LOCAL; break;
         case TEL_END_LIMIT: h.tel_result = ST_TEL_SESSION_LIMIT; h.end = ST_END_LOCAL; break;
         case TEL_END_IDLE:  h.tel_result = ST_TEL_IDLE; h.end = ST_END_LOCAL; break;
-        case TEL_END_CALLER: h.tel_result = ST_TEL_ANSWERED; h.end = ST_END_CALLER_HANGUP; break;
+        case TEL_END_CALLER:
+            /* refused for want of encryption, it may hang up before we do */
+            h.tel_result = ST_TEL_ANSWERED;
+            h.end = !s->fax_call && d->ppp_end == PPP_END_ENCRYPT_REQUIRED ? ST_END_ENCRYPTION : ST_END_CALLER_HANGUP;
+            break;
         default:
             h.tel_result = ST_TEL_ANSWERED;
             h.end = s->fax_call ? fax_end_of(s) : srv_end_of(d);

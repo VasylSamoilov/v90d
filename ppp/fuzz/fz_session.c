@@ -1,13 +1,14 @@
 /* Fuzz target: the PPP server's receive path from the modem (ppp_input_bytes),
- * and what it sends back, from five states of a session saved once at start:
+ * and what it sends back, from six states of a session saved once at start:
  *
  *   0  just after carrier: LCP to be negotiated
  *   1  authenticating with MS-CHAPv2 (the challenge is out)
  *   2  up, PAP, VJ both ways, Deflate both ways
  *   3  up, VJ, MPPC both ways
  *   4  up, VJ, MPPE (128-bit stateless keys put in by hand, as test_ccp does)
+ *   5  up, VJ, MPPC inside MPPE (128-bit, stateful)
  *
- * The input: a state number (first octet, modulo 5), then records of
+ * The input: a state number (first octet, modulo 6), then records of
  * [kind][length, 2 octets big-endian][that many octets]:
  *   kind % 5 == 0  a frame: FF 03 and the octets (protocol first), framed
  *                  with a good FCS
@@ -26,7 +27,7 @@
 
 #define OUR_IP  PPP_IP4(10, 0, 0, 1)
 #define PEER_IP PPP_IP4(10, 0, 0, 2)
-#define STATES  5
+#define STATES  6
 
 static ppp_t S;
 static ppp_t snap[STATES];
@@ -183,6 +184,7 @@ static void setup(void)
     static const uint8_t deflate[] = { 26, 4, (15 - 8) << 4 | 8, 0 };
     static const uint8_t mppc[] = { 18, 6, 0, 0, 0, 1 };
     static const uint8_t mppe[] = { 18, 6, 0x01, 0, 0, 0x40 };
+    static const uint8_t both[] = { 18, 6, 0, 0, 0, 0x41 };
     static const uint8_t lcp[] = { 5, 6, 0x11, 0x22, 0x33, 0x44 };
     ppp_config_t c;
 
@@ -215,6 +217,12 @@ static void setup(void)
     up(&c, 1, mppe, sizeof mppe);
     expect(4, PPP_COMP_MPPE, 1);
     snap[4] = S;
+
+    base(&c, PPP_AUTH_PAP);
+    c.comp = PPP_COMP_MPPC;
+    up(&c, 1, both, sizeof both);
+    expect(5, PPP_COMP_MPPE, 1);
+    snap[5] = S;
     ready = 1;
 }
 

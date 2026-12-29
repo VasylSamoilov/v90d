@@ -35,9 +35,12 @@ typedef struct {
     int      force;         /* PPP_MPPE_FORCE_* for the short keys */
     uint16_t coherency;     /* 12-bit count of the last packet sent / received */
     uint8_t  stateful;      /* this direction runs stateful (H bit clear) */
+    uint8_t  restart;       /* send: the next packet starts RC4 again */
     uint8_t  discard;       /* stateful receive: lost step, dropping until a
                                FLUSHED or flag packet (RFC 3078 8.2) */
     ppp_rc4_t rc4;          /* stateful: the running RC4 stream */
+    uint8_t  history;       /* stateful receive: a compression history goes with
+                               the stream (ppp_mppe_history) */
     uint16_t credit;        /* stateless receive: key changes that may be spent catching up
                                over lost packets (PPP_MPPE_CREDIT_*) */
     uint16_t late;          /* receive: packets dropped in a row as too far
@@ -62,8 +65,11 @@ typedef struct {
 /* How far ahead of the last received packet a count may be and still be
  * followed (one key change per step): less than half the 4096 counts, as in
  * the Linux kernel. A count at or behind the last one, or further ahead, is
- * a replay or a late packet and is dropped. */
+ * a replay or a late packet and is dropped. After PPP_MPPE_LATE_FOLLOW such
+ * packets in a row it is taken as a longer loss and followed: a modem line
+ * keeps the order of its packets. */
 #define PPP_MPPE_WINDOW 2047u
+#define PPP_MPPE_LATE_FOLLOW 16u
 /* A key change costs two SHA-1 blocks and an RC4 key set-up: a peer that
  * jumps the count ahead in every packet would make the loop do thousands
  * for each. Catching up over lost packets is paid for out of a credit that
@@ -72,7 +78,7 @@ typedef struct {
  * costs a few key changes a packet, and a jump the credit does not cover is
  * dropped (keys kept). */
 #define PPP_MPPE_CREDIT_STEP 8u
-#define PPP_MPPE_CREDIT_MAX  512u
+#define PPP_MPPE_CREDIT_MAX  64u
 
 /* Set both directions up from the server's master start keys (send/recv),
  * key length 8 or 16, with the short-key forcing (PPP_MPPE_FORCE_*). */
@@ -83,13 +89,11 @@ void ppp_mppe_begin(ppp_mppe_t *m, const uint8_t send_start[16], const uint8_t r
  * the initial key itself, as the Linux kernel does. */
 void ppp_mppe_stateful(ppp_mppe_t *m, int tx, int rx);
 
-/* The peer sent a CCP Reset-Request. Stateless: nothing to do (every packet
- * is FLUSHED). Stateful: the next packet goes out FLUSHED so the peer can
- * resynchronise. RFC 3078 8.2 restarts RC4 on the CURRENT key for that,
- * which would send the start of a keystream already used; instead the
- * count skips ahead to the next flag packet, which changes the key (the
- * skipped counts look like lost packets to the peer, who is already
- * waiting for a FLUSHED one). */
+/* The peer sent a CCP Reset-Request, or an MPPC packet went uncompressed
+ * (RFC 2118 section 3). Stateless: nothing to do (every packet
+ * is FLUSHED). Stateful (RFC 3078 8.2): the next packet has the next count
+ * and FLUSHED, and RC4 starts again from the current key, so that the start
+ * of its stream is used twice (section 9 there). */
 void ppp_mppe_tx_resync(ppp_mppe_t *m);
 
 /* Stateful receive: nonzero while out of step (a packet was lost; the peer
@@ -102,11 +106,9 @@ void ppp_mppe_rx_lost(ppp_mppe_t *m);
 void ppp_mppe_reset(ppp_mppe_t *m);
 /* Receive: how many packets in a row were dropped as outside the window
  * (PPP_MPPE_WINDOW) of the last one decrypted; 0 again after a packet that
- * decrypts, and after ppp_mppe_reset. Past the window neither mode can get
- * back in step (stateless would follow a count that may be a replay;
- * stateful's FLUSHED answer comes too late), and re-keying from the master
- * key would reuse the keystream: at PPP_MPPE_LATE_MAX the caller ends the
- * link. */
+ * decrypts, and after ppp_mppe_reset. A count further ahead is followed
+ * before PPP_MPPE_LATE_MAX is reached; one that stays the same is not, and
+ * there the caller ends the link. */
 unsigned ppp_mppe_rx_late(const ppp_mppe_t *m);
 #define PPP_MPPE_LATE_MAX 32u
 
@@ -114,6 +116,25 @@ unsigned ppp_mppe_rx_late(const ppp_mppe_t *m);
  * protocol and its payload). Writes the 2-octet MPPE header and the
  * ciphertext to out; returns the total length, or 0 if it does not fit. */
 size_t ppp_mppe_encrypt(ppp_mppe_t *m, const uint8_t *in, size_t len, uint8_t *out, size_t max);
+
+/* MPPC (RFC 2118) and MPPE in one packet. Both use the one header: MPPC's
+ * A, B and C bits stand in front of the count, and A (FLUSHED) says that
+ * the history and RC4 both start afresh.
+ *
+ * ppp_mppe_tx_fresh: nonzero when the next packet will carry FLUSHED, as
+ * every stateless one, every flag packet and the one after
+ * ppp_mppe_tx_resync does;
+ * MPPC's history must be initialised before that packet is compressed.
+ * ppp_mppe_encrypt_bits: ppp_mppe_encrypt with those bits for the header.
+ * It sets the A bit itself, so bits has B and C at most; `in` may be
+ * out + 2. */
+int ppp_mppe_tx_fresh(const ppp_mppe_t *m);
+size_t ppp_mppe_encrypt_bits(ppp_mppe_t *m, unsigned bits, const uint8_t *in, size_t len,
+                             uint8_t *out, size_t max);
+/* Receive with MPPC inside, after ppp_mppe_begin. Out of step, only a FLUSHED
+ * packet helps then: a flag packet has a new key, but what it was compressed
+ * against is lost. */
+void ppp_mppe_history(ppp_mppe_t *m);
 
 /* Decrypt one received MPPE datagram (2-octet header then ciphertext).
  * Writes the plaintext to out; returns its length, or -1 on a bad header, a

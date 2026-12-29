@@ -16,6 +16,8 @@ int tun_open(const char *name, uint32_t local, uint32_t peer, int mtu);
  * would (a child between fork and exec still holds the old descriptor).
  * 0, or -1 with errno. */
 int tun_readdress(const char *name, uint32_t local, uint32_t peer, int mtu);
+/* Another MTU for it, in place. 0, or -1 with errno. */
+int tun_set_mtu(const char *name, int mtu);
 /* Without a TUN driver (/dev/net/tun missing: the OBi200's Linux 2.6.30)
  * tun_open makes the device the PPP way: the kernel's PPP unit pppN over an
  * asynchronous PPP channel on a pseudo-terminal, `name` then being "ppp"
@@ -39,7 +41,7 @@ void    tun_flush(int fd);
  * (EAGAIN: not one octet of it went, or a rest still waits; nothing of it
  * is kept). tun_tail_flush: the rest written as far as fd takes it; 0 when
  * none is left, 1 while some waits, -1 with errno (the rest dropped). */
-#define TUN_TAIL_MAX (2 * 1506 + 8)     /* a whole frame, every octet escaped (ppp_hdlc.h) */
+#define TUN_TAIL_MAX (2 * 1516 + 8)     /* a whole frame, every octet escaped (ppp_hdlc.h) */
 typedef struct { uint8_t buf[TUN_TAIL_MAX]; size_t n, off; } tun_tail_t;
 ssize_t tun_tail_write(tun_tail_t *t, int fd, const uint8_t *f, size_t n);
 int     tun_tail_flush(tun_tail_t *t, int fd);

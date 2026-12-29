@@ -11,6 +11,8 @@ static void dir_begin(ppp_mppe_dir_t *d, const uint8_t *start, size_t keylen, in
     d->coherency = PPP_MPPE_COUNT;      /* so that the first packet is number 0 */
     d->stateful = 0;
     d->discard = 0;
+    d->history = 0;
+    d->restart = 0;
     d->credit = PPP_MPPE_CREDIT_MAX;
 }
 
@@ -32,14 +34,19 @@ void ppp_mppe_stateful(ppp_mppe_t *m, int tx, int rx)
     if (rx) dir_stateful(&m->rx);
 }
 
+int ppp_mppe_tx_fresh(const ppp_mppe_t *m)
+{
+    return !m->tx.stateful || m->tx.restart || is_flag((m->tx.coherency + 1u) & PPP_MPPE_COUNT);
+}
+
+void ppp_mppe_history(ppp_mppe_t *m)
+{
+    m->rx.history = 1;
+}
+
 void ppp_mppe_tx_resync(ppp_mppe_t *m)
 {
-    unsigned next = (m->tx.coherency + 1u) & PPP_MPPE_COUNT;
-
-    if (!m->tx.stateful || is_flag(next))
-        return;
-    /* the packet after this count is the next flag packet */
-    m->tx.coherency = (uint16_t)(((next | 0xffu) - 1u) & PPP_MPPE_COUNT);
+    m->tx.restart = m->tx.stateful;
 }
 
 int ppp_mppe_rx_out_of_step(const ppp_mppe_t *m)
@@ -73,6 +80,12 @@ unsigned ppp_mppe_rx_late(const ppp_mppe_t *m)
 
 size_t ppp_mppe_encrypt(ppp_mppe_t *m, const uint8_t *in, size_t len, uint8_t *out, size_t max)
 {
+    return ppp_mppe_encrypt_bits(m, 0, in, len, out, max);
+}
+
+size_t ppp_mppe_encrypt_bits(ppp_mppe_t *m, unsigned bits, const uint8_t *in, size_t len,
+                             uint8_t *out, size_t max)
+{
     ppp_rc4_t r;
     uint16_t hdr;
 
@@ -84,11 +97,13 @@ size_t ppp_mppe_encrypt(ppp_mppe_t *m, const uint8_t *in, size_t len, uint8_t *o
          * that either way, the Linux kernel wants it) */
         unsigned c = (m->tx.coherency + 1u) & PPP_MPPE_COUNT;
         m->tx.coherency = (uint16_t)c;
-        hdr = (uint16_t)(PPP_MPPE_ENCRYPT | c);
-        if (is_flag(c)) {
+        hdr = (uint16_t)(PPP_MPPE_ENCRYPT | bits | c);
+        if (is_flag(c))
             ppp_mppe_change_key(m->tx.start, m->tx.session, m->tx.keylen, m->tx.force);
+        if (is_flag(c) || m->tx.restart) {
             ppp_rc4_init(&m->tx.rc4, m->tx.session, m->tx.keylen);
             hdr |= PPP_MPPE_FLUSHED;
+            m->tx.restart = 0;
         }
         out[0] = (uint8_t)(hdr >> 8);
         out[1] = (uint8_t)hdr;
@@ -99,7 +114,7 @@ size_t ppp_mppe_encrypt(ppp_mppe_t *m, const uint8_t *in, size_t len, uint8_t *o
     m->tx.coherency = (uint16_t)((m->tx.coherency + 1) & PPP_MPPE_COUNT);
     ppp_mppe_change_key(m->tx.start, m->tx.session, m->tx.keylen, m->tx.force);
     ppp_rc4_init(&r, m->tx.session, m->tx.keylen);
-    hdr = (uint16_t)(PPP_MPPE_FLUSHED | PPP_MPPE_ENCRYPT | m->tx.coherency);
+    hdr = (uint16_t)(PPP_MPPE_FLUSHED | PPP_MPPE_ENCRYPT | bits | m->tx.coherency);
     out[0] = (uint8_t)(hdr >> 8);
     out[1] = (uint8_t)hdr;
     ppp_rc4(&r, in, out + 2, len);
@@ -123,11 +138,11 @@ static int decrypt_stateful(ppp_mppe_dir_t *d, uint16_t hdr, const uint8_t *in, 
         } else if (flushed) {
             ppp_rc4_init(&d->rc4, d->session, d->keylen);
         }
-    } else if (ahead == 0 || ahead > PPP_MPPE_WINDOW) {
+    } else if (ahead == 0 || (ahead > PPP_MPPE_WINDOW && d->late < PPP_MPPE_LATE_FOLLOW)) {
         /* a replay or a late packet: dropped, nothing changes */
         if (d->late < 0xffffu) d->late++;
         return -1;
-    } else if (!flushed && !is_flag(count)) {
+    } else if (!flushed && (d->history || !is_flag(count))) {
         /* a packet was lost and this one cannot be decrypted: out of step
          * until the peer starts afresh (the caller sends a Reset-Request) */
         d->discard = 1;
@@ -168,7 +183,7 @@ int ppp_mppe_decrypt(ppp_mppe_t *m, const uint8_t *in, size_t len, uint8_t *out,
      * packets are stepped over. Zero steps is a replay, more than the window
      * a late packet (or a desync we will not follow): dropped, keys kept. */
     steps = (unsigned)((count - m->rx.coherency) & PPP_MPPE_COUNT);
-    if (steps == 0 || steps > PPP_MPPE_WINDOW) {
+    if (steps == 0 || (steps > PPP_MPPE_WINDOW && m->rx.late < PPP_MPPE_LATE_FOLLOW)) {
         if (m->rx.late < 0xffffu) m->rx.late++;
         return -1;
     }
