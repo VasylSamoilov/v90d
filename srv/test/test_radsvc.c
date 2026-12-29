@@ -292,6 +292,32 @@ static void test_calls(void)
     CHECK(memcmp(C.ppp.auth_msg, "S=", 2) == 0);
     hang_up();
 
+    /* 6a. an accept for a service other than PPP (RFC 2865 5.6) is a
+     * reject: a login meant for a router's console does not get PPP, and the
+     * local list is asked as after any reject */
+    {
+        static const int types[] = { 1, 4, 6, 258, 2 };
+        char want[80];
+        unsigned i;
+        for (i = 0; i < sizeof types / sizeof types[0]; i++) {
+            F.service = types[i];
+            log_n = 0; logbuf[0] = 0;
+            ms = call(PPPC_AUTH_CHAP, "zed", "elsewhere");
+            if (types[i] == 2) {
+                CHECK(ms > 0);
+                CHECK(!logged("Service-Type"));
+            } else {
+                CHECK_EQ_I(ms, -1);
+                snprintf(want, sizeof want, types[i] > 255 ? "with an unknown Service-Type" : "with Service-Type %d", types[i]);
+                CHECK(logged(want));
+                CHECK(logged("(CHAP): RADIUS rejected, local list rejected\n"));
+            }
+            hang_up();
+            CHECK_EQ_I(last_login(), types[i] == 2 ? ST_LOGIN_RADIUS_OK : ST_LOGIN_REJECT_LOCAL_BAD);
+        }
+        F.service = 0;
+    }
+
     /* 7. RADIUS turned off: the server is not asked */
     c.radius_on = 0;
     srv_reconfigure(&S, &c);
@@ -331,11 +357,12 @@ static void test_calls(void)
         c.services[0].mode = CFG_SVC_RADIUS;
         F.users = numbers; F.n_users = 1;
         srv_reconfigure(&S, &c); radsvc_apply(&c);
-        for (i = 0; i < 5; i++) {
+        for (i = 0; i < 8; i++) {
             F.mode = i == 3 ? RADSRV_REJECT : i == 4 ? RADSRV_SILENT : RADSRV_ANSWER;
             F.tunnel = i < 3 ? i : 0;
+            F.service = i == 5 ? 6 : i == 6 ? 2 : i == 7 ? 10 : 0;     /* Administrative; Framed; Call Check */
             hook = 1; run_ms(400); dial("5554444"); run_ms(5500);
-            CHECK_EQ_I(S.tel.state, i < 2 ? TEL_ANSWERED : TEL_BUSY);
+            CHECK_EQ_I(S.tel.state, i < 2 || i > 5 ? TEL_ANSWERED : TEL_BUSY);
             v = radsrv_attr(F.last, F.last_n, 6, 0, &vl); CHECK(v && vl == 4 && v[3] == 10);
             if (i == 1) {
                 CHECK_EQ_I(S.link, SRV_LINK_L2TP);
@@ -348,11 +375,17 @@ static void test_calls(void)
         {
             static const radsrv_user_t remote[] = { { "5554444", "" }, { "remote", "sample" } };
             F.users = remote; F.n_users = 2;
-            F.mode = RADSRV_ANSWER; F.tunnel = 3;
+            F.mode = RADSRV_ANSWER; F.tunnel = 3; F.service = 0;
             CHECK_EQ_I(call_number("5554444", PPPC_AUTH_CHAP, "remote", "sample"), -2);
             CHECK(S.dce.raw && S.cfg.lns == 0xc000022cu && !srv_ip_up(&S));
             hang_up();
             CHECK(!S.cfg.lns && !S.cfg.tunnel_secret[0]);
+            /* the same accept for another service opens no tunnel */
+            F.login_service = 6;
+            CHECK_EQ_I(call_number("5554444", PPPC_AUTH_CHAP, "remote", "sample"), -1);
+            CHECK(!S.cfg.lns);
+            hang_up();
+            F.login_service = 0;
         }
         F.mode = RADSRV_ANSWER; F.tunnel = 0;
         strcpy(c.realm, "example.net"); c.lns = 0xc0000202u;

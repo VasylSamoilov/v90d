@@ -65,6 +65,8 @@ typedef struct {
     char     password[RADIUS_SECRET_MAX + 1];
     int      verdict;            /* RADIUS_* */
     int      code;               /* the reply's code, 0 when none came */
+    int      service;            /* with an accept: its Service-Type (RFC 2865 5.6),
+                                    0 = none, -1 = above 255 or malformed */
     int      no_success;         /* an MS-CHAPv2 Access-Accept without a usable
                                     MS-CHAP2-Success: counted as a reject */
     int      tries;              /* requests sent for this login */

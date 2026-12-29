@@ -148,7 +148,8 @@ webtv_server = redialed
 # off (default) or on: each PPP login (PAP, CHAP, MS-CHAP v1 and v2) is put
 # to a RADIUS server first. Accepted there: the caller is in. Rejected
 # there, or no answer within timeout x tries seconds: the users above
-# decide, so a user listed in [ppp] can always log in.
+# decide, so a user listed in [ppp] can always log in. An accept for a
+# service other than PPP (a Service-Type that is not Framed) is a reject.
 enabled = off
 # the server's IPv4 address (none: no server), its port, and the shared
 # secret (as its clients.conf has it for this box)

@@ -224,7 +224,9 @@ and v2) is put to the RADIUS server first, as an Access-Request over UDP
 (`srv/radius.h`). When the server accepts, the caller is in, with MS-CHAP's
 answer and MPPE keys from the server. When it rejects, or does not answer
 within `timeout` x `tries` seconds, the `user` list decides, so a user listed
-there can always log in. A WebTV port's built-in login is never sent. The
+there can always log in. An accept with a Service-Type other than Framed (2)
+counts as a reject (RFC 2865 5.6); one without a Service-Type is taken.
+A WebTV port's built-in login is never sent. The
 `secret` is written like a user secret and redacted in a dump like the
 admin password (`<redacted>`, which does not load; an empty one is `""`).
 Every answer must carry a right Message-Authenticator, checked first, unless
@@ -497,7 +499,8 @@ dedicated L2TP number.
 A `radius` row requests a call check before answering. Enable RADIUS and
 require Message-Authenticator. The request uses Service-Type Call-Check,
 the dialed digits as User-Name and Called-Station-Id, and an empty password.
-A rejection, timeout or invalid tunnel selection returns busy. An accept
+A rejection, timeout or invalid tunnel selection returns busy, and so does an
+accept with a Service-Type other than Framed (2) or Call Check (10). An accept
 without tunnel attributes continues with local PPP. On these rows a
 subsequent login accept can also select a tunnel.
 

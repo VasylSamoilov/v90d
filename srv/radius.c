@@ -373,6 +373,10 @@ int radius_reply(const uint8_t *pkt, size_t n, const uint8_t *req,
     for (at = 20; at < len; at += pkt[at + 1]) {
         const uint8_t *a = pkt + at;
         size_t al = a[1], k;
+        if (a[0] == A_SERVICE_TYPE && (r->service == 0 || r->service == 2)) {
+            /* of several the one that is not Framed (2) counts */
+            r->service = al == 6 && !a[2] && !a[3] && !a[4] && a[5] ? a[5] : -1;
+        }
         if (a[0] != A_VENDOR_SPECIFIC || al < 2 + 4 + 2) continue;
         if ((((uint32_t)a[2] << 24) | ((uint32_t)a[3] << 16) | ((uint32_t)a[4] << 8) | a[5]) != MS_VENDOR)
             continue;

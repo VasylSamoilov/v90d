@@ -27,6 +27,8 @@ typedef struct {
     int      no_ma;             /* answer without a Message-Authenticator */
     int      no_keys;           /* accept MS-CHAP without the MPPE keys */
     int      no_success;        /* accept MS-CHAPv2 without MS-CHAP2-Success */
+    int      service;           /* above 0: the Service-Type of an accept */
+    int      login_service;     /* the same, for a login only (not a Call Check) */
     int      seen, answered, bad_ma;
     uint8_t  last[RADIUS_MAX]; size_t last_n;   /* the last request read */
 } radsrv_t;
@@ -153,6 +155,12 @@ static size_t radsrv_answer(radsrv_t *f, const uint8_t *req, size_t n, uint8_t *
         uint8_t s[32];
         radius_hide(v1keys, 24, sk, sl, req + 4, s);
         radsrv_put_ms(o, &on, 12, s, 32);
+    }
+    v = radsrv_attr(req, n, 6, 0, &vl);
+    i = f->login_service && v && vl == 4 && v[3] == 2 ? f->login_service : f->service;
+    if (ok && i > 0) {
+        uint8_t t[4] = { 0, 0, (uint8_t)(i >> 8), (uint8_t)i };
+        radsrv_put(o, &on, 6, t, 4);
     }
     v = radsrv_attr(req, n, 6, 0, &vl);
     if (ok && f->tunnel && (f->tunnel != 3 || (v && vl == 4 && v[3] == 2))) {

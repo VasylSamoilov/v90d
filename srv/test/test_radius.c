@@ -678,8 +678,41 @@ static void test_tunnel_wipe(void)
     }
 }
 
+/* the Service-Type of an accept (RFC 2865 5.6) */
+static void test_service(void)
+{
+    static const struct { uint8_t a[12]; size_t n; int want; } t[] = {
+        { { 18, 3, 'x' }, 3, 0 },                           /* none */
+        { { 6, 6, 0, 0, 0, 2 }, 6, 2 },
+        { { 6, 6, 0, 0, 0, 6 }, 6, 6 },
+        { { 6, 6, 0, 0, 1, 2 }, 6, -1 },                    /* 258 is not 2 */
+        { { 6, 6, 0, 0, 0, 0 }, 6, -1 },                    /* 0 is no type */
+        { { 6, 5, 0, 0, 2 }, 5, -1 },                       /* three octets */
+        { { 6, 6, 0, 0, 0, 6, 6, 6, 0, 0, 0, 2 }, 12, 6 },  /* two: the one we have not is not hidden */
+        { { 6, 6, 0, 0, 0, 2, 6, 6, 0, 0, 0, 6 }, 12, 6 },
+    };
+    uint8_t ra[16], req[RADIUS_REQ_MAX], rep[RADIUS_MAX];
+    ppp_login_t l;
+    radius_result_t r;
+    size_t n, m, i;
+
+    for (i = 0; i < 16; i++) ra[i] = (uint8_t)(i + 3);
+    memset(&l, 0, sizeof l);
+    l.method = PPP_AUTH_PAP; l.user = (const uint8_t *)"nemo"; l.ulen = 4;
+    l.value = (const uint8_t *)"arctangent"; l.vlen = 10;
+    n = mk_req(req, &l, 9, ra, NULL);
+    CHECK(n > 0);
+    for (i = 0; i < sizeof t / sizeof t[0]; i++) {
+        m = seal_reply(rep, 2, req, t[i].a, t[i].n, 1);
+        CHECK_EQ_I(radius_reply(rep, m, req, SECRET, SL, PPP_AUTH_PAP, 0, 1, &r), 0);
+        CHECK_EQ_I(r.verdict, RADIUS_ACCEPT);
+        CHECK_EQ_I(r.service, t[i].want);
+    }
+}
+
 int main(void)
 {
+    test_service();
     test_hmac();
     test_rfc2865();
     test_salt();

@@ -381,6 +381,12 @@ listed there can always log in, server or no server. With RADIUS on, the
 list may be empty. The line never waits for the server: other calls and
 the pages go on while it thinks.
 
+An accept may name the service it is for (Service-Type). Only PPP is given:
+Framed-User and no Service-Type at all are taken; an accept for anything
+else (Login-User, Administrative-User and so on) counts as a reject, as RFC
+2865 asks, and the log says so. A `radius` number's check before the answer
+may also be accepted with Call-Check.
+
 All four logins work through it: PAP (User-Password), CHAP-MD5
 (CHAP-Password and CHAP-Challenge), MS-CHAP v1 and MS-CHAPv2 (Microsoft's
 attributes of RFC 2548). For MS-CHAPv2 the server's MS-CHAP2-Success is
