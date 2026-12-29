@@ -199,9 +199,12 @@ void comp_input(ppp_bundle_t *b, const uint8_t *info, size_t n)
 
 /* With a compressor on: the packet must wait, whatever it is, because the
  * allowance is used up or more than the bound waits (ppp.h,
- * ppp_set_comp_queue). */
-static int comp_held(const ppp_bundle_t *b)
+ * ppp_set_comp_queue); with multilink headers, on every link. 4: the
+ * most that a packet which does not shrink grows by. */
+static int comp_held(const ppp_bundle_t *b, size_t len)
 {
+    if (b->mp.tx_on || bundle_cuts(b, len + 4))
+        return b->comp_credit <= 0 || !mp_room(b, len + 8);
     return b->comp_credit <= 0 ||
            (b->link->comp_queue && b->link->tx_tail - b->link->tx_head > b->link->comp_queue);
 }
@@ -220,7 +223,7 @@ static int send_compressed(ppp_bundle_t *b, uint16_t proto, const uint8_t *pkt, 
     int r;
 
     /* (the allowance and the queue bound: comp_held, by the caller) */
-    if (PPP_TX_BUF - (b->link->tx_tail - b->link->tx_head) < need)
+    if (!b->mp.tx_on && PPP_TX_BUF - (b->link->tx_tail - b->link->tx_head) < need)
         return PPP_ERR_FULL;
     b->comp_credit -= (int32_t)len;
 
@@ -254,7 +257,7 @@ static int send_compressed(ppp_bundle_t *b, uint16_t proto, const uint8_t *pkt, 
          * again for it from the current key (RFC 3078 section 3) */
         if (b->tx_mppc && !(bits & PPP_MPPC_COMPRESSED))
             ppp_mppe_tx_resync(&b->mppe);
-        r = tx_frame(b->link, PPP_PROTO_COMP, b->cbuf_tx, 2, b->cbuf_tx + 2, en - 2, NULL, 0, PPP_TX_RESERVE);
+        r = bundle_frame(b, PPP_PROTO_COMP, b->cbuf_tx, 2, b->cbuf_tx + 2, en - 2, PPP_TX_RESERVE);
         sent = en;
     } else if (b->tx_alg == PPP_COMP_DEFLATE) {
         /* RFC 1979 2.1: the Protocol field in one octet, then the packet.
@@ -269,10 +272,10 @@ static int send_compressed(ppp_bundle_t *b, uint16_t proto, const uint8_t *pkt, 
          * peer's MRU, since the packet itself does */
         cn = ppp_deflate_compress(&b->cenc.d, proto1, 1, pkt, len, b->cbuf_tx, len > 3 ? len - 3 : 0);
         if (cn) {
-            r = tx_frame(b->link, PPP_PROTO_COMP, h, 2, b->cbuf_tx, cn, NULL, 0, PPP_TX_RESERVE);
+            r = bundle_frame(b, PPP_PROTO_COMP, h, 2, b->cbuf_tx, cn, PPP_TX_RESERVE);
             sent = cn + 2;
         } else {
-            r = tx_frame(b->link, proto, NULL, 0, pkt, len, NULL, 0, PPP_TX_RESERVE);
+            r = bundle_frame(b, proto, NULL, 0, pkt, len, PPP_TX_RESERVE);
             sent = len;
             b->cnt.comp_tx_native++;
         }
@@ -285,27 +288,27 @@ static int send_compressed(ppp_bundle_t *b, uint16_t proto, const uint8_t *pkt, 
         size_t max = len + 1;
         unsigned bits;
 
-        if (max > (size_t)b->link->peer_mru - 2)
-            max = (size_t)b->link->peer_mru - 2;
+        if (max > (size_t)bundle_mru(b) - 2)
+            max = (size_t)bundle_mru(b) - 2;
         cn = ppp_mppc_compress(&b->cenc.m, proto2, 2, pkt, len, b->cbuf_tx, max, &bits);
         h[0] = (uint8_t)((bits | b->tx_seq) >> 8);
         h[1] = (uint8_t)b->tx_seq;
         if (cn) {
-            r = tx_frame(b->link, PPP_PROTO_COMP, h, 2, b->cbuf_tx, cn, NULL, 0, PPP_TX_RESERVE);
+            r = bundle_frame(b, PPP_PROTO_COMP, h, 2, b->cbuf_tx, cn, PPP_TX_RESERVE);
             sent = cn + 2;
             b->tx_seq = (b->tx_seq + 1) & PPP_MPPC_COUNT_MASK;
-        } else if (len + 4 <= b->link->peer_mru) {
+        } else if (len + 4 <= bundle_mru(b)) {
             /* "the original data is sent as an uncompressed MPPC packet" */
             h[2] = proto2[0];
             h[3] = proto2[1];
-            r = tx_frame(b->link, PPP_PROTO_COMP, h, 4, pkt, len, NULL, 0, PPP_TX_RESERVE);
+            r = bundle_frame(b, PPP_PROTO_COMP, h, 4, pkt, len, PPP_TX_RESERVE);
             sent = len + 4;
             b->tx_seq = (b->tx_seq + 1) & PPP_MPPC_COUNT_MASK;
             b->cnt.comp_tx_native++;
         } else {
             /* that would be longer than the peer's MRU: in its standard
              * form (RFC 1962 2.1), which MPPC does not count */
-            r = tx_frame(b->link, proto, NULL, 0, pkt, len, NULL, 0, PPP_TX_RESERVE);
+            r = bundle_frame(b, proto, NULL, 0, pkt, len, PPP_TX_RESERVE);
             sent = len;
             b->cnt.comp_tx_native++;
         }
@@ -382,7 +385,7 @@ int ppp_mss_clamp(uint8_t *ip, size_t len, unsigned mss)
 unsigned ppp_link_mss(const ppp_t *p)
 {
     const ppp_bundle_t *b = p->b;
-    unsigned m = p->peer_mru < p->mru ? p->peer_mru : p->mru;
+    unsigned ours = b->mp.mrru ? p->w_mrru : p->mru, m = bundle_mru(b) < ours ? bundle_mru(b) : ours;
     /* the header and the Protocol field of a packet that does not shrink;
      * MPPC's are as long as MPPE's */
     if (b->tx_alg == PPP_COMP_MPPE || b->rx_alg == PPP_COMP_MPPE ||
@@ -415,12 +418,12 @@ int ppp_send_ip(ppp_t *p, const uint8_t *pkt, size_t len)
      * until MPPE is up (IPCP can open before CCP does) */
     if (mppe_hold(b) && b->tx_alg != PPP_COMP_MPPE)
         return PPP_ERR_DOWN;
-    if (len > b->link->peer_mru) {
+    if (len > bundle_mru(b)) {
         b->cnt.tx_too_big++;
         return PPP_ERR_SIZE;
     }
     /* MPPE has no native form to fall back on: the whole frame must fit */
-    if (b->tx_alg == PPP_COMP_MPPE && len + PPP_MPPE_OVERHEAD > b->link->peer_mru) {
+    if (b->tx_alg == PPP_COMP_MPPE && len + PPP_MPPE_OVERHEAD > bundle_mru(b)) {
         b->cnt.tx_too_big++;
         return PPP_ERR_SIZE;
     }
@@ -434,7 +437,7 @@ int ppp_send_ip(ppp_t *p, const uint8_t *pkt, size_t len)
         int r;
         /* what keeps a packet back with a compressor on, whatever VJ makes
          * of it: no VJ work for a packet that cannot go now */
-        if (b->tx_alg != PPP_COMP_NONE && len > 0 && comp_held(b))
+        if (b->tx_alg != PPP_COMP_NONE && len > 0 && comp_held(b, len))
             return PPP_ERR_FULL;
         if (b->vj.tx_slots && len > 0) {
             /* the slots change only once the packet is surely sent: room
@@ -446,7 +449,7 @@ int ppp_send_ip(ppp_t *p, const uint8_t *pkt, size_t len)
             else d = b->vjbuf;
             /* LCP, IPCP and CCP packets never come this way: only IP is compressed */
             r = b->tx_alg != PPP_COMP_NONE ? send_compressed(b, proto, d, n)
-                : tx_frame(b->link, proto, NULL, 0, d, n, NULL, 0, PPP_TX_RESERVE) != 0 ? PPP_ERR_FULL : 0;
+                : bundle_frame(b, proto, NULL, 0, d, n, PPP_TX_RESERVE) != 0 ? PPP_ERR_FULL : 0;
             if (r != 0)
                 return r;
             ppp_vj_compress_commit(&b->vj, &pend, pkt);
@@ -457,7 +460,7 @@ int ppp_send_ip(ppp_t *p, const uint8_t *pkt, size_t len)
         }
         if (b->tx_alg != PPP_COMP_NONE && len > 0)
             return send_compressed(b, proto, d, n);
-        if (tx_frame(b->link, proto, NULL, 0, d, n, NULL, 0, PPP_TX_RESERVE) != 0)
+        if (bundle_frame(b, proto, NULL, 0, d, n, PPP_TX_RESERVE) != 0)
             return PPP_ERR_FULL;
         b->cnt.tx_ip++;
         return 0;

@@ -167,6 +167,11 @@ static void trace(ppp_t *p, int out, uint16_t proto, const uint8_t *h, size_t hn
     p->cfg.trace(p->cfg.ctx, out, p->uptime_ms, proto, buf, n, len);
 }
 
+void trace_rx(ppp_t *p, uint16_t proto, const uint8_t *info, size_t n)
+{
+    trace(p, 0, proto, info, n, NULL, 0, NULL, 0);
+}
+
 /* Frame one packet into the transmit buffer. The information field is
  * h + a + b. Returns 0, or -1 if there is no room (leaving `reserve`
  * octets untouched). */
@@ -439,6 +444,12 @@ void network_start(ppp_t *p)
         request_close(p, PPP_END_ENCRYPT_REQUIRED);
         return;
     }
+    if (bundle_join(p))
+        return;
+    b->mp.mrru = p->mp_mrru;
+    p->mp_last = 0xffffff;      /* the number before the first, 0 */
+    p->mp_stalled = 0;
+    p->mp_hold_ms = 0;
     bundle_login(b, p);
     set_phase(p, PPP_PHASE_NETWORK);
     ppp_fsm_open(&b->ipcp);
@@ -478,6 +489,7 @@ void network_stop(ppp_bundle_t *b)
     b->peer_ip = 0;
     ppp_fsm_down(&b->ccp);
     ppp_fsm_close(&b->ccp);
+    mp_end(b);
     b->ccp_wait_ms = 0;         /* a wait for the caller's CCP request ends too */
 }
 
@@ -501,7 +513,6 @@ void protocol_reject(ppp_t *p, uint16_t proto,
 
 static void handle_frame(ppp_t *p)
 {
-    ppp_bundle_t *b = p->b;
     const uint8_t *info;
     uint16_t proto;
     size_t off, n;
@@ -513,7 +524,7 @@ static void handle_frame(ppp_t *p)
     }
     info = p->rx.buf + off;
     n = p->rx.len - off;
-    trace(p, 0, proto, info, n, NULL, 0, NULL, 0);
+    trace_rx(p, proto, info, n);
 
     /* any frame from the caller shows it is there: the keepalive counts only
      * echoes nobody else answered (a WebTV box answers no Echo-Request, and
@@ -576,6 +587,17 @@ static void handle_frame(ppp_t *p)
         p->cnt.rx_discards++;
         return;
     }
+    if (proto == PPP_PROTO_MP && p->mp_rx)
+        mp_input(p, info, n);
+    else
+        bundle_input(p, proto, info, n);
+}
+
+/* A packet for p's bundle, as it came on p or out of its fragments. */
+void bundle_input(ppp_t *p, uint16_t proto, const uint8_t *info, size_t n)
+{
+    ppp_bundle_t *b = p->b;
+
     /* RFC 1979 section 2, "Data Expansion": with Deflate, a packet that
      * arrives in its native form was sent that way because it did not
      * shrink. It still went through the peer's compressor, so it goes
@@ -665,6 +687,19 @@ static void fsm_setup(const ppp_config_t *c, ppp_fsm_t *f, const ppp_fsm_ops_t *
     f->max_failure = c->max_failure;
 }
 
+/* p's own bundle, with p its only link */
+void bundle_init(ppp_t *p)
+{
+    ppp_bundle_t *b = &p->own;
+
+    p->b = b;
+    b->link = b->links[0] = p;
+    b->n_links = 1;
+    b->cfg = p->cfg;
+    fsm_setup(&b->cfg, &b->ipcp, &ipcp_ops, b, b->scratch, sizeof b->scratch);
+    fsm_setup(&b->cfg, &b->ccp, &ccp_ops, b, b->scratch, sizeof b->scratch);
+}
+
 void ppp_init(ppp_t *p, const ppp_config_t *cfg)
 {
     memset(p, 0, sizeof *p);
@@ -673,7 +708,6 @@ void ppp_init(ppp_t *p, const ppp_config_t *cfg)
 
 void ppp_init_zeroed(ppp_t *p, const ppp_config_t *cfg)
 {
-    ppp_bundle_t *b = &p->own;
     uint8_t seed[4];
 
     p->cfg = *cfg;
@@ -692,12 +726,8 @@ void ppp_init_zeroed(ppp_t *p, const ppp_config_t *cfg)
     /* no larger than the decompressor's window (ppp_deflate.h) */
     if (p->cfg.deflate_wbits < PPP_DEFLATE_MIN_WBITS || p->cfg.deflate_wbits > PPP_DEFLATE_RX_MAX_WBITS)
         p->cfg.deflate_wbits = PPP_DEFLATE_RX_MAX_WBITS;
-    p->b = b;
-    b->link = p;
-    b->cfg = p->cfg;
+    bundle_init(p);
     fsm_setup(&p->cfg, &p->lcp, &lcp_ops, p, p->scratch, sizeof p->scratch);
-    fsm_setup(&b->cfg, &b->ipcp, &ipcp_ops, b, b->scratch, sizeof b->scratch);
-    fsm_setup(&b->cfg, &b->ccp, &ccp_ops, b, b->scratch, sizeof b->scratch);
     ppp_hdlc_rx_init(&p->rx, PPP_HDLC_BUF);
     p->peer_mru = PPP_MAX_MRU;
     p->tx_accm = 0xffffffffu;
@@ -716,9 +746,13 @@ void ppp_set_timers(ppp_t *p, uint32_t restart_ms, uint32_t comp_reset_ms)
 {
     ppp_bundle_t *b = p->b;
 
-    p->cfg.restart_ms = b->cfg.restart_ms = restart_ms ? restart_ms : 3000;
-    p->cfg.comp_reset_ms = b->cfg.comp_reset_ms = comp_reset_ms;
-    p->lcp.restart_ms = b->ipcp.restart_ms = b->ccp.restart_ms = p->cfg.restart_ms;
+    p->cfg.restart_ms = p->lcp.restart_ms = restart_ms ? restart_ms : 3000;
+    p->cfg.comp_reset_ms = comp_reset_ms;
+    if (b->link != p)
+        return;                 /* its packets go out on the other link */
+    b->cfg.restart_ms = p->cfg.restart_ms;
+    b->cfg.comp_reset_ms = comp_reset_ms;
+    b->ipcp.restart_ms = b->ccp.restart_ms = p->cfg.restart_ms;
 }
 
 void ppp_lower_up(ppp_t *p)
@@ -731,6 +765,7 @@ void ppp_lower_up(ppp_t *p)
     p->rx.rx_accm = p->cfg.accm;    /* see lcp_down */
     memset(&p->cnt, 0, sizeof p->cnt);
     memset(&p->b->cnt, 0, sizeof p->b->cnt);
+    p->older_ms = 0;
     p->tx_head = p->tx_tail = 0;
     p->end_reason = PPP_END_NONE;
     p->pending_close = PPP_END_NONE;
@@ -755,7 +790,8 @@ void ppp_lower_down(ppp_t *p)
     if (p->phase != PPP_PHASE_DEAD)
         set_end(p, PPP_END_LOWER_DOWN);
     ppp_fsm_down(&p->lcp);        /* This-Layer-Down if it was Opened */
-    network_stop(p->b);
+    if (!bundle_leave(p))
+        network_stop(p->b);
     ppp_fsm_close(&p->lcp);       /* settle in Initial */
     p->lcp_wait_ms = 0;
     p->pending_close = PPP_END_NONE;
@@ -775,7 +811,9 @@ static void vj_check_lost(ppp_t *p)
     uint32_t lost = p->rx.bad_fcs + p->rx.aborts + p->rx.overlong + p->rx.runts;
     if (lost != p->vj_lost_seen) {
         p->vj_lost_seen = lost;
-        ppp_vj_rx_lost(&p->b->vj);
+        /* on two links the gap in the numbers shows it */
+        if (!p->b->mp.rx_on || p->b->n_links < 2)
+            ppp_vj_rx_lost(&p->b->vj);
     }
 }
 
@@ -809,13 +847,14 @@ size_t ppp_output_bytes(ppp_t *p, uint8_t *buf, size_t max)
     if (n > max)
         n = max;
     memcpy(buf, p->txbuf + p->tx_head, n);
+    p->tx_octets += (uint32_t)n;
     p->tx_head += n;
     return n;
 }
 
 void ppp_tick(ppp_t *p, uint32_t ms)
 {
-    ppp_bundle_t *b = p->b;
+    ppp_bundle_t *b;
 
     if (p->phase == PPP_PHASE_DEAD)
         return;
@@ -826,17 +865,21 @@ void ppp_tick(ppp_t *p, uint32_t ms)
         else
             p->lcp_wait_ms -= ms;
     }
-    if (b->ccp_wait_ms) {
-        if (ms >= b->ccp_wait_ms)
-            ccp_start(b);           /* the caller sent no request: ours */
-        else
-            b->ccp_wait_ms -= ms;
-    }
     ppp_fsm_tick(&p->lcp, ms);
-    ppp_fsm_tick(&b->ipcp, ms);
-    ppp_fsm_tick(&b->ccp, ms);
-    ccp_tick(b, ms);
-    encrypt_tick(b, ms);
+    b = p->b;
+    if (b->link == p) {
+        if (b->ccp_wait_ms) {
+            if (ms >= b->ccp_wait_ms)
+                ccp_start(b);       /* the caller sent no request: ours */
+            else
+                b->ccp_wait_ms -= ms;
+        }
+        ppp_fsm_tick(&b->ipcp, ms);
+        ppp_fsm_tick(&b->ccp, ms);
+        ccp_tick(b, ms);
+        encrypt_tick(b, ms);
+        mp_tick(b, ms);
+    }
     auth_tick(p, ms);
     keepalive_tick(p, ms);
     run_pending(p);
@@ -870,6 +913,10 @@ void ppp_get_status(const ppp_t *p, ppp_status_t *st)
     st->rx_accm = p->rx.rx_accm;
     st->our_magic = p->w_magic ? p->magic : 0;
     st->peer_magic = p->peer_magic;
+    st->multilink = p->mp_mrru != 0;
+    st->links = b->n_links;
+    st->rx_octets = p->rx_octets;
+    st->tx_octets = p->tx_octets;
     st->counters = p->cnt;
     memcpy((uint8_t *)&st->counters + part, (const uint8_t *)&b->cnt + part, sizeof b->cnt - part);
     st->counters.rx_frames = p->rx.frames_ok;

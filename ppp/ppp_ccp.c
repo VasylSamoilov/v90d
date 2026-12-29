@@ -453,7 +453,7 @@ static void ccp_up(ppp_fsm_t *f)
         if (b->mppe_started) {
             if (to != b->mppe_to || from != b->mppe_from) {
                 b->tx_alg = b->rx_alg = PPP_COMP_NONE;
-                request_close(b->link, PPP_END_ENCRYPT_REQUIRED);
+                bundle_close(b, PPP_END_ENCRYPT_REQUIRED);
                 return;
             }
             b->tx_mppc = b->cpend_mppc;
@@ -514,7 +514,7 @@ static void ccp_up(ppp_fsm_t *f)
          * closed. Never fall back to compression or cleartext -- end the
          * link instead of carrying the caller's traffic unencrypted. */
         b->tx_alg = b->rx_alg = PPP_COMP_NONE;
-        request_close(b->link, PPP_END_ENCRYPT_REQUIRED);
+        bundle_close(b, PPP_END_ENCRYPT_REQUIRED);
         return;
     }
     if (mppe_want(b)) {
@@ -523,7 +523,7 @@ static void ccp_up(ppp_fsm_t *f)
          * a few times, then end rather than carry its traffic in the clear */
         b->tx_alg = b->rx_alg = PPP_COMP_NONE;
         if (++b->mppe_redos > 3) {
-            request_close(b->link, PPP_END_ENCRYPT_REQUIRED);
+            bundle_close(b, PPP_END_ENCRYPT_REQUIRED);
             return;
         }
         b->cw_tried &= (uint8_t)~cw_bit(CCP_OPT_MPPC);
@@ -623,7 +623,7 @@ void mppe_rx_error(ppp_bundle_t *b)
         /* the peer sends one count over and over: end the link rather than
          * stay up carrying nothing (a re-key would reuse the keystream) */
         b->tx_alg = b->rx_alg = PPP_COMP_NONE;
-        request_close(b->link, PPP_END_MPPE_LOST);
+        bundle_close(b, PPP_END_MPPE_LOST);
         return;
     }
     if (!ppp_mppe_rx_out_of_step(&b->mppe))
@@ -654,7 +654,7 @@ void encrypt_tick(ppp_bundle_t *b, uint32_t ms)
         return;
     b->enc_wait_ms += ms;
     if (b->enc_wait_ms >= limit)
-        request_close(b->link, PPP_END_ENCRYPT_REQUIRED);
+        bundle_close(b, PPP_END_ENCRYPT_REQUIRED);
 }
 
 void ccp_tick(ppp_bundle_t *b, uint32_t ms)

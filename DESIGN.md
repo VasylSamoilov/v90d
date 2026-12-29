@@ -168,7 +168,8 @@ shown as "Bell 212A". Bell 103 has no error control, as V.21.
 - `ppp/`: server only. LCP, PAP, CHAP-MD5 and MS-CHAPv2 against a static
   user table, IPCP with address and DNS assignment, and Van Jacobson TCP/IP
   header compression (RFC 1144, `ppp_vj.c`), on by default (`cfg.no_vj`
-  turns it off). IPv6CP and multilink are rejected.
+  turns it off). Multilink (RFC 1990, `ppp_mp.c`) joins two calls of one
+  client, off by default. IPv6CP is rejected.
 - PPP compression (CCP, RFC 1962) is in `ppp/` too, on by default
   (`[ppp] compression`). Two algorithms written from the RFCs:
   Deflate (RFC 1979 over RFC 1951, `ppp_deflate.c`), which is what Linux

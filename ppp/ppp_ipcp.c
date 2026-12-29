@@ -143,7 +143,7 @@ static void ipcp_recv_nak(ppp_fsm_t *f, const uint8_t *opts, size_t len)
             b->w_addr = (b->our_ip != 0);
         } else if (++b->addr_naks >= f->max_failure) {
             /* our address is configured and not up for discussion */
-            request_close(b->link, PPP_END_IPCP_FAILED);
+            bundle_close(b, PPP_END_IPCP_FAILED);
         }
     }
 }
@@ -185,7 +185,7 @@ static void ipcp_finished(ppp_fsm_t *f)
     /* IPCP gave up or was closed by the peer. IP is the only network
      * protocol here, so the link has nothing left to carry. */
     if (!b->ipcp_closing && b->link->phase == PPP_PHASE_NETWORK)
-        request_close(b->link, PPP_END_IPCP_FAILED);
+        bundle_close(b, PPP_END_IPCP_FAILED);
 }
 
 const ppp_fsm_ops_t ipcp_ops = {

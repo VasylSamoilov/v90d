@@ -109,6 +109,18 @@ static int on_check(void *ctx, const ppp_login_t *l)
     return d->cfg.ppp.check_cb(d->cfg.ppp.ctx, l);
 }
 
+static struct ppp *on_other_link(void *ctx, unsigned *max)
+{
+    dce_t *d = ctx;
+    return d->cfg.ppp.other_link(d->cfg.ppp.ctx, max);
+}
+
+static void on_took_over(void *ctx, void *from)
+{
+    dce_t *d = ctx, *f = from;
+    if (d->cfg.ppp.took_over) d->cfg.ppp.took_over(d->cfg.ppp.ctx, f->cfg.ppp.ctx);
+}
+
 static void on_trace(void *ctx, int out, uint32_t ms, uint16_t proto, const uint8_t *pkt, size_t n, size_t len)
 {
     dce_t *d = ctx;
@@ -175,6 +187,8 @@ static void ppp_setup_(dce_t *d, int zeroed)
     pc.pap_cb = d->cfg.ppp.pap_cb ? on_pap : NULL;
     pc.check_cb = d->cfg.ppp.check_cb ? on_check : NULL;
     pc.trace = d->cfg.ppp.trace ? on_trace : NULL;
+    pc.other_link = d->cfg.ppp.other_link ? on_other_link : NULL;
+    pc.took_over = on_took_over;
     ppp_line_timers(d, &pc.restart_ms, &pc.comp_reset_ms);
     if (zeroed) ppp_init_zeroed(&d->ppp, &pc);
     else ppp_init(&d->ppp, &pc);
@@ -394,6 +408,7 @@ static void pump_down(dce_t *d)
         v90m_ec_write(d->v42, buf, n);       /* takes all of it: room was checked */
         d->octets_down += n;
     }
+    if (d->cfg.ppp.multilink) ppp_set_line(&d->ppp, (uint32_t)d->bitrate, d->v42_room - v90m_ec_write_space(d->v42));
 }
 
 static void ppp_snapshot_ip(dce_t *d)
@@ -604,6 +619,8 @@ static dce_end_t reason_from_ppp(ppp_end_t e)
     case PPP_END_AUTH_FAILED:
     case PPP_END_AUTH_TIMEOUT:    return DCE_END_AUTH_FAILED;
     case PPP_END_PEER_TERMINATED: return DCE_END_PEER_CLOSED;
+    case PPP_END_LINKS:
+    case PPP_END_MEMORY:
     case PPP_END_LOCAL_CLOSE:     return DCE_END_LOCAL;
     default:                      return DCE_END_PPP_FAILED;
     }

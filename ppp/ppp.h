@@ -66,6 +66,7 @@
 
 /* protocol numbers */
 #define PPP_PROTO_IP    0x0021
+#define PPP_PROTO_MP    0x003d   /* a multilink fragment (RFC 1990) */
 #define PPP_PROTO_COMP  0x00fd   /* a compressed datagram (RFC 1962 2.1) */
 #define PPP_PROTO_CCP   0x80fd
 #define PPP_PROTO_IPCP  0x8021
@@ -120,9 +121,27 @@ typedef enum {
     PPP_END_LOOPBACK,          /* we are hearing ourselves */
     PPP_END_IPCP_FAILED,       /* IPCP did not converge or was closed */
     PPP_END_ENCRYPT_REQUIRED,  /* encryption is required but MPPE was not agreed */
-    PPP_END_MPPE_LOST          /* the peer's MPPE count does not move
+    PPP_END_MPPE_LOST,         /* the peer's MPPE count does not move
                                   (ppp_mppe_rx_late) */
+    PPP_END_LINKS,             /* the client has as many links as its user may have */
+    PPP_END_MEMORY             /* no memory for the fragments of a second link */
 } ppp_end_t;
+
+/* Multilink (RFC 1990). With ppp_config_t.multilink each link offers it, and
+ * a second link that logs in as the same user with the same endpoint
+ * discriminator joins the first one's bundle: addresses, header compression,
+ * compression and encryption are then shared, and packets go out in
+ * fragments on both. Whether there is a first link the owner says
+ * (other_link). While a bundle has only ever had one link, multilink headers
+ * are used only for a packet longer than that link's MRU. */
+#define PPP_MP_LINKS   2       /* the most links in a bundle */
+#define PPP_DISC_MAX   21      /* an endpoint discriminator: its class and up to 20 octets */
+/* Fragments that wait for others: a link of 33600 bit/s brings 4200 octets
+ * a second, so about 13000 in PPP_MP_WAIT_MS, the time error control may
+ * take to repeat what the other link has lost, and one packet more. */
+#define PPP_MP_WAIT_MS 3000u
+#define PPP_MP_BUF     16384
+#define PPP_MP_FRAGS   64
 
 typedef struct {
     const char *name;
@@ -316,13 +335,30 @@ typedef struct {
      * and the header of a packet that a reject repeats. Every other packet
      * or protocol, PAP and CHAP too, gives its 4-octet header alone.
      * Received packets are traced as they arrive, before they are judged
-     * (also those discarded in the phase they came in). */
+     * (also those discarded in the phase they came in), one in multilink
+     * fragments when it is whole, on the first link of its bundle. */
     void (*trace)(void *ctx, int out, uint32_t ms, uint16_t proto,
                   const uint8_t *pkt, size_t n, size_t len);
     /* nonzero: no Van Jacobson TCP/IP header compression (IPCP option 2,
      * RFC 1144), neither asked for nor taken. Default (0): asked for (16
      * slots) and given to a peer that asks for it, each way on its own */
     uint8_t  no_vj;
+    /* multilink */
+    uint8_t  multilink;        /* nonzero: offered and taken. Needs a login */
+    uint8_t  disc_n;           /* our endpoint discriminator: its class, then the */
+    uint8_t  disc[PPP_DISC_MAX];   /* address; the same on every link. 0: none sent */
+    /* after a login on a link that has multilink: another link here, or NULL,
+     * and in *max how many links this link's user may have */
+    struct ppp *(*other_link)(void *ctx, unsigned *max);
+    /* the link that the bundle began with has gone and the one of ctx goes
+     * on with it; from: the ctx of the other */
+    void (*took_over)(void *ctx, void *from);
+    /* Memory for the fragments that wait for others: n octets, or NULL when
+     * there are none, and back with mp_put. Taken when a second link joins,
+     * or when a client with one link sends a packet in parts, and given back
+     * when the session ends. NULL (default): no second link joins. */
+    void *(*mp_get)(size_t n);
+    void (*mp_put)(void *m);
 } ppp_config_t;
 #define PPP_TRACE_MAX 64
 /* 1: the n octets are an LCP Identification (RFC 1570 1.1) whose text is
@@ -407,6 +443,8 @@ typedef struct {
     uint32_t vj_rx_comp, vj_rx_uncomp;  /* received and rebuilt */
     uint32_t vj_errors;                 /* received and dropped: tossed after a lost
                                            frame, or malformed */
+    uint32_t mp_tx, mp_rx;              /* multilink fragments sent, received */
+    uint32_t mp_lost;                   /* ... that never came, or too late */
 } ppp_counters_t;
 #define PPP_MPPE_SEEN_REQ 1u
 #define PPP_MPPE_SEEN_NAK 2u
@@ -426,15 +464,46 @@ typedef struct {
     uint16_t    our_mru, peer_mru;
     uint32_t    tx_accm, rx_accm;
     uint32_t    our_magic, peer_magic;
+    uint8_t     multilink;     /* agreed both ways on this link */
+    uint8_t     links;         /* links in its bundle now */
+    uint32_t    rx_octets, tx_octets;  /* on this link, framing included */
     ppp_counters_t counters;
 } ppp_status_t;
 
 typedef struct ppp ppp_t;
 
+/* Fragments that wait for others */
+typedef struct {
+    struct { uint32_t seq; uint16_t len; uint8_t flags; } frag[PPP_MP_FRAGS];
+    uint8_t  buf[PPP_MP_BUF];  /* their octets, in the order of the numbers */
+} ppp_mp_kept_t;
+
+/* Multilink's part of a bundle */
+typedef struct {
+    uint16_t mrru;             /* the longest packet the peer puts together, as agreed on
+                                  the first link; 0 = no multilink */
+    uint32_t tx_seq;           /* the next number to send */
+    uint8_t  tx_on;            /* every packet goes out with multilink headers */
+    uint8_t  turn;             /* the link that took the last small packet */
+    uint8_t  tx_marked;        /* a fragment was queued on tx_first ... */
+    uint32_t tx_mark;          /* ... and is out when its tx_octets gets here */
+    ppp_t   *tx_first;         /* the link to send on first when another has joined */
+    uint8_t  rx_on;            /* a fragment has come */
+    uint8_t  n;                /* fragments kept */
+    uint16_t used;             /* octets of them */
+    uint32_t next;             /* the first number not passed up or given up */
+    uint32_t astray;           /* fragments in a row with a number before it */
+    uint32_t wait_ms;          /* time without a packet passed up while some are kept */
+    ppp_mp_kept_t *kept;       /* from mp_get; NULL: none taken, and n is 0 */
+} ppp_mp_t;
+
 /* What belongs to the client's session and not to the line it came on: the
  * addresses, header compression, packet compression and encryption. */
 typedef struct {
-    ppp_t       *link;         /* the link its packets go out on */
+    ppp_t       *link;         /* the link whose storage this is. Without multilink
+                                  headers its packets go out on it */
+    ppp_t       *links[PPP_MP_LINKS];  /* all of its links */
+    uint8_t      n_links;
     ppp_config_t cfg;
     ppp_fsm_t    ipcp, ccp;
     uint8_t      scratch[256];
@@ -514,6 +583,7 @@ typedef struct {
         ppp_mppc_dec_t m;
     } cdec;
     uint8_t  cbuf_tx[PPP_MAX_MRU + 8], cbuf_rx[PPP_MAX_MRU + 8];
+    ppp_mp_t mp;
 } ppp_bundle_t;
 
 /* The session object: the link to one client, and the storage of a bundle.
@@ -546,6 +616,21 @@ struct ppp {
     uint16_t peer_mru;
     uint32_t tx_accm, peer_magic;
     uint8_t  tx_pfc, tx_acfc, rx_pfc, rx_acfc;
+    /* multilink: asked for in our request; in the peer's; in force */
+    uint16_t w_mrru;           /* our MRRU, 0 = multilink not asked for */
+    uint8_t  w_short, w_disc, mrru_naks;
+    uint16_t pend_mrru;
+    uint8_t  pend_short, pend_disc_n, pend_disc[PPP_DISC_MAX];
+    uint16_t mp_mrru;          /* the peer's MRRU, 0 = no multilink */
+    uint8_t  mp_rx;            /* fragments are taken */
+    uint8_t  mp_tx_short, mp_rx_short;     /* 12-bit numbers */
+    uint8_t  peer_disc_n, peer_disc[PPP_DISC_MAX];
+    uint32_t mp_last;          /* the last number received on this link */
+    uint8_t  mp_stalled;       /* it was waited for in vain */
+    uint32_t mp_hold_ms;       /* it has just joined: nothing is sent on it yet */
+    uint32_t older_ms;         /* how long its session was up when it joined, 0 = the first link */
+    uint32_t line_rate;        /* ppp_set_line() */
+    size_t   line_below;
     /* keepalive */
     uint32_t echo_timer;
     uint8_t  echo_pending;
@@ -585,6 +670,7 @@ struct ppp {
     uint8_t  pool[16];
     uint32_t pool_ctr;
     uint32_t uptime_ms, rx_octets;
+    uint32_t tx_octets;        /* given out by ppp_output_bytes */
 
     ppp_counters_t cnt;
     ppp_hdlc_rx_t  rx;
@@ -630,6 +716,18 @@ size_t ppp_output_pending(const ppp_t *p);
  * PPP_ERR_FULL while a compressor is on. 0 = no bound (the default after
  * ppp_init). The owner sets it when it knows what the link is. */
 void ppp_set_comp_queue(ppp_t *p, size_t octets);
+
+/* The longest IP packet the client takes in this session, from the network
+ * phase on: with multilink its MRRU, else its MRU. It is the same on each
+ * link and does not change when a link joins or drops. */
+unsigned ppp_session_mru(const ppp_t *p);
+
+/* 1 when both links agreed on multilink with the same endpoint discriminator:
+ * as far as RFC 1990 can tell, one computer on two lines */
+int ppp_same_client(const ppp_t *p, const ppp_t *q);
+/* For multilink: how fast the line sends, and how many octets wait below
+ * this library, so that each link is given its part of a packet. */
+void ppp_set_line(ppp_t *p, uint32_t bit_s, size_t below);
 
 /* New values for ppp_config_t.restart_ms (0 = 3000) and .comp_reset_ms in
  * the middle of a session, as when the line's rate changes. Nothing else

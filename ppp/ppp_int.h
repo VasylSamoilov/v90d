@@ -13,6 +13,9 @@
 #define LCP_OPT_MAGIC    5
 #define LCP_OPT_PFC      7
 #define LCP_OPT_ACFC     8
+#define LCP_OPT_MRRU     17  /* Multilink's MRU (RFC 1990 5.1.1) */
+#define LCP_OPT_SHORT    18  /* 12-bit sequence numbers (RFC 1990 5.1.2) */
+#define LCP_OPT_DISC     19  /* Endpoint Discriminator (RFC 1990 5.1.3) */
 /* LCP codes beyond the common seven (RFC 1661 section 5) */
 #define LCP_PROTO_REJ    8
 #define LCP_ECHO_REQ     9
@@ -124,10 +127,27 @@ int negotiate(ppp_fsm_t *f, judge_fn judge,
 void ncp_send(ppp_fsm_t *f, uint8_t code, uint8_t id,
               const uint8_t *a, size_t an, const uint8_t *b, size_t bn);
 void network_start(ppp_t *p);
+void bundle_init(ppp_t *p);
+void bundle_input(ppp_t *p, uint16_t proto, const uint8_t *info, size_t n);
+/* a received control packet, for cfg.trace */
+void trace_rx(ppp_t *p, uint16_t proto, const uint8_t *info, size_t n);
 void network_stop(ppp_bundle_t *b);
 void bundle_forget(ppp_bundle_t *b);
 void protocol_reject(ppp_t *p, uint16_t proto,
                      const uint8_t *info, size_t n);
+
+/* ppp_mp.c */
+void mp_input(ppp_t *p, const uint8_t *d, size_t n);
+void mp_tick(ppp_bundle_t *b, uint32_t ms);
+void mp_end(ppp_bundle_t *b);         /* the session is over: its memory goes back */
+int mp_room(const ppp_bundle_t *b, size_t n);
+int bundle_frame(ppp_bundle_t *b, uint16_t proto, const uint8_t *h, size_t hn,
+                 const uint8_t *a, size_t an, size_t reserve);
+unsigned bundle_mru(const ppp_bundle_t *b);
+int bundle_cuts(const ppp_bundle_t *b, size_t n);
+int bundle_join(ppp_t *p);
+int bundle_leave(ppp_t *p);
+void bundle_close(ppp_bundle_t *b, ppp_end_t why);
 
 /* ppp_lcp.c */
 int is_win98_lcp(const uint8_t *o, size_t len);
