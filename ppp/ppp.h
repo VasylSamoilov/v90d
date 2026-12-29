@@ -120,8 +120,8 @@ typedef enum {
     PPP_END_LOOPBACK,          /* we are hearing ourselves */
     PPP_END_IPCP_FAILED,       /* IPCP did not converge or was closed */
     PPP_END_ENCRYPT_REQUIRED,  /* encryption is required but MPPE was not agreed */
-    PPP_END_MPPE_LOST          /* MPPE fell out of step past recovery (a long
-                                  outage: ppp_mppe_rx_late) */
+    PPP_END_MPPE_LOST          /* the peer's MPPE count does not move
+                                  (ppp_mppe_rx_late) */
 } ppp_end_t;
 
 typedef struct {

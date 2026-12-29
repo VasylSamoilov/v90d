@@ -176,9 +176,19 @@ static void test_window(void)
         n = ppp_mppe_encrypt(&a, msg, 8, ct, sizeof ct);
         CHECK_EQ_I(ppp_mppe_decrypt(&b, ct, n, pt, sizeof pt), 8);
     }
-    for (i = 0; i < 300; i++) (void)ppp_mppe_encrypt(&a, msg, 8, ct, sizeof ct);
+    for (i = 0; i < PPP_MPPE_CREDIT_MAX; i++) (void)ppp_mppe_encrypt(&a, msg, 8, ct, sizeof ct);
     n = ppp_mppe_encrypt(&a, msg, 8, ct, sizeof ct);
     CHECK_EQ_I(ppp_mppe_decrypt(&b, ct, n, pt, sizeof pt), 8);
+    /* whatever was lost, one packet costs at most 64 key changes and its own */
+    for (n = 60; n <= 2000; n += 97) {
+        unsigned from, steps;
+        pair(&a, &b, 16, PPP_MPPE_FORCE_NONE);
+        from = b.rx.coherency;
+        for (i = 0; i < n; i++) (void)ppp_mppe_encrypt(&a, msg, 8, ct, sizeof ct);
+        (void)ppp_mppe_decrypt(&b, ct, 10, pt, sizeof pt);
+        steps = (b.rx.coherency - from) & PPP_MPPE_COUNT;
+        CHECK(steps > 0 && steps <= 65);
+    }
 
     pair(&a, &b, 16, PPP_MPPE_FORCE_NONE);
     n = ppp_mppe_encrypt(&a, msg, 8, ct, sizeof ct);
@@ -195,13 +205,13 @@ static void test_window(void)
 
 /* A long run of lost packets (a noise burst, a retrain) is caught up on
  * over the next packets, paid out of the credit a few key changes at a
- * time, however long the run was up to the window: the receiver never
- * stays out of step for good. Past the window the packets are dropped and
- * counted (ppp_mppe_rx_late) for the caller to end the link. */
+ * time, however long the run was: the receiver never stays out of step for
+ * good. A count past the window is dropped and counted at first
+ * (ppp_mppe_rx_late), and followed when the ones after it agree. */
 static void test_long_loss(void)
 {
     static ppp_mppe_t a, b;
-    static const unsigned runs[] = { 513, 514, 600, 1000, 1500, 2000, PPP_MPPE_WINDOW - 1 };
+    static const unsigned runs[] = { 65, 66, 300, 513, 514, 600, 1000, 1500, 2000, PPP_MPPE_WINDOW - 1, PPP_MPPE_WINDOW, 3000, 4000, 4050 };
     uint8_t msg[8] = { 9, 8, 7, 6, 5, 4, 3, 2 }, ct[16], pt[16];
     unsigned r, i, first, ok;
     size_t n;
@@ -215,7 +225,7 @@ static void test_long_loss(void)
         for (i = 0; i < runs[r]; i++)
             (void)ppp_mppe_encrypt(&a, msg, 8, ct, sizeof ct);            /* lost */
         first = 0; ok = 0;
-        for (i = 1; i <= 600; i++) {
+        for (i = 1; i <= 1200; i++) {
             int d;
             msg[0] = (uint8_t)i;
             n = ppp_mppe_encrypt(&a, msg, 8, ct, sizeof ct);
@@ -223,8 +233,8 @@ static void test_long_loss(void)
             if (d == 8) { CHECK(eq(pt, msg, 8)); ok++; if (!first) first = i; }
             else CHECK_EQ_I(d, -1);
         }
-        CHECK(first > 0 && first <= 300);                               /* back in step */
-        CHECK_EQ_I(ok, 600 - first + 1);                                /* and stays there */
+        CHECK(first > 0 && first <= (runs[r] < PPP_MPPE_WINDOW ? 300 : 620));                               /* back in step */
+        CHECK_EQ_I(ok, 1200 - first + 1);                               /* and stays there */
         CHECK_EQ_I(ppp_mppe_rx_late(&b), 0);
     }
 
@@ -249,7 +259,7 @@ static void test_long_loss(void)
     }
 
     /* stateful the same: out of step past the window, the packet meant to
-     * bring it back is too late, and each one is counted */
+     * bring it back is not taken by itself, but it is when others agree */
     pair(&a, &b, 16, PPP_MPPE_FORCE_NONE);
     ppp_mppe_stateful(&a, 1, 1);
     ppp_mppe_stateful(&b, 1, 1);
@@ -261,7 +271,26 @@ static void test_long_loss(void)
     n = ppp_mppe_encrypt(&a, msg, 8, ct, sizeof ct);
     CHECK_EQ_I(ppp_mppe_decrypt(&b, ct, n, pt, sizeof pt), -1);
     CHECK_EQ_I(ppp_mppe_rx_late(&b), 1);
-    /* a reset clears it */
+    for (i = 0; i < 40; i++) {
+        n = ppp_mppe_encrypt(&a, msg, 8, ct, sizeof ct);
+        CHECK_EQ_I(ppp_mppe_decrypt(&b, ct, n, pt, sizeof pt), -1);
+    }
+    CHECK(ppp_mppe_rx_out_of_step(&b));
+    CHECK(ppp_mppe_rx_late(&b) < PPP_MPPE_LATE_MAX);
+    ppp_mppe_tx_resync(&a);
+    for (i = 0; i < 300; i++) {
+        msg[0] = (uint8_t)i;
+        n = ppp_mppe_encrypt(&a, msg, 8, ct, sizeof ct);
+        CHECK_EQ_I(ppp_mppe_decrypt(&b, ct, n, pt, sizeof pt), 8);
+        CHECK(eq(pt, msg, 8));
+    }
+    CHECK_EQ_I(ppp_mppe_rx_late(&b), 0);
+    /* the same count over and over leads nowhere, and is counted; a reset
+     * clears that */
+    for (i = 1; i <= PPP_MPPE_LATE_MAX; i++) {
+        CHECK_EQ_I(ppp_mppe_decrypt(&b, ct, n, pt, sizeof pt), -1);
+        CHECK_EQ_I(ppp_mppe_rx_late(&b), i);
+    }
     ppp_mppe_reset(&b);
     CHECK_EQ_I(ppp_mppe_rx_late(&b), 0);
 }

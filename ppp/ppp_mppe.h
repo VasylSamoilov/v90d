@@ -63,8 +63,11 @@ typedef struct {
 /* How far ahead of the last received packet a count may be and still be
  * followed (one key change per step): less than half the 4096 counts, as in
  * the Linux kernel. A count at or behind the last one, or further ahead, is
- * a replay or a late packet and is dropped. */
+ * a replay or a late packet and is dropped. After PPP_MPPE_LATE_FOLLOW such
+ * packets in a row it is taken as a longer loss and followed: a modem line
+ * keeps the order of its packets. */
 #define PPP_MPPE_WINDOW 2047u
+#define PPP_MPPE_LATE_FOLLOW 16u
 /* A key change costs two SHA-1 blocks and an RC4 key set-up: a peer that
  * jumps the count ahead in every packet would make the loop do thousands
  * for each. Catching up over lost packets is paid for out of a credit that
@@ -73,7 +76,7 @@ typedef struct {
  * costs a few key changes a packet, and a jump the credit does not cover is
  * dropped (keys kept). */
 #define PPP_MPPE_CREDIT_STEP 8u
-#define PPP_MPPE_CREDIT_MAX  512u
+#define PPP_MPPE_CREDIT_MAX  64u
 
 /* Set both directions up from the server's master start keys (send/recv),
  * key length 8 or 16, with the short-key forcing (PPP_MPPE_FORCE_*). */
@@ -100,11 +103,9 @@ void ppp_mppe_rx_lost(ppp_mppe_t *m);
 void ppp_mppe_reset(ppp_mppe_t *m);
 /* Receive: how many packets in a row were dropped as outside the window
  * (PPP_MPPE_WINDOW) of the last one decrypted; 0 again after a packet that
- * decrypts, and after ppp_mppe_reset. Past the window neither mode can get
- * back in step (stateless would follow a count that may be a replay;
- * stateful's FLUSHED answer comes too late), and re-keying from the master
- * key would reuse the keystream: at PPP_MPPE_LATE_MAX the caller ends the
- * link. */
+ * decrypts, and after ppp_mppe_reset. A count further ahead is followed
+ * before PPP_MPPE_LATE_MAX is reached; one that stays the same is not, and
+ * there the caller ends the link. */
 unsigned ppp_mppe_rx_late(const ppp_mppe_t *m);
 #define PPP_MPPE_LATE_MAX 32u
 

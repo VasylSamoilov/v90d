@@ -545,8 +545,8 @@ void mppe_rx_error(ppp_t *p)
     ppp_vj_rx_lost(&p->vj);
     p->cnt.comp_rx_errors++;
     if (ppp_mppe_rx_late(&p->mppe) >= PPP_MPPE_LATE_MAX) {
-        /* the peer's count is out of reach for good: end the link rather
-         * than stay up carrying nothing (a re-key would reuse the keystream) */
+        /* the peer sends one count over and over: end the link rather than
+         * stay up carrying nothing (a re-key would reuse the keystream) */
         p->tx_alg = p->rx_alg = PPP_COMP_NONE;
         request_close(p, PPP_END_MPPE_LOST);
         return;

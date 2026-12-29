@@ -356,13 +356,15 @@ RFC 2759 / 3078 / 3079 (MS-CHAPv2 and MPPE):
     `PPP_MPPE_WINDOW` (2047, under half the counts, as the kernel does); a
     count at or behind the last one (a replay) or further ahead is dropped
     and changes nothing. The key changes for a run of lost packets are paid
-    out of a credit (8 a packet, at most 512 saved): a run longer than the
+    out of a credit (8 a packet, at most 64 saved): a run longer than the
     credit is caught up on over the next packets (the receiver steps as far
     as the credit goes and drops the packet), so a long burst of loss is
     always followed, while a peer that jumps ahead in every packet costs
-    only the credit. Past the window neither mode can get back in step
-    (re-keying would reuse the keystream): after `PPP_MPPE_LATE_MAX` (32)
-    such packets in a row the link ends with `PPP_END_MPPE_LOST`. A frame
+    only the credit. After `PPP_MPPE_LATE_FOLLOW` (16) packets in a row past
+    the window their count is taken as a longer loss and followed the same
+    way. A count that stays the same leads nowhere: after
+    `PPP_MPPE_LATE_MAX` (32) such packets in a row the link ends with
+    `PPP_END_MPPE_LOST`. A frame
     without D is refused. One key length both ways: we offer 128-bit (S,
     0x40) and accept 56-bit (M, 0x80) or 40-bit (L, 0x20) only from a peer
     whose request or Nak shows it has nothing longer (its strongest); the

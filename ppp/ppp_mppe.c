@@ -121,7 +121,7 @@ static int decrypt_stateful(ppp_mppe_dir_t *d, uint16_t hdr, const uint8_t *in, 
         } else if (flushed) {
             ppp_rc4_init(&d->rc4, d->session, d->keylen);
         }
-    } else if (ahead == 0 || ahead > PPP_MPPE_WINDOW) {
+    } else if (ahead == 0 || (ahead > PPP_MPPE_WINDOW && d->late < PPP_MPPE_LATE_FOLLOW)) {
         /* a replay or a late packet: dropped, nothing changes */
         if (d->late < 0xffffu) d->late++;
         return -1;
@@ -166,7 +166,7 @@ int ppp_mppe_decrypt(ppp_mppe_t *m, const uint8_t *in, size_t len, uint8_t *out,
      * packets are stepped over. Zero steps is a replay, more than the window
      * a late packet (or a desync we will not follow): dropped, keys kept. */
     steps = (unsigned)((count - m->rx.coherency) & PPP_MPPE_COUNT);
-    if (steps == 0 || steps > PPP_MPPE_WINDOW) {
+    if (steps == 0 || (steps > PPP_MPPE_WINDOW && m->rx.late < PPP_MPPE_LATE_FOLLOW)) {
         if (m->rx.late < 0xffffu) m->rx.late++;
         return -1;
     }

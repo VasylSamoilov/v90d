@@ -1925,10 +1925,9 @@ static void mppe_open(ppp_config_t *cfg)
 }
 
 /* the corners of MPPE found in review */
-/* MPPE that can no longer get back in step (the peer's count went further
- * than the window from the last packet we decrypted, after a long outage)
- * ends the link: it would stay up carrying nothing, and re-keying would
- * reuse the keystream. A few such packets are only dropped. */
+/* An outage longer than the window: the first packets after it are dropped,
+ * then the peer's count is followed and the call goes on. A count that never
+ * moves ends the link, which would stay up carrying nothing. */
 static void test_mppe_lost(void)
 {
     ppp_config_t cfg;
@@ -1960,18 +1959,23 @@ static void test_mppe_lost(void)
     CHECK_EQ_I(ip_count, 1);
     for (i = 0; i < PPP_MPPE_WINDOW; i++)                  /* a long outage */
         (void)ppp_mppe_encrypt(&peer, plain, sizeof plain, enc, sizeof enc);
-    for (i = 0; i < PPP_MPPE_LATE_MAX - 1; i++) {
+    for (i = 0; i < 700; i++) {
         n = ppp_mppe_encrypt(&peer, plain, sizeof plain, enc, sizeof enc);
         push(P_COMP, enc, n);
+        if (i % 20 == 0) pull();
     }
     pull();
-    CHECK_EQ_I(status()->end_reason, PPP_END_NONE);         /* dropped so far */
-    CHECK_EQ_I(ip_count, 1);
-    n = ppp_mppe_encrypt(&peer, plain, sizeof plain, enc, sizeof enc);
+    CHECK_EQ_I(status()->end_reason, PPP_END_NONE);
+    CHECK(ip_count > 300);
+    ip_count = 0;
+    for (i = 0; i < PPP_MPPE_LATE_MAX - 1; i++)
+        push(P_COMP, enc, n);
+    pull();
+    CHECK_EQ_I(status()->end_reason, PPP_END_NONE);
     push(P_COMP, enc, n);
     pull();
     CHECK_EQ_I(status()->end_reason, PPP_END_MPPE_LOST);
-    CHECK_EQ_I(ip_count, 1);
+    CHECK_EQ_I(ip_count, 0);
 }
 
 /* What the peer asked for on option 18 is kept for the log whether or not
