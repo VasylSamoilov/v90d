@@ -154,6 +154,8 @@
 #define HTTPD_RX_TIMEOUT_MS  5000u
 #define HTTPD_TX_TIMEOUT_MS  10000u
 #define HTTPD_LINGER_MS      1000u
+#define HTTPD_REST_TIMES     4u        /* httpd_in_call(): the rest after an answer, in times of what it took, */
+#define HTTPD_REST_MAX_US    100000u   /* and the longest rest (microseconds) */
 
 typedef struct {
     int      fd;                 /* -1 when the slot is free */
@@ -176,6 +178,11 @@ typedef struct {
     int      post_login;         /* the body being collected is a login form (1), a VPN profile (2), a Hang up (3)
                                     or the Dreamcast Now profile (4), a fax downloaded (5), deleted (6) or sent on again (7) */
     int      dcnow;              /* held for the Dreamcast Now profile: its page (1), that after a save (2), a save (3) */
+    int      turn_what;          /* waiting for its turn (httpd_in_call): what is to be answered, */
+    size_t   turn_head;          /* the length of the request's head, */
+    uint32_t turn_no;            /* its place in the order of arrival, */
+    uint32_t turn_since;         /* now_ms when the wait began, */
+    int      turn_first;         /* 1: a Hang up, before all others */
     int      dcnow_theme;        /* the look that request asked for (page_theme) */
     char     rx[HTTPD_REQ_MAX];
     char     tx[HTTPD_TX_MAX];
@@ -281,6 +288,12 @@ typedef struct httpd {
     int             listen_fd;   /* -1 when there is none */
     uint32_t        rx_timeout_ms, tx_timeout_ms, linger_ms;
     httpd_stats_t   stats;
+    int             in_call;     /* httpd_in_call() */
+    uint64_t      (*clock_us)(void);    /* what the making of an answer is measured with, in microseconds;
+                                    a test may set its own after httpd_init() */
+    uint64_t        rest_until;  /* clock_us at which the next answer may be made */
+    uint32_t        next_turn;   /* the same in now_ms, for httpd_wait() */
+    uint32_t        turn_no;     /* of the next to wait */
     struct {                     /* the login sessions */
         char        sid[33];     /* the cookie value */
         int         on;
@@ -425,6 +438,15 @@ int httpd_adopt_from(httpd_t *h, int fd, uint32_t peer, uint32_t now_ms);
 void httpd_poll(httpd_t *h, uint32_t now_ms);
 /* When httpd_poll() has something to do: a connection, or a time limit. */
 void httpd_wait(const httpd_t *h, wake_t *w);
+
+/* on: a line is off hook, and its audio must not wait for the pages. One
+ * answer is then made at a time, and after it comes a rest of
+ * HTTPD_REST_TIMES what it took; accepting, receiving and sending go on
+ * meanwhile. The answers are made in the order the requests came in, but a
+ * Hang up is next at once. The wait does not count in rx_timeout_ms, and a
+ * connection for which there is no room waits to be accepted. Off, as after
+ * httpd_init(): whatever has come in is answered in the same httpd_poll(). */
+void httpd_in_call(httpd_t *h, int on);
 
 /* Number of connections in the table. */
 int httpd_active(const httpd_t *h);

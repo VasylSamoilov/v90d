@@ -2618,6 +2618,190 @@ static void test_hangup(void)
     httpd_on_save(&H, on_save, &sv);
 }
 
+/* ---- one answer at a time during a call -------------------------------------- */
+
+/* The daemon's loop with a line in a call: a block arrives every 10 ms and
+ * takes BLOCK_US of work, the service is called after it, and the making of
+ * GET /log takes page_us. A block answered more than LATE_US after it came
+ * is one the line has no more answers for. */
+#define BLOCK_US 7300u
+#define LATE_US  20000u
+static httpd_t  P;
+static wake_t   P_wake;
+static uint64_t sim_us, sim_block, sim_worst;
+static uint32_t page_us;
+static int      sim_polls, sim_clock, pages_made;
+static uint64_t sim_clock_us(void) { sim_clock++; return sim_us; }
+static int slow_page(void *ctx, char *buf, size_t cap) { sim_us += page_us; pages_made++; return diag_stub(ctx, buf, cap); }
+
+static void sim_blocks(int n)
+{
+    for (wh = &P; n-- > 0; ) {
+        if (sim_us < sim_block) sim_us = sim_block;
+        sim_us += BLOCK_US;
+        if (sim_us - sim_block > sim_worst) sim_worst = sim_us - sim_block;
+        sim_block += 10000u;
+        now += 10u;
+        if (wake_step(&P_wake, web_wait, now)) { sim_polls++; httpd_poll(&P, now); }
+    }
+}
+static void sim_start(int in_call, uint32_t us)
+{
+    if (P.cfg) httpd_close(&P);
+    httpd_init(&P, &C, &S);
+    httpd_on_diag(&P, slow_page, NULL);
+    httpd_on_save(&P, on_save, &sv);
+    P.clock_us = sim_clock_us;
+    httpd_in_call(&P, in_call);
+    memset(&P_wake, 0, sizeof P_wake);
+    sim_block = sim_us; sim_worst = 0; page_us = us; sim_polls = sim_clock = pages_made = 0;
+}
+static int ask_page(const char *req) { int c = -1; CHECK(open_conn_h(&P, &c) >= 0); cputs(c, req); return c; }
+#define GET_LOG "GET /log HTTP/1.0\r\nHost: 192.168.1.2\r\n\r\n"
+/* the code of the answer if it has all arrived, else 0 */
+static int code_now(int c)
+{
+    resp_t r;
+    int len = (int)recv(c, resp, sizeof resp - 1, 0);
+    if (len <= 0) return 0;
+    resp[len] = 0;
+    return parse_resp(resp, len, &r) && r.clen == r.body_len ? r.code : -1;
+}
+
+/* n times four requests at once: the answers that came, the blocks needed in *took */
+static int four_at_once(int n, int *took)
+{
+    int c[4], i, got = 0, left;
+    for (*took = 0; n-- > 0; ) {
+        for (i = 0; i < 4; i++) c[i] = ask_page(GET_LOG);
+        for (left = 4; left && *took < 1000; ++*took) {
+            sim_blocks(1);
+            for (i = 0; i < 4; i++) if (c[i] >= 0 && code_now(c[i]) == 200) { close(c[i]); c[i] = -1; got++; left--; }
+        }
+        for (i = 0; i < 4; i++) if (c[i] >= 0) close(c[i]);
+        sim_blocks(1);
+    }
+    return got;
+}
+
+static void test_in_call(void)
+{
+    char head[300], body[40];
+    static const uint32_t one[] = { 1500, 4400, 10300, 12700 };
+    uint32_t was = now;
+    int c[4], i, k, took, got;
+
+    fixture();
+    /* on hook: all four in one call, and nothing is measured */
+    sim_start(0, 5000);
+    CHECK_EQ_I(four_at_once(3, &took), 12);
+    CHECK_EQ_I(took, 3);
+    CHECK_EQ_I(sim_clock, 0);
+    CHECK(sim_worst > LATE_US);
+    /* in a call: none late, with the millisecond clock wrapping on the way */
+    now = 0xffffff80u;
+    sim_start(1, 5000);
+    CHECK_EQ_I(four_at_once(3, &took), 12);
+    CHECK(now < 0x80000000u);
+    CHECK(sim_worst <= LATE_US);
+    CHECK(took <= 42);
+    printf("  in a call: 12 pages of 5 ms, four at once: %d ms, blocks at most %u us after they came\n", took * 10, (unsigned)sim_worst);
+    /* twelve in a row, each asked for when the one before has come */
+    for (k = 0; k < 4; k++) {
+        sim_start(1, one[k]);
+        for (i = got = took = 0; i < 12; i++) {
+            c[0] = ask_page(GET_LOG);
+            for (; took < 1000; took++) { sim_blocks(1); if (code_now(c[0]) == 200) { got++; break; } }
+            close(c[0]);
+        }
+        CHECK_EQ_I(got, 12);
+        CHECK(sim_worst <= LATE_US);
+    }
+    /* the loop is not turned for those that wait: four answers, and four ends */
+    sim_start(1, 5000);
+    CHECK_EQ_I(four_at_once(1, &took), 4);
+    CHECK(sim_polls <= 9);
+
+    /* one that asks again and again does not keep the others waiting */
+    sim_start(1, 5000);
+    for (i = 0; i < 4; i++) c[i] = ask_page(GET_LOG);
+    for (k = 0, got = 0; k < 20 && got < 3; k++) {
+        sim_blocks(1);
+        if (code_now(c[0]) == 200) { close(c[0]); sim_blocks(1); c[0] = ask_page(GET_LOG); }
+        for (i = 1; i < 4; i++) if (code_now(c[i]) == 200) got++;
+    }
+    CHECK_EQ_I(got, 3);
+    CHECK(pages_made <= 5);
+    for (i = 0; i < 4; i++) close(c[i]);
+
+    /* the wait does not count in the time a request has to arrive: neither
+     * a page nor a form whose body comes after the wait */
+    sim_start(1, 20000);
+    P.rx_timeout_ms = 60;
+    for (i = 0; i < 3; i++) c[i] = ask_page(GET_LOG);
+    c[3] = ask_page("POST /line HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n"
+                    "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: 5\r\n\r\n");
+    sim_blocks(1);
+    cputs(c[3], "zzz=1");
+    for (k = 0, got = 0; k < 40; k++) {
+        sim_blocks(1);
+        for (i = 0; i < 3; i++) if (code_now(c[i]) == 200) { close(c[i]); c[i] = -1; got++; }
+        if ((i = code_now(c[3])) != 0) CHECK_EQ_I(i, 400);
+    }
+    CHECK_EQ_I(got, 3);
+    CHECK_EQ_I(P.stats.timeouts, 0);
+    /* but one that never finishes is told so, in its turn */
+    close(c[3]);
+    c[3] = ask_page("GET / HTTP/1.0\r\n");
+    for (k = 0, got = 0; k < 40 && !got; k++) { sim_blocks(1); got = code_now(c[3]); }
+    CHECK_EQ_I(got, 408);
+    close(c[3]);
+
+    /* a Hang up before those that wait, head and body apart, during the rest */
+    S.can_hang_up = 1;
+    sim_start(1, 20000);
+    for (i = 0; i < 3; i++) c[i] = ask_page(GET_LOG);
+    sim_blocks(2);
+    CHECK_EQ_I(pages_made, 1);
+    snprintf(body, sizeof body, "port=1&call=%u", (unsigned)S.calls_total + 1u);
+    snprintf(head, sizeof head, "POST /hangup HTTP/1.0\r\nHost: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n"
+             "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: %d\r\n\r\n", (int)strlen(body));
+    c[3] = ask_page(head);
+    sim_blocks(1);
+    cputs(c[3], body);
+    sim_blocks(1);
+    CHECK(P.hangup_call[0] == S.calls_total + 1u);
+    CHECK_EQ_I(code_now(c[3]), 303);
+    CHECK_EQ_I(pages_made, 1);
+    /* the call is over: the others at once */
+    httpd_in_call(&P, 0);
+    sim_blocks(1);
+    CHECK_EQ_I(pages_made, 3);
+    for (i = 0; i < 3; i++) CHECK_EQ_I(code_now(c[i]), 200);
+    for (i = 0; i < 4; i++) close(c[i]);
+    S.can_hang_up = 0;
+
+    /* no rest is longer than its bound, after a very slow page and with a
+     * clock that is set back or ahead */
+    for (k = 0; k < 3; k++) {
+        sim_us += 1000000000u;
+        sim_start(1, k ? 20000 : 500000);
+        c[0] = ask_page(GET_LOG); c[1] = ask_page(GET_LOG);
+        sim_blocks(1);
+        CHECK_EQ_I(pages_made, 1);
+        if (k == 1) { sim_us -= 900000000u; sim_block = sim_us; }
+        if (k == 2) { sim_us += 900000000u; sim_block = sim_us; }
+        /* the blocks that came during the page are caught up with first */
+        sim_blocks(1 + (k ? 2 : 50) + (int)(HTTPD_REST_MAX_US / 10000u));
+        CHECK_EQ_I(pages_made, 2);
+        close(c[0]); close(c[1]);
+    }
+    httpd_close(&P);
+    now = was;
+    fixture();
+    httpd_on_save(&H, on_save, &sv);
+}
+
 /* ---- the Firmware page: shown here, its two posts handed on ---------------- */
 
 static struct {
@@ -3745,6 +3929,7 @@ int main(void)
     test_logout_guard();
     test_restart();
     test_hangup();
+    test_in_call();
     test_firmware();
     test_pages();
     test_recording();
