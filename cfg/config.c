@@ -92,6 +92,7 @@ const cfg_key_t cfg_keys[] = {
     ONOFF(S_PPP, "deflate", deflate), ONOFF(S_PPP, "mppc", mppc),
     ONOFF(S_PPP, "give_dns", give_dns), ONOFF(S_PPP, "vj", vj), ONOFF(S_PPP, "field_compression", field_compression),
     ONOFF(S_PPP, "mschap1_lm_ok", mschap1_lm_ok),
+    ONOFF(S_PPP, "multilink", multilink),
 
     OWN(S_MODEM, "modulations"),
     INT(S_MODEM, "max_downstream", max_down, 300, 56000),
@@ -1187,6 +1188,11 @@ static int set_user(cfg_t *c, pctx_t *px, int line, const char *v, char *msg)
     if (!quoted && strcmp(u.secret, "<redacted>") == 0)
         return kerr(msg, K_USER, "secret is <redacted>: this is a redacted dump, not a config file");
     while (cfg_is_blank(*p)) p++;
+    if (strncmp(p, "links=", 6) == 0) {
+        if ((p[6] != '1' && p[6] != '2') || (p[7] && !cfg_is_blank(p[7]))) return kerr(msg, K_USER, "links: 1 or 2");
+        u.two_links = p[6] == '2';
+        for (p += 7; cfg_is_blank(*p); ) p++;
+    }
     if (*p != '\0') return kerr(msg, K_USER, "unexpected text after the secret");
     for (i = 0; i < c->n_users; i++)
         if (strcmp(c->users[i].name, u.name) == 0)
@@ -1741,6 +1747,7 @@ int cfg_write(const cfg_t *c, int with_secrets, char *buf, size_t cap)
 
     sb_puts(&s, "\n[ppp]\n");
     w_values(&s, c, K_AUTH, K_MSCHAP1LM, 0);
+    if (c->multilink) w_value(&s, c, K_MULTILINK, 0);
     n = c->n_users < 0 ? 0 : c->n_users > CFG_MAX_USERS ? CFG_MAX_USERS : c->n_users;
     for (i = 0; i < n; i++) {
         w_key(&s, K_USER);
@@ -1748,6 +1755,7 @@ int cfg_write(const cfg_t *c, int with_secrets, char *buf, size_t cap)
         sb_putc(&s, ' ');
         if (with_secrets) w_quoted(&s, c->users[i].secret, sizeof c->users[i].secret);
         else sb_puts(&s, "<redacted>");
+        if (c->users[i].two_links) sb_puts(&s, " links=2");
         sb_putc(&s, '\n');
     }
 

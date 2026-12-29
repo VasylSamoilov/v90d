@@ -64,8 +64,13 @@
  *   (An older file's compression = off turns deflate and mppc off, unless
  *   the file has these keys; its encryption and encryption2 lines are read
  *   and set aside.)
- *   user = NAME SECRET        one line per user. NAME is 1..63 octets,
- *                             SECRET 0..64 octets.
+ *   multilink = off           on | off: a user may join both lines into one
+ *                             connection (RFC 1990)
+ *   user = NAME SECRET [links=N]
+ *                             one line per user. NAME is 1..63 octets,
+ *                             SECRET 0..64 octets. N: how many lines the
+ *                             user may join with multilink, 1 (as without
+ *                             it) or 2
  *
  *   NAME and SECRET are either bare words (printable ASCII without blanks,
  *   double quote or backslash) or double-quoted strings. Inside quotes the
@@ -395,7 +400,7 @@
                                   for file names up to 60 characters */
 /* cfg_write output never exceeds these (including the NUL) */
 #define CFG_TEXT_MAX          15616  /* with secrets */
-#define CFG_TEXT_REDACTED_MAX 10752  /* secrets redacted */
+#define CFG_TEXT_REDACTED_MAX 11008  /* secrets redacted */
 
 /* return values */
 #define CFG_OK        0
@@ -516,6 +521,7 @@ typedef struct {
 typedef struct {
     char name[CFG_NAME_MAX + 1];      /* NUL terminated, never empty */
     char secret[CFG_SECRET_MAX + 1];  /* NUL terminated, may be empty */
+    uint8_t two_links;                /* 1 = may join both lines with multilink */
 } cfg_user_t;
 
 enum { CFG_DC_LIVE, CFG_DC_NET, CFG_DC_OTHER, CFG_DC_COUNT };
@@ -600,6 +606,7 @@ typedef struct {
     int        give_dns;        /* 1 = the client gets the DNS and WINS servers */
     int        vj;              /* 1 = Van Jacobson's TCP/IP header compression is offered */
     int        field_compression;   /* 1 = shorter protocol, address and control fields are offered */
+    int        multilink;       /* 1 = [ppp] multilink */
     int        mschap1_lm_ok;   /* 1 = accept an MS-CHAP v1 LM-only response (Windows 95
                                    Dial-Up Networking); off by default, no MPPE keys from it */
     int        old_encryption;  /* read only: an older file had encryption or encryption2 = on
