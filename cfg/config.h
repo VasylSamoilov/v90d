@@ -396,8 +396,8 @@ enum { CFG_NTP_DHCP, CFG_NTP_SERVERS, CFG_NTP_OFF };    /* cfg_t.ntp */
 #define CFG_ERR_MAX     200    /* an error buffer of this size never truncates
                                   for file names up to 60 characters */
 /* cfg_write output never exceeds these (including the NUL) */
-#define CFG_TEXT_MAX          15616  /* with secrets */
-#define CFG_TEXT_REDACTED_MAX 10752  /* secrets redacted */
+#define CFG_TEXT_MAX          15872  /* with secrets */
+#define CFG_TEXT_REDACTED_MAX 11008  /* secrets redacted */
 
 /* return values */
 #define CFG_OK        0
