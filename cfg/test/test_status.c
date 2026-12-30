@@ -192,7 +192,7 @@ static void test_idle(void)
         }
         /* The header, navigation, help and port links all stay local. */
 
-        CHECK_EQ_I(n_links, 26);
+        CHECK_EQ_I(n_links, 27);
     }
     CHECK(has(html, "<meta http-equiv=\"refresh\" content=\"5\">"));
     /* the look: the router's frame, the line in a box with its state in
@@ -201,7 +201,7 @@ static void test_idle(void)
     CHECK(has(html, "<nav class=\"tb\"><a class=\"sel\" href=\"/\">Status</a><a href=\"/line\">Phone Lines</a>"
                     "<a href=\"/modem\">Modem</a><a href=\"/users\">Users</a><a href=\"/services\">Services</a>"
                     "<a href=\"/network\">Administration</a></nav>"));
-    CHECK(has(html, "href=\"/\">Lines</a><a href=\"/calls\">Call Log</a><a href=\"/fax\">Fax</a><a href=\"/syslog\">System Log</a>"));
+    CHECK(has(html, "href=\"/\">Lines</a><a href=\"/calls\">Call Log</a><a href=\"/ppp/status\">PPP</a><a href=\"/fax\">Fax</a><a href=\"/syslog\">System Log</a>"));
 
     CHECK(has(html, "<title>V.9x-OS status</title>"));
     CHECK(has(html, "<div class=name>" PAGE_LOGO "<div><strong>V.9x-OS</strong><small>Dial-up Access Server &middot; v90d</small></div>"));
@@ -867,6 +867,8 @@ static unsigned count_of(const char *hay, const char *needle)
     return n;
 }
 
+static int every_ppp_log(int port, uint32_t number) { (void)port; (void)number; return 1; }
+
 /* the page of the last calls of both ports together */
 static void test_history(void)
 {
@@ -942,20 +944,23 @@ static void test_history(void)
             s->calls[k] = c;
         }
     }
+    status_ppp_logs(every_ppp_log);
     n = status_render_calls(both, html, sizeof html);
-    CHECK(n > 0 && n < STATUS_HTML_MAX);
+    CHECK(n > 0 && n < STATUS_HTML_MAX && has(html, "/ppp/log?port=1&amp;call="));
     printf("  largest call history: %d octets of %d\n", n, STATUS_HTML_MAX);
     CHECK_EQ_I(status_render_calls(both, html, 2000), -1);
+    status_ppp_logs(NULL);
 }
 
 /* a fax call links to its fax's log, for as long as that fax is kept */
 static uint32_t kept_fax;
 static int is_kept(uint32_t id) { return id == kept_fax; }
+static int only_1_1(int port, uint32_t number) { return port == 1 && number == 1; }
 static void test_fax_link(void)
 {
     static const char link[] = "<a href=\"/fax/log?id=7\" data-pop>";
     static status_t p1;
-    const status_t *one[STATUS_PORTS] = { &p1, NULL, NULL };
+    const status_t *one[STATUS_PORTS] = { &p1, NULL, NULL }, *two[STATUS_PORTS] = { &p1, &p1, NULL };
     st_call_t c;
     memset(&c, 0, sizeof c); memset(&p1, 0, sizeof p1);
     c.start_time = 1; c.modulation = ST_MOD_FAX; c.up_bps = 9600; c.tel_result = ST_TEL_ANSWERED; c.end = ST_END_CALLER_HANGUP;
@@ -971,6 +976,12 @@ static void test_fax_link(void)
     CHECK(status_render_calls(one, html, sizeof html) > 0 && !has(html, "/fax/log"));
     CHECK(status_render_html(&p1, html, sizeof html) > 0 && !has(html, "/fax/log"));
     status_faxes(NULL);
+    /* a call with a PPP log links to it */
+    CHECK(!has(html, "/ppp/log"));
+    status_ppp_logs(only_1_1);
+    CHECK(status_render_calls(one, html, sizeof html) > 0 && has(html, " &middot; <a href=\"/ppp/log?port=1&amp;call=1\">PPP</a>"));
+    CHECK(status_render_calls(two, html, sizeof html) > 0 && !has(html, "/ppp/log?port=2"));
+    status_ppp_logs(NULL);
 }
 
 /* a call whose log is as full as it can be */

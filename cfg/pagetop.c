@@ -10,11 +10,11 @@ void page_top(sbuf_t *b, const char *title, const char *head, int active, const 
         { "/services", "Numbers" }, { "/dialout", "Modem (FXO)" }, { "/radius", "RADIUS" },
         { "/syslog", "System Log" }, { "/diagnostics", "Diagnostics" }, { "/webtv", "WebTV" },
         { "/profiles", "Modem Profiles" }, { "/ppp", "Internet / PPP" }, { "/l2tp", "L2TP" },
-        { "/fax", "Fax" },
+        { "/fax", "Fax" }, { "/ppp/status", "PPP" },
     };
     /* the sections and their pages, in the order they are shown; -1 ends a section */
     static const struct { const char *label; signed char tab[9]; } sections[] = {
-        { "Status",         { 0, 7, PAGE_TAB_FAX, PAGE_TAB_SYSLOG, -1 } },
+        { "Status",         { 0, 7, PAGE_TAB_PPPSTATUS, PAGE_TAB_FAX, PAGE_TAB_SYSLOG, -1 } },
         { "Phone Lines",    { 1, PAGE_TAB_FXO, -1 } },
         { "Modem",          { 2, -1 } },
         { "Users",          { 3, -1 } },

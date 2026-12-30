@@ -204,7 +204,7 @@ static void test_port2(void)
     CHECK(strstr(text, "\n[modem2]\nmodulations = v22bis\nmax_downstream = 2400\nmax_upstream = 1200\n"
                        "tx_level = -15\nv90_level = -12\nv42 = on\nv42bis = off\nv92 = off\nx2 = off\nk56 = off\nbell103 = on\nbell212a = on\nv23 = off\nmnp = off\nhst = off\nv8 = on\nrings = 3\nlaw = alaw\n") != NULL);
     CHECK(strstr(text, "\nv42bis = on\nv92 = on\nx2 = off\nk56 = off\nbell103 = on\nbell212a = on\nv23 = off\nmnp = off\nhst = off\nv8 = on\nrings = 2\n") != NULL);          /* port 1 */
-    CHECK(strstr(text, "\ncompression = on\nmschap1_lm_ok = off\nuser = ") != NULL);          /* no encryption keys (0.14) */
+    CHECK(strstr(text, "\nfield_compression = on\nmschap1_lm_ok = off\nuser = ") != NULL);
     CHECK(strstr(text, "\n[line2]\nnumber = 5559999\ntones = eu\nbusy_chance = 10\ndrop_mean = 5\n"
                        "session_limit = 60\nidle_timeout = 7\n") != NULL);
     CHECK(strstr(text, "\n[line]\nnumber = 5551111\n") != NULL);
@@ -274,7 +274,7 @@ static void test_defaults(void)
     CHECK_EQ_I(c.auth, CFG_AUTH_NONE);
     CHECK_EQ_I(c.mru, 1500);
     CHECK_EQ_I(c.echo_interval, 30);
-    CHECK_EQ_I(c.compression, 1);    /* PPP compression is offered unless switched off */
+    CHECK_EQ_I(c.deflate, 1); CHECK_EQ_I(c.mppc, 1);    /* PPP compression is offered unless switched off */
     CHECK_EQ_I(c.n_users, 0);
     CHECK_EQ_I(c.modulations, CFG_MOD_ALL);
     CHECK_EQ_I(c.max_down, 56000);
@@ -405,10 +405,10 @@ static void test_full(void)
     CHECK_EQ_I(c.dns_relay, 0);
     CHECK_EQ_I(c.ipv6, 0);
     CHECK_EQ_I(c.service, CFG_SERVICE_ARCHIVE);
-    CHECK_EQ_I(c.auth, CFG_AUTH_CHAP);
+    CHECK_EQ_I(c.auth, CFG_AUTH_LOGIN);
     CHECK_EQ_I(c.mru, 576);
     CHECK_EQ_I(c.echo_interval, 0);
-    CHECK_EQ_I(c.compression, 0);
+    CHECK_EQ_I(c.deflate, 0); CHECK_EQ_I(c.mppc, 0);
     CHECK_EQ_I(c.n_users, 3);
     CHECK(strcmp(c.users[0].name, "alice") == 0);
     CHECK(strcmp(c.users[0].secret, "wonderland") == 0);
@@ -485,7 +485,7 @@ static const struct { const char *text; int line; const char *what; } bad[] = {
     { "[network]\nlan = auto\n", 2, "lan: 'auto' is not one of: dhcp, static" },
     { "[network]\nnat = yes\n", 2, "nat: 'yes' is not one of: on, off" },
     { "[network]\narchive = protoweb\n", 2, "archive: 'protoweb' is not one of: on, off" },
-    { "[ppp]\nauth = mschap\n", 2, "auth: 'mschap' is not one of: none, pap, chap" },
+    { "[ppp]\nauth = mschap\n", 2, "auth: 'mschap' is not one of: none, login" },
     { "[ppp]\ncompression = deflate\n", 2, "compression: 'deflate' is not one of: on, off" },
     { "[modem]\ncompression = on\n", 2, "compression" },
     { "[modem]\nv42 = 1\n", 2, "v42: '1' is not one of: on, off" },
@@ -519,6 +519,7 @@ static const struct { const char *text; int line; const char *what; } bad[] = {
     { "[network]\ngateway = router\n", 2, "gateway: 'router' is not an IPv4 address" },
     { "[network]\nlan = static\naddress = 192.168.1.2\ngateway = 10.0.0.1\n", 4, "gateway: 10.0.0.1 is not in the network of address 192.168.1.2" },
     { "[network]\nlan = static\ngateway = 192.168.1.2\naddress = 192.168.1.2\n", 3, "gateway: 192.168.1.2 is the same as address" },
+    { "[network]\nwins1 = 224.0.0.1\n", 2, "wins1: 224.0.0.1 is not a usable host address" },
     { "[network]\ndns2 = 0.0.0.0\n", 2, "dns2: 0.0.0.0 is not a usable host address" },
     { "[network]\nnetmask = 255.0.255.0\n", 2, "netmask: 255.0.255.0 is not a contiguous netmask" },
     { "[network]\nnetmask = 0.0.0.0\n", 2, "netmask: 0.0.0.0 is not a contiguous netmask of /1 to /30" },
@@ -531,8 +532,8 @@ static const struct { const char *text; int line; const char *what; } bad[] = {
     { "[network]\nlan = static\naddress = 10.64.64.2\nnetmask = 255.0.0.0\n", 3, "address: 10.64.64.2 is the same as ppp_peer" },
     { "[network]\nlan = static\naddress = 10.64.64.1\nnetmask = 255.0.0.0\n", 3, "address: 10.64.64.1 is the same as ppp_local" },
     /* cross-field rules */
-    { "[ppp]\nauth = pap\n", 2, "auth: pap needs at least one user" },
-    { "[ppp]\n\n\nauth = chap\n", 4, "auth: chap needs at least one user" },
+    { "[ppp]\nauth = pap\n", 2, "auth: login needs at least one user" },
+    { "[ppp]\n\n\nauth = login\n", 4, "auth: login needs at least one user" },
     { "[ppp]\nencryption = maybe\n", 2, "'maybe' is not one of: on, off" },   /* an old key, still read */
     { "[modem]\nv42 = off\n", 2, "v42bis = on needs v42 = on" },
     { "[modem]\nv42 = off\nv42bis = on\n", 3, "v42bis = on needs v42 = on" },
@@ -792,7 +793,7 @@ static void worst(cfg_t *c)
     c->ppp_peer = IP(192, 168, 100, 102);
     c->dns[0] = IP(208, 167, 222, 222);
     c->dns[1] = IP(208, 167, 220, 220);
-    c->auth = CFG_AUTH_CHAP;
+    c->auth = CFG_AUTH_LOGIN; c->logins = CFG_LOGINS_DEFAULT | CFG_LOGIN_PAP;
     c->status_port = 65535;
     c->log_level = CFG_LOG_DEBUG;
     c->n_users = CFG_MAX_USERS;
@@ -870,9 +871,17 @@ static void test_write(void)
     n = cfg_write(&c, 1, a, sizeof a);
     CHECK(n > 0);
     CHECK(strstr(a, "dns2 = none\n") != NULL);
+    /* the WINS servers are written when they are set */
+    CHECK(strstr(a, "wins") == NULL);
+    c.wins[1] = IP(192, 168, 1, 8);
+    cfg_write(&c, 1, a, sizeof a);
+    CHECK(strstr(a, "wins2 = 192.168.1.8\n") != NULL && strstr(a, "wins1") == NULL);
+    CHECK_EQ_I(parse(&d, a), CFG_OK);
+    CHECK(memcmp(&c, &d, sizeof c) == 0);
+    c.wins[1] = 0;
     CHECK(strstr(a, "\nv42bis = off\nv92 = on\nx2 = off\nk56 = off\nbell103 = on\nbell212a = on\nv23 = off\nmnp = off\nhst = off\nv8 = on\nrings = 10\n") != NULL);
     /* PPP compression is written with the rest of [ppp] */
-    CHECK(strstr(a, "\necho_interval = 0\ncompression = off\nmschap1_lm_ok = off\nuser = ") != NULL);
+    CHECK(strstr(a, "\necho_interval = 0\nmppe = request\nmppe_bits = 128, 56, 40\ndeflate = off\nmppc = off\n") != NULL);
     /* V.92 upstream rates: up to 48000 goes through a write and a parse */
     c.max_up = 48000; c.v92 = 0;
     CHECK(cfg_write(&c, 1, a, sizeof a) > 0);
@@ -1007,7 +1016,7 @@ static void test_load(void)
     CHECK_EQ_I(r, CFG_OK);
     if (r != CFG_OK) printf("  example: %s\n", err);
     CHECK_EQ_I(c.lan_dhcp, 0);
-    CHECK_EQ_I(c.auth, CFG_AUTH_CHAP);
+    CHECK_EQ_I(c.auth, CFG_AUTH_LOGIN);
     CHECK_EQ_I(c.n_users, 2);
     CHECK(strcmp(c.users[1].name, "bob smith") == 0);
     CHECK(strcmp(c.users[1].secret, "correct horse \"battery\" staple") == 0);
@@ -1441,7 +1450,7 @@ static void test_radius(void)
         { "[radius]\nenabled = on\n", 2, "[radius] server: needed with enabled = on" },
         { "[radius]\ntries = 2\ntries = 3\n", 3, "duplicate key 'tries'" },
         { "[radius]\nretries = 2\n", 2, "unknown key 'retries' in [radius]" },
-        { "[ppp]\nauth = chap\n", 2, "[ppp] auth: chap needs at least one user" },
+        { "[ppp]\nauth = chap\n", 2, "[ppp] auth: login needs at least one user" },
     };
     size_t i;
 
@@ -1467,7 +1476,7 @@ static void test_radius(void)
     CHECK(strcmp(c.radius_secret, "s3cr\"t\x01") == 0);
     CHECK_EQ_I(c.radius_timeout, 10); CHECK_EQ_I(c.radius_tries, 5);
     /* PAP with no user of ours: the server's users only */
-    CHECK_EQ_I(c.n_users, 0); CHECK_EQ_I(c.auth, CFG_AUTH_PAP);
+    CHECK_EQ_I(c.n_users, 0); CHECK_EQ_I(c.auth, CFG_AUTH_LOGIN); CHECK(c.logins & CFG_LOGIN_PAP);
     CHECK(cfg_write(&c, 1, text, sizeof text) > 0);
     CHECK(strstr(text, "\nsecret = \"s3cr\\\"t\\x01\"\n") != NULL);
     CHECK_EQ_I(parse(&d, text), CFG_OK);
@@ -1721,6 +1730,73 @@ static void test_fax(void)
 #undef FAX_PW
 }
 
+/* [ppp]: the switches of the Internet / PPP page, and files with the keys
+ * that they took the place of */
+static void test_ppp_keys(void)
+{
+    static char t[CFG_TEXT_MAX]; cfg_t c, d; size_t i; int n;
+    static const char all[] = "\n[ppp]\nauth = login\nlogins = mschapv1, pap\nmru = 1400\necho_interval = 7\nmppe = off\n"
+        "mppe_bits = 56, 40\ndeflate = off\nmppc = off\ngive_dns = off\nvj = off\nfield_compression = off\n"
+        "mschap1_lm_ok = on\nuser = ";
+    static const struct { const char *text; int auth, logins, comp; } old[] = {
+        { "[ppp]\nauth = none\n", CFG_AUTH_NONE, CFG_LOGINS_DEFAULT, 3 },
+        { "[ppp]\nauth = none\nuser = a b\n", CFG_AUTH_NONE, CFG_LOGINS_DEFAULT, 3 },
+        { "[ppp]\nauth = chap\nuser = a b\n", CFG_AUTH_LOGIN, CFG_LOGINS_DEFAULT, 3 },
+        { "[ppp]\nuser = a b\nauth = pap\n", CFG_AUTH_LOGIN, CFG_LOGINS_DEFAULT | CFG_LOGIN_PAP, 3 },
+        { "[ppp]\nlogins = chap\nauth = pap\nuser = a b\n", CFG_AUTH_LOGIN, CFG_LOGIN_CHAP, 3 },
+        { "[ppp]\nauth = pap\nlogins = chap\nuser = a b\n", CFG_AUTH_LOGIN, CFG_LOGIN_CHAP, 3 },
+        { "[ppp]\nauth = chap\ncompression = off\nencryption = on\nencryption2 = off\nuser = a b\n", CFG_AUTH_LOGIN, CFG_LOGINS_DEFAULT, 0 },
+        { "[ppp]\nmppc = on\ncompression = off\n", CFG_AUTH_NONE, CFG_LOGINS_DEFAULT, 2 },
+        { "[ppp]\ncompression = on\ndeflate = off\n", CFG_AUTH_NONE, CFG_LOGINS_DEFAULT, 2 },
+    };
+    static const struct { const char *text; int line; const char *what; } bad[] = {
+        { "[ppp]\nauth = login\nlogins = chap, eap\nuser = a b\n", 3, "[ppp] logins: 'eap' is not one of: mschapv2, mschapv1, chap, pap" },
+        { "[ppp]\nlogins = chap,\n", 2, "[ppp] logins: empty list item" },
+        { "[ppp]\nlogins = chap chap\n", 2, "[ppp] logins: 'chap chap' is not one of" },
+        { "[ppp]\nlogins = chap, chap\n", 2, "[ppp] logins: 'chap' is listed twice" },
+        { "[ppp]\nauth = login\nlogins = none\nuser = a b\n", 3, "[ppp] logins: a login needs at least one method" },
+        { "[ppp]\nmppe = on\n", 2, "[ppp] mppe: 'on' is not one of: request, off, required" },
+        { "[ppp]\nmppe_bits = 64\n", 2, "[ppp] mppe_bits: '64' is not one of: 128, 56, 40" },
+        { "[ppp]\nmppe_bits = none\n", 2, "[ppp] mppe_bits: encryption needs at least one key length" },
+        { "[ppp]\nmppe = required\n", 2, "[ppp] mppe: required needs auth = login" },
+        { "[ppp]\nauth = login\nuser = a b\nlogins = chap, pap\nmppe = required\n", 5, "[ppp] mppe: required needs MS-CHAP v2 or MS-CHAP v1 under logins" },
+        { "[ppp]\nauth = login\nuser = a b\nmschap1_lm_ok = on\nmppe = required\n", 5, "[ppp] mppe: required cannot go with mschap1_lm_ok, which makes no keys" },
+        { "[ppp]\ncompression = deflate\n", 2, "compression: 'deflate' is not one of: on, off" },
+    };
+
+    cfg_default(&c);
+    CHECK_EQ_I(c.logins, CFG_LOGIN_MSCHAPV2 | CFG_LOGIN_MSCHAPV1 | CFG_LOGIN_CHAP); CHECK_EQ_I(c.mppe, CFG_MPPE_REQUEST);
+    CHECK_EQ_I(c.mppe_bits, CFG_MPPE_128 | CFG_MPPE_56 | CFG_MPPE_40); CHECK_EQ_I(c.deflate, 1); CHECK_EQ_I(c.mppc, 1);
+    CHECK_EQ_I(c.give_dns, 1); CHECK_EQ_I(c.vj, 1); CHECK_EQ_I(c.field_compression, 1);
+    CHECK(cfg_write(&c, 1, t, sizeof t) > 0);
+    CHECK(strstr(t, "\n[ppp]\nauth = none\nlogins = mschapv2, mschapv1, chap\nmru = 1500\necho_interval = 30\nmppe = request\n"
+                    "mppe_bits = 128, 56, 40\ndeflate = on\nmppc = on\ngive_dns = on\nvj = on\nfield_compression = on\n"
+                    "mschap1_lm_ok = off\n\n[modem]") != NULL);
+
+    snprintf(t, sizeof t, "%salice wonderland\n", all);
+    CHECK_EQ_I(parse(&c, t), CFG_OK); if (err[0]) printf("  unexpected: %s\n", err);
+    CHECK_EQ_I(c.logins, CFG_LOGIN_MSCHAPV1 | CFG_LOGIN_PAP); CHECK_EQ_I(c.mppe, CFG_MPPE_OFF); CHECK_EQ_I(c.mppe_bits, CFG_MPPE_56 | CFG_MPPE_40);
+    CHECK(!c.deflate && !c.mppc && !c.give_dns && !c.vj && !c.field_compression);
+    n = cfg_write(&c, 1, t, sizeof t); CHECK(n > 0); CHECK(strstr(t, all) != NULL);
+    CHECK_EQ_I(parse(&d, t), CFG_OK); CHECK(memcmp(&c, &d, sizeof c) == 0);
+
+    for (i = 0; i < sizeof old / sizeof *old; i++) {
+        CHECK_EQ_I(parse(&c, old[i].text), CFG_OK); if (err[0]) printf("  unexpected: %s\n", err);
+        CHECK_EQ_I(c.auth, old[i].auth); CHECK_EQ_I(c.logins, old[i].logins); CHECK_EQ_I(c.mppe, CFG_MPPE_REQUEST);
+        CHECK_EQ_I(c.deflate | c.mppc << 1, old[i].comp);
+        /* saved again, only the new keys are in the file */
+        n = cfg_write(&c, 1, t, sizeof t); CHECK(n > 0);
+        CHECK(!strstr(t, "auth = pap") && !strstr(t, "auth = chap") && !strstr(t, "\ncompression") && !strstr(t, "\nencryption"));
+        CHECK_EQ_I(parse(&d, t), CFG_OK); CHECK(d.auth == c.auth && d.logins == c.logins && d.deflate == c.deflate && d.mppc == c.mppc);
+    }
+    for (i = 0; i < sizeof bad / sizeof *bad; i++) {
+        char at[32];
+        CHECK_EQ_I(parse(&c, bad[i].text), CFG_ERR); snprintf(at, sizeof at, ":%d: ", bad[i].line);
+        CHECK(strstr(err, at) != NULL); CHECK(strstr(err, bad[i].what) != NULL);
+        if (!strstr(err, bad[i].what) || !strstr(err, at)) printf("    %s\n", err);
+    }
+}
+
 /* [system] time_zone */
 static void test_time_zone(void)
 {
@@ -1767,6 +1843,7 @@ static void test_ntp(void)
 
 int main(void)
 {
+    test_ppp_keys();
     test_defaults();
     test_diag();
     test_fax();

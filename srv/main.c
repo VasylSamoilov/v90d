@@ -81,6 +81,8 @@
 #include "bbslink.h"
 #include "termsvc.h"
 #include "dialsvc.h"
+#include "ppplog.h"
+#include "ppppage.h"
 #include "actsvc.h"
 #include "l2tp.h"
 #include "dnsrelay.h"
@@ -651,7 +653,7 @@ static void adopt(const cfg_t *n)
         if (view.dc_lan != S[i].cfg.dc_lan || cfg_dc_live(&view) != cfg_dc_live(&S[i].cfg)) net_dirty = 1;
         if (view.webtv_server != S[i].cfg.webtv_server || view.webtv_addr != S[i].cfg.webtv_addr) net_dirty = 1;   /* a Dreamcast's 10.0.1.129 */
         if (view.ppp_local != S[i].cfg.ppp_local || view.ppp_peer != S[i].cfg.ppp_peer || view.nat != S[i].cfg.nat || view.service != S[i].cfg.service || view.mru != S[i].cfg.mru
-            || (view.auth != CFG_AUTH_NONE) != (S[i].cfg.auth != CFG_AUTH_NONE))  /* the tun MTU follows it: MPPE possible (netsvc.c) */
+            || srv_tun_mtu(&view) != srv_tun_mtu(&S[i].cfg))
             net_dirty = 1;
         srv_reconfigure(&S[i], &view);
     }
@@ -699,12 +701,24 @@ static const char *const tel_name[] = { "answered", "busy", "wrong number", "aba
 static const char *const mod_name[] = { "no carrier", "V.90", "V.34", "V.32bis", "V.22bis", "V.22", "V.21", "V.92", "Bell 103", "Bell 212A", "x2", "K56flex", "V.23", "HST", "V.FC", "V.32terbo", "V.32", "fax" };
 typedef char mod_names_whole[sizeof mod_name / sizeof mod_name[0] == ST_MOD_COUNT ? 1 : -1];
 
-/* each PPP control packet of a call, at debug level (set the log level to
- * debug to see a call's LCP, authentication, IPCP and CCP exchange) */
+/* memory for one more block of the PPP log: none is taken from the last megabyte */
+static int ppplog_spare(void)
+{
+    unsigned long kib = mem_available();
+    return !kib || kib >= 1024;
+}
+static int ppplog_kept(int port, uint32_t call)
+{
+    return ppplog_count(port - 1, call) != NULL;
+}
+
+/* each PPP control packet of a call: for the PPP log, and at debug level (set
+ * the log level to debug) for the system log */
 static void ppp_trace_log(void *ctx, int out, uint32_t ms, uint16_t proto, const uint8_t *pkt, size_t pn, size_t len)
 {
     char who[12] = "", t[300];
     unsigned port = (unsigned)((srv_t *)ctx - S) + 1u;
+    ppplog_add((int)port - 1, S[port - 1].status.calls_total + 1u, out, ms, proto, pkt, pn);
     if (log_level < CFG_LOG_DEBUG) return;
     if (n_ports > 1) snprintf(who, sizeof who, "port %u: ", port % 10u);
     srv_ppp_trace_text(out, ms, proto, pkt, pn, len, t, sizeof t);
@@ -1122,6 +1136,13 @@ static int phone_light(const srv_t *s, int offhook, unsigned *phase)
     return on;
 }
 
+/* what the port's caller takes may have changed */
+static void call_mtu(void *port)
+{
+    netsvc_mtu(port);
+    clat_mtu();
+}
+
 /* ---- the services: everything that is not a line. Each is called when its
  * X_wait() says so (wake.h), at most once in a block, and after the lines. */
 
@@ -1130,7 +1151,7 @@ static void apply_poll(uint32_t now)
     (void)now;
     if (!all_onhook()) return;
     if (have_unsaved) { have_unsaved = 0; (void)store(&unsaved); }
-    if (net_dirty) { netsvc_apply(); loop_changed = 1; }
+    if (net_dirty) { netsvc_apply(); clat_mtu(); loop_changed = 1; }
 }
 static void apply_wait(wake_t *w) { if ((have_unsaved || net_dirty) && all_onhook()) wake_in(w, 0); }
 
@@ -1635,8 +1656,8 @@ int main(int argc, char **argv)
     if (!force_debug) log_level = live.log_level;
     if (r == CFG_DEFAULTS) logf_(CFG_LOG_WARN, "%s not found: running on the defaults", cfg_path);
     if (live.old_encryption)
-        logf_(CFG_LOG_WARN, "%s: encryption = on is no longer a setting (since 0.14): a caller that asks"
-              " for encryption gets it, but one that does not is served in the clear", cfg_path);
+        logf_(CFG_LOG_WARN, "%s: encryption = on is set aside: a client that does not ask for encryption"
+              " is served without it, unless [ppp] mppe = required", cfg_path);
 
     memset(&sa, 0, sizeof sa);
     sa.sa_handler = on_term; sigaction(SIGTERM, &sa, NULL); sigaction(SIGINT, &sa, NULL);
@@ -1647,6 +1668,7 @@ int main(int argc, char **argv)
     if (i >= 0) { if (read(i, &seed, sizeof seed) != (ssize_t)sizeof seed) seed = 0; close(i); }
     if (!seed) seed = (uint32_t)time(NULL) ^ ((uint32_t)getpid() << 16);
 
+    ppplog_init(ppplog_spare);
     for (p = 0; p < n_ports; p++) {
         if (line_open(&line[p], line_spec[p]) < 0) { logf_(CFG_LOG_ERROR, "line %s: %s", line_spec[p], strerror(errno)); return 1; }
         cfg_for_port(&live, p, &view);
@@ -1662,6 +1684,7 @@ int main(int argc, char **argv)
         srv_set_originate(&S[p], originate);
         srv_set_ppp_trace(&S[p], ppp_trace_log);
         srv_set_heavy_slot(&S[p], &heavy_inflight);   /* one heavy call (x2 or K56flex) at a time across the ports */
+        srv_set_mtu_fn(&S[p], call_mtu, &S[p]);
         radsvc_attach(&S[p], p);                     /* [radius]: each login to the server first */
         if ((size_t)p < strlen(rx_formats)) {
             if (line_set_linear(&line[p], rx_formats[p] == 'l') < 0)
@@ -1700,6 +1723,13 @@ int main(int argc, char **argv)
     httpd_on_vpn(&H, netsvc_on_vpn, NULL);
     httpd_on_bbs(&H, bbslink_rows, NULL);
     httpd_on_diag(&H, diag_fill, NULL);
+    {
+        const srv_t *port[PORTS];
+        for (p = 0; p < PORTS; p++) port[p] = &S[p];
+        ppppage_init(port, n_ports);
+        httpd_on_ppp(&H, ppppage_render, NULL);
+        status_ppp_logs(ppplog_kept);
+    }
     { const char *sd = getenv("V90D_SPEC_DIR"); if (sd && sd[0]) spec_dir = sd; }
     callspec_clear(spec_dir);           /* the numbers begin again at 1 */
     httpd_spec_dir(&H, spec_dir);
@@ -1827,7 +1857,6 @@ int main(int argc, char **argv)
             /* packets for the caller; one that does not fit yet is kept */
             if (S[p].tel.state == TEL_ONHOOK) { pending_n[p] = 0; tun_busy[p] = 1; }
             else if (tun_fd[p] >= 0) {
-                netsvc_mtu(p);
                 tun_flush(tun_fd[p]);               /* (the rest of a frame to the kernel, the PPP way) */
                 for (i = 0; i < 16 && tun_busy[p]; i++) {
                     if (pending_n[p] <= 0) pending_n[p] = tun_read(tun_fd[p], pending[p], sizeof pending[p]);
@@ -1839,7 +1868,7 @@ int main(int argc, char **argv)
             }
             i = tun_busy[p] ? -1 : tun_fd[p];
             if (tun_watch[p] != i) { tun_watch[p] = i; fds_changed = 1; }
-            if (S[p].status.calls_total != calls_seen[p]) { calls_seen[p] = S[p].status.calls_total; log_last_call(p); feed_entropy(p); store_spec(p); rec_save(p, loop_ms); }
+            if (S[p].status.calls_total != calls_seen[p]) { calls_seen[p] = S[p].status.calls_total; ppppage_ended(p); log_last_call(p); feed_entropy(p); store_spec(p); rec_save(p, loop_ms); }
             line_settings(p);
             if (S[p].tel.state != TEL_ONHOOK || (port_was[p] & 15u) != TEL_ONHOOK || S[p].have_next) {
                 uint64_t now = port_state(&S[p]);

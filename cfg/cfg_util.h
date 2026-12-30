@@ -12,7 +12,8 @@
 /* value names of the config file; the index is the stored value */
 extern const char *const cfg_n_onoff[2];
 extern const char *const cfg_n_lan[2];          /* lan_dhcp */
-extern const char *const cfg_n_auth[3];         /* CFG_AUTH_* */
+extern const char *const cfg_n_auth[2];         /* CFG_AUTH_* */
+extern const char *const cfg_n_mppe[3];         /* CFG_MPPE_* */
 extern const char *const cfg_n_tones[2];        /* CFG_TONES_* */
 extern const char *const cfg_n_service[CFG_SERVICE_COUNT];
 extern const char *const cfg_n_ntp[3];          /* CFG_NTP_* */
