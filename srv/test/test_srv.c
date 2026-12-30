@@ -124,13 +124,13 @@ static unsigned blk_stops[8];
 static void blk_note(int16_t fed, int moved)
 {
     if (!blk_on || blk_n >= BLK_MAX) return;
-    if (moved && !S.dce.moving) blk_stops[(S.dce.sub + 7) & 7]++;
+    if (moved && !S.dce.line.now.moving) blk_stops[(S.dce.line.now.sub + 7) & 7]++;
     blk_rx[blk_n] = fed; blk_hook[blk_n] = (uint8_t)hook; blk_tx[blk_n++] = s_tx;
 }
 
 static void step(double tone)
 {
-    int moved = S.in_call && S.dce.moving;
+    int moved = S.in_call && S.dce.line.now.moving;
     double crx; uint8_t srv_rx; int16_t x, fed;
     /* a V.92 caller brings its own line (sim/v92call): octets both ways */
     if (modem_on && C.cfg.v92) {
@@ -444,7 +444,7 @@ static int vfc_run(unsigned options, int webtv, int no_e, int32_t late)
         uint8_t tx;
         if (!dce_tick_lin(&VD, rx, &tx)) break;
         rx = vfccall_tick(&VC, v90m_g711_decode(0, tx));
-        if (VD.state != DCE_TRAINING && vfccall_data(&VC)) break;
+        if (VD.line.now.state != DCE_TRAINING && vfccall_data(&VC)) break;
     }
     if (!vc_keep) v90m_async_destroy(vc_a);
     return k < 8000L * 25;
@@ -491,7 +491,7 @@ static int vfc_run_clock(unsigned options, double ppm)
                 if (qn < VCK_Q) { q[(qr + qn) % VCK_Q] = p[j]; qn++; } else lost++;
             }
         }
-        if (VD.state != DCE_TRAINING && vfccall_data(&VC)) break;
+        if (VD.line.now.state != DCE_TRAINING && vfccall_data(&VC)) break;
     }
     CHECK_EQ_I(lost, 0);                /* the two clocks never drift a queue apart */
     v90m_async_destroy(vc_a);
@@ -694,10 +694,10 @@ static uint8_t vr_buf[DIAGCAP_BYTES];
 static int vr_tick(int16_t *rx, int deaf)
 {
     uint8_t tx;
-    uint32_t at = VD.call_ms * 8u + VD.sub;
+    uint32_t at = VD.line.now.call_ms * 8u + VD.line.now.sub;
     if (!dce_tick_lin(&VD, *rx, &tx)) return 0;
-    if (VD.stopped && VD.retraining && !VD.moving)
-        diagcap_retrain(&vr_rec, VD.modem, at, *rx, tx);
+    if (VD.line.now.stopped && VD.line.now.retraining && !VD.line.now.moving)
+        diagcap_retrain(&vr_rec, VD.line.modem, at, *rx, tx);
     else if (vr_rec.rt.active) diagcap_retrain(&vr_rec, NULL, at, 0, 0);
     *rx = vfccall_tick(&VC, deaf ? 0 : v90m_g711_decode(0, tx));
     return 1;
@@ -739,7 +739,7 @@ static void test_vfc_retrain(void)
             if (!(alive = vr_tick(&rx, 0))) break;
             dce_get_status(&VD, &ds);
             if (req < 0 && ds.retraining) req = t;
-            if (req >= 0 && !ds.retraining && VD.moving && vfccall_data(&VC)) { back = t; break; }
+            if (req >= 0 && !ds.retraining && VD.line.now.moving && vfccall_data(&VC)) { back = t; break; }
         }
         n = dce_last_stop(&VD, &k);
         dce_get_status(&VD, &ds);
@@ -894,10 +894,10 @@ static int v92_run(uint32_t ja, unsigned options, v90m_state *s)
     for (k = 0; k < 8000L * 30; k++) {
         rx = v92call_tick(&NP, tx);
         if (!dce_tick_pcm(&ND, rx, &tx)) break;
-        if (ND.state != DCE_TRAINING && data_at < 0) data_at = k;
+        if (ND.line.now.state != DCE_TRAINING && data_at < 0) data_at = k;
         if (data_at >= 0 && k > data_at + 8000L * 2) break;
     }
-    v90m_get_state(ND.modem, s);
+    v90m_get_state(ND.line.modem, s);
     v90m_async_destroy(np_a);
     return data_at >= 0;
 }
@@ -994,7 +994,7 @@ static void test_spec_call(void)
     run_ms(300);
     place_call("5551234", 9000);
     CHECK_EQ_I(S.tel.state, TEL_ANSWERED);
-    CHECK(S.spec.live && S.spec.kept && S.spec.m == S.dce.modem);
+    CHECK(S.spec.live && S.spec.kept && S.spec.m == S.dce.line.modem);
     start_modem(0, "alice", "wonderland");
     CHECK(wait_ip(20000) > 0);
     /* data mode: frozen by the library and by us; the call's data that
@@ -1003,7 +1003,7 @@ static void test_spec_call(void)
     n_at_data = S.spec.rx.n;
     CHECK(n_at_data > 50 && n_at_data < 1000);
     v90m_spec_init(&late_rx); v90m_spec_init(&late_tx);
-    CHECK_EQ_I(v90m_spec_attach(S.dce.modem, &late_rx, &late_tx), V90M_ESTATE);
+    CHECK_EQ_I(v90m_spec_attach(S.dce.line.modem, &late_rx, &late_tx), V90M_ESTATE);
     exchange(2);
     CHECK_EQ_I(S.spec.rx.n, n_at_data);
     CHECK_EQ_I(late_rx.n, 0);
@@ -2177,7 +2177,7 @@ static void test_operator_hangup(void)
     CHECK_EQ_I(S.tel.state, TEL_ANSWERED);
     start_modem(2, "alice", "wonderland");
     run_ms(1500);
-    CHECK_EQ_I(S.dce.state, DCE_TRAINING);
+    CHECK_EQ_I(S.dce.line.now.state, DCE_TRAINING);
     CHECK_EQ_I(S.status.line, ST_LINE_TRAINING);
     CHECK_EQ_I(S.status.can_hang_up, 1);
     CHECK_EQ_I(srv_operator_hangup(&S), 1);
@@ -2193,7 +2193,7 @@ static void test_operator_hangup(void)
     sat_modem();
     for (i = 0; i < 40L * FS && !(S.link == SRV_LINK_MENU && srv_link(&S, &a, &on) == SRV_LINK_MENU && on); i++) step(0);
     CHECK_EQ_I(S.link, SRV_LINK_MENU);
-    CHECK_EQ_I(S.dce.state, DCE_ONLINE);
+    CHECK_EQ_I(S.dce.line.now.state, DCE_ONLINE);
     run_ms(500);
     CHECK_EQ_I(S.status.can_hang_up, 1);
     CHECK_EQ_I(srv_operator_hangup(&S), 1);
@@ -2901,7 +2901,7 @@ static void test_v92_call(void)
     CHECK(S.status.down_bps >= 40000); CHECK(S.status.up_bps > 33600 && S.status.up_bps <= 48000);
     CHECK_EQ_I(S.status.v42, ST_V42_LAPM);
     printf("    SNR %.1f dB, round trip %u ms, echo delay found %d samples\n", S.status.snr_x10 / 10.0,
-           (unsigned)S.status.rtd_ms, v90m__answer(S.dce.modem)->u.v92.ecd.delay);
+           (unsigned)S.status.rtd_ms, v90m__answer(S.dce.line.modem)->u.v92.ecd.delay);
     CHECK(S.status.snr_x10 > 200 && S.status.snr_x10 < 700);
     exchange(20);
     hang_up();
@@ -2943,7 +2943,7 @@ static void test_v92_call(void)
     place_call("5551234", 6000);
     start_modem(4, "alice", "wonderland");
     run_ms(12000);
-    CHECK_EQ_I(v90m__answer(S.dce.modem)->modulation, ANS_MOD_V90);
+    CHECK_EQ_I(v90m__answer(S.dce.line.modem)->modulation, ANS_MOD_V90);
     CHECK_EQ_I(C.vc.d_v92, 0);
     hang_up();
 }
@@ -2987,10 +2987,10 @@ static void test_v34_call(void)
 static int data_again(int ms)
 {
     long i;
-    for (i = 0; i < 2L * FS && S.dce.moving; i++) step(0);
-    if (S.dce.moving) return 0;
-    for (i = 0; i < 25L * FS && S.in_call && !S.dce.moving; i++) step(0);
-    if (!S.dce.moving) return 0;
+    for (i = 0; i < 2L * FS && S.dce.line.now.moving; i++) step(0);
+    if (S.dce.line.now.moving) return 0;
+    for (i = 0; i < 25L * FS && S.in_call && !S.dce.line.now.moving; i++) step(0);
+    if (!S.dce.line.now.moving) return 0;
     run_ms(ms);
     return S.in_call;
 }
@@ -3050,11 +3050,11 @@ static void test_line_report(void)
 
     /* we ask, and the caller answers with a lower rate, then a higher one */
     C.p34.cp.drn -= 3;
-    CHECK_EQ_I(v90m_renegotiate(S.dce.modem), V90M_OK);
+    CHECK_EQ_I(v90m_renegotiate(S.dce.line.modem), V90M_OK);
     CHECK(data_again(3000));
     CHECK_EQ_I((int)r->shift_ours[ST_SHIFT_DOWN], 1);
     C.p34.cp.drn += 3;
-    CHECK_EQ_I(v90m_renegotiate(S.dce.modem), V90M_OK);
+    CHECK_EQ_I(v90m_renegotiate(S.dce.line.modem), V90M_OK);
     CHECK(data_again(3000));
     CHECK_EQ_I((int)r->shift_ours[ST_SHIFT_UP], 1);
 
@@ -3064,7 +3064,7 @@ static void test_line_report(void)
     CHECK(data_again(8000));
     CHECK_EQ_I((int)r->retrain_far, 1); CHECK_EQ_I((int)r->retrain_ours, 0);
     CHECK(r->level.n > before.n && r->level.min <= before.min && r->level.max >= before.max);
-    CHECK_EQ_I(v90m_retrain(S.dce.modem), V90M_OK);
+    CHECK_EQ_I(v90m_retrain(S.dce.line.modem), V90M_OK);
     CHECK(data_again(5000));
     CHECK_EQ_I((int)r->retrain_ours, 1); CHECK_EQ_I((int)r->retrain_far, 1);
     CHECK_EQ_I((int)(r->shift_far[ST_SHIFT_UP] + r->shift_far[ST_SHIFT_DOWN] + r->shift_far[ST_SHIFT_SAME]), 4);
@@ -3086,8 +3086,8 @@ static void test_line_report(void)
         CHECK_EQ_I(rep.tx_level, -12); CHECK_EQ_I(rep.tx_most, 0);
         {
             /* a speed that held between two seconds is in the call's highest */
-            dce_stop_t *k = &S.dce.stop_log[(S.dce.stops - 1) % DCE_STOP_LOG], was = *k;
-            CHECK(S.dce.stops > 0 && rep.down_max < 57333);
+            dce_stop_t *k = &S.dce.line.stop_log[(S.dce.line.stops - 1) % DCE_STOP_LOG], was = *k;
+            CHECK(S.dce.line.stops > 0 && rep.down_max < 57333);
             k->tx_after = 57333;
             linerep_second(&l, &rep, &st, &S.dce, &S.ds, -100, ST_MOD_V90);
             CHECK_EQ_I((int)rep.down_max, 57333); CHECK((int)rep.last.down_bps < 57333);
@@ -3978,7 +3978,7 @@ static void test_exact_answers(void)
         c.exact_mode = i;
         webtv_call(&c, &slot, "5551234");
         CHECK_EQ_I(S.tel.state, TEL_ANSWERED);
-        CHECK(S.dce.modem && S.dce.state != DCE_ENDED);
+        CHECK(S.dce.line.modem && S.dce.line.now.state != DCE_ENDED);
         CHECK(S.dce.cfg.exact_conn != V90M_CONN_NONE);
         CHECK_EQ_I(S.neg_offered, 1u << srv_mod_of(S.dce.cfg.exact_conn));
         CHECK_EQ_I(slot, i == CFG_EXACT_X2 || i == CFG_EXACT_K56);
@@ -4020,7 +4020,7 @@ static void test_routes(void)
     c.exact_mode = CFG_EXACT_V32;
     c.profiles[0].mods = CFG_MOD_V22;
     webtv_call(&c, NULL, "5559999");
-    CHECK(S.dce.cfg.force_v22 && S.dce.state != DCE_ENDED);
+    CHECK(S.dce.cfg.force_v22 && S.dce.line.now.state != DCE_ENDED);
     CHECK_EQ_I(S.neg_offered, 1u << ST_MOD_V22);
     hang_up();
     webtv_call(&c, NULL, "5551234");
@@ -4783,8 +4783,8 @@ static int blk_do(int act, int seq)
     switch (act) {
     case BLK_SEND:    mkpkt(p, seq, 0xA5); return srv_send_ip(&S, p, 40);
     case BLK_HANGUP:  srv_hangup(&S); return 0;
-    case BLK_RETRAIN: return v90m_retrain(S.dce.modem);
-    default:          return v90m_renegotiate(S.dce.modem);
+    case BLK_RETRAIN: return v90m_retrain(S.dce.line.modem);
+    default:          return v90m_renegotiate(S.dce.line.modem);
     }
 }
 static void blk_owner(int act)
@@ -4851,8 +4851,8 @@ static void blk_call(const char *what, int kind, int ev, int shift)
     }
     CHECK_EQ_I(ok, 0);
     if (ev == EV_FAR_RETRAIN || ev == EV_OUR_RETRAIN) {
-        for (i = 0; i < 25L * FS && !S.dce.stops; i++) step(0);
-        CHECK(S.dce.stops > 0);
+        for (i = 0; i < 25L * FS && !S.dce.line.stops; i++) step(0);
+        CHECK(S.dce.line.stops > 0);
     }
     if (ev != EV_FAR_HOOK) blk_traffic(2500);
     while (blk_n % 80) step(0);

@@ -55,7 +55,7 @@ static void call(int framing, int enable, int offer, int policy, int random)
     CHECK_EQ_I(mnpcaller_class5(&M), five);
     CHECK_EQ_I(got_n, n); CHECK(memcmp(got, up, n) == 0);
     CHECK_EQ_I(M.got_n, n); CHECK(memcmp(M.got, down, n) == 0); CHECK_EQ_I(M.bad, 0);
-    v90m_ec_get_status(D.v42, &e);
+    v90m_ec_get_status(D.line.v42, &e);
     CHECK_EQ_I(e.comp_in, five ? n : 0); CHECK_EQ_I(e.decomp_out, five ? n : 0);
     if (five) { CHECK_EQ_I(e.comp_out, M.wire_rx); CHECK_EQ_I(e.decomp_in, M.wire_tx); }
     if (five && !random) CHECK(M.wire_rx < n * 3 / 4 && M.wire_tx < n * 3 / 4);

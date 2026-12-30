@@ -802,7 +802,7 @@ static void modem_event(int port, int level, const char *fmt, ...)
     logf_(level, "%s", line);
     if (S[port].rec_call && rec.owner == &S[port]) {
         char *row = rec.system_log[rec.log_count++ % DIAGCAP_LOG_LINES];
-        snprintf(row, sizeof rec.system_log[0], "%lums %.235s", (unsigned long)S[port].dce.call_ms, line);
+        snprintf(row, sizeof rec.system_log[0], "%lums %.235s", (unsigned long)dce_now(&S[port].dce)->call_ms, line);
     }
 }
 
@@ -900,11 +900,10 @@ static void log_decisions(int port)
     v90m_decision r;
     char who[12] = "", snr[16], avg[16], mg[16], st[16], lv[16];
     dce_t *d = &S[port].dce;
+    unsigned lost;
     if (n_ports > 1) snprintf(who, sizeof who, "port %d: ", port + 1);
-    if (d->dec_lost) {
-        modem_event(port, CFG_LOG_INFO, "%s  decisions: %u not logged (more than %d at once)", who, d->dec_lost, DCE_DEC_RING);
-        d->dec_lost = 0;
-    }
+    lost = dce_take_dec_lost(d);
+    if (lost) modem_event(port, CFG_LOG_INFO, "%s  decisions: %u not logged (more than %d at once)", who, lost, DCE_DEC_RING);
     while (dce_take_decision(d, &r)) {
         char to[48];
         /* (0.8.14) the modulation named exactly, if the library filled it */
@@ -1025,7 +1024,7 @@ static void log_last_call(int port)
         /* the call object is left as it ended: what the link layer did */
         v90m_ec_status v;
         char comp[96];
-        v90m_ec_get_status(S[port].dce.v42, &v);
+        (void)dce_ec_status(&S[port].dce, &v);
         /* send/receive direction; V.44 has its values per direction */
         if (v.comp_alg == V90M_EC_COMP_V44)
             snprintf(comp, sizeof comp, "V.44 %s/%s %d/%d codewords, string %d/%d, history %d/%d",
@@ -1048,12 +1047,12 @@ static void log_last_call(int port)
         }
         log_ppp_end(port, who, &S[port].dce);
     }
-    if (S[port].dce.modem) {
+    if (S[port].dce.line.modem) {
         /* an answered V.34 call: what the caller projected for our transmit
          * against what its MP asked (a box that asks above its projection
          * and fails error control is what the cap is for) */
         v90m_v34_cap k;
-        v90m_get_v34_cap(S[port].dce.modem, &k);
+        v90m_get_v34_cap(S[port].dce.line.modem, &k);
         if (k.proj_bps || k.ask_bps)
             logf_(CFG_LOG_INFO, "%s  V.34: the caller projected %d bit/s for us, asked %d; %s",
                   who, k.proj_bps, k.ask_bps, k.capped ? "kept to the projection" : "not capped");
@@ -1063,12 +1062,12 @@ static void log_last_call(int port)
         v90m_k56 f; v90m_qc qc; v90m_data_end de; char t[240];
         /* a call that reached data mode: which of the modem's checks ended
          * it, and where (nothing when the caller or v90d hung up first) */
-        v90m_get_data_end(S[port].dce.modem, &de);
+        v90m_get_data_end(S[port].dce.line.modem, &de);
         if (srv_data_end_text(&de, t, sizeof t)) logf_(CFG_LOG_INFO, "%s  %s", who, t);
-        v90m_get_k56(S[port].dce.modem, &f);
+        v90m_get_k56(S[port].dce.line.modem, &f);
         if (srv_k56_text(&f, t, sizeof t)) logf_(CFG_LOG_INFO, "%s  %s", who, t);
         /* a caller that asked for V.92 Quick Connect: what came of it */
-        v90m_get_qc(S[port].dce.modem, &qc);
+        v90m_get_qc(S[port].dce.line.modem, &qc);
         if (srv_qc_text(&qc, t, sizeof t)) logf_(CFG_LOG_INFO, "%s  %s", who, t);
     }
     log_line_values(port, who, &h->report);
@@ -1152,11 +1151,11 @@ static int phone_light(const srv_t *s, int offhook, unsigned *phase)
         return 1;
     }
     if (s->tel.state == TEL_ANSWERED && s->in_call) {
-        if (s->dce.state == DCE_ONLINE && !s->dce.retraining) {
+        if (dce_now(&s->dce)->state == DCE_ONLINE && !dce_now(&s->dce)->retraining) {
             *phase = 0;
             return 1;
         }
-        if (s->dce.state == DCE_CLOSING || s->dce.state == DCE_ENDED) {
+        if (dce_now(&s->dce)->state == DCE_CLOSING || dce_now(&s->dce)->state == DCE_ENDED) {
             *phase = 0;
             return 0;
         }

@@ -575,7 +575,7 @@ static void test_not_reading(void)
         CHECK(n > 4 && memcmp(b + n - 4, "OK\r\n", 4) == 0);
     }
     CHECK_EQ_I(S[0].tel.state, TEL_ANSWERED);
-    CHECK_EQ_I(S[0].dce.state, DCE_ONLINE);
+    CHECK_EQ_I(S[0].dce.line.now.state, DCE_ONLINE);
     close(two);
     /* it reads all and stops again: another loss, another line */
     reading = 1;

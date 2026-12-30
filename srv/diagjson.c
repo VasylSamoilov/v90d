@@ -399,7 +399,7 @@ static void modem_phase2(jw_t *w, const v90m_t *m)
 /* every getter of libv90modem 0.8.16 about the call */
 static void modem(jw_t *w, const srv_t *s)
 {
-    const v90m_t *m = s->dce.modem;
+    const v90m_t *m = s->dce.away ? NULL : s->dce.line.modem;      /* told when the call is over */
 
     open_(w, "modem", '{');
     if (!m) { close_(w, '}'); return; }
@@ -435,9 +435,9 @@ static void modem(jw_t *w, const srv_t *s)
 static void error_control(jw_t *w, const srv_t *s)
 {
     v90m_ec_status e;
-    if (!s->dce.v42_on) { j_null(w, "error_control"); return; }
+    if (!dce_now(&s->dce)->v42_on) { j_null(w, "error_control"); return; }
     memset(&e, 0, sizeof e);
-    v90m_ec_get_status(s->dce.v42, &e);
+    (void)dce_ec_status(&s->dce, &e);
     open_(w, "error_control", '{');
     j_str(w, "protocol", e.protocol == V90M_EC_PROTO_LAPM ? "lapm" : e.protocol == V90M_EC_PROTO_MNP ? "mnp"
                          : e.protocol == V90M_EC_PROTO_ASYNC ? "async" : "none");
@@ -475,8 +475,8 @@ int diagjson_build(const srv_t *s, int port, const diagcap_t *r, char *buf, size
     } else sb_puts(&b, "null");
     open_(&w, "end", '{');
     j_str(&w, "reason", dce_end_name(s->ds.end_reason));
-    j_u32(&w, "connect_ms", s->dce.connect_ms);
-    j_u32(&w, "call_ms", s->dce.call_ms);
+    j_u32(&w, "connect_ms", dce_now(&s->dce)->connect_ms);
+    j_u32(&w, "call_ms", dce_now(&s->dce)->call_ms);
     close_(&w, '}');
     modem(&w, s);
     error_control(&w, s);

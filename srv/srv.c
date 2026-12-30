@@ -544,7 +544,7 @@ int srv_link(const srv_t *s, uint32_t *addr, int *online)
 {
     if (!s->in_call || s->link == SATURN_NONE) { *online = 0; return SATURN_NONE; }
     *addr = s->link_addr;
-    *online = s->dce.state == DCE_ONLINE;
+    *online = dce_now(&s->dce)->state == DCE_ONLINE;
     return s->link;
 }
 
@@ -566,7 +566,7 @@ void srv_ppp_watch(srv_t *s, int on)
 
 int srv_in_ppp(const srv_t *s)
 {
-    return s->in_call && s->dce.state == DCE_ONLINE && !dce_octet_mode(&s->dce);
+    return s->in_call && dce_now(&s->dce)->state == DCE_ONLINE && !dce_octet_mode(&s->dce);
 }
 
 int srv_start_ppp(srv_t *s)
@@ -590,7 +590,7 @@ int srv_can_hangup(const srv_t *s)
     case TEL_DIALTONE: case TEL_DIALING: case TEL_CONNECTING: return 1;
     case TEL_ANSWERED:
         if (s->fax && s->fax->running) return !s->hangup_sent;
-        return s->in_call && !s->hangup_sent && s->dce.state < DCE_CLOSING;   /* not already ending by itself */
+        return s->in_call && !s->hangup_sent && dce_now(&s->dce)->state < DCE_CLOSING;   /* not already ending by itself */
     default: return 0;      /* on hook, or already busy tone, intercept, ended */
     }
 }
@@ -758,7 +758,7 @@ void srv_set_clock(srv_t *s, uint32_t utc_seconds) { s->clock = utc_seconds; }
 
 int srv_ip_up(const srv_t *s)
 {
-    return s->in_call && s->dce.state == DCE_ONLINE && s->ds.ip_up;
+    return s->in_call && dce_now(&s->dce)->state == DCE_ONLINE && s->ds.ip_up;
 }
 
 static int login_check(void *ctx, const ppp_login_t *l)
@@ -1017,13 +1017,13 @@ void srv_stops_record(const dce_t *d, st_neg_t *h)
  * and the first record's own figures */
 void srv_no_rate_record(const dce_t *d, st_neg_t *h)
 {
-    const v90m_decision *r = &d->no_rate_rec;
+    const v90m_decision *r = &d->line.no_rate_rec;
     v90m_conn m = r->modulation;
     memset(&h->no_rate, 0, sizeof h->no_rate);
     h->no_rate.snr_db10 = ST_NO_FIGURE;
-    if (!d->no_rate_n) return;
-    h->no_rate.n = d->no_rate_n;
-    h->no_rate.at_ms = d->no_rate_ms;
+    if (!d->line.no_rate_n) return;
+    h->no_rate.n = d->line.no_rate_n;
+    h->no_rate.at_ms = d->line.no_rate_ms;
     h->no_rate.action = v90m_action_name(r->action);
     /* 0.8.14's conn, if the library filled it (versioned by size) */
     if (r->size >= offsetof(v90m_decision, conn) + sizeof r->conn) m = r->conn;
@@ -1039,7 +1039,7 @@ void srv_step_record(const dce_t *d, st_neg_t *h)
 {
     v90m_step sp;
     h->step.name = NULL; h->step.ms = -1; h->step.ans_ms = -1;
-    if (!d->modem || v90m_get_step(d->modem, &sp, sizeof sp) < 0) return;
+    if (!d->line.modem || v90m_get_step(d->line.modem, &sp, sizeof sp) < 0) return;
     if (sp.size < offsetof(v90m_step, ans_ms) + sizeof sp.ans_ms) return;
     h->step.ans_ms = sp.ans_ms < 0 ? -1 : sp.ans_ms;
     if (sp.step == V90M_CONN_NONE) return;
@@ -1053,7 +1053,7 @@ void srv_vfc_record(const dce_t *d, st_vfc_start_t *o)
     memset(o, 0, sizeof *o);
     /* the modem is the call's still (kept until the next call's dce_init);
      * valid 0 for any call but an answering V.FC one */
-    if (!d->modem || v90m_get_vfc_start(d->modem, &v, sizeof v) < 0 || !v.valid) return;
+    if (!d->line.modem || v90m_get_vfc_start(d->line.modem, &v, sizeof v) < 0 || !v.valid) return;
     o->valid = 1;
     o->error = v.error ? v90m_err_name(v.error) : NULL;
     o->rx_sw = v.rx_sw; o->r_far = v.r_far; o->r_ours = v.r_ours;
@@ -1416,12 +1416,12 @@ static void call_init(srv_t *s, const dce_cfg_t *d)
     s->dce_clean = 0; s->prep = 0;
     s->neg_offered = d->exact_conn ? 1u << srv_mod_of(d->exact_conn) :
                      d->force_v22 ? 1u << ST_MOD_V22 : srv_offered_of(d->modulations);
-    s->work += callspec_begin(&s->spec, s->dce.modem);
+    s->work += callspec_begin(&s->spec, s->dce.line.modem);
     /* the start-up recorder, from the modem's first sample (our answer: no
      * dialing in it), when the owner turned it on for this port and no
      * other port's call is being recorded */
     if (s->rec && CFG_ON(c, CFG_OPT_STARTUP_REC) && !!s->rec->full_limit == !!c->diag_full &&
-        s->dce.modem && diagcap_begin(s->rec, s, silence(s)) == 0)
+        s->dce.line.modem && diagcap_begin(s->rec, s, silence(s)) == 0)
     {
         s->rec_now = s->rec_call = 1;
         s->rec->automatic = !s->rec->full_limit && c->diag_auto;
@@ -1435,6 +1435,7 @@ static void call_init(srv_t *s, const dce_cfg_t *d)
 /* the call object has stopped, for whatever reason: what is kept of it */
 static void call_over(srv_t *s)
 {
+    dce_fetch(&s->dce);
     dce_get_status(&s->dce, &s->ds);
     /* the other line goes on with the connection, or its memory is given back */
     if (joined_links(s) || (s->dce.ppp.b && s->dce.ppp.b->mp.kept)) ppp_lower_down(&s->dce.ppp);
@@ -1582,7 +1583,7 @@ static void v32_note(srv_t *s, uint32_t sample)
 {
     v90m_v32_start v = {0};
     unsigned i = s->v32_count;
-    if (v90m_get_v32_start(s->dce.modem, &v, sizeof v) < 0 ||
+    if (v90m_get_v32_start(s->dce.line.modem, &v, sizeof v) < 0 ||
         v.size < offsetof(v90m_v32_start, e_word) + sizeof v.e_word || !v.present) return;
     if (i) {
         const v90m_v32_start *p = &s->v32_log[i-1].state;
@@ -1639,7 +1640,7 @@ static void refresh(srv_t *s)
     st->step = ST_MOD_NONE; st->step_ms = -1;
     if (!d->modem_connected) {
         v90m_step sp;
-        if (s->dce.modem && v90m_get_step(s->dce.modem, &sp, sizeof sp) >= 0
+        if (dce_modem_step(&s->dce, &sp) >= 0
             && sp.size >= offsetof(v90m_step, step_ms) + sizeof sp.step_ms && sp.step != V90M_CONN_NONE) {
             st->step = srv_mod_of((int)sp.step);
             st->step_ms = sp.step_ms < 0 ? 0 : sp.step_ms;
@@ -1801,25 +1802,25 @@ uint8_t srv_tick_lin(srv_t *s, int offhook, int16_t lin)
 
     if (s->in_call) {
         if (s->tel.want_hangup && !s->hangup_sent) { dce_hangup(&s->dce); s->hangup_sent = 1; }
-        uint32_t sample = s->dce.call_ms * 8u + (unsigned)s->dce.sub;
+        uint32_t sample = dce_now(&s->dce)->call_ms * 8u + (unsigned)dce_now(&s->dce)->sub;
 #ifdef V90M_HAS_V32_START
-        int training = s->rec_now && s->dce.state == DCE_TRAINING;
+        int training = s->rec_now && !s->dce.away && dce_now(&s->dce)->state == DCE_TRAINING;
 #endif
         int alive = dce_tick_lin(&s->dce, lin, &out);
 #ifdef V90M_HAS_V32_START
-        if (training && (!(sample % 8) || s->dce.state != DCE_TRAINING)) v32_note(s, sample);
+        if (training && (!(sample % 8) || dce_now(&s->dce)->state != DCE_TRAINING)) v32_note(s, sample);
 #endif
         /* data mode reached: its rates now, for those who go by s->ds (the
          * tunnel's connect message, the menu), not up to a second later */
-        if (alive && s->dce.state == DCE_ONLINE && s->ds.state != DCE_ONLINE) dce_get_status(&s->dce, &s->ds);
-        if (alive && s->forward_login && s->dce.state == DCE_ONLINE) {
+        if (alive && dce_now(&s->dce)->state == DCE_ONLINE && s->ds.state != DCE_ONLINE) dce_get_status(&s->dce, &s->ds);
+        if (alive && s->forward_login && dce_now(&s->dce)->state == DCE_ONLINE) {
             s->forward_login = 0;
             if (dce_forward_ppp(&s->dce, raw_from_caller)) srv_hangup(s);
             else s->link = SRV_LINK_L2TP;
         }
-        if (alive && !s->rec_now && s->rec_call && s->rec && !s->rec->full_limit && s->rec->owner == s) {
-            if (s->dce.stopped && s->dce.retraining && !s->dce.moving)
-                diagcap_retrain(s->rec, s->dce.modem, sample, lin, out);
+        if (alive && !s->rec_now && !s->dce.away && s->rec_call && s->rec && !s->rec->full_limit && s->rec->owner == s) {
+            if (dce_now(&s->dce)->stopped && dce_now(&s->dce)->retraining && !dce_now(&s->dce)->moving)
+                diagcap_retrain(s->rec, s->dce.line.modem, sample, lin, out);
             else if (s->rec->rt.active)
                 diagcap_retrain(s->rec, NULL, sample, 0, 0);
         }
@@ -1845,7 +1846,7 @@ uint8_t srv_tick_lin(srv_t *s, int offhook, int16_t lin)
             s->last_tel = s->tel.state;
             refresh(s);
         }
-        callspec_watch(&s->spec, s->dce.state);
+        if (!s->dce.away) callspec_watch(&s->spec, dce_now(&s->dce)->state);
         linerep_sample(&s->linerep, lin, out, alaw);
     } else if (s->fax && s->fax->running) {
         int16_t x;
@@ -1894,7 +1895,7 @@ uint8_t srv_tick_lin(srv_t *s, int offhook, int16_t lin)
 static int run_len(const srv_t *s, int left)
 {
     int n;
-    if (!s->in_call || s->last_tel != TEL_ANSWERED || s->dce.state != DCE_ONLINE || s->ds.state != DCE_ONLINE) return 0;
+    if (!s->in_call || s->last_tel != TEL_ANSWERED || dce_now(&s->dce)->state != DCE_ONLINE || s->ds.state != DCE_ONLINE) return 0;
     if (s->forward_login || (s->tel.want_hangup && !s->hangup_sent)) return 0;
     if (s->rec_now && (!s->rec->full_limit || s->rec->data_at == DIAGCAP_NO_DATA)) return 0;
     n = dce_run_len(&s->dce);
