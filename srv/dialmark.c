@@ -31,7 +31,7 @@ typedef struct {
     int     n_cuts, n_all;      /* different causes: those that end the number early, all */
     int     n_patterns;         /* the patterns that take whole numbers */
     cause_t cut, take, pattern; /* the first of each kind in the order of the page */
-    uint32_t had[2][(LISTED_FROM + SVC_LIST_MAX) / 32]; /* the causes counted, one bit each */
+    uint32_t had[2][(LISTED_FROM + SVC_LIST_MAX + 31) / 32]; /* the causes counted, one bit each */
 } result_t;
 
 enum { FORM_NONE, FORM_LOST, FORM_REACHED };

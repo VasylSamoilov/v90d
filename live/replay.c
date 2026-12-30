@@ -95,7 +95,7 @@ int main(int argc, char **argv)
                     printf("%7.3f s    call state %d, V.42 state %d, retrains %d, p34 state %d\n", src / 8000.0, ld, lv, lr, (int)a->p34.state);
                 }
                 if (a->phase == ANS_V90 && ++nb - pr >= 16000) { pr = nb;
-                    printf("%7.3f s      data: receiver mse %.1f dB, LAPM rx bad %lu, rx I %lu, tx I %lu, p34 state %d\n", src / 8000.0, 10 * log10(a->p34.rx.mse / 65536.0 + 1e-9), st.lapm_rx_bad, st.lapm_rx_i, st.lapm_tx_i, (int)a->p34.state); }
+                    printf("%7.3f s      data: receiver mse %.1f dB, LAPM rx bad %lu, rx I %lu, tx I %lu, p34 state %d\n", src / 8000.0, 10 * log10(a->p34.up.rx.mse / 65536.0 + 1e-9), st.lapm_rx_bad, st.lapm_rx_i, st.lapm_tx_i, (int)a->p34.state); }
             }
             trace_b(a, src);
         }
