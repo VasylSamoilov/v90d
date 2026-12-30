@@ -254,6 +254,28 @@ With Links at 1 a second line of the same computer is hung up, and also when
 there is no memory left for it; the first one goes on. Another computer that
 logs in with the same name gets a connection of its own.
 
+## Calling
+
+Under Phone Lines > Calling the box can call the modem or telephone on one of
+its ports: Dial takes the number and whose number is shown as the caller ID.
+When a modem answers, the box is the calling modem (V.34 at most) and serves
+it like a caller. A port with a **number** can also be dialed from
+the other port: the two are joined inside the box, and the caller hears
+ringback, busy tone, or congestion tone when nobody answers. Calling is
+off by default, and works only where the box's line driver can ring; the page
+says when it cannot.
+
+What a line rings with is its own, under Phone Lines > Line Settings: the
+ringing voltage (0: it does not ring), the standby voltage, the rhythm and the
+caller ID. The line's region, North America or Europe, gives the defaults: 2 s
+of ringing in 6 s and caller ID as Bell 202 with number and name, or 1 s in 5 s
+and ETSI data.
+
+**Caller ID** is sent after the first ring: as Bell 202, a single data message
+(number) or a multiple one (number and name), or as V.23 to ETSI EN 300 659-1
+and -3. The date and time go with it once the clock is set. The status page
+and the call log show the calls placed, with both numbers and the result.
+
 ## Fax
 
 Set a **fax number** on Status > Fax and a fax machine that dials it, on

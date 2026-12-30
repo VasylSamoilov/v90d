@@ -86,6 +86,7 @@
 #include "sersvc.h"
 #include "ppplog.h"
 #include "ppppage.h"
+#include "callsvc.h"
 #include "actsvc.h"
 #include "l2tp.h"
 #include "dnsrelay.h"
@@ -105,6 +106,7 @@
 #include "settings.h"
 
 #define PORTS CFG_PORTS
+static int volts_told[PORTS], ring_v[PORTS] = { -1, -1 }, standby_v[PORTS] = { -1, -1 };   /* told to the line driver (line_volts) */
 srv_t           S[PORTS];
 int             n_ports;
 int             heavy_inflight; /* shared heavy-call arbiter: calls now offering x2 or K56flex (one at a time) */
@@ -682,6 +684,7 @@ static void adopt(const cfg_t *n)
             || srv_tun_mtu(&view) != srv_tun_mtu(&S[i].cfg))
             net_dirty = 1;
         srv_reconfigure(&S[i], &view);
+        volts_told[i] = 0;
     }
     update_config(n->update_check, V90D_VERSION);
     bbslink_svc_want(n->svc_netstalgia);
@@ -689,6 +692,7 @@ static void adopt(const cfg_t *n)
     relay_want(n);
     dialsvc_apply(n);
     sersvc_apply(n);
+    callsvc_apply(n);
     radsvc_apply(n);
     zone_set(n->time_zone);
     ntpsvc_apply(n);
@@ -723,8 +727,29 @@ static int on_save(void *ctx, const cfg_t *n)
     return 0;
 }
 
+/* The time of a line on hook: the caller ID of a call to it has it. */
+static void line_clocks(void)
+{
+    time_t t = time(NULL);
+    int p;
+    for (p = 0; p < n_ports && t > 1600000000; p++) if (S[p].tel.state == TEL_ONHOOK) srv_set_clock(&S[p], (uint32_t)t);
+}
+
+/* the Dial form of the Calling page */
+static const char *dial_form(void *ctx, const char *number, int from)
+{
+    call_req_t q;
+    (void)ctx;
+    memset(&q, 0, sizeof q);
+    q.source = ST_SRC_SERVER; q.source_line = from;
+    snprintf(q.number, sizeof q.number, "%s", number);
+    loop_changed = 1;
+    return callsvc_place(&q, NULL, NULL) ? NULL : callsvc_why();
+}
+static void call_log(int port, const char *text) { logf_(CFG_LOG_INFO, "port %d: %s", port + 1, text); }
+
 static const char *const tel_name[] = { "answered", "busy", "wrong number", "hung up, aborted", "line dropped", "session limit", "idle timeout", "dialed",
-                                         "hung up from the web page" };
+                                         "hung up from the web page", "no answer", "joined with the other port" };
 static const char *const mod_name[] = { "no carrier", "V.90", "V.34", "V.32bis", "V.22bis", "V.22", "V.21", "V.92", "Bell 103", "Bell 212A", "x2", "K56flex", "V.23", "HST", "V.FC", "V.32terbo", "V.32", "fax" };
 typedef char mod_names_whole[sizeof mod_name / sizeof mod_name[0] == ST_MOD_COUNT ? 1 : -1];
 
@@ -993,16 +1018,19 @@ static void log_line_values(int port, const char *who, const st_report_t *r)
 static void log_last_call(int port)
 {
     const st_call_t *h = status_call(&S[port].status, 0);
-    char who[12] = "", rate[28], why[80];
+    char who[12] = "", rate[28], why[80], call[120];
+    sbuf_t b;
     if (!h) return;
     if (h->modulation == ST_MOD_FAX) snprintf(rate, sizeof rate, "%u", (unsigned)h->up_bps);
     else snprintf(rate, sizeof rate, "%u/%u", (unsigned)h->down_bps, (unsigned)h->up_bps);
     if (n_ports > 1) snprintf(who, sizeof who, "port %d: ", port + 1);
-    logf_(CFG_LOG_INFO, "%scall to \"%s\": %s; %s %s bit/s, %u s",
-          who, h->dialed, (unsigned)h->tel_result < sizeof tel_name / sizeof tel_name[0] ? tel_name[h->tel_result] : "?",
+    sb_init(&b, call, sizeof call); status_call_who(&b, h, port + 1, 0); (void)sb_end(&b);
+    logf_(CFG_LOG_INFO, "%scall %s: %s; %s %s bit/s, %u s",
+          who, call, (unsigned)h->tel_result < sizeof tel_name / sizeof tel_name[0] ? tel_name[h->tel_result] : "?",
           h->modulation == ST_MOD_V32BIS && h->down_bps > 14400 ? status_mod_name(h->modulation, h->down_bps)
           : (unsigned)h->modulation < sizeof mod_name / sizeof mod_name[0] ? mod_name[h->modulation] : "?",
           rate, (unsigned)h->duration_s);
+    if (h->tel_result == ST_TEL_JOINED) return;     /* no modem of ours ran */
     if (S[port].fax_call && h->modulation == ST_MOD_FAX) {
         /* no modem ran: s->dce is an earlier call's */
         char say[400];
@@ -1190,6 +1218,8 @@ static void reap_wait(wake_t *w) { if (job_dying()) wake_in(w, WAKE_CHILD_MS); }
 
 static void time_poll(uint32_t now) { (void)now; actsvc_poll(); }
 
+static void calls_poll(uint32_t now) { line_clocks(); callsvc_poll(now); }
+
 /* the packets the kernel has for a port without a call go nowhere */
 static void tun_poll(uint32_t now)
 {
@@ -1368,7 +1398,7 @@ static void web_wait(wake_t *w) { httpd_wait(&H, w); }
  * loop_changed, since what it does depends on settings and lines that its
  * X_wait() does not compare. tells: another service whose answer a run may
  * change; 0, the first, none, since that one is asked after every run. */
-enum { SVC_APPLY, SVC_SAT, SVC_BBS, SVC_MENU, SVC_FXO, SVC_SERIAL, SVC_TIME, SVC_L2TP, SVC_DNS, SVC_RADIUS, SVC_RA, SVC_CLAT, SVC_UPDATE, SVC_NET,
+enum { SVC_APPLY, SVC_SAT, SVC_BBS, SVC_MENU, SVC_FXO, SVC_SERIAL, SVC_CALLS, SVC_TIME, SVC_L2TP, SVC_DNS, SVC_RADIUS, SVC_RA, SVC_CLAT, SVC_UPDATE, SVC_NET,
        SVC_TUN, SVC_MEMORY, SVC_ROWS, SVC_FAX, SVC_BAND, SVC_DIAG, SVC_FW, SVC_ADDR, SVC_NTP, SVC_WEB, SVC_MARKS, SVC_REAP, SVC_COUNT };
 static const struct {
     const char *name;
@@ -1382,6 +1412,7 @@ static const struct {
     [SVC_MENU]   = { "menu",    termsvc_poll,  termsvc_wait,     0, SVC_BBS },
     [SVC_FXO]    = { "fxo",     dialsvc_poll,  dialsvc_wait,     0, 0 },
     [SVC_SERIAL] = { "serial",  sersvc_poll,   sersvc_wait,      0, 0 },
+    [SVC_CALLS]  = { "calls",   calls_poll,    callsvc_wait,     0, 0 },
     [SVC_TIME]   = { "time",    time_poll,     actsvc_wait,      0, 0 },
     [SVC_L2TP]   = { "l2tp",    l2tp_poll,     l2tp_wait,        0, 0 },
     [SVC_DNS]    = { "dns",     dnsrelay_poll, dnsrelay_wait,    0, 0 },
@@ -1503,6 +1534,7 @@ static uint64_t port_state(const srv_t *s)
     v |= (uint64_t)((unsigned)s->lent & 15u) << 13 | (uint64_t)!!online << 17 | (uint64_t)!!s->in_call << 18 | (uint64_t)!!s->have_next << 19;
     v |= (uint64_t)!!srv_ip_up(s) << 20 | (uint64_t)!!srv_protoweb(s) << 21 | (uint64_t)!!srv_webtv(s) << 22 | (uint64_t)!!s->tel.hold_answer << 23;
     v |= (uint64_t)(s->fax && s->fax->running) << 24 | (uint64_t)!!s->dc_remote << 25;
+    v |= (uint64_t)!!srv_wants_far(s) << 26;
     return v;
 }
 
@@ -1535,7 +1567,22 @@ static uint32_t skipped_to[PORTS];      /* asleep: the server knows the time up 
 static struct timespec clock_was;       /* no line awake: the kernel's time at loop_ms */
 static uint32_t services_ms;            /* no line awake: when the services ran last */
 
-/* the law and the receive band of the settings in force (the port's own,
+/* the voltages of the line: after the start and after each saving, which also
+ * lets a line ring again that had a fault */
+static void line_volts(int p)
+{
+    const int ring = S[p].cfg.ring_voltage, standby = S[p].cfg.standby_voltage, news = ring != ring_v[p] || standby != standby_v[p];
+    const int r = line_set_ring_v(p, ring), s = line_set_standby_v(p, standby);
+    volts_told[p] = 1; ring_v[p] = ring; standby_v[p] = standby;
+    if (!news || (r == ENOENT && s == ENOENT)) return;
+    if (s) logf_(CFG_LOG_WARN, "port %d: standby voltage: %s", p + 1, strerror(s));
+    if (r == EOPNOTSUPP) logf_(CFG_LOG_INFO, "port %d: does not ring: its line chip is not one the driver rings with", p + 1);
+    else if (r) logf_(CFG_LOG_WARN, "port %d: ringing voltage: %s", p + 1, strerror(r));
+    else if (ring) logf_(CFG_LOG_INFO, "port %d: ringing voltage %d V, standby voltage %d V", p + 1, ring, standby);
+    else logf_(CFG_LOG_INFO, "port %d: does not ring: its ringing voltage is 0 V; standby voltage %d V", p + 1, standby);
+}
+
+/* the law, the receive band and the voltages of the settings in force (the port's own,
  * taken on hook), told to the line driver when they change */
 static void line_settings(int p)
 {
@@ -1548,6 +1595,7 @@ static void line_settings(int p)
         line_wide[p] = CFG_ON(&S[p].cfg, CFG_OPT_WIDE_BAND) ? 1 : 0;
         (void)line_set_wideband(&line[p], line_wide[p]);
     }
+    if (!volts_told[p] && !S[p].have_next && !line[p].on) line_volts(p);       /* not while it rings */
 }
 
 static int any_awake(void)
@@ -1778,6 +1826,13 @@ int main(int argc, char **argv)
     }
     sersvc_init();
     sersvc_apply(&live);
+    {
+        srv_t *port[PORTS];
+        for (p = 0; p < PORTS; p++) port[p] = &S[p];
+        callsvc_init(port, n_ports);
+        callsvc_on_log(call_log);
+        callsvc_apply(&live);
+    }
     netsvc_apply();
     httpd_init(&H, &live, &S[0].status);
     if (n_ports > 1) httpd_status2(&H, &S[1].status);
@@ -1807,6 +1862,8 @@ int main(int argc, char **argv)
     }
     httpd_on_fax(&H, &faxsvc_http);
     settings_set_fax(faxsvc_list);
+    httpd_on_dial(&H, dial_form, NULL);
+    settings_set_calling(callsvc_html);
     status_faxes(faxsvc_kept);
     status_time(ntpsvc_item);
     httpd_on_ntp(&H, ntpsvc_text);
@@ -1880,6 +1937,7 @@ int main(int argc, char **argv)
                 if (!any_awake()) clock_line = p;
                 woken(p);
             }
+            if (callsvc_line(p, !!(line[p].state & LINE_CAN_RING), !!(line[p].state & LINE_FAULT))) loop_changed = 1;
             if (is_lin != blk_lin[p]) {
                 blk_lin[p] = is_lin;
                 srv_set_rx_linear(&S[p], is_lin);      /* from the next call on */
@@ -1891,6 +1949,7 @@ int main(int argc, char **argv)
             }
             if (is_lin) srv_run_lin(&S[p], offhook, lin, tx, LINE_BLOCK);
             else for (i = 0; i < LINE_BLOCK; i++) tx[i] = srv_tick(&S[p], offhook, rx[i]);
+            if (line_ring(&line[p], srv_line(&S[p]), offhook) < 0) logf_(CFG_LOG_WARN, "port %d: the line driver took no ringing command: %s", p + 1, strerror(errno));
             log_stops(p);
             log_decisions(p);
             log_b1u(p);

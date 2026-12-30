@@ -71,6 +71,10 @@ typedef void (*srv_raw_fn)(void *ctx, const uint8_t *oct, size_t n);
  * one of its numbers, 1 = it begins one, 0 = neither (cfg_svc_number_begins) */
 typedef int (*srv_svc_fn)(const char *dialed);
 
+/* samples a joined port holds of the other's before it sends the first: two
+ * blocks, so that the two lines' blocks may come in either order */
+#define SRV_VOICE 160
+
 typedef struct srv {
     cfg_t      cfg;             /* in force for the current / next call */
     cfg_t      next; int have_next;
@@ -83,7 +87,8 @@ typedef struct srv {
     uint32_t   seed;
     int        echo_delay;
     int        rx_linear, max_tx_code;  /* bench settings: srv_set_rx_linear, srv_set_max_tx_code */
-    int        originate;               /* bench setting: srv_set_originate */
+    int        originate;               /* this call's modem is the calling one: srv_ring, srv_set_originate */
+    int        bench_orig;              /* bench setting: srv_set_originate */
     /* multilink (srv_set_pair) */
     struct srv *mate;           /* the other port */
     int        line_bit;        /* the port in status_t.ml_lines: 1 or 2 */
@@ -91,6 +96,14 @@ typedef struct srv {
     uint8_t    disc[7], disc_n; /* the endpoint discriminator, as in ppp_config_t */
     uint32_t   with_call;       /* the other port's call whose line is or was joined with this one's, 0 = none */
     int        rad_links;       /* how many links the last RADIUS accept in this call allows, 0 = none came */
+    /* calls to and between the ports (srv_ring, srv_far_number) */
+    char       far_number[TEL_NUMBER_MAX + 1];  /* the other port's number, "" = none */
+    int        joined;          /* the call is or will be one with the other port: no modem of ours */
+    struct srv *peer;           /* and this is its other end, once both are answered */
+    int16_t    voice[4 * SRV_VOICE];    /* what the other end said and we have not sent yet */
+    unsigned   voice_n, voice_at;
+    char       called[TEL_NUMBER_MAX + 1], from[TEL_NUMBER_MAX + 1];    /* the call we placed, for the log */
+    int        source, source_line;     /* and who called: st_call_t's */
     void     (*ppp_trace)(void *ctx, int out, uint32_t ms, uint16_t proto,
                           const uint8_t *pkt, size_t pn, size_t len);   /* srv_set_ppp_trace */
     int       *heavy_slot;      /* shared across ports: calls now offering a heavy modulation, x2 or K56flex (NULL = no guard) */
@@ -179,6 +192,21 @@ void srv_run_lin(srv_t *s, int offhook, const int16_t *rx, uint8_t *tx, int n);
  * ports exchange their TUN devices and calls srv_swap_address. */
 void    srv_set_pair(srv_t *a, srv_t *b, const uint8_t mac[6], void (*swap)(void));
 void    srv_swap_address(srv_t *a, srv_t *b);
+/* Ring the port (tel_ring), called and from being the numbers for the log.
+ * The modem that answers is called by ours, or its line goes to
+ * srv_join. source, source_line: st_call_t's; another line (ST_SRC_LINE) is
+ * joined. 1, or 0 when the port is in use. */
+int     srv_ring(srv_t *s, const ringout_cfg *r, const char *called, const char *from, int source, int source_line);
+/* RINGOUT_*: what the line has to do just now, 0 when the port is not rung */
+int     srv_line(const srv_t *s);
+/* The number that reaches the other port, "" for none. A caller who dials it
+ * waits with tel.far TEL_FAR_RINGING; the owner rings the other port and
+ * sets tel.far, or joins the two. */
+void    srv_far_number(srv_t *s, const char *number);
+int     srv_wants_far(const srv_t *s);
+/* The caller and the port that has answered hear each other until one of
+ * them hangs up. */
+void    srv_join(srv_t *caller, srv_t *called);
 /* An IP packet for the caller. 0 = queued; PPP_ERR_DOWN (nobody there),
  * PPP_ERR_SIZE, PPP_ERR_FULL (try again later). */
 int     srv_send_ip(srv_t *s, const uint8_t *pkt, size_t len);
@@ -309,6 +337,7 @@ typedef struct {
     const cfg_t *cfg;           /* the owner's numbers and the fax number */
     const char  *number;        /* the port's own number, "" = any */
     const char  *other;         /* the other port's */
+    const char  *far;           /* the number that rings the other port, "" = none */
     int          serial;        /* the entries of serial_num: the numbers of the port's serial port */
     const char (*serial_num)[CFG_SVC_NUMBER_MAX + 1];
     int          service;       /* CFG_SERVICE_* of the port */
@@ -316,7 +345,8 @@ typedef struct {
     int          fax, protoweb, acts;   /* 1 = that number answers on the port */
     srv_svc_fn   listed;        /* Netstalgia's numbers, NULL = none */
 } srv_dial_t;
-enum { SRV_TO_LINE, SRV_TO_WEBTV, SRV_TO_FAX, SRV_TO_BBS, SRV_TO_OWN, SRV_TO_LIST, SRV_TO_PROTOWEB, SRV_TO_ACTS, SRV_TO_SERIAL };
+enum { SRV_TO_LINE, SRV_TO_WEBTV, SRV_TO_FAX, SRV_TO_BBS, SRV_TO_OWN, SRV_TO_LIST, SRV_TO_PROTOWEB, SRV_TO_ACTS, SRV_TO_SERIAL,
+       SRV_TO_FAR };            /* the other port, which is rung */
 void    srv_dial_of(const srv_t *s, const cfg_t *c, int port, srv_dial_t *d);
 void    srv_dial_tel(srv_dial_t *d, tel_cfg *t);
 int     srv_dial_where(const srv_dial_t *d, const char *dialed, const cfg_service_t **own);
