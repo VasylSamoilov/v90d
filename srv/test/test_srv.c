@@ -175,7 +175,7 @@ static void base_cfg(cfg_t *c)
     cfg_default(c);
     strcpy(c->line_number, "5551234");
     c->rings = 1;
-    c->auth = CFG_AUTH_CHAP;
+    c->auth = CFG_AUTH_LOGIN;
     c->n_users = 1; strcpy(c->users[0].name, "alice"); strcpy(c->users[0].secret, "wonderland");
     c->modulations = CFG_MOD_V22BIS | CFG_MOD_V22 | CFG_MOD_V21;
 }
@@ -195,6 +195,7 @@ static void place_call(const char *num, int wait_ms)
 
 /* how the caller's PPP speaks CCP: like pppd (Deflate) unless a test says otherwise */
 static int caller_ccp = PPPC_CCP_PPPD;
+static uint16_t caller_mru;                             /* the MRU it asks for, 0 = its default */
 
 /* kind: 0 V.22bis, 1 V.90, 2 V.34, 3 V.32bis, 4 V.92 */
 static void start_modem(int kind, const char *user, const char *pass)
@@ -205,6 +206,7 @@ static void start_modem(int kind, const char *user, const char *pass)
     c_oct = 0xFF; c_lin = 0; cc.v92_rx_linear = lin_mode;
     cc.ppp.user = user; cc.ppp.pass = pass;
     cc.ppp.ccp = caller_ccp;
+    if (caller_mru) cc.ppp.mru = caller_mru;
     cc.ppp.want_dns = 1;
     cc.ip_rx = cli_rx;
     caller_init(&C, &cc);
@@ -1280,8 +1282,8 @@ static void test_ppp_compression(void)
 
     for (k = 0; k < 3; k++) {
         base_cfg(&c); c.modulations = CFG_MOD_ALL; c.rings = 0;
-        CHECK_EQ_I(c.compression, 1);
-        if (k == 2) c.compression = 0;
+        CHECK(c.deflate == 1 && c.mppc == 1);
+        if (k == 2) c.deflate = c.mppc = 0;
         caller_ccp = k == 1 ? PPPC_CCP_WINDOWS_MPPE : PPPC_CCP_PPPD;
         line_init();
         srv_init(&S, &c, 41, lan_rx, NULL);
@@ -1334,10 +1336,63 @@ static void test_ppp_compression(void)
     base_cfg(&c); c.modulations = CFG_MOD_ALL; c.rings = 0;
     line_init();
     srv_init(&S, &c, 41, lan_rx, NULL);
-    c.compression = 0;
+    c.deflate = c.mppc = 0;
     srv_reconfigure(&S, &c);
     run_ms(100);
     CHECK_EQ_I(S.status.ppp_compression, 0);
+}
+
+/* the PPP configuration a call gets from the [ppp] settings */
+static const ppp_config_t *ppp_of(const cfg_t *c)
+{
+    line_init();
+    srv_init(&S, c, 41, lan_rx, NULL);
+    place_call("5551234", 6000);
+    CHECK_EQ_I(S.tel.state, TEL_ANSWERED);
+    hang_up();
+    return &S.dce.cfg.ppp;
+}
+
+static void test_ppp_switches(void)
+{
+    cfg_t c; const ppp_config_t *p;
+
+    base_cfg(&c); c.rings = 0;
+    p = ppp_of(&c);
+    CHECK_EQ_I((int)p->auth, (int)(PPP_AUTH_MSCHAPV2 | PPP_AUTH_MSCHAPV1 | PPP_AUTH_CHAP));
+    CHECK(!p->encrypt && !p->mppe_off && p->mppe_lens == (PPP_MPPE_LEN_128 | PPP_MPPE_LEN_56 | PPP_MPPE_LEN_40));
+    CHECK_EQ_I((int)p->comp, (int)(PPP_COMP_DEFLATE | PPP_COMP_MPPC));
+    CHECK(!p->no_vj && !p->no_pfc && !p->no_acfc); CHECK(p->dns1 == c.ppp_local); CHECK(p->wins1 == 0 && p->wins2 == 0);
+    CHECK_EQ_I(S.status.ppp_encryption, 1);
+
+    c.logins = CFG_LOGIN_MSCHAPV1 | CFG_LOGIN_PAP; c.mppe = CFG_MPPE_REQUIRED; c.mppe_bits = CFG_MPPE_56;
+    c.wins[0] = 0xC0A80107u; c.wins[1] = 0xC0A80108u;
+    p = ppp_of(&c); CHECK(p->wins1 == c.wins[0] && p->wins2 == c.wins[1]);
+    c.deflate = 0; c.give_dns = 0; c.vj = 0; c.field_compression = 0;
+    p = ppp_of(&c);
+    CHECK_EQ_I((int)p->auth, (int)(PPP_AUTH_MSCHAPV1 | PPP_AUTH_PAP));
+    CHECK(p->encrypt == 1 && !p->mppe_off && p->mppe_lens == PPP_MPPE_LEN_56);
+    CHECK_EQ_I((int)p->comp, (int)PPP_COMP_MPPC);
+    CHECK(p->no_vj && p->no_pfc && p->no_acfc); CHECK(p->dns1 == 0 && p->dns2 == 0); CHECK(p->wins1 == 0 && p->wins2 == 0);
+
+    c.dns_relay = 0; c.mppe = CFG_MPPE_OFF; c.deflate = 1; c.mppc = 0;
+    p = ppp_of(&c);
+    CHECK(!p->encrypt && p->mppe_off); CHECK_EQ_I((int)p->comp, (int)PPP_COMP_DEFLATE);
+    CHECK(p->dns1 == 0 && p->dns2 == 0);
+    CHECK_EQ_I(S.status.ppp_encryption, 0);
+    c.mppe = CFG_MPPE_REQUEST; c.logins = CFG_LOGIN_CHAP | CFG_LOGIN_PAP;
+    p = ppp_of(&c);
+    CHECK_EQ_I(S.status.ppp_encryption, 0);         /* these logins make no keys */
+
+    /* a console keeps its own: one login method, no encryption demanded, its name servers */
+    c.service = CFG_SERVICE_DREAMCAST; c.logins = CFG_LOGINS_DEFAULT | CFG_LOGIN_PAP; c.mppe = CFG_MPPE_REQUIRED;
+    p = ppp_of(&c);
+    CHECK_EQ_I((int)p->auth, (int)PPP_AUTH_PAP); CHECK(!p->encrypt && p->comp == PPP_COMP_NONE && p->dns1 != 0);
+    CHECK(!p->no_pfc && !p->no_acfc);
+    c.logins = CFG_LOGIN_MSCHAPV2;
+    CHECK_EQ_I((int)ppp_of(&c)->auth, (int)PPP_AUTH_CHAP);
+    c.auth = CFG_AUTH_NONE; c.mppe = CFG_MPPE_REQUEST;
+    CHECK_EQ_I((int)ppp_of(&c)->auth, (int)PPP_AUTH_NONE);
 }
 
 #define IPA(a, b, c, d) (((uint32_t)(a) << 24) | ((uint32_t)(b) << 16) | ((uint32_t)(c) << 8) | (uint32_t)(d))
@@ -1862,7 +1917,7 @@ static void test_dreamcast_call(void)
 {
     cfg_t c; uint8_t p[40]; long i; int lan0;
 
-    base_cfg(&c); c.rings = 0; c.auth = CFG_AUTH_PAP; c.v92 = 1;
+    base_cfg(&c); c.rings = 0; c.auth = CFG_AUTH_LOGIN; c.logins |= CFG_LOGIN_PAP; c.v92 = 1;
     c.service = CFG_SERVICE_DREAMCAST;
     /* no encryption on a console port: the console keeps the port's own
      * login (PAP here, which is all this caller does) */
@@ -1951,7 +2006,7 @@ static void test_dreamcast_call(void)
     CHECK(wait_ip(20000) > 0);
     CHECK_EQ_I(S.dce.cfg.ppp.mschap1_lm_ok, 0);
     hang_up();
-    c.auth = CFG_AUTH_CHAP; c.mschap1_lm_ok = 0;
+    c.auth = CFG_AUTH_LOGIN; c.mschap1_lm_ok = 0;
     lan_bad = 0;
 }
 
@@ -2057,6 +2112,19 @@ static const st_call_t *operator_ended(uint32_t number, int answered)
     return h;
 }
 
+/* the PPP trace of a call: the packets, those of the end (LCP Terminate-Request
+ * and Terminate-Ack), and how many came with another number of finished calls
+ * than the call began with */
+static uint32_t traced_call;
+static int traced, traced_ends, traced_astray;
+static void count_trace(void *ctx, int out, uint32_t ms, uint16_t proto, const uint8_t *pkt, size_t pn, size_t len)
+{
+    (void)out; (void)ms; (void)len;
+    traced++;
+    if (proto == PPP_PROTO_LCP && pn && (pkt[0] == 5 || pkt[0] == 6)) traced_ends++;
+    if (ctx != &S || S.status.calls_total != traced_call) traced_astray++;
+}
+
 /* The Hang up button of Status > Lines (srv_operator_hangup): a call with
  * PPP up, one still training, one in the terminal menu, one ringing and one
  * at dial tone. Nothing to end on hook, and another port's srv_t is not
@@ -2078,6 +2146,8 @@ static void test_operator_hangup(void)
     CHECK_EQ_I(S.status.can_hang_up, 0);
 
     /* PPP up; settings saved meanwhile wait for on hook, as after any call */
+    srv_set_ppp_trace(&S, count_trace);
+    traced_call = S.status.calls_total; traced = traced_ends = traced_astray = 0;
     place_call("5551234", 6000);
     start_modem(0, "alice", "wonderland");
     CHECK(wait_ip(20000) > 0);
@@ -2094,6 +2164,9 @@ static void test_operator_hangup(void)
     CHECK_EQ_I(S.cfg.rings, 0);                         /* still the call's settings */
     h = operator_ended(1, 1);
     CHECK(h && h->modulation == ST_MOD_V22BIS && h->down_bps == 2400);
+    /* every PPP packet, the last too, is traced before the call is counted */
+    CHECK(traced > 10 && traced_ends >= 2); CHECK_EQ_I(traced_astray, 0);
+    CHECK(h && h->number == traced_call + 1u);
     CHECK_EQ_I(S.cfg.rings, 4);                         /* on hook: the saved ones */
     srv_reconfigure(&S, &c);
 
@@ -3354,7 +3427,7 @@ static void test_ppp_trace_text(void)
     srv_ppp_trace_text(1, 0, PPP_PROTO_LCP, odd, sizeof odd, 80, b, sizeof b);
     CHECK(strcmp(b, "PPP +0.000 s out LCP Echo-Request id 1, 80 octets: de ad ...") == 0);
     srv_ppp_trace_text(0, 0, 0x8057, odd, sizeof odd, sizeof odd, b, sizeof b);
-    CHECK(strcmp(b, "PPP +0.000 s in  8057 code 9 id 1, 6 octets: de ad") == 0);
+    CHECK(strcmp(b, "PPP +0.000 s in  IPv6CP code 9 id 1, 6 octets: de ad") == 0);
     srv_ppp_trace_text(0, 0, PPP_PROTO_CCP, odd, 1, 1, b, sizeof b);   /* too short for a header */
     CHECK(strcmp(b, "PPP +0.000 s in  CCP 1 octet") == 0);
     srv_ppp_trace_text(0, 0, PPP_PROTO_CCP, ccp, sizeof ccp, sizeof ccp, b, 20);
@@ -3443,7 +3516,7 @@ static void test_tun_mss(void)
     cfg_t c;
     base_cfg(&c);
     c.mru = 1500;
-    c.auth = CFG_AUTH_CHAP;
+    c.auth = CFG_AUTH_LOGIN;
     CHECK_EQ_I(srv_tun_mtu(&c), 1496);
     line_init();
     srv_init(&S, &c, 31, lan_rx, NULL);
@@ -3452,6 +3525,11 @@ static void test_tun_mss(void)
     place_call("5551234", 9000);
     CHECK_EQ_I(S.dce.cfg.ppp.mss_max, 1456);
     hang_up();
+    /* a call that cannot be encrypted needs no room for it */
+    c.logins = CFG_LOGIN_CHAP; CHECK_EQ_I(srv_tun_mtu(&c), 1500);
+    c.logins = CFG_LOGINS_DEFAULT; c.mppe = CFG_MPPE_OFF; CHECK_EQ_I(srv_tun_mtu(&c), 1500);
+    c.mppe = CFG_MPPE_REQUIRED; CHECK_EQ_I(srv_tun_mtu(&c), 1496);
+    c.mppe = CFG_MPPE_REQUEST;
     c.auth = CFG_AUTH_NONE;
     CHECK_EQ_I(srv_tun_mtu(&c), 1500);
     line_init();
@@ -3469,13 +3547,13 @@ static void test_tun_mss(void)
 static void test_call_mtu(void)
 {
     static const struct { int auth, mru, peer, up, want; } t[] = {
-        { CFG_AUTH_CHAP, 1500, 1500, 1, 1496 },
-        { CFG_AUTH_CHAP, 1500, 1500, 0, 1496 },
-        { CFG_AUTH_CHAP, 1500, 1400, 1, 1396 },
-        { CFG_AUTH_CHAP, 1500, 576, 1, 572 },
-        { CFG_AUTH_CHAP, 1500, 576, 0, 1496 },          /* not agreed yet, or the call has ended */
-        { CFG_AUTH_CHAP, 576, 1500, 1, 572 },           /* the port's own setting is the smaller */
-        { CFG_AUTH_CHAP, 1500, 68, 1, 68 },             /* IPv4 has no smaller one (RFC 791) */
+        { CFG_AUTH_LOGIN, 1500, 1500, 1, 1496 },
+        { CFG_AUTH_LOGIN, 1500, 1500, 0, 1496 },
+        { CFG_AUTH_LOGIN, 1500, 1400, 1, 1396 },
+        { CFG_AUTH_LOGIN, 1500, 576, 1, 572 },
+        { CFG_AUTH_LOGIN, 1500, 576, 0, 1496 },          /* not agreed yet, or the call has ended */
+        { CFG_AUTH_LOGIN, 576, 1500, 1, 572 },           /* the port's own setting is the smaller */
+        { CFG_AUTH_LOGIN, 1500, 68, 1, 68 },             /* IPv4 has no smaller one (RFC 791) */
         { CFG_AUTH_NONE, 1500, 1500, 1, 1500 },
         { CFG_AUTH_NONE, 1500, 576, 1, 576 },
     };
@@ -3489,11 +3567,45 @@ static void test_call_mtu(void)
         line_init();
         srv_init(&S, &c, 31, lan_rx, NULL);
         S.in_call = t[i].up;
-        S.dce.state = DCE_ONLINE;
-        S.ds.ip_up = t[i].up;
+        S.dce.ppp.phase = t[i].up ? PPP_PHASE_NETWORK : PPP_PHASE_ESTABLISH;
         S.dce.ppp.peer_mru = (uint16_t)t[i].peer;
+        S.dce.ppp.b = &S.dce.ppp.own;
+        S.dce.ppp.own.link = &S.dce.ppp;
         CHECK_EQ_I(srv_call_mtu(&S), t[i].want);
     }
+}
+
+static int mtu_told, mtu_last;
+static void mtu_is(void *ctx) { mtu_told++; mtu_last = srv_call_mtu(ctx); }
+
+/* The owner is told of the size in a whole call: when IP begins and when the
+ * call has ended, and not in between */
+static void test_mtu_event(void)
+{
+    cfg_t c;
+    int told;
+
+    base_cfg(&c);
+    line_init();
+    srv_init(&S, &c, 31, lan_rx, NULL);
+    srv_set_clock(&S, 1000000000u);
+    srv_set_mtu_fn(&S, mtu_is, &S);
+    mtu_told = mtu_last = 0;
+    caller_mru = 576;
+    run_ms(300);
+    place_call("5551234", 9000);
+    start_modem(0, "alice", "wonderland");
+    CHECK(wait_ip(40000) >= 0);
+    caller_mru = 0;
+    CHECK_EQ_I(mtu_last, 572);
+    CHECK(mtu_told > 0);
+    told = mtu_told;
+    run_ms(3000);
+    CHECK_EQ_I(mtu_told, told);
+    hang_up();
+    run_ms(3000);
+    CHECK_EQ_I(mtu_last, 1496);
+    CHECK_EQ_I(srv_call_mtu(&S), 1496);
 }
 
 /* what a decision's log line adds: the rate asked for, under the name of
@@ -3684,14 +3796,21 @@ static void test_legacy_mods(void)
     CHECK((S.dce.cfg.modulations & V90M_MOD_V23) != 0);
     CHECK_EQ_I((int)(S.dce.cfg.modulations & V90M_MOD_HST), 0);
     CHECK_EQ_I(S.dce.cfg.v42.mnp.enable, 1);
+    CHECK_EQ_I(S.dce.cfg.mnp5, 1);
     hang_up();
+    /* compression off: MNP without its class 5 */
+    c.v42bis = 0;
+    mods_call(&c);
+    CHECK_EQ_I(S.dce.cfg.v42.mnp.enable, 1); CHECK_EQ_I(S.dce.cfg.mnp5, 0);
+    hang_up();
+    c.v42bis = 1;
     /* HST: offered, with MNP on for the call even with mnp = off */
     c.v23 = 0; c.mnp = 0; c.hst = 1;
     mods_call(&c);
     CHECK((S.dce.cfg.modulations & V90M_MOD_HST) != 0);
     CHECK((S.dce.cfg.options & V90M_OPT_HST_XID) != 0);    /* the Courier-to-Courier start too */
     CHECK_EQ_I((int)(S.dce.cfg.modulations & 0xFFFF0000u), 0);    /* options in .options only */
-    CHECK_EQ_I(S.dce.cfg.v42.mnp.enable, 1);
+    CHECK_EQ_I(S.dce.cfg.v42.mnp.enable, 1); CHECK_EQ_I(S.dce.cfg.mnp5, 0);
     hang_up();
     /* V.8 on: no option; off: the plain answer tone (in .options, never .modulations) */
     CHECK_EQ_I((int)(S.dce.cfg.options & V90M_OPT_NO_V8), 0);
@@ -3936,7 +4055,7 @@ static void test_webtv(void)
     c.service = CFG_SERVICE_WEBTV;
     c.modulations |= CFG_MOD_V90 | CFG_MOD_V34;
     c.v92 = 1; c.x2 = 1;
-    c.auth = CFG_AUTH_CHAP;             /* MS-CHAPv2 and MPPE offered: not to a WebTV box */
+    c.auth = CFG_AUTH_LOGIN;             /* MS-CHAPv2 and MPPE offered: not to a WebTV box */
     c.svc_menu = 1;                     /* the terminal menu: not for a WebTV box */
 
     webtv_call(&c, &slot, "18009328800");
@@ -4825,6 +4944,7 @@ int main(int argc, char **argv)
     test_v90_late_echo();
     test_v92_call();
     test_ppp_compression();
+    test_ppp_switches();
     test_console_packets();
     test_console_more();
     test_dclist();
@@ -4854,6 +4974,7 @@ int main(int argc, char **argv)
     test_tun_mss();
     test_mtu_note();
     test_call_mtu();
+    test_mtu_event();
     test_data_end_text();
     test_vj_text();
     test_mppe_note();

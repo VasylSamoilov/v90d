@@ -131,7 +131,7 @@ static void base_cfg(cfg_t *c)
     cfg_default(c);
     strcpy(c->line_number, "5551234");
     c->rings = 0;
-    c->auth = CFG_AUTH_CHAP;
+    c->auth = CFG_AUTH_LOGIN;
     c->n_users = 1; strcpy(c->users[0].name, "alice"); strcpy(c->users[0].secret, "wonderland");
     c->modulations = CFG_MOD_V22BIS | CFG_MOD_V22 | CFG_MOD_V21;
 }
