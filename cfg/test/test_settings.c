@@ -867,7 +867,7 @@ static void test_radius_page(void)
     CHECK(!has(html, "name=\"user0\"") && !has(html, "name=\"admin_password\""));
     CHECK(has(html, "<input type=\"submit\" class=action value=\"Save Settings\">"));
     /* the untouched page posts back to the same config */
-    CHECK(submit(html, body, sizeof body) == 7);
+    CHECK(submit(html, body, sizeof body) == 10);
     CHECK_EQ_I(apply(&c, body, &out), SETTINGS_OK);
     CHECK(memcmp(&c, &out, sizeof c) == 0);
 
@@ -885,7 +885,7 @@ static void test_radius_page(void)
     CHECK(has(html, "<option value=\"on\" selected>"));
     CHECK(has(html, "value=\"192.168.1.10\">"));
     /* posted back untouched (an empty secret field): the secret is kept */
-    CHECK(submit(html, body, sizeof body) == 7);
+    CHECK(submit(html, body, sizeof body) == 10);
     { const char *q = strstr(body, "radius_secret="); CHECK(q && (q[14] == '&' || q[14] == 0)); }
     CHECK_EQ_I(apply(&c, body, &out), SETTINGS_OK);
     CHECK(memcmp(&c, &out, sizeof c) == 0);
@@ -916,6 +916,10 @@ static void test_radius_page(void)
     CHECK(has(err, "[radius] tries: 0 is out of range 1..5"));
     CHECK_EQ_I(apply(&c, "radius=maybe", &out), SETTINGS_INVALID);
     CHECK(has(err, "[radius] enabled: 'maybe' is not one of: on, off"));
+    CHECK_EQ_I(apply(&c, "radius_accounting=on&radius_accounting_port=1646&radius_accounting_interval=15", &out), SETTINGS_OK);
+    CHECK(out.radius_acct == 1 && out.radius_acct_port == 1646 && out.radius_acct_every == 15);
+    CHECK_EQ_I(apply(&c, "radius_accounting_interval=1441", &out), SETTINGS_INVALID);
+    CHECK(has(err, "[radius] accounting_interval: 1441 is out of range 0..1440"));
     CHECK_EQ_I(apply(&c, "radius_require_message_authenticator=off", &out), SETTINGS_OK);
     CHECK_EQ_I(out.radius_require_ma, 0);
     CHECK_EQ_I(apply(&c, "radius_require_message_authenticator=no", &out), SETTINGS_INVALID);
@@ -961,7 +965,7 @@ static void test_radius_page(void)
         cfg_t w; char msg[SETTINGS_MSG_MAX];
         worst(&w);
         w.radius_on = 1; w.radius_addr = 0xDFFFFFFEu; w.radius_port = 65535;
-        w.radius_timeout = 10; w.radius_tries = 5; memset(w.radius_secret, 's', CFG_SECRET_MAX);
+        w.radius_timeout = 10; w.radius_tries = 5; w.radius_acct_port = 65535; w.radius_acct_every = 1440; memset(w.radius_secret, 's', CFG_SECRET_MAX);
         memset(msg, '"', sizeof msg - 1); msg[sizeof msg - 1] = '\0';
         n = settings_render_page(&w, SETTINGS_RADIUS, 1, msg, ref, sizeof ref);
         CHECK(n > 0 && n < SETTINGS_HTML_MAX);
