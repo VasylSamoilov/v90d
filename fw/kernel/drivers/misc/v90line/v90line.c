@@ -17,10 +17,11 @@
  *          the law or the format changes, or 's' is written; -EAGAIN when
  *          one of these has just changed: read on and ask again later. After
  *          's' a block of silence can be read at once;
- *          'R' or 'r', ring the port or stop, 'T' or 't', the audio path
- *          open on hook or not: only on a dual-channel SLIC with a ringing
- *          voltage set (attributes ring and ring2). The first octet of a
- *          read then also has the LINE_* bits
+ *          'R' or 'r', ring the port or stop, 'V' or 'v', the two wires
+ *          exchanged or not, 'T' or 't', the audio path open on hook or
+ *          not: only on a dual-channel SLIC with a ringing voltage set
+ *          (attributes ring and ring2). The first octet of a read then also
+ *          has the LINE_* bits
  *
  * The SoC's TDM block is master of the PCM highway (4 slots of 16 bits at
  * 8 kHz); each port has its own SLIC, a Si3217x, port 1 on slot 0 and port 2
@@ -206,7 +207,7 @@ struct v90port {
 	 * what the port's thread has made of it */
 	unsigned long ring_want;
 	int ringing, ring_fault;
-	unsigned long line_is;		/* RING_OHT as the part has it */
+	unsigned long line_is;		/* RING_REV and RING_OHT as the part has them */
 	unsigned long ring_end, trip_end, fault_end;	/* jiffies */
 	slic_feed feed;			/* the line feed after ringing; the port's thread only, but for feed.bad */
 	slic_free feed_free;		/* a new start for a line feed fault waits for free lines */
@@ -715,8 +716,8 @@ static bool port_there(struct v90port *p)
 	return r;
 }
 
-/* bits of ring_want: 'R' 'T' written set them, 'r' 't' clear them */
-enum { RING_ON = 0, RING_OHT = 1 };
+/* bits of ring_want: 'R' 'V' 'T' written set them, 'r' 'v' 't' clear them */
+enum { RING_ON = 0, RING_REV = 1, RING_OHT = 2 };
 /* the first octet of a read, beside the hook in bit 0 */
 #define LINE_CAN_RING	0x10
 #define LINE_RINGS	0x20
@@ -821,12 +822,12 @@ static void ring_step(struct v90port *p)
 			p->ring_end = jiffies + msecs_to_jiffies(SLIC_RING_MAX_MS);
 		}
 	}
-	line = may ? want & BIT(RING_OHT) : 0;
+	line = may ? want & (BIT(RING_REV) | BIT(RING_OHT)) : 0;
 	if (may && !p->ringing && !p->fault_end)
 		feed_step(p, line != 0);
 	if (!p->ringing && !p->ring_fault && !p->fault_end && line != p->line_is &&
 	    (!line || slic_feed_audio(&p->feed)) &&
-	    !slic_line_state(&p->bus, !!(line & BIT(RING_OHT))))
+	    !slic_line_state(&p->bus, !!(line & BIT(RING_REV)), !!(line & BIT(RING_OHT))))
 		p->line_is = line;
 	bits = (may ? LINE_CAN_RING : 0) | (p->ringing ? LINE_RINGS : 0) |
 	       (p->ring_fault || p->feed.bad ? LINE_FAULT : 0);
@@ -1201,10 +1202,14 @@ static ssize_t line_write(struct file *f, const char __user *buf, size_t n, loff
 			line_stream(p);
 		else if (!p->fxo && READ_ONCE(p->may_ring) && blk[0] == 'R')
 			set_bit(RING_ON, &p->ring_want);
+		else if (!p->fxo && READ_ONCE(p->may_ring) && blk[0] == 'V')
+			set_bit(RING_REV, &p->ring_want);
 		else if (!p->fxo && READ_ONCE(p->may_ring) && blk[0] == 'T')
 			set_bit(RING_OHT, &p->ring_want);
 		else if (!p->fxo && blk[0] == 'r')
 			clear_bit(RING_ON, &p->ring_want);
+		else if (!p->fxo && blk[0] == 'v')
+			clear_bit(RING_REV, &p->ring_want);
 		else if (!p->fxo && blk[0] == 't')
 			clear_bit(RING_OHT, &p->ring_want);
 		else

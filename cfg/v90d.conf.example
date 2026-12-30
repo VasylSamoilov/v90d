@@ -101,12 +101,22 @@ standby_voltage = 48
 cadence = region
 # the frequency of the ringing in Hz: 20 (default) or 25, whatever the region
 ring_frequency = 20
-# what the telephone or modem on the line understands, sent after the first
-# ring: region (default: mdmf or etsi); off; North America, Bell 202: sdmf
-# (the number alone), mdmf; Europe, V.23: etsi
+# what the telephone or modem on the line understands: region (default: mdmf
+# or etsi); off; North America, Bell 202: sdmf, mdmf; Europe, V.23: etsi
+# (after the first ring), etsi_pulse, etsi_tone, etsi_reversal; digits:
+# dtmf_ring (after the first ring), dtmf_pulse, dtmf_tone,
+# dtmf_reversal_tone, dtmf (after a reversal); by country: bt, ntt, denmark,
+# denmark_reversal, sweden (and Finland), brazil
 caller_id = region
-# on (default) or off: the date and time go with the number
+# digits: the one before the number and the last one: default (the format's
+# own), A, B, C, D or hash
+dtmf_start = default
+dtmf_stop = default
+# the date and time (default: on); the number called (etsi formats and bt);
+# the server's own calls marked as data calls (etsi formats and brazil)
 send_date = on
+send_called = off
+send_type = off
 # percent of calls that get a busy signal instead of an answer
 busy_chance = 0
 # mean minutes of connect time before the line drops at random, 0 = never

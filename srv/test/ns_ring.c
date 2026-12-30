@@ -3,8 +3,8 @@
  * v90d with two telephone lines over packet sockets, and this program as the
  * line driver, with the driver's own pump (fw/drv/pump.c), its hook check
  * every 10 ms and its commands. Line 1 is rung from the web page with each
- * way to send a caller ID; the commands for ringing, their times and the
- * samples sent are compared. The voltages of the settings are read back
+ * way to send a caller ID; the commands for ringing and polarity, their times
+ * and the samples sent are compared. The voltages of the settings are read back
  * from a stand-in for the driver's attributes, mounted over /sys.
  *
  *   ns_ring PATH-TO-v90d SCRATCH-DIR [volts: these only] */
@@ -45,7 +45,7 @@ static struct port {
     long     raised, heard;     /* the time of the pick-up, of the first sound after it; ms, -1 */
     long     sleeps;
     int      wide;              /* the last command for the receive band, -1 none */
-    int      ring;              /* bits R T */
+    int      ring;              /* bits R V T */
     int      deaf;              /* a driver that takes the command and goes on */
 } L[LINES];
 static long now;                /* ms since the start */
@@ -59,7 +59,7 @@ static void restart(struct port *l, int hook) { l->hook = hook; pump_start(&l->p
 /* what a port did on hook, and when */
 #define EVENTS 60
 #define AUDIO  160000
-static struct call { long at[EVENTS]; char what[EVENTS]; int n; long first; uint8_t tx[AUDIO]; long n_tx; } C[2][3], *rec;     /* one for each of format[] */
+static struct call { long at[EVENTS]; char what[EVENTS]; int n; long first; uint8_t tx[AUDIO]; long n_tx; } C[2][8], *rec;     /* one for each of format[] */
 static void note(struct port *l, uint8_t c)
 {
     if (l != &L[0] || !rec) return;
@@ -74,7 +74,7 @@ static void command(struct port *l, uint8_t c)
     else if (c == 'z') {
         /* asked for before the daemon has read the last block: that block tells it that the line is awake */
         if (l->blocks == l->answers && !l->hook && !l->fresh && l->want_alaw == l->alaw && !l->deaf) { pump_sleep(&l->p); l->sleeps++; }
-    } else if (strchr("RrTt", c)) note(l, c);
+    } else if (strchr("RrVvTt", c)) note(l, c);
     else if (c == 's') pump_wake(&l->p, idle_of(l->alaw), LATENCY);
 }
 
@@ -176,7 +176,7 @@ static void start(const char *prog, const char *dir, int sleeps)
     dead = 0; now = 0; clock_gettime(CLOCK_MONOTONIC, &t0);
 }
 
-static const int format[] = { CID_SDMF, CID_MDMF, CID_ETSI };
+static const int format[] = { CID_SDMF, CID_MDMF, CID_ETSI, CID_ETSI_PULSE, CID_ETSI_TONE, CID_ETSI_REVERSAL, CID_BT, CID_DTMF };
 #define FORMATS ((int)(sizeof format / sizeof *format))
 
 static void run(const char *prog, const char *dir, int sleeps, int k, int busy)

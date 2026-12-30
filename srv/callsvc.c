@@ -219,26 +219,35 @@ static void now_of(int p, cid_info *who)
 
 void callsvc_own(int port, cid_info *who)
 {
+    cfg_t view;
     memset(who, 0, sizeof *who);
     if (port < 0 || port >= n_pt) return;
     snprintf(who->number, sizeof who->number, "%s", cf.call_number[port]);
+    if (line_cfg(port, &view)->cid_called) snprintf(who->called, sizeof who->called, "%.20s", pt[port].s->tel.dialed);
     now_of(port, who);
 }
 
 static void ring(int p)
 {
+    static const char digit[CFG_CID_DIGITS] = { 0, 'A', 'B', 'C', 'D', '#' };
     ringout_cfg r; cfg_t own; const cfg_t *view = line_cfg(p, &own);
     const char *shown = shown_of(p);
     memset(&r, 0, sizeof r);
     r.eu = cfg_ring_eu(view);
     r.rings = cf.call_rings;
     r.format = cfg_cid(view);
-    /* EN 300 659-1: data at -14.5 dBV, into 600 ohms 2.2 dB more in dBm. The
-     * peak is root 2 of the RMS. */
+    /* EN 300 659-1: data at -14.5 dBV, each alert tone at -16 dBV; ES 201 235-2
+     * 4.2.2: the lower tone of a digit at -11 dBV; into 600 ohms 2.2 dB more in
+     * dBm. The peak is root 2 of the RMS. */
     r.data_amp = srv_level_rms(-12) * 181 / 128;
+    r.tone_amp = srv_level_rms(-14) * 181 / 128;
+    r.digit_amp = srv_level_rms(-9) * 181 / 128;
     r.who.identity = cf.call_identity;
     snprintf(r.who.number, sizeof r.who.number, "%s", shown);
     if (shown == cf.call_from) snprintf(r.who.name, sizeof r.who.name, "%s", cf.call_name);
+    if (view->cid_called) snprintf(r.who.called, sizeof r.who.called, "%s", cf.call_number[p]);
+    if (view->cid_type && pt[p].from < 0) r.who.from = CID_FROM_DATA;
+    r.who.start = digit[view->cid_start]; r.who.stop = digit[view->cid_stop];
     if (view->cid_date) now_of(p, &r.who);
     pt[p].who = r.who;
     pt[p].number = pt[p].s->status.calls_total + 1u;

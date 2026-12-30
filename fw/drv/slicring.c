@@ -2,7 +2,7 @@
 #include "slicring.h"
 
 /* LINEFEED states (data sheet, linefeed states) */
-enum { LF_OPEN = 0, LF_ACTIVE = 1, LF_ONHOOK = 2, LF_RINGING = 4 };
+enum { LF_OPEN = 0, LF_ACTIVE = 1, LF_ONHOOK = 2, LF_RINGING = 4, LF_REV_ACTIVE = 5, LF_REV_ONHOOK = 6 };
 
 /* Event bits: set only while the same bit of the enable register is, cleared
  * by reading. */
@@ -134,21 +134,24 @@ int slic_ring_poll(const ps_bus *b)
     return r;
 }
 
-int slic_line_state(const ps_bus *b, int onhook_audio)
+int slic_line_state(const ps_bus *b, int reversed, int onhook_audio)
 {
     int s = state(b);
     if (s == LF_OPEN || s == LF_RINGING) return SLIC_E_RING;
-    return go(b, onhook_audio ? LF_ONHOOK : LF_ACTIVE);
+    return go(b, reversed ? (onhook_audio ? LF_REV_ONHOOK : LF_REV_ACTIVE) : onhook_audio ? LF_ONHOOK : LF_ACTIVE);
 }
 
 #define RDC_SUM   1499
 #define RINGING_MARK 0x00400000ul
 
-/* 1 the part rings or has the mark of it, 0 not, -1 not read */
+/* 1 the part rings or has the mark of it, 0 not, -1 not read, or the wires
+ * are exchanged: the mark is only known for the normal polarity */
 static int mark(const ps_bus *b)
 {
     uint32_t v;
-    if (ps_rd(b, PS_LINEFEED) & (LF_RINGING << 4 | LF_RINGING)) return 1;   /* the state in effect, and the one ordered */
+    int s = ps_rd(b, PS_LINEFEED), ordered = s & 7, is = s >> 4 & 7;
+    if (is == LF_RINGING || ordered == LF_RINGING) return 1;
+    if (is > LF_RINGING || ordered > LF_RINGING) return -1;
     if (ps_ram_rd(b, RDC_SUM, &v)) return -1;
     return (v & RINGING_MARK) != 0;
 }

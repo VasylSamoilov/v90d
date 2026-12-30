@@ -271,12 +271,18 @@ settings for it.
 What a line rings with is its own, under Phone Lines > Line Settings: the
 standby voltage, the rhythm, the ring frequency and the caller ID. The line's
 region, North America or Europe, gives the defaults: 2 s of ringing in 6 s and
-caller ID as Bell 202 with number and name, or 1 s in 5 s and ETSI data. The
-ring frequency is 20 Hz in both, and can be set to 25 Hz.
+caller ID as Bell 202 with number and name, or 1 s in 5 s and ETSI data, both
+after the first ring. The ring frequency is 20 Hz in both, and can be set to
+25 Hz.
 
-**Caller ID** is sent after the first ring: as Bell 202, a single data message
-(number) or a multiple one (number and name), or as V.23 to ETSI EN 300 659-1
-and -3. The date and time go with it once the clock is set. The status page
+**Caller ID** is sent as Bell 202 (single or multiple data message, ANSI
+practice), as V.23 to ETSI EN 300 659-1 and -3 after the first ring or before
+it (ring pulse, tone, or polarity reversal), as DTMF digits at the same times,
+or as the United Kingdom, Japan (NTT), Denmark, Sweden and Finland, or Brazil
+have it. Besides the number and name it can carry the date and time, the number
+called, and the mark of a data call, where the format has a field for them;
+DTMF and Japan have none. For DTMF the first and the last digit can be set.
+AT+VCID on a serial port does not depend on the format. The status page
 and the call log show the calls placed, with both numbers and the result.
 
 ## Callback

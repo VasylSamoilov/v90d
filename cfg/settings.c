@@ -22,7 +22,7 @@ enum {
     F_DCNOW, F_DCLAN, F_DCUPNP, F_DCIWANGO, F_SATMATCH, F_UPDATE_CHECK, F_X2, F_K56,
     F_SVCNET, F_ADD, F_SVCMENU, F_DNSRELAY, F_IPV6, F_WTV, F_WTVADDR,
     F_DO_RAW, F_DO_RFC2217,         /* the dial-out modem (Modem (FXO)) */
-    F_STANDBYV, F_CADENCE, F_RINGHZ, F_CID, F_CIDDATE,   /* what the line rings with */
+    F_STANDBYV, F_CADENCE, F_RINGHZ, F_CID, F_CIDDATE, F_CIDCALLED, F_CIDTYPE, F_DTMFSTART, F_DTMFSTOP,   /* what the line rings with */
     F_SERIAL, F_SERALLOW, F_SERNUMS,    /* the Line tab: the port as a serial port */
     F_RADON, F_RADSERVER, F_RADPORT, F_RADSECRET, F_RADTIMEOUT, F_RADTRIES, F_RADREQMA, F_RADACCT, F_RADACCTPORT, F_RADACCTEVERY,   /* the RADIUS page */
     F_V42, F_V42BIS, F_BELL103, F_BELL212A, F_V23, F_MNP, F_HST, F_V8, F_EXACT, F_V34PRE,    /* the Modem page: error control, the older modulations, V.8 */
@@ -71,7 +71,8 @@ static const field_t fields[F_COUNT] = {
     FK("netstalgia", K_SVC_NETSTALGIA), FS("add", "status"), FK("menu", K_SVC_MENU), FK("dns_relay", K_DNS_RELAY), FK("ipv6", K_IPV6),
     FS("webtv_server", "services"), FS("webtv_addr", "services"),
     FK("fxo_raw_port", K_DO_RAW), FK("fxo_rfc2217_port", K_DO_RFC2217),
-    FK("standby_voltage", K_STANDBYV), FK("cadence", K_CADENCE), FK("ring_frequency", K_RINGHZ), FK("caller_id", K_CID), FK("send_date", K_CIDDATE),
+    FK("standby_voltage", K_STANDBYV), FK("cadence", K_CADENCE), FK("ring_frequency", K_RINGHZ), FK("caller_id", K_CID),
+    FK("send_date", K_CIDDATE), FK("send_called", K_CIDCALLED), FK("send_type", K_CIDTYPE), FK("dtmf_start", K_DTMFSTART), FK("dtmf_stop", K_DTMFSTOP),
     FK("serial_port", K_SERIAL), FK("serial_allow", K_SERALLOW), FK("serial_numbers", K_SERNUMS),
     FK("radius", K_RAD_ON), FK("radius_server", K_RAD_SERVER), FK("radius_port", K_RAD_PORT),
     FS("radius_secret", "radius"), FK("radius_timeout", K_RAD_TIMEOUT), FK("radius_tries", K_RAD_TRIES),
@@ -103,8 +104,14 @@ static const char *const t_ring_hz[] = { "20 Hz", "25 Hz" };
 static const struct { signed char v; const char *group, *text; } cid_list[CFG_CID_FORMATS + 1] = {
     { CFG_CID_REGION, NULL, "As the region" }, { 0, NULL, "Off" },
     { 1, "North America (Bell 202)", "Number only (single data message)" }, { 2, NULL, "Number and name (multiple data message)" },
-    { 3, "Europe, ETSI data (V.23)", "Number and name" },
+    { 3, "Europe, ETSI data (V.23)", "After the first ring" }, { 4, NULL, "After a short ring" }, { 5, NULL, "After the alert tone" },
+    { 6, NULL, "After a line reversal and the alert tone" },
+    { 10, "Europe, ETSI digits (DTMF)", "After the first ring" }, { 13, NULL, "After a short ring" }, { 11, NULL, "After the alert tone" },
+    { 12, NULL, "After a line reversal and the alert tone" }, { 7, NULL, "After a line reversal" },
+    { 8, "By country", "United Kingdom (BT)" }, { 9, NULL, "Japan (NTT Number Display)" }, { 14, NULL, "Denmark (DTMF)" },
+    { 15, NULL, "Denmark (DTMF), after a line reversal" }, { 16, NULL, "Sweden, Finland (DTMF)" }, { 17, NULL, "Brazil (DTMF)" },
 };
+static const char *const t_digit[CFG_CID_DIGITS] = { "As the format has it", "A", "B", "C", "D", "#" };
 static const char *const t_send[] = { "Off", "On" };
 static const char *const t_identity[] = { "Shown", "Private", "Unavailable" };
 static const char *const t_auth[]  = { "Not needed", "Needed" };
@@ -787,8 +794,23 @@ static void ring_form(sbuf_t *b, const cfg_t *c)
         if (i > 1 && (i == CFG_CID_FORMATS || cid_list[i + 1].group)) sb_puts(b, "</optgroup>");
     }
     sb_puts(b, "</select>");
-    row_close(b, "North America: number and name (Bell 202); Europe: ETSI data (V.23)");
+    row_close(b, "North America: Bell 202, number and name; Europe: ETSI data (V.23); both after the first ring");
     in_select_note(b, "Date and time", F_CIDDATE, c->cid_date, cfg_n_onoff, t_send, 2, "sent once the clock is set");
+    in_select_note(b, "Number called", F_CIDCALLED, c->cid_called, cfg_n_onoff, t_send, 2, "ETSI data and BT");
+    in_select_note(b, "Kind of call", F_CIDTYPE, c->cid_type, cfg_n_onoff, t_send, 2, "marks the server's own calls as data calls; ETSI data and Brazil");
+    /* closed unless the format sends digits */
+    row_open(b, "DTMF digits");
+    sb_puts(b, "<details");
+    if (c->cid_format == 7 || (c->cid_format >= 10 && c->cid_format < CFG_CID_FORMATS)) sb_puts(b, " open");
+    sb_puts(b, "><summary>Start and stop digit</summary>");
+    for (i = 0; i < 2; i++) {
+        int k;
+        sb_puts(b, i ? " <span class=nw>Stop <select name=\"" : "<span class=nw>Start <select name=\""); sb_puts(b, fields[F_DTMFSTART + i].name); sb_puts(b, "\">");
+        for (k = 0; k < CFG_CID_DIGITS; k++) named_option(b, cfg_n_digit[k], k == (i ? c->cid_stop : c->cid_start), t_digit[k]);
+        sb_puts(b, "</select></span>");
+    }
+    sb_puts(b, "</details>");
+    row_close(b, "");
     sb_puts(b, "</table></section>\n");
 }
 static void serial_form(sbuf_t *b, const cfg_t *c)
@@ -978,7 +1000,7 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
         if (page == SETTINGS_LINE && can_standby)
             sb_puts(&b, "<p data-pane=telephone><b>Voltage</b><br>European lines have at least 38 V on hook (ES 202 971).</p>");
         if (page == SETTINGS_LINE && can_ring)
-            sb_puts(&b, "<p data-pane=telephone><b>Ringing and caller ID</b><br>The region gives the default of both, but not of the ring frequency. For the caller ID choose what the telephone or modem on the line understands. It is sent after the first ring. The single data message has the number and always a date: 1 January, 00:00 while the clock is not set. The time zone is set under <a href=/system>System</a>.</p>");
+            sb_puts(&b, "<p data-pane=telephone><b>Ringing and caller ID</b><br>The region gives the default of both, but not of the ring frequency. For the caller ID choose what the telephone or modem on the line understands. DTMF and Japan carry the number alone, SDMF the number and always a date: 1 January, 00:00 while the clock is not set. Brazil sends nothing for a number that is not shown. The time zone is set under <a href=/system>System</a>.</p>");
         if (page == SETTINGS_LINE || page == SETTINGS_MODEM) {
             sb_puts(&b, port2 ? "<p><b>Line 2" : "<p><b>Line 1");
             sb_puts(&b, "</b><br>The next call uses your changes. PPP compression applies to all lines.</p>");

@@ -1242,14 +1242,17 @@ static void test_calling_page(void)
         snprintf(want, sizeof want, "<option value=\"%s\" selected>", cfg_n_cid[i]);
         at = strstr(html, "name=\"caller_id\""); CHECK(at && strstr(at, want) && strstr(at, want) < strstr(at, "</select>"));
         snprintf(want, sizeof want, "<option value=\"%s\">", cfg_n_cid[i]); CHECK(i == 0 || i == CFG_CID_FORMATS || !has(html, want));
+        /* the digits are in view with the formats that send them */
+        CHECK_EQ_I(has(html, "<details open><summary>Start"), i == 7 || (i >= 10 && i < CFG_CID_FORMATS)); CHECK(has(html, "name=\"dtmf_start\""));
         CHECK(submit(html, body, sizeof body) > 0);
         CHECK_EQ_I(apply(&c, body, &out), SETTINGS_OK); CHECK(memcmp(&c, &out, sizeof c) == 0);
     }
     for (list = html, i = 0; (list = strstr(list, "<optgroup")) != NULL; list++) i++;
     for (list = html; (list = strstr(list, "</optgroup>")) != NULL; list++) i--;
     CHECK_EQ_I(i, 0);
-    CHECK_EQ_I(apply(&c, "send_date=off&cadence=eu&standby_voltage=30", &out), SETTINGS_OK);
-    CHECK(!out.cid_date && out.ring_cadence == CFG_CADENCE_EU && out.standby_voltage == 30 && out.port2.standby_voltage == c.port2.standby_voltage);
+    CHECK_EQ_I(apply(&c, "dtmf_start=B&dtmf_stop=hash&send_date=off&send_called=on&send_type=on&cadence=eu&standby_voltage=30", &out), SETTINGS_OK);
+    CHECK(out.cid_start == 2 && out.cid_stop == 5 && !out.cid_date && out.cid_called && out.cid_type);
+    CHECK(out.ring_cadence == CFG_CADENCE_EU && out.standby_voltage == 30 && out.port2.standby_voltage == c.port2.standby_voltage);
     CHECK_EQ_I(apply(&c, "port=2&standby_voltage=38&caller_id=off", &out), SETTINGS_OK);
     CHECK_EQ_I(out.port2.ring_25hz, 0);
     for (i = 0; i < 2; i++) {
@@ -1265,6 +1268,7 @@ static void test_calling_page(void)
     CHECK_EQ_I(apply(&c, "port=2&standby_voltage=38&caller_id=off", &out), SETTINGS_OK);
     CHECK(out.port2.standby_voltage == 38 && !out.port2.cid_format && out.standby_voltage == c.standby_voltage);
     CHECK_EQ_I(apply(&c, "standby_voltage=52", &out), SETTINGS_INVALID); CHECK(has(err, "[line] standby_voltage: "));
+    CHECK_EQ_I(apply(&c, "dtmf_stop=9", &out), SETTINGS_INVALID); CHECK(has(err, "[line] dtmf_stop: "));
     CHECK_EQ_I(apply(&c, "call_rings=11", &out), SETTINGS_INVALID);
     CHECK_EQ_I(apply(&c, "call_port1_number=5", &out), SETTINGS_INVALID);
     settings_set_calling(NULL);
@@ -1573,7 +1577,7 @@ static void test_port2(void)
     /* untouched forms of port 2 post back to the config they came from */
     CHECK(settings_render_page(&c, SETTINGS_LINE2, 0, NULL, html, sizeof html) > 0);
     n = submit(html, body, sizeof body);
-    CHECK_EQ_I(n, 17);                      /* the three switches of the Dreamcast tab are not among them */
+    CHECK_EQ_I(n, 21);                      /* the three switches of the Dreamcast tab are not among them */
     CHECK_EQ_I(apply(&c, body, &out), SETTINGS_OK);
     CHECK(memcmp(&out, &c, sizeof c) == 0);
     CHECK(settings_render_page(&c, SETTINGS_MODEM2, 0, NULL, html, sizeof html) > 0);

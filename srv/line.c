@@ -178,13 +178,13 @@ int line_wake(line_t *l) { return write(l->fd, "s", 1) == 1 ? 0 : -1; }
 
 int line_ring(line_t *l, int want, int offhook)
 {
-    static const char on[2] = { 'R', 'T' }, off[2] = { 'r', 't' };
+    static const char on[3] = { 'R', 'V', 'T' }, off[3] = { 'r', 'v', 't' };
     int i;
     if (!(l->state & LINE_CAN_RING) && !l->on) return 0;
-    if (offhook) want = 0;
-    if (offhook || !(l->on & ~want & LINE_ONHOOK)) l->tail = 0;
-    else if (l->tail < LINE_TAIL) { l->tail++; want |= LINE_ONHOOK; }
-    for (i = 0; i < 2; i++) {
+    if (offhook) want &= LINE_REVERSED;
+    if (offhook || !(l->on & ~want & (LINE_REVERSED | LINE_ONHOOK))) l->tail = 0;
+    else if (l->tail < LINE_TAIL) { l->tail++; want |= l->on & (LINE_REVERSED | LINE_ONHOOK); }
+    for (i = 0; i < 3; i++) {
         int bit = 1 << i;
         if (!((l->on ^ want) & bit)) continue;
         if (write(l->fd, want & bit ? &on[i] : &off[i], 1) != 1) return -1;

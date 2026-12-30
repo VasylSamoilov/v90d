@@ -66,8 +66,8 @@ static int step(line_t *l, int audio)
     now += 10; part_runs(l);
     r = slic_feed_poll(&l->b, &l->f, now, audio);
     told[r]++;
-    if (audio && l->c.reg[30] == 0x11 && slic_feed_audio(&l->f)) CHECK_EQ_I(slic_line_state(&l->b, 1), 0);
-    if (!audio && l->c.reg[30] == 0x22) CHECK_EQ_I(slic_line_state(&l->b, 0), 0);
+    if (audio && l->c.reg[30] == 0x11 && slic_feed_audio(&l->f)) CHECK_EQ_I(slic_line_state(&l->b, 0, 1), 0);
+    if (!audio && l->c.reg[30] == 0x22) CHECK_EQ_I(slic_line_state(&l->b, 0, 0), 0);
     return r;
 }
 static void steps(line_t *l, int ms, int audio) { for (; ms > 0; ms -= 10) step(l, audio); }
@@ -90,9 +90,9 @@ static void test_burst_end(void)
     line_t *l = &L[0]; int ms;
     /* the model: without a wait the mark stays, back in service too */
     now = 1000; lines(60);
-    burst(l, 1000); CHECK_EQ_I(slic_line_state(&l->b, 1), 0); CHECK_EQ_I(l->c.reg[30], 0x22);
+    burst(l, 1000); CHECK_EQ_I(slic_line_state(&l->b, 0, 1), 0); CHECK_EQ_I(l->c.reg[30], 0x22);
     for (ms = 0; ms < 2000; ms += 10) { now += 10; part_runs(l); }
-    CHECK_EQ_I(marked(l), 1); CHECK_EQ_I(slic_line_state(&l->b, 0), 0); now += 1000; part_runs(l); CHECK_EQ_I(marked(l), 1);
+    CHECK_EQ_I(marked(l), 1); CHECK_EQ_I(slic_line_state(&l->b, 0, 0), 0); now += 1000; part_runs(l); CHECK_EQ_I(marked(l), 1);
     /* and with none ordered it goes within 60 ms */
     lines(60); burst(l, 1000); CHECK_EQ_I(l->c.reg[30], 0x41); now += 60; part_runs(l); CHECK_EQ_I(l->c.reg[30], 0x11); CHECK_EQ_I(marked(l), 0);
     /* with the wait: on-hook audio 60 ms after the burst, the mark gone, also as the clock wraps */
@@ -149,6 +149,14 @@ static void test_feed_fault(void)
     /* a burst whose end never comes: late, then a fault, then a new start */
     lines(-1); burst(l, 1000); both(9000, 0, &w); CHECK_EQ_I(told[1], 1); CHECK_EQ_I(told[2], 1); CHECK_EQ_I(l->starts, 1);
     burst(l, 1000); both(9000, 0, &w); CHECK_EQ_I(l->starts, 1); CHECK_EQ_I(told[3], 1);
+    /* the wires exchanged, with and without on-hook audio: those states are not ringing, and no fault */
+    for (looks = 0; looks < 2; looks++) {
+        lines(60); CHECK_EQ_I(slic_line_state(&l->b, 1, looks), 0); CHECK_EQ_I(l->c.reg[30], looks ? 0x66 : 0x55);
+        both(9000, 0, &w); CHECK_EQ_I(told[2], 0); CHECK_EQ_I(l->starts, 0);
+        /* a fault from before is noticed when they are back */
+        l->c.ram[1499] = MARK; both(9000, 0, &w); CHECK_EQ_I(told[2], 0);
+        CHECK_EQ_I(slic_line_state(&l->b, 0, 0), 0); both(3000, 0, &w); CHECK_EQ_I(told[2], 1);
+    }
     /* the part does not answer: not taken for a fault */
     lines(60); l->c.dead = 1; both(5000, 0, &w); CHECK_EQ_I(told[2], 0);
 }
@@ -247,11 +255,11 @@ int main(void)
     CHECK_EQ_I((long)C.ram[768], 0); CHECK_EQ_I((long)C.ram[845], 0);
     C.reg[34] = 2; CHECK_EQ_I(slic_ring_setup(&B, slic_ring_board(SLIC_FAM_3226X, 2, 20)), SLIC_E_RING); CHECK_EQ_I(slic_ring(&B, 1), SLIC_E_RING); C.reg[34] = 0;
     C.reg[30] = 0; CHECK_EQ_I(slic_ring(&B, 1), SLIC_E_RING); CHECK_EQ_I(C.reg[30], 0);
-    CHECK_EQ_I(slic_line_state(&B, 0), SLIC_E_RING); CHECK_EQ_I(C.reg[30], 0); C.reg[30] = 1;
+    CHECK_EQ_I(slic_line_state(&B, 1, 0), SLIC_E_RING); CHECK_EQ_I(C.reg[30], 0); C.reg[30] = 1;
     CHECK_EQ_I(rings, 0);
     /* a burst, its answer, its alarm */
     CHECK_EQ_I(slic_ring(&B, 1), 0); CHECK_EQ_I(C.reg[30], 4); CHECK_EQ_I(C.reg[80], 0x3F); CHECK_EQ_I(slic_ring_poll(&B), 0);
-    CHECK_EQ_I(slic_ring(&B, 1), SLIC_E_RING); CHECK_EQ_I(slic_line_state(&B, 1), SLIC_E_RING); CHECK_EQ_I(C.reg[30], 4);
+    CHECK_EQ_I(slic_ring(&B, 1), SLIC_E_RING); CHECK_EQ_I(slic_line_state(&B, 0, 1), SLIC_E_RING); CHECK_EQ_I(C.reg[30], 4);
     event(19, 1); CHECK_EQ_I(slic_ring_poll(&B), SLIC_RING_TRIP);
     CHECK_EQ_I(slic_ring(&B, 0), 0); CHECK_EQ_I(C.reg[30], 1); CHECK_EQ_I(C.reg[80], 0x3E);
     /* the state bit of register 34 stays set after an answer: the bursts
@@ -273,10 +281,10 @@ int main(void)
     CHECK_EQ_I(slic_ring(&B, 0), 0); CHECK_EQ_I(C.reg[30], 0);          /* and is not closed again here */
     C.reg[30] = 1; stuck = 1; CHECK_EQ_I(slic_ring(&B, 1), SLIC_E_BUS); CHECK_EQ_I(C.reg[30], 1); stuck = 0;
     CHECK_EQ_I(C.reg[23], 0); CHECK_EQ_I(C.reg[24], 0);
-    /* on-hook transmission */
-    CHECK_EQ_I(slic_line_state(&B, 1), 0); CHECK_EQ_I(C.reg[30], 2);
-    CHECK_EQ_I(slic_line_state(&B, 0), 0); CHECK_EQ_I(C.reg[30], 1);
-    CHECK_EQ_I(slic_line_state(&B, 1), 0); CHECK_EQ_I(C.reg[30], 2);
+    /* polarity and on-hook transmission */
+    CHECK_EQ_I(slic_line_state(&B, 0, 1), 0); CHECK_EQ_I(C.reg[30], 2);
+    CHECK_EQ_I(slic_line_state(&B, 1, 1), 0); CHECK_EQ_I(C.reg[30], 6);
+    CHECK_EQ_I(slic_line_state(&B, 1, 0), 0); CHECK_EQ_I(C.reg[30], 5);
     CHECK_EQ_I(slic_ring(&B, 1), 0); CHECK_EQ_I(slic_ring(&B, 0), 0); CHECK_EQ_I(C.reg[30], 1);
     CHECK_EQ_I(C.bad, 0);
     test_boards(); test_change(); test_burst_end(); test_feed_fault();

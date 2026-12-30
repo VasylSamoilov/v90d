@@ -173,7 +173,7 @@ static void test_ring_modem(void)
 static void test_no_modem(void)
 {
     const st_call_t *h; uint32_t id; call_req_t q;
-    start(CID_ETSI);
+    start(CID_ETSI_REVERSAL);
     ring_port(2);
     run(20000);
     CHECK_EQ_I(P[1].bursts, 3); CHECK_EQ_I(E.n, 2); CHECK_EQ_I(E.ev[1], CALL_NO_ANSWER);
@@ -300,7 +300,7 @@ static char *told(int fd)
 static void test_line(void)
 {
     int fd[2], linear, hook, i; line_t l; uint8_t in[1 + LINE_BLOCK], rx[LINE_BLOCK]; int16_t lin[LINE_BLOCK];
-    CHECK(LINE_RING == RINGOUT_RING && LINE_ONHOOK == RINGOUT_ONHOOK);
+    CHECK(LINE_RING == RINGOUT_RING && LINE_REVERSED == RINGOUT_REVERSED && LINE_ONHOOK == RINGOUT_ONHOOK);
     CHECK_EQ_I(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, fd), 0);
     memset(&l, 0, sizeof l); l.fd = fd[0]; l.dev = 1;
     memset(in, 0, sizeof in);
@@ -309,15 +309,19 @@ static void test_line(void)
     in[0] = LINE_CAN_RING;
     CHECK(write(fd[1], in, sizeof in) == sizeof in); CHECK_EQ_I(line_read2(&l, rx, lin, &linear, &hook), 1);
     CHECK_EQ_I(hook, 0);
-    line_ring(&l, LINE_ONHOOK, 0); CHECK(!strcmp(told(fd[1]), "T"));
-    line_ring(&l, LINE_ONHOOK, 0); CHECK(!strcmp(told(fd[1]), ""));
+    line_ring(&l, LINE_REVERSED | LINE_ONHOOK, 0); CHECK(!strcmp(told(fd[1]), "VT"));
+    line_ring(&l, LINE_REVERSED | LINE_ONHOOK, 0); CHECK(!strcmp(told(fd[1]), ""));
     for (i = 0; i < LINE_TAIL; i++) { line_ring(&l, 0, 0); CHECK(!strcmp(told(fd[1]), "")); }
-    line_ring(&l, LINE_RING, 0); CHECK(!strcmp(told(fd[1]), "Rt"));
+    line_ring(&l, LINE_RING, 0); CHECK(!strcmp(told(fd[1]), "Rvt"));
     line_ring(&l, LINE_ONHOOK, 0); CHECK(!strcmp(told(fd[1]), "rT"));
     in[0] = LINE_CAN_RING | LINE_ANSWERED;
     CHECK(write(fd[1], in, sizeof in) == sizeof in); CHECK_EQ_I(line_read2(&l, rx, lin, &linear, &hook), 1);
     CHECK_EQ_I(hook, 1);
     line_ring(&l, LINE_ONHOOK | LINE_RING, hook); CHECK(!strcmp(told(fd[1]), "t"));
+    /* off hook a reversal stays as long as it is wanted */
+    line_ring(&l, LINE_REVERSED | LINE_RING, hook); CHECK(!strcmp(told(fd[1]), "V"));
+    line_ring(&l, LINE_REVERSED, hook); CHECK(!strcmp(told(fd[1]), ""));
+    line_ring(&l, 0, hook); CHECK(!strcmp(told(fd[1]), "v"));
     close(fd[0]); close(fd[1]);
 }
 
@@ -354,17 +358,21 @@ static void test_fields(void)
     const cid_info *w = callsvc_caller(0); cid_info own;
     CHECK(CFG_CID_FORMATS == CID_FORMATS);
     start(CID_ETSI); ring_port(1); run(20);
-    CHECK(w->month == 12);
+    CHECK(w->month == 12 && !w->called[0] && !w->from && !w->start && !w->stop);
     start(CID_ETSI);
-    C.cid_date = 0; callsvc_apply(&C);
+    C.cid_date = 0; C.cid_called = C.cid_type = 1; C.cid_start = 1; C.cid_stop = 5; callsvc_apply(&C);
     ring_port(1); run(20);
-    CHECK(!w->month);
+    CHECK(!w->month && !strcmp(w->called, "5550101") && w->from == CID_FROM_DATA && w->start == 'A' && w->stop == '#');
+    /* the other line's call: nothing is known of what calls */
     start(CID_ETSI);
+    C.cid_called = C.port2.cid_called = C.port2.cid_type = 1; callsvc_apply(&C);
     dial("5550102"); run(100);
     w = callsvc_caller(1);
-    CHECK(w->month == 12 && !strcmp(w->number, "5550101"));
+    CHECK(w->month == 12 && !strcmp(w->called, "5550102") && !w->from && !strcmp(w->number, "5550101"));
     callsvc_own(0, &own);
-    CHECK(own.month == 12 && !strcmp(own.number, "5550101"));
+    CHECK(own.month == 12 && !strcmp(own.called, "5550102") && !strcmp(own.number, "5550101"));
+    C.cid_called = 0; C.cid_date = 0; callsvc_apply(&C); callsvc_own(0, &own);
+    CHECK(own.month == 12 && !own.called[0]);
 }
 
 /* a number and a source: the caller ID, the state of both lines, the history and the log */
@@ -405,6 +413,22 @@ static void test_source(void)
     callsvc_on_log(NULL);
 }
 
+/* NTT: the telephone closes the loop in a short ring, hears the data, opens
+ * the loop, is rung, and answers */
+static void test_ntt(void)
+{
+    int i, loud = 0;
+    start(CID_NTT); ring_port(1);
+    run(700); CHECK_EQ_I(P[0].bursts, 1); CHECK_EQ_I(srv_line(&S[0]), RINGOUT_RING | RINGOUT_REVERSED);
+    P[0].off = 1;
+    for (i = 0; i < 100; i++) { block(); loud += P[0].hear > 500 || P[0].hear < -500; CHECK_EQ_I(srv_line(&S[0]), RINGOUT_REVERSED); }
+    CHECK(loud > 10); CHECK_EQ_I(S[0].tel.state, TEL_RINGOUT); CHECK_EQ_I(E.n, 1);
+    P[0].off = 0; run(1500);
+    CHECK_EQ_I(P[0].bursts, 2); CHECK_EQ_I(srv_line(&S[0]), RINGOUT_RING | RINGOUT_REVERSED); CHECK_EQ_I(E.n, 1);
+    P[0].off = 1; run(400);
+    CHECK_EQ_I(E.n, 2); CHECK_EQ_I(E.ev[1], CALL_ANSWERED); CHECK_EQ_I(srv_line(&S[0]), 0);
+}
+
 static void test_page(void)
 {
     static char h[4000]; size_t n;
@@ -435,7 +459,7 @@ static void test_page(void)
 
 int main(void)
 {
-    test_line(); test_volts(); test_page(); test_fields(); test_source();
+    test_line(); test_volts(); test_page(); test_fields(); test_source(); test_ntt();
     test_no_modem(); test_fault(); test_port_tones(); test_ring_modem(); test_port_to_port();
     T_REPORT("test_calls");
 }

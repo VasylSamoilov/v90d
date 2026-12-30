@@ -1,5 +1,5 @@
-/* Ringing and on-hook transmission of one FXS port (slic.h), for the
- * Si3226x and Si3217x rev C.
+/* Ringing, polarity and on-hook transmission of one FXS port (slic.h), for
+ * the Si3226x and Si3217x rev C.
  *
  * Values: those of the original firmware for each board, at 20 and at 25 Hz
  * (sine, 100 ohm source). The part and the number of FXS ports tell the
@@ -42,9 +42,9 @@ int  slic_ring(const ps_bus *b, int on);
  * SLIC_RING_FAULT an alarm, after which the line is open, or the part has
  * left ringing by itself. Either ends in slic_ring(b, 0) by the caller. */
 int  slic_ring_poll(const ps_bus *b);
-/* The line in service, its audio path open on hook or not. Does nothing
- * (SLIC_E_RING) while it rings or is open. */
-int  slic_line_state(const ps_bus *b, int onhook_audio);
+/* The line in service: reversed polarity, audio path open on hook. Does
+ * nothing (SLIC_E_RING) while it rings or is open. */
+int  slic_line_state(const ps_bus *b, int reversed, int onhook_audio);
 
 /* The end of a burst, and the line feed after it.
  *

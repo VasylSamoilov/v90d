@@ -59,7 +59,8 @@ const char *callsvc_cannot(int port);
  * last. */
 const cid_info *callsvc_caller(int port);
 /* The caller ID of a call that the telephone or modem on port (0, 1) makes:
- * the port's own number and the time. For the serial port's RING. */
+ * the port's own number, the time, and with [line] send_called what was
+ * dialled. For the serial port's RING. */
 void     callsvc_own(int port, cid_info *who);
 /* the Calling page's Dial form and list of the lines
  * (settings_set_calling): the length written, 0 when cap is too small */

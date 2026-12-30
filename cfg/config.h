@@ -224,11 +224,23 @@
  *   cadence = region          region | us | eu: 2 s of ringing in 6 s, or 1 s
  *                             in 5 s
  *   ring_frequency = 20       20 | 25, Hz; not by the region
- *   caller_id = region        region | off | sdmf | mdmf | etsi: the signal
- *                             (tel/cid.h), sent after the first ring; region:
- *                             mdmf or etsi
- *   send_date = on            on | off: the date and time go with the number.
- *                             These five are written only when they are not
+ *   caller_id = region        region | off | sdmf | mdmf | etsi | etsi_pulse |
+ *                             etsi_tone | etsi_reversal | bt | ntt | dtmf |
+ *                             dtmf_ring | dtmf_pulse | dtmf_tone |
+ *                             dtmf_reversal_tone | denmark |
+ *                             denmark_reversal | sweden | brazil: the signal
+ *                             (tel/cid.h); region: mdmf or etsi
+ *   dtmf_start = default      default | A | B | C | D | hash: the digit
+ *                             before the number, in the formats that send
+ *                             digits; default: the format's own
+ *   dtmf_stop = default       the same for the digit that ends them
+ *   send_date = on            on | off: the date and time, in the formats that
+ *                             have a field for them
+ *   send_called = off         on | off: the number called, in the ETSI and BT
+ *                             formats
+ *   send_type = off           on | off: calls of the server itself are marked as
+ *                             data calls, in the ETSI formats and Brazil's.
+ *                             These nine are written only when they are not
  *                             the default
  *   serial_port = 0           0..65535, a TCP port on the LAN where a computer
  *                             finds this phone port as a modem (telnet with
@@ -470,10 +482,11 @@ enum { CFG_NTP_DHCP, CFG_NTP_SERVERS, CFG_NTP_OFF };    /* cfg_t.ntp */
 enum { CFG_CADENCE_REGION = 0, CFG_CADENCE_US, CFG_CADENCE_EU, CFG_CADENCES };
 #define CFG_STANDBY_V_MIN 30    /* V between the wires on hook: the least the line chip is set to, */
 #define CFG_STANDBY_V_MAX 48    /* and the most, its value after the start */
-#define CFG_CID_FORMATS 4      /* CID_FORMATS */
+#define CFG_CID_FORMATS 18     /* CID_FORMATS */
 #define CFG_CID_REGION  CFG_CID_FORMATS     /* CFG_CID_ETSI in Europe, CFG_CID_MDMF in North America */
 #define CFG_CID_MDMF    2      /* CID_MDMF, CID_ETSI */
 #define CFG_CID_ETSI    3
+#define CFG_CID_DIGITS  6      /* [line] dtmf_start, dtmf_stop: the format's own, A, B, C, D, # */
 #define CFG_FAX_PAGES_MAX 100  /* [fax] max_pages: FAX_CALL_PAGES of srv/faxstore.h */
 #define CFG_DIAG_URL_MAX 160   /* [diag] upload_url's longest */
 #define CFG_DIAG_HEADER_MAX 40 /* [diag] token_header's longest */
@@ -486,11 +499,11 @@ enum { CFG_CADENCE_REGION = 0, CFG_CADENCE_US, CFG_CADENCE_EU, CFG_CADENCES };
 #define CFG_NUMS_TEXT   320    /* the longest text of one, with the NUL */
 #define CFG_NUMS_WHY    96     /* why one is refused, with the NUL */
 #define CFG_LINE_MAX    640    /* longest line, without the line end */
-#define CFG_FILE_MAX    17920  /* largest file cfg_load reads */
+#define CFG_FILE_MAX    18432  /* largest file cfg_load reads */
 #define CFG_ERR_MAX     200    /* an error buffer of this size never truncates
                                   for file names up to 60 characters */
 /* cfg_write output never exceeds these (including the NUL) */
-#define CFG_TEXT_MAX          17920  /* with secrets */
+#define CFG_TEXT_MAX          18432  /* with secrets */
 #define CFG_TEXT_REDACTED_MAX 13312  /* secrets redacted */
 
 /* return values */
@@ -682,7 +695,8 @@ typedef struct {
     int        ring_cadence;    /* CFG_CADENCE_*; cfg_ring_eu tells which */
     int        ring_25hz;       /* 1 = the line rings at 25 Hz, 0 at 20 */
     int        cid_format;      /* CID_* (tel/cid.h) or CFG_CID_REGION; cfg_cid tells which */
-    int        cid_date;        /* 1 = the date and time are sent too */
+    int        cid_start, cid_stop;             /* DTMF: 0 the format's own, else A, B, C, D, # */
+    int        cid_date, cid_called, cid_type;  /* what else is sent: 0 or 1 */
     int        serial_port;     /* TCP port where a computer has this phone port as its modem (srv/sersvc.h), 0 = off */
     cfg_net_t  serial_allow[CFG_NETS_MAX];  /* the IPs that may connect there; none = the box's own network */
     char       serial_numbers[CFG_NUMS_MAX][CFG_SVC_NUMBER_MAX + 1];  /* the numbers it answers; none = the port's own */
@@ -765,7 +779,8 @@ typedef struct {
     int        ring_cadence;    /* CFG_CADENCE_*; cfg_ring_eu tells which */
     int        ring_25hz;       /* 1 = the line rings at 25 Hz, 0 at 20 */
     int        cid_format;      /* CID_* (tel/cid.h) or CFG_CID_REGION; cfg_cid tells which */
-    int        cid_date;        /* 1 = the date and time are sent too */
+    int        cid_start, cid_stop;             /* DTMF: 0 the format's own, else A, B, C, D, # */
+    int        cid_date, cid_called, cid_type;  /* what else is sent: 0 or 1 */
     int        serial_port;     /* TCP port where a computer has this phone port as its modem (srv/sersvc.h), 0 = off */
     cfg_net_t  serial_allow[CFG_NETS_MAX];  /* the IPs that may connect there; none = the box's own network */
     char       serial_numbers[CFG_NUMS_MAX][CFG_SVC_NUMBER_MAX + 1];  /* the numbers it answers; none = the port's own */

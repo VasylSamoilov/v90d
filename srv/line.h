@@ -42,8 +42,9 @@
 /* What a dev line tells in the hook octet. Drivers without a ringing port
  * give 0 and 1 only, and are sent none of line_ring's commands. */
 enum { LINE_OFFHOOK = 0x01, LINE_CAN_RING = 0x10, LINE_RINGS = 0x20, LINE_ANSWERED = 0x40, LINE_FAULT = 0x80 };
-/* line_ring: ring now ('R', 'r'), the audio path open on hook ('T', 't') */
-enum { LINE_RING = 1, LINE_ONHOOK = 2 };
+/* line_ring: ring now ('R', 'r'), the two wires exchanged ('V', 'v'), the
+ * audio path open on hook ('T', 't') */
+enum { LINE_RING = 1, LINE_REVERSED = 2, LINE_ONHOOK = 4 };
 #define LINE_TAIL 5     /* blocks that what was sent may take to reach the wires */
 
 typedef struct {
@@ -106,9 +107,9 @@ int  line_sleep(line_t *l);
 /* Blocks again, the first of them at once. 0, or -1 with errno. */
 int  line_wake(line_t *l);
 /* Once per block: what the port has to do (LINE_RING ...), told to the
- * driver where it changes. The audio path stays open LINE_TAIL blocks
- * longer, for the audio before it. Off hook both end at once. 0, or -1 with
- * errno. */
+ * driver where it changes. An end of the last two waits LINE_TAIL blocks for
+ * the audio before it, except off hook, where all end at once but a reversal
+ * that is still wanted. 0, or -1 with errno. */
 int  line_ring(line_t *l, int want, int offhook);
 void line_close(line_t *l);
 

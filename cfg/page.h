@@ -312,7 +312,7 @@
     ".pop .pic{overflow:auto}" \
     ".log{max-height:70vh;overflow:auto}" \
     "summary{cursor:pointer;color:var(--link)}" \
-    "details{margin-top:14px}" \
+    "details{margin-top:14px}td>details{margin-top:0}.nw{white-space:nowrap}" \
     ".mm{color:var(--mut);margin-left:10px;white-space:nowrap}.mm:empty{display:none}" \
     ".lgd{display:flex;flex-wrap:wrap;gap:4px 16px;margin:0;padding:7px 9px;font-size:11.5px}.lgd i{display:inline-block;width:14px;height:4px;margin-right:6px;vertical-align:middle}" \
     "#spectrum canvas{display:block;width:100%;height:auto;cursor:pointer}.snr{margin-top:9px}.snr td,.snr th{padding:5px 7px;text-align:right;overflow-wrap:normal}.snr th,#v-level,#v-snr{white-space:nowrap}" \
