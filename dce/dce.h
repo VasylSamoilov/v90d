@@ -397,5 +397,9 @@ void dce_get_neg(const dce_t *d, dce_neg_t *n);
 
 /* short English text for a dce_end_t, for logs */
 const char *dce_end_name(dce_end_t why);
+/* the same for a call that has ended, with why error control failed when it
+ * did: "error control failed (reason 17, compression error)", the number
+ * being V90M_EC_R_*. Written to b (80 octets hold any), which it returns. */
+const char *dce_end_text(const dce_status_t *s, char *b, size_t n);
 
 #endif

@@ -993,7 +993,7 @@ static void log_line_values(int port, const char *who, const st_report_t *r)
 static void log_last_call(int port)
 {
     const st_call_t *h = status_call(&S[port].status, 0);
-    char who[12] = "", rate[28];
+    char who[12] = "", rate[28], why[80];
     if (!h) return;
     if (h->modulation == ST_MOD_FAX) snprintf(rate, sizeof rate, "%u", (unsigned)h->up_bps);
     else snprintf(rate, sizeof rate, "%u/%u", (unsigned)h->down_bps, (unsigned)h->up_bps);
@@ -1015,7 +1015,7 @@ static void log_last_call(int port)
     }
     modem_event(port, CFG_LOG_INFO, "call ended: %s, %u/%u bit/s, duration %u s",
                 h->end == ST_END_OPERATOR ? "hung up from the web page"
-                : h->end == ST_END_ENCRYPTION ? "encryption required, not agreed" : dce_end_name(S[port].ds.end_reason), (unsigned)h->down_bps, (unsigned)h->up_bps, (unsigned)h->duration_s);
+                : h->end == ST_END_ENCRYPTION ? "encryption required, not agreed" : dce_end_text(&S[port].ds, why, sizeof why), (unsigned)h->down_bps, (unsigned)h->up_bps, (unsigned)h->duration_s);
     if (h->neg.valid)
         modem_event(port, CFG_LOG_INFO, "%s  negotiation: V.8 %s, reached %s, chose %s, last on %s%s, error %s",
               who, h->neg.used_v8 ? "yes" : "no", h->neg.stage, h->neg.modulation, h->neg.trying,

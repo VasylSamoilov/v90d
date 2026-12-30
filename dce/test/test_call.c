@@ -766,6 +766,17 @@ static void test_other_endings(void)
            dce_end_name(s->end_reason), s->v42_reason);
     CHECK_EQ_I(s->end_reason, DCE_END_V42_FAILED);
     CHECK_EQ_I(s->v42_reason, V42LAPM_R_N400);
+    {
+        char b[80];
+        dce_status_t e = *s;
+        CHECK(!strcmp(dce_end_text(&e, b, sizeof b), "error control failed (reason 4, no answer)"));
+        e.v42_reason = V90M_EC_R_COMPRESSION;
+        CHECK(!strcmp(dce_end_text(&e, b, sizeof b), "error control failed (reason 17, compression error)"));
+        e.v42_reason = 99;                     /* one a later library adds */
+        CHECK(!strcmp(dce_end_text(&e, b, sizeof b), "error control failed (reason 99)"));
+        e.end_reason = DCE_END_LOCAL;          /* any other ending: its name alone */
+        CHECK(!strcmp(dce_end_text(&e, b, sizeof b), "local hangup"));
+    }
     check_all_down();
 
     /* nobody there at all */

@@ -1,6 +1,7 @@
 /* One answered call: modem + V.42 + PPP pumped from one sample clock.
  * See dce.h. */
 #include <stddef.h>
+#include <stdio.h>
 #include <string.h>
 #include "dce.h"
 
@@ -665,4 +666,30 @@ const char *dce_end_name(dce_end_t why)
     }
     return "?";
 }
+
+static const char *ec_reason_name(int r)
+{
+    switch (r) {
+    case V90M_EC_R_NONE:        return "none given";
+    case V90M_EC_R_LOCAL:       return "ended here";
+    case V90M_EC_R_PEER_DISC:   return "far end disconnected";
+    case V90M_EC_R_PEER_DM:     return "far end not connected";
+    case V90M_EC_R_N400:        return "no answer";
+    case V90M_EC_R_PROTOCOL:    return "protocol error";
+    case V90M_EC_R_NEGOTIATION: return "negotiation failed";
+    case V90M_EC_R_NO_EC:       return "no error control at the far end";
+    case V90M_EC_R_COMPRESSION: return "compression error";
+    case V90M_EC_R_NO_SABME:    return "far end never began it";
+    }
+    return NULL;
+}
+
+const char *dce_end_text(const dce_status_t *s, char *b, size_t n)
+{
+    const char *why = ec_reason_name(s->v42_reason);
+    if (s->end_reason != DCE_END_V42_FAILED) snprintf(b, n, "%s", dce_end_name(s->end_reason));
+    else snprintf(b, n, "%s (reason %d%s%s)", dce_end_name(s->end_reason), s->v42_reason, why ? ", " : "", why ? why : "");
+    return b;
+}
+
 int dce_octet_mode(const dce_t *d) { return d->raw; }
