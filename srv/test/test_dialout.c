@@ -147,7 +147,7 @@ static void test_connect_and_data(void)
         CHECK(mcr && mrr && er && dr && con && mcr < mrr && mrr < er && er < dr && dr < con);
     }
     /* the start-up picture runs from the dialling to data mode, then stops */
-    CHECK(D.spec->kept && !D.spec->live && D.spec->m == D.dce->modem);
+    CHECK(D.spec->kept && !D.spec->live && D.spec->m == D.dce->line.modem);
     CHECK(D.spec->rx.n > 50 && D.spec->rx.n < 1000 && D.spec->tx.n == D.spec->rx.n);
     CHECK_EQ_I(dialout_spec(&D, &sp), 0);                /* not until the call has ended */
     printf("    digits heard: %s; to the host: %s\n", digits, host);

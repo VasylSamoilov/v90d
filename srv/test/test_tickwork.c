@@ -119,7 +119,7 @@ static void a_call(const char *what)
      * daemon reads its log, and its picture, after the block it ended in */
     {
         const callspec_t *p = NULL;
-        CHECK(S.dce.modem != NULL && S.dce.call_ms > 1000);
+        CHECK(S.dce.line.modem != NULL && S.dce.line.now.call_ms > 1000);
         CHECK(srv_spec(&S, &p) == 1 && p && p->rx.n > 0);
     }
     printf("  %s: the answer's block %lu octets, the most in a block so far %lu (at %.2f s), in a sample %lu\n",

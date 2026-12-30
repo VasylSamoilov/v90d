@@ -225,7 +225,7 @@ static void start_modem(dialout_t *d, int answer)
     c.ppp.ctx = d;
     dce_init(d->dce, &c);
     d->offered = c.modulations;
-    callspec_begin(d->spec, d->dce->modem);
+    callspec_begin(d->spec, d->dce->line.modem);
     d->spec_last = 0;
 }
 
@@ -738,7 +738,7 @@ static void ringing(dialout_t *d, int line, uint32_t n)
 static void call_block(dialout_t *d)
 {
     /* a phone port's runs beside two modems: its figures once a second */
-    if (!d->line || d->dce->state != d->ds.state || d->st_n % FS == 0) dce_get_status(d->dce, &d->ds);
+    if (!d->line || dce_now(d->dce)->state != d->ds.state || d->st_n % FS == 0) dce_get_status(d->dce, &d->ds);
     /* what the status forgets at the end, kept for ATI6 */
     if (d->ds.snr_db10 >= 0) d->snr_db10 = d->ds.snr_db10;
     if (d->ds.error_control) {
@@ -867,7 +867,7 @@ uint8_t dialout_tick(dialout_t *d, int line, int16_t rx)
 
     if (d->in_call) {
         if (!dce_tick_lin(d->dce, rx, &tx)) { call_ended(d); return v90m_g711_encode(d->base.alaw, 0); }
-        callspec_watch(d->spec, d->dce->state);
+        callspec_watch(d->spec, d->dce->line.now.state);
         if (d->st_n % BLOCK == 0) call_block(d);
         /* an orderly end that takes too long is cut; the call object is left */
         if (d->state == DIALOUT_HANGUP && d->st_n >= HANGUP_MAX) call_ended(d);
