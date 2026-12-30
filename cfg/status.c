@@ -9,6 +9,7 @@
 #include "page.h"
 
 int page_fxo_tab;           /* page.h */
+int page_calling_tab = 1;   /* page.h */
 void (*page_side)(sbuf_t *b); /* page.h; status_side */
 const char *page_model;     /* page.h; status_model */
 int page_theme;             /* page.h; httpd.c, from the theme cookie */

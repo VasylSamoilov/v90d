@@ -179,6 +179,11 @@ int settings_dcnow_form(const char *body, size_t len, char user[DCPROF_USER_MAX 
  * no Port 2 switch, the port-2 paths (/line2, /modem2, /dreamcast2) do not
  * resolve, and a port=2 post is refused. The default is two. */
 void settings_set_two_ports(int two);
+/* What the line driver can do: ring, ring a line; standby, set the voltage
+ * on hook. Without the first there is no Calling page (/calling does not
+ * resolve), and no settings for ringing, caller ID and the numbers that ring
+ * a line; without the second none for the standby voltage. Both by default. */
+void settings_set_ringing(int ring, int standby);
 /* Whether the box has an FXO line (the HT813; the daemon tells the web layer
  * once at start). With one, the Modem (FXO) page is there and the phone
  * ports' Modem page is called Modem (FXS); without, /dialout does not

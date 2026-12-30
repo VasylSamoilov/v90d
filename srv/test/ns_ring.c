@@ -243,17 +243,17 @@ static void test_volts(const char *prog, const char *dir, int sleeps)
     int i, st;
     volts_clear(); cid = CID_MDMF;
     start(prog, dir, sleeps); run_ms(2500);
-    volts_are("66", "66", "48", "48");
-    CHECK(logged(dir, "port 1: ringing voltage 66 V, standby voltage 48 V")); CHECK(logged(dir, "port 2: ringing voltage 66 V, standby voltage 48 V"));
-    volts_clear(); save("/line2", "port=2&ring_voltage=0&standby_voltage=30"); run_ms(1000);
-    volts_are("66", "0", "48", "30");
-    CHECK(logged(dir, "port 2: does not ring: its ringing voltage is 0 V; standby voltage 30 V"));
+    volts_are("1", "1", "48", "48");
+    CHECK(logged(dir, "port 1: can ring, standby voltage 48 V")); CHECK(logged(dir, "port 2: can ring, standby voltage 48 V"));
+    volts_clear(); save("/line2", "port=2&standby_voltage=30"); run_ms(1000);
+    volts_are("1", "1", "48", "30");
+    CHECK(logged(dir, "port 2: can ring, standby voltage 30 V"));
     /* a line off hook gets them when it is on hook again */
     L[0].raw = 1; run_ms(1000); volts_clear();
-    save("/line", "ring_voltage=40&standby_voltage=38"); run_ms(1000);
-    volts_are("", "0", "", "30");
+    save("/line", "standby_voltage=38"); run_ms(1000);
+    volts_are("", "1", "", "30");
     hang_up(0); run_ms(3000);
-    volts_are("40", "0", "38", "30");
+    volts_are("1", "1", "38", "30");
     for (i = 0; i < LINES; i++) { close(L[i].fd); close(L[i].lis); }
     CHECK(waitpid(dpid, &st, 0) == dpid && WIFEXITED(st) && WEXITSTATUS(st) == 0);
 }

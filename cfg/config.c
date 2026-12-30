@@ -131,7 +131,6 @@ const cfg_key_t cfg_keys[] = {
     ONOFF(S_LINE, "dreamcast_now", dc_now), ONOFF(S_LINE, "dreamcast_lan", dc_lan),
     ONOFF(S_LINE, "dreamcast_upnp", dc_upnp), ONOFF(S_LINE, "dreamcast_iwango", dc_iwango),
     ONOFF(S_LINE, "saturn_matchmaking", sat_match),
-    KEY(S_LINE, "ring_voltage", T_INT | C_OWN, ring_voltage, 0, 0),
     INT(S_LINE, "standby_voltage", standby_voltage, CFG_STANDBY_V_MIN, CFG_STANDBY_V_MAX),
     ENUM(S_LINE, "cadence", ring_cadence, E_CADENCE),
     ENUM(S_LINE, "caller_id", cid_format, E_CID),
@@ -232,7 +231,7 @@ static void port_take(cfg_port_t *p, const cfg_t *c)
     p->session_limit_min = c->session_limit_min; p->idle_timeout_min = c->idle_timeout_min;
     p->dc = c->dc;
     p->service = c->service; p->dc_now = c->dc_now; p->dc_lan = c->dc_lan; p->dc_upnp = c->dc_upnp; p->dc_iwango = c->dc_iwango; p->sat_match = c->sat_match; p->serial_port = c->serial_port;
-    p->ring_voltage = c->ring_voltage; p->standby_voltage = c->standby_voltage; p->ring_cadence = c->ring_cadence;
+    p->standby_voltage = c->standby_voltage; p->ring_cadence = c->ring_cadence;
     p->cid_format = c->cid_format; p->cid_date = c->cid_date;
     memcpy(p->serial_allow, c->serial_allow, sizeof p->serial_allow);
     memcpy(p->serial_numbers, c->serial_numbers, sizeof p->serial_numbers);
@@ -251,7 +250,7 @@ static void port_give(const cfg_port_t *p, cfg_t *c)
     c->session_limit_min = p->session_limit_min; c->idle_timeout_min = p->idle_timeout_min;
     c->dc = p->dc;
     c->service = p->service; c->dc_now = p->dc_now; c->dc_lan = p->dc_lan; c->dc_upnp = p->dc_upnp; c->dc_iwango = p->dc_iwango; c->sat_match = p->sat_match; c->serial_port = p->serial_port;
-    c->ring_voltage = p->ring_voltage; c->standby_voltage = p->standby_voltage; c->ring_cadence = p->ring_cadence;
+    c->standby_voltage = p->standby_voltage; c->ring_cadence = p->ring_cadence;
     c->cid_format = p->cid_format; c->cid_date = p->cid_date;
     memcpy(c->serial_allow, p->serial_allow, sizeof c->serial_allow);
     memcpy(c->serial_numbers, p->serial_numbers, sizeof c->serial_numbers);
@@ -326,7 +325,6 @@ void cfg_default(cfg_t *c)
     c->rings         = 1;
     c->law           = CFG_LAW_ULAW;
     c->line_tones    = CFG_TONES_US;    /* number "" = any; no busy, no drops */
-    c->ring_voltage  = CFG_RING_V_MAX;
     c->standby_voltage = CFG_STANDBY_V_MAX;
     c->cid_format    = CFG_CID_REGION;
     c->cid_date      = 1;
@@ -799,10 +797,6 @@ static int check_own(const cfg_t *c, int k, int o, char *msg)
             return kerr(msg, mk, "longer than %d characters", CFG_NUMBER_MAX);
         if (c->line_number[0] && !number_ok(c->line_number))
             return kerr(msg, mk, "only 0-9 * # are allowed");
-        return 0;
-    case K_RINGV:
-        if (c->ring_voltage && (c->ring_voltage < CFG_RING_V_MIN || c->ring_voltage > CFG_RING_V_MAX))
-            return kerr(msg, mk, "%d is not 0 or %d..%d", c->ring_voltage, CFG_RING_V_MIN, CFG_RING_V_MAX);
         return 0;
     case K_SERALLOW:
         for (i = 0, j = 1; i < CFG_NETS_MAX; i++) {
@@ -2043,7 +2037,6 @@ static void w_port(sbuf_t *s, const cfg_t *c, int o)
     if (c->dc.port != CFG_DC_PORT) w_value(s, c, K_DCPORT, o);
     if (c->dc.prefixes) w_str(s, K_DCPREFIX + o, "on");
     w_values(s, c, K_DCNOW, K_SATMATCH, o);
-    if (c->ring_voltage != CFG_RING_V_MAX) w_value(s, c, K_RINGV, o);
     if (c->standby_voltage != CFG_STANDBY_V_MAX) w_value(s, c, K_STANDBYV, o);
     if (c->ring_cadence) w_value(s, c, K_CADENCE, o);
     if (c->cid_format != CFG_CID_REGION) w_value(s, c, K_CID, o);

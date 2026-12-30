@@ -2,27 +2,25 @@
  * dual-channel Si3226x rev C. The Si3217x has other ring values and is
  * refused.
  *
- * Values: the ring preset for this converter in the public ProSLIC API 7.3.2
- * (si3226x_LCQCUK_constants.c: 20 Hz sine, 100 ohm source), its amplitude
- * and battery scaled to the voltage asked for.
+ * Values: those of the original firmware for a board with this part (20 Hz
+ * sine, 100 ohm source, up to 3 REN): 67.2 V peak, 47.5 V effective between
+ * the wires with nothing connected.
  *
- * A port rings only when the driver is told a ringing voltage. */
+ * A port rings only when the driver is told that it may. */
 #ifndef V90D_FW_SLICRING_H
 #define V90D_FW_SLICRING_H
 #include "slic.h"
 
-#define SLIC_RING_MIN_V 15
-#define SLIC_RING_MAX_V 66      /* peak between the wires, nothing connected: the preset's own, 78 V of battery */
 #define SLIC_RING_MAX_MS 2500   /* the longest burst a driver lets through */
 
 enum { SLIC_RING_TRIP = 1, SLIC_RING_FAULT = 2 };   /* slic_ring_poll */
-enum { SLIC_E_RING = -6 };      /* not this part, a voltage out of range, or the line is not in a state to ring from */
+enum { SLIC_E_RING = -6 };      /* not this part, or the line is not in a state to ring from */
 
-/* Load the values for ringing with peak_v volts, on hook and not ringing:
- * after slic_init, and again before each burst. The converter's over-voltage
- * limit is not written; when it is above the 86 V of slic_init, or less than
- * 8 V above the battery needed, nothing is loaded. 0, SLIC_E_RING or SLIC_E_BUS. */
-int  slic_ring_setup(const ps_bus *b, int family, int peak_v);
+/* Load the values for ringing, on hook and not ringing: after slic_init, and
+ * again before each burst. The converter's over-voltage limit is not
+ * written; when it is above that of slic_init, or not above the battery
+ * needed, nothing is loaded. 0, SLIC_E_RING or SLIC_E_BUS. */
+int  slic_ring_setup(const ps_bus *b, int family);
 /* on: ring, only from a line in service and on hook; until it is turned off
  * the part opens the line by itself on a power or thermal alarm. Off: back
  * to service, unless the part has opened the line.

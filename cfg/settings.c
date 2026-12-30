@@ -22,7 +22,7 @@ enum {
     F_DCNOW, F_DCLAN, F_DCUPNP, F_DCIWANGO, F_SATMATCH, F_UPDATE_CHECK, F_X2, F_K56,
     F_SVCNET, F_ADD, F_SVCMENU, F_DNSRELAY, F_IPV6, F_WTV, F_WTVADDR,
     F_DO_RAW, F_DO_RFC2217,         /* the dial-out modem (Modem (FXO)) */
-    F_RINGV, F_STANDBYV, F_CADENCE, F_CID, F_CIDDATE,   /* what the line rings with */
+    F_STANDBYV, F_CADENCE, F_CID, F_CIDDATE,   /* what the line rings with */
     F_SERIAL, F_SERALLOW, F_SERNUMS,    /* the Line tab: the port as a serial port */
     F_RADON, F_RADSERVER, F_RADPORT, F_RADSECRET, F_RADTIMEOUT, F_RADTRIES, F_RADREQMA, F_RADACCT, F_RADACCTPORT, F_RADACCTEVERY,   /* the RADIUS page */
     F_V42, F_V42BIS, F_BELL103, F_BELL212A, F_V23, F_MNP, F_HST, F_V8, F_EXACT, F_V34PRE,    /* the Modem page: error control, the older modulations, V.8 */
@@ -70,7 +70,7 @@ static const field_t fields[F_COUNT] = {
     FK("netstalgia", K_SVC_NETSTALGIA), FS("add", "status"), FK("menu", K_SVC_MENU), FK("dns_relay", K_DNS_RELAY), FK("ipv6", K_IPV6),
     FS("webtv_server", "services"), FS("webtv_addr", "services"),
     FK("fxo_raw_port", K_DO_RAW), FK("fxo_rfc2217_port", K_DO_RFC2217),
-    FK("ring_voltage", K_RINGV), FK("standby_voltage", K_STANDBYV), FK("cadence", K_CADENCE), FK("caller_id", K_CID), FK("send_date", K_CIDDATE),
+    FK("standby_voltage", K_STANDBYV), FK("cadence", K_CADENCE), FK("caller_id", K_CID), FK("send_date", K_CIDDATE),
     FK("serial_port", K_SERIAL), FK("serial_allow", K_SERALLOW), FK("serial_numbers", K_SERNUMS),
     FK("radius", K_RAD_ON), FK("radius_server", K_RAD_SERVER), FK("radius_port", K_RAD_PORT),
     FS("radius_secret", "radius"), FK("radius_timeout", K_RAD_TIMEOUT), FK("radius_tries", K_RAD_TRIES),
@@ -452,6 +452,9 @@ void settings_set_two_ports(int two) { two_ports = two != 0; }
 static int has_fxo;             /* no FXO line unless told otherwise */
 void settings_set_fxo(int fxo) { has_fxo = fxo != 0; page_fxo_tab = has_fxo; }
 
+static int can_ring = 1, can_standby = 1;
+void settings_set_ringing(int ring, int standby) { can_ring = page_calling_tab = ring != 0; can_standby = standby != 0; }
+
 int settings_page_of(const char *path, size_t len)
 {
     int i;
@@ -459,6 +462,7 @@ int settings_page_of(const char *path, size_t len)
         if (strlen(pages[i].path) == len && memcmp(pages[i].path, path, len) == 0) {
             if (!two_ports && (i == SETTINGS_LINE2 || i == SETTINGS_MODEM2 || i == SETTINGS_CONSOLES2)) return -1;
             if (!has_fxo && i == SETTINGS_DIALOUT) return -1;
+            if (!can_ring && i == SETTINGS_CALLING) return -1;
             return i;
         }
     return -1;
@@ -682,11 +686,10 @@ static void built_in(sbuf_t *b, const cfg_t *c)
         if (s != CFG_SERVICE_SATURN && s != CFG_SERVICE_WEBTV) fax |= 1 << i;
     }
     /* the number of a line is dialled on the other one */
-    for (i = 0; two_ports && i < 2; i++) {
+    for (i = 0; two_ports && can_ring && i < 2; i++) {
         const int from = i ? c->service : c->port2.service, to = i ? c->port2.service : c->service;
         n.id = i ? "call2" : "call1"; n.number = c->call_number[i]; n.name = i ? "Ring line 2" : "Ring line 1"; n.href = "/calling"; n.lines = i ? 1 : 2;
         n.off = !c->call_on ? "off under Calling" : !c->call_number[i][0] ? "off: no number set"
-              : !(i ? c->port2.ring_voltage : c->ring_voltage) ? "off: ringing voltage 0 V"
               : to == CFG_SERVICE_SATURN ? "off: a Saturn line is not called"
               : from == CFG_SERVICE_SATURN || from == CFG_SERVICE_WEBTV ? "off: the other line's service cannot dial it" : NULL;
         number_row(b, c, &n, SETTINGS_ROW_FAR, i);
@@ -755,14 +758,17 @@ int settings_render_page_add(const cfg_t *c, int page, int saved, int add, const
     return r;
 }
 
-/* the voltages of the line, and what it rings with */
+/* the voltage of the line, and what it rings with */
 static void ring_form(sbuf_t *b, const cfg_t *c)
 {
     int i;
-    sb_puts(b, "<section><h2>Voltage</h2>\n<table>\n");
-    in_int(b, "Ringing voltage", F_RINGV, c->ring_voltage, "V peak, 15 to 66; default 66; 0: the line does not ring");
-    in_int(b, "Standby voltage", F_STANDBYV, c->standby_voltage, "V while on hook, 30 to 48; default 48");
-    sb_puts(b, "</table></section>\n<section><h2>Ringing and caller ID</h2>\n<table>\n");
+    if (can_standby) {
+        sb_puts(b, "<section><h2>Voltage</h2>\n<table>\n");
+        in_int(b, "Standby voltage", F_STANDBYV, c->standby_voltage, "V while on hook, 30 to 48; default 48");
+        sb_puts(b, "</table></section>\n");
+    }
+    if (!can_ring) return;
+    sb_puts(b, "<section><h2>Ringing and caller ID</h2>\n<table>\n");
     in_select_note(b, "Ringing", F_CADENCE, c->ring_cadence, cfg_n_cadence, t_cadence, CFG_CADENCES,
                    "North America: 2 s, pause 4 s; Europe: 1 s, pause 4 s");
     row_open(b, "Caller ID");
@@ -775,7 +781,7 @@ static void ring_form(sbuf_t *b, const cfg_t *c)
     sb_puts(b, "</select>");
     row_close(b, "North America: number and name (Bell 202); Europe: ETSI data (V.23)");
     in_select_note(b, "Date and time", F_CIDDATE, c->cid_date, cfg_n_onoff, t_send, 2, "sent once the clock is set");
-    sb_puts(b, "</table>\n");
+    sb_puts(b, "</table></section>\n");
 }
 static void serial_form(sbuf_t *b, const cfg_t *c)
 {
@@ -905,9 +911,7 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
                    "<p data-pane=advanced><b>Advanced</b><br>WebTV adaptations change the V.FC answer timing when V.FC is offered.</p>";
             break;
         case SETTINGS_LINE: help = "<p data-pane=telephone><b>Telephone line</b><br>Set the number a caller dials, the service to answer with and how long to ring.</p>"
-                   "<p data-pane=telephone><b>Region</b><br>Dial tone, ringback and busy tone, and the default of the ringing rhythm and the caller ID.</p>"
-                   "<p data-pane=telephone><b>Voltage</b><br>A lower ringing voltage rings fewer telephones. European lines have at least 38 V on hook (ES 202 971).</p>"
-                   "<p data-pane=telephone><b>Caller ID</b><br>Choose what the telephone or modem on the line understands. It is sent after the first ring. The single data message has the number and always a date: 1 January, 00:00 while the clock is not set. The time zone is set under <a href=/system>System</a>.</p>"
+                   "<p data-pane=telephone><b>Region</b><br>Dial tone, ringback and busy tone.</p>"
                    "<p data-pane=limits><b>Call limits</b><br>End calls after a time, or drop or refuse some of them. 0 is off.</p>"
                    "<p data-pane=serial><b>Serial port</b><br>A computer that connects to this TCP port has this line as its modem, with AT commands. While it is"
                    " connected, calls to the phone number ring there and only it answers them: ATA, or ATS0=1. With nobody connected the line works as usual, but for the numbers listed below.</p>"
@@ -956,6 +960,10 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
         default: help = "<p>Connect a computer on your network to the dial-out modem.</p>"; break;
         }
         page_help(&b, help);
+        if (page == SETTINGS_LINE && can_standby)
+            sb_puts(&b, "<p data-pane=telephone><b>Voltage</b><br>European lines have at least 38 V on hook (ES 202 971).</p>");
+        if (page == SETTINGS_LINE && can_ring)
+            sb_puts(&b, "<p data-pane=telephone><b>Ringing and caller ID</b><br>The region gives the default of both. For the caller ID choose what the telephone or modem on the line understands. It is sent after the first ring. The single data message has the number and always a date: 1 January, 00:00 while the clock is not set. The time zone is set under <a href=/system>System</a>.</p>");
         if (page == SETTINGS_LINE || page == SETTINGS_MODEM) {
             sb_puts(&b, port2 ? "<p><b>Line 2" : "<p><b>Line 1");
             sb_puts(&b, "</b><br>The next call uses your changes. PPP compression applies to all lines.</p>");
@@ -998,7 +1006,7 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
     if (page) {
         sb_puts(&b, "</table></section>\n");
         ring_form(&b, c);
-        sb_puts(&b, "</section><div class=report id=serviceNote><b>WebTV / MSN TV</b>Any number and login are accepted. PPP encryption is off.<br>Server: ");
+        sb_puts(&b, "<div class=report id=serviceNote><b>WebTV / MSN TV</b>Any number and login are accepted. PPP encryption is off.<br>Server: ");
         sb_puts(&b, cfg_webtv_name(c->webtv_server));
         sb_puts(&b, " &middot; <a href=/webtv>WebTV settings</a></div></div><section data-pane=limits><h2>Call limits</h2><table>");
     }

@@ -602,6 +602,33 @@ static void test_one_port(void)
     settings_set_two_ports(1);                                  /* back for the other tests */
 }
 
+/* a box that cannot ring: no choice for it, and what the file has is kept */
+static void test_no_ringing(void)
+{
+    static const char *const none[] = { "/calling", "Calling", "Ringing", "cadence", "caller_id", "Caller ID", "send_date" };
+    cfg_t c, out; int k, standby; unsigned i;
+
+    base(&c); c.cid_date = 0; c.ring_cadence = CFG_CADENCE_EU;
+    for (standby = 0; standby < 2; standby++) {
+        settings_set_ringing(0, standby);
+        CHECK_EQ_I(settings_page_of("/calling", 8), -1);
+        for (k = 0; k < 3; k++) {
+            CHECK(settings_render_page(&c, k == 0 ? SETTINGS_LINE : k == 1 ? SETTINGS_LINE2 : SETTINGS_SERVICES, 0, NULL, html, sizeof html) > 0);
+            for (i = 0; i < sizeof none / sizeof none[0]; i++) CHECK(!has(html, none[i]));
+            CHECK(!has(html, "Ring line 1"));
+            CHECK_EQ_I(!!has(html, "Standby voltage"), k < 2 && standby);
+            CHECK_EQ_I(!!has(html, "<h2>Voltage</h2>"), k < 2 && standby);
+        }
+        CHECK(settings_render_page(&c, SETTINGS_LINE, 0, NULL, html, sizeof html) > 0);
+        CHECK(submit(html, body, sizeof body) > 0);
+        CHECK_EQ_I(apply(&c, body, &out), SETTINGS_OK); CHECK(memcmp(&c, &out, sizeof c) == 0);
+    }
+    settings_set_ringing(1, 1);
+    CHECK_EQ_I(settings_page_of("/calling", 8), SETTINGS_CALLING);
+    CHECK(settings_render_page(&c, SETTINGS_LINE, 0, NULL, html, sizeof html) > 0);
+    for (i = 0; i < sizeof none / sizeof none[0]; i++) CHECK(has(html, none[i]));
+}
+
 /* The Dialplan page, the longest, as the daemon shows it: with the left
  * side of both lines, the model and a look of its own, 16 rows and an error.
  * A post it refuses comes back as it was typed, quotes and all. */
@@ -1213,11 +1240,10 @@ static void test_calling_page(void)
     for (list = html, i = 0; (list = strstr(list, "<optgroup")) != NULL; list++) i++;
     for (list = html; (list = strstr(list, "</optgroup>")) != NULL; list++) i--;
     CHECK_EQ_I(i, 0);
-    CHECK_EQ_I(apply(&c, "send_date=off&cadence=eu&ring_voltage=0&standby_voltage=30", &out), SETTINGS_OK);
-    CHECK(!out.cid_date && out.ring_cadence == CFG_CADENCE_EU && !out.ring_voltage && out.standby_voltage == 30 && out.port2.ring_voltage == c.port2.ring_voltage);
-    CHECK_EQ_I(apply(&c, "port=2&ring_voltage=30&caller_id=off", &out), SETTINGS_OK);
-    CHECK(out.port2.ring_voltage == 30 && !out.port2.cid_format && out.ring_voltage == 66);
-    CHECK_EQ_I(apply(&c, "ring_voltage=10", &out), SETTINGS_INVALID); CHECK(has(err, "[line] ring_voltage: "));
+    CHECK_EQ_I(apply(&c, "send_date=off&cadence=eu&standby_voltage=30", &out), SETTINGS_OK);
+    CHECK(!out.cid_date && out.ring_cadence == CFG_CADENCE_EU && out.standby_voltage == 30 && out.port2.standby_voltage == c.port2.standby_voltage);
+    CHECK_EQ_I(apply(&c, "port=2&standby_voltage=38&caller_id=off", &out), SETTINGS_OK);
+    CHECK(out.port2.standby_voltage == 38 && !out.port2.cid_format && out.standby_voltage == c.standby_voltage);
     CHECK_EQ_I(apply(&c, "standby_voltage=52", &out), SETTINGS_INVALID); CHECK(has(err, "[line] standby_voltage: "));
     CHECK_EQ_I(apply(&c, "call_rings=11", &out), SETTINGS_INVALID);
     CHECK_EQ_I(apply(&c, "call_port1_number=5", &out), SETTINGS_INVALID);
@@ -1527,7 +1553,7 @@ static void test_port2(void)
     /* untouched forms of port 2 post back to the config they came from */
     CHECK(settings_render_page(&c, SETTINGS_LINE2, 0, NULL, html, sizeof html) > 0);
     n = submit(html, body, sizeof body);
-    CHECK_EQ_I(n, 17);                      /* the three switches of the Dreamcast tab are not among them */
+    CHECK_EQ_I(n, 16);                      /* the three switches of the Dreamcast tab are not among them */
     CHECK_EQ_I(apply(&c, body, &out), SETTINGS_OK);
     CHECK(memcmp(&out, &c, sizeof c) == 0);
     CHECK(settings_render_page(&c, SETTINGS_MODEM2, 0, NULL, html, sizeof html) > 0);
@@ -2263,11 +2289,9 @@ static void test_built_in_numbers(void)
     c.port2.service = CFG_SERVICE_INTERNET;
     CHECK(settings_render_page(&c, SETTINGS_SERVICES, 0, NULL, html, sizeof html) > 0);
     CHECK(has(html, "<tr id=call1><td><a href=/calling>201</a></td><td><a href=/calling>Ring line 1</a></td><td>2</td></tr>"));
-    c.ring_voltage = 0; c.port2.service = CFG_SERVICE_SATURN;
+    c.port2.service = CFG_SERVICE_SATURN;
     CHECK(settings_render_page(&c, SETTINGS_SERVICES, 0, NULL, html, sizeof html) > 0);
-    CHECK(has(html, "Ring line 1</a></td><td>off: ringing voltage 0 V</td></tr>"));
     CHECK(has(html, "Ring line 2</a></td><td>off: a Saturn line is not called</td></tr>"));
-    c.ring_voltage = 66;
     c.port2.service = CFG_SERVICE_WEBTV;
     strcpy(c.fax_number, "5559999"); c.svc_netstalgia = 1;
     CHECK(settings_render_page(&c, SETTINGS_SERVICES, 0, NULL, html, sizeof html) > 0);
@@ -2705,6 +2729,7 @@ int main(void)
     test_radius_page();
     test_fax_page();
     test_calling_page();
+    test_no_ringing();
     test_time_page();
     test_diag_settings();
     test_consoles_page();

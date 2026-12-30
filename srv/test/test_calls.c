@@ -335,13 +335,13 @@ static void test_volts(void)
     static const char *const name[] = { "ring", "ring2", "standby", "standby2" };
     char dir[] = "/tmp/v90volts.XXXXXX", path[200]; const char *was = line_driver_dir; int i;
     CHECK(mkdtemp(dir) != NULL); line_driver_dir = dir;
-    CHECK_EQ_I(line_set_ring_v(0, 66), ENOENT);     /* no device */
+    CHECK_EQ_I(line_set_ring(0), ENOENT);     /* no device */
     snprintf(path, sizeof path, "%s/5f00000.line", dir); CHECK_EQ_I(mkdir(path, 0700), 0);
-    CHECK_EQ_I(line_set_ring_v(0, 66), ENOENT);     /* a driver without the attribute */
+    CHECK_EQ_I(line_set_ring(0), ENOENT);     /* a driver without the attribute */
     for (i = 0; i < 4; i++) { FILE *f; snprintf(path, sizeof path, "%s/5f00000.line/%s", dir, name[i]); f = fopen(path, "w"); CHECK(f != NULL); if (f) fclose(f); }
-    CHECK_EQ_I(line_set_ring_v(0, 66), 0); CHECK_EQ_I(line_set_ring_v(1, 0), 0);
+    CHECK_EQ_I(line_set_ring(0), 0); CHECK_EQ_I(line_set_ring(1), 0);
     CHECK_EQ_I(line_set_standby_v(0, 48), 0); CHECK_EQ_I(line_set_standby_v(1, 30), 0);
-    attr_is(dir, "ring", "66\n"); attr_is(dir, "ring2", "0\n"); attr_is(dir, "standby", "48\n"); attr_is(dir, "standby2", "30\n");
+    attr_is(dir, "ring", "1\n"); attr_is(dir, "ring2", "1\n"); attr_is(dir, "standby", "48\n"); attr_is(dir, "standby2", "30\n");
     for (i = 0; i < 4; i++) { snprintf(path, sizeof path, "%s/5f00000.line/%s", dir, name[i]); CHECK_EQ_I(unlink(path), 0); }
     snprintf(path, sizeof path, "%s/5f00000.line", dir); CHECK_EQ_I(rmdir(path), 0); CHECK_EQ_I(rmdir(dir), 0);
     line_driver_dir = "/nonexistent"; CHECK_EQ_I(line_set_standby_v(0, 48), ENOENT);
@@ -416,19 +416,19 @@ static void test_page(void)
     CHECK(strstr(h, "Ringing") && !strstr(h, "called already"));
     P[0].off = 1; run(600); P[0].off = 0; run(400); h[callsvc_html(h, sizeof h)] = 0;
     CHECK(strstr(h, "Last call: Answered") != NULL);
-    /* a line without a ringing voltage is not called, and says why */
-    C.port2.ring_voltage = 0; callsvc_apply(&C); callsvc_line(1, 0, 0); h[callsvc_html(h, sizeof h)] = 0;
-    CHECK(strstr(h, "<td>Line 2</td><td><i class=led></i>On hook</td><td class=muted>The ringing voltage of the line is 0 V.") != NULL);
+    /* a line that cannot ring is not called, and says why */
+    callsvc_line(1, 0, 0); h[callsvc_html(h, sizeof h)] = 0;
+    CHECK(strstr(h, "<td>Line 2</td><td><i class=led></i>On hook</td><td class=muted>This server does not ring its phone lines.") != NULL);
     CHECK_EQ_I(callsvc_port_of("5550102"), -1); CHECK_EQ_I(callsvc_port_of("5550101"), 0);
     { call_req_t q; memset(&q, 0, sizeof q); strcpy(q.number, "5550102"); q.source = ST_SRC_SERVER;
       callsvc_on_log(log_line); logged[0] = 0; CHECK_EQ_I(callsvc_place(&q, NULL, NULL), 0); callsvc_on_log(NULL);
-      CHECK(!strcmp(logged, "2 5550102 from server: The ringing voltage of the line is 0 V.\n")); }
+      CHECK(!strcmp(logged, "2 5550102 from server: This server does not ring its phone lines.\n")); }
     /* a line without a number is no source */
     C.call_number[1][0] = 0; callsvc_apply(&C); h[callsvc_html(h, sizeof h)] = 0;
     CHECK(strstr(h, "line 2: no number") && !strstr(h, "option value=2"));
     C.call_on = 0; callsvc_apply(&C); h[callsvc_html(h, sizeof h)] = 0;
     CHECK(strstr(h, "Set Calling to On") && !strstr(h, "/calling/dial"));
-    C.port2.ring_voltage = 66; callsvc_apply(&C); callsvc_line(0, 0, 0); callsvc_line(1, 0, 0); h[callsvc_html(h, sizeof h)] = 0;
+    callsvc_apply(&C); callsvc_line(0, 0, 0); callsvc_line(1, 0, 0); h[callsvc_html(h, sizeof h)] = 0;
     CHECK(strstr(h, "does not ring its phone lines") != NULL);
     CHECK_EQ_I(callsvc_html(h, 100), 0);
 }

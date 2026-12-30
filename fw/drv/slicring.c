@@ -15,25 +15,21 @@ enum { LF_OPEN = 0, LF_ACTIVE = 1, LF_ONHOOK = 2, LF_RINGING = 4 };
 #define PS_USERSTAT 66
 #define AUTO_OPEN 0x01          /* PS_AUTO: the line opens on an alarm */
 
-#define AMP_PER_V 25301ul       /* RINGAMP for one volt of peak at 20 Hz */
 #define BAT_PER_V 1073741ul     /* VBATR_EXPECT for one volt */
-#define HEADROOM_V 12           /* battery above the peak (VOV_RING_BAT) */
-#define TALK_BAT_V 60
 #define OVTHRESH 1547           /* DCDC_OVTHRESH: 71 V and 3 V for each 0x00100000 */
-#define OVTHRESH_MAX 0x00500000ul   /* 86 V, as slic_init sets it; the Si32260 takes 110 V at most */
-#define LIMIT_V(ram) (71 + 3 * (int)((ram) >> 20))
-#define LIMIT_MARGIN_V 8        /* the converter's limit above the battery */
+#define OVTHRESH_MAX 0x00500000ul   /* 86 V, as slic_init sets it */
+#define LIMIT_V(ram) (71 + 3 * ((ram) >> 20))
 
-/* 66 V is the most that leaves the margin under the 86 V limit */
-typedef char ring_battery_fits[SLIC_RING_MAX_V + HEADROOM_V + LIMIT_MARGIN_V <= 86 ? 1 : -1];
+#define BATTERY 0x05113219ul    /* 79.2 V: 12 V above the peak */
 
 static const struct { uint16_t addr; uint32_t val; } preset[] = {
+    { 845, 0x0019EFF5 },        /* RINGAMP: 67.2 V peak; 25301 for a volt at 20 Hz */
     { 755, 0x00050000 },        /* RTPER: ring trip averaging */
     { 844, 0x07EFE000 },        /* RINGFR: 20 Hz */
     { 846, 0 }, { 843, 0 },     /* RINGPHAS, RINGOF: no DC offset */
     { 637, 0x15E5200E },        /* SLOPE_RING: 100 ohms */
-    { 860, 0x00A2DB71 },        /* IRING_LIM: 70 mA */
-    { 848, 0x0030DCB5 },        /* RTACTH: ring trip at 27 mA AC */
+    { 860, 0x0045CD65 },        /* IRING_LIM: limit of the ringing current */
+    { 848, 0x0039F240 },        /* RTACTH: ring trip at 32 mA AC */
     { 847, 0x0FFFFFFF },        /* RTDCTH: DC ring trip not used */
     { 850, 0x00006000 }, { 849, 0x00006000 },   /* RTACDB, RTDCDB: 75 ms */
     { 753, 0x00C49BA0 }, { 896, 0 },            /* VOV_RING_BAT 12 V, VOV_RING_GND */
@@ -50,20 +46,17 @@ static int go(const ps_bus *b, int s)
     return state(b) == s ? 0 : SLIC_E_BUS;
 }
 
-int slic_ring_setup(const ps_bus *b, int family, int peak_v)
+int slic_ring_setup(const ps_bus *b, int family)
 {
-    uint32_t bat, amp, limit; unsigned i; int bat_v;
-    if (family != SLIC_FAM_3226X || peak_v < SLIC_RING_MIN_V || peak_v > SLIC_RING_MAX_V) return SLIC_E_RING;
+    uint32_t limit; unsigned i;
+    if (family != SLIC_FAM_3226X) return SLIC_E_RING;
     if (state(b) == LF_RINGING || slic_offhook(b)) return SLIC_E_RING;
-    bat_v = peak_v + HEADROOM_V < TALK_BAT_V ? TALK_BAT_V : peak_v + HEADROOM_V;
     if (ps_ram_rd(b, OVTHRESH, &limit)) return SLIC_E_BUS;
-    if (limit > OVTHRESH_MAX || bat_v + LIMIT_MARGIN_V > LIMIT_V(limit)) return SLIC_E_RING;
-    amp = AMP_PER_V * (uint32_t)peak_v;
-    bat = BAT_PER_V * (uint32_t)bat_v;
+    if (limit > OVTHRESH_MAX || BATTERY / BAT_PER_V >= LIMIT_V(limit)) return SLIC_E_RING;
     for (i = 0; i < sizeof preset / sizeof preset[0]; i++)
         if (ps_ram_wr(b, preset[i].addr, preset[i].val)) return SLIC_E_BUS;
-    if (ps_ram_wr(b, 845, amp) || ps_ram_wr(b, 768, bat) ||         /* RINGAMP, VBATR_EXPECT */
-        ps_ram_wr(b, 749, bat / 2) || ps_ram_wr(b, 482, bat / 2))   /* VCM_RING, VCM_RING_FIXED: half the battery */
+    if (ps_ram_wr(b, 768, BATTERY) ||   /* VBATR_EXPECT */
+        ps_ram_wr(b, 749, BATTERY / 2) || ps_ram_wr(b, 482, BATTERY / 2))   /* VCM_RING, VCM_RING_FIXED: half the battery */
         return SLIC_E_BUS;
     ps_wr(b, PS_RINGCON, 0x80);     /* sine; no cadence timers of the part's */
     ps_wr(b, PS_USERSTAT, 0);

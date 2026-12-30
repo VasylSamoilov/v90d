@@ -65,7 +65,7 @@ void page_top(sbuf_t *b, const char *title, const char *head, int active, const 
         for (k = 0; k < 9 && sections[s].tab[k] >= 0; k++) {
             int i = sections[s].tab[k];
 
-            if (i == PAGE_TAB_FXO && !page_fxo_tab) continue;
+            if ((i == PAGE_TAB_FXO && !page_fxo_tab) || (i == PAGE_TAB_CALLING && !page_calling_tab)) continue;
             if (first < 0) first = i;
             if (i == active) here = s;
         }
@@ -81,7 +81,7 @@ void page_top(sbuf_t *b, const char *title, const char *head, int active, const 
             int i = sections[here].tab[k];
             const char *label = i == 2 && page_fxo_tab ? "Modem (FXS)" : tabs[i].label;
 
-            if (i == PAGE_TAB_FXO && !page_fxo_tab) continue;
+            if ((i == PAGE_TAB_FXO && !page_fxo_tab) || (i == PAGE_TAB_CALLING && !page_calling_tab)) continue;
             sb_puts(b, i == active ? "<a class=\"sel\" aria-current=page href=\"" : "<a href=\"");
             sb_puts(b, tabs[i].href); sb_puts(b, "\">"); sb_puts(b, label); sb_puts(b, "</a>");
             if (i == active) {

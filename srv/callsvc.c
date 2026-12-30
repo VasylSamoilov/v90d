@@ -91,15 +91,13 @@ static const cfg_t *line_cfg(int p, cfg_t *view)
     cfg_for_port(&cf, p, view);
     return view;
 }
-static int volts(int p) { return p ? cf.port2.ring_voltage : cf.ring_voltage; }
-static int rings(int p) { return pt[p].can_ring && volts(p); }
 
 /* the other port's callers reach a port only while it can be rung */
 static void numbers(void)
 {
     int i;
     for (i = 0; i < n_pt && n_pt == 2; i++)
-        srv_far_number(pt[i].s, cf.call_on && rings(!i) ? cf.call_number[!i] : "");
+        srv_far_number(pt[i].s, cf.call_on && pt[!i].can_ring ? cf.call_number[!i] : "");
 }
 
 void callsvc_apply(const cfg_t *c) { cf = *c; numbers(); }
@@ -121,8 +119,6 @@ static const char *cannot(int p, int busy_ok)
 {
     cfg_t view;
     if (p < 0 || p >= n_pt) return "There is no such line.";
-    /* at 0 V the driver says that the line cannot ring */
-    if (!volts(p)) return "The ringing voltage of the line is 0 V.";
     if (!pt[p].can_ring) return "This server does not ring its phone lines.";
     if (!cf.call_on) return "Calling is off.";
     if (pt[p].fault) return "The line has a fault.";
@@ -137,7 +133,7 @@ int callsvc_port_of(const char *number)
 {
     int p;
     for (p = 0; p < n_pt; p++)
-        if (number[0] && !strcmp(number, cf.call_number[p]) && cf.call_on && rings(p) && !pt[p].fault) return p;
+        if (number[0] && !strcmp(number, cf.call_number[p]) && cf.call_on && pt[p].can_ring && !pt[p].fault) return p;
     return -1;
 }
 
@@ -252,7 +248,7 @@ size_t callsvc_html(char *buf, size_t cap)
     sbuf_t b;
     int p, any = 0;
     sb_init(&b, buf, cap);
-    for (p = 0; p < n_pt; p++) any |= pt[p].can_ring || !volts(p);
+    for (p = 0; p < n_pt; p++) any |= pt[p].can_ring;
     sb_puts(&b, "<section><h2>Dial</h2>\n");
     if (!any) sb_puts(&b, "<p class=muted>This server does not ring its phone lines. The settings below have no effect here.</p>\n");
     else if (!cf.call_on) sb_puts(&b, "<p class=muted>Set Calling to On below and save to dial.</p>\n");
@@ -320,7 +316,7 @@ void callsvc_poll(uint32_t now_ms)
             if (!pt[p].timed) { pt[p].timed = 1; pt[p].placed = now_ms; pt[p].due = now_ms + pt[p].q.delay_ms; }
             if (a && !srv_wants_far(a)) { event(p, CALL_FAILED); break; }
             if ((int32_t)(now_ms - pt[p].due) < 0) break;
-            if (!rings(p) || !cf.call_on || pt[p].fault) { tell_caller(p, TEL_FAR_BUSY); event(p, CALL_FAILED); break; }
+            if (!pt[p].can_ring || !cf.call_on || pt[p].fault) { tell_caller(p, TEL_FAR_BUSY); event(p, CALL_FAILED); break; }
             if (idle(s) && !ringing) { ring(p); ringing |= pt[p].state == RINGING; break; }
             /* the port is in use, and no wait was asked for or it was long enough */
             if ((!idle(s) && !pt[p].q.delay_ms) || now_ms - pt[p].due >= CALLSVC_WAIT_MS) {

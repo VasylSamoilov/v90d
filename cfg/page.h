@@ -421,6 +421,9 @@
  * (FXO), and the page of the phone ports' modem is called Modem (FXS).
  * Set once at start (settings_set_fxo); defined in status.c. */
 extern int page_fxo_tab;
+/* The box can ring its phone ports: the Calling page is listed. Set by
+ * settings_set_ringing; defined in status.c. */
+extern int page_calling_tab;
 /* The top of the left column on every page: the box's lamps and its lines
  * at a glance. Drawn by whoever knows the lines (status.c, status_side)
  * before a page is made; NULL draws nothing (the flash tools, the tests). */

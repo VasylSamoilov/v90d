@@ -85,13 +85,12 @@ int  line_set_wideband(line_t *l, int wide);
  * would encode it, a factor of 2/7 in amplitude. Times 7/2, rounded away
  * from zero, limited to +/-32767. line_read2 applies it. */
 int16_t line_lin_sample(int16_t codec);
-/* What the line driver of the box is to use on port (0, 1): the ringing
- * voltage, its peak, 0 = the port does not ring (attribute ring or ring2),
- * and the voltage on hook (standby or standby2). Writing the first also
- * forgets a fault. Returns at once: the driver's thread does the work. 0, or
- * errno: of the ringing voltage EOPNOTSUPP for a line chip that this driver
+/* Told to the line driver of the box for port (0, 1): that the port may ring
+ * (attribute ring or ring2), which also forgets a fault, and the voltage on
+ * hook (standby or standby2). Returns at once: the driver's thread does the
+ * work. 0, or errno: of the first EOPNOTSUPP for a line chip that this driver
  * does not ring with, ENOENT without such a driver. */
-int  line_set_ring_v(int port, int volts);
+int  line_set_ring(int port);
 int  line_set_standby_v(int port, int volts);
 extern const char *line_driver_dir;     /* for tests: the directory of the driver in /sys */
 /* Which G.711 law the codewords are in (0 mu-law, 1 A-law). The box's driver

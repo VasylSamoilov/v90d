@@ -262,14 +262,14 @@ When a modem answers, the box is the calling modem (V.34 at most) and serves
 it like a caller. A port with a **number** can also be dialed from
 the other port: the two are joined inside the box, and the caller hears
 ringback, busy tone, or congestion tone when nobody answers. Calling is
-off by default, and works only where the box's line driver can ring; the page
-says when it cannot.
+off by default. It works on the boxes with one two-channel line chip: the
+HT802 V1.5, V1.6 and V3.0 and the HT812 V1.5. The HT801, the HT813, the HT802
+V2.x and the OBi200 do not ring yet, and have no page and no settings for it.
 
 What a line rings with is its own, under Phone Lines > Line Settings: the
-ringing voltage (0: it does not ring), the standby voltage, the rhythm and the
-caller ID. The line's region, North America or Europe, gives the defaults: 2 s
-of ringing in 6 s and caller ID as Bell 202 with number and name, or 1 s in 5 s
-and ETSI data.
+standby voltage, the rhythm and the caller ID. The line's region, North America
+or Europe, gives the defaults: 2 s of ringing in 6 s and caller ID as Bell 202
+with number and name, or 1 s in 5 s and ETSI data.
 
 **Caller ID** is sent after the first ring: as Bell 202, a single data message
 (number) or a multiple one (number and name), or as V.23 to ETSI EN 300 659-1

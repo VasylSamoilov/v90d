@@ -812,7 +812,7 @@ static void worst(cfg_t *c)
     { int k; for (k = 0; k < CFG_NETS_MAX; k++) { c->serial_allow[k].addr = 0xC0A86480u + ((uint32_t)k << 8); c->serial_allow[k].mask = 0xFFFFFF80u; } }
     memcpy(c->port2.serial_allow, c->serial_allow, sizeof c->serial_allow);
     c->serial_port = 65533; c->port2.serial_port = 65534;
-    c->ring_voltage = c->port2.ring_voltage = 65; c->standby_voltage = c->port2.standby_voltage = 47;
+    c->standby_voltage = c->port2.standby_voltage = 47;
     c->ring_cadence = c->port2.ring_cadence = CFG_CADENCE_EU; c->cid_format = c->port2.cid_format = CFG_CID_ETSI;
     c->cid_date = c->port2.cid_date = 0;
     { int k; for (k = 0; k < CFG_NUMS_MAX; k++) snprintf(c->serial_numbers[k], sizeof c->serial_numbers[k], "_444444%c%c[0-9].", '0' + k / 10, '0' + k % 10); }
@@ -2060,10 +2060,8 @@ static void test_calling(void)
 static void test_ringing(void)
 {
     static char text[CFG_TEXT_MAX];
-    static const char keys[] = "ring_voltage = 40\nstandby_voltage = 30\ncadence = us\ncaller_id = sdmf\nsend_date = off\n";
+    static const char keys[] = "standby_voltage = 30\ncadence = us\ncaller_id = sdmf\nsend_date = off\n";
     static const struct { const char *text, *what; } wrong[] = {
-        { "[line]\nring_voltage = 14\n", "t.conf:2: [line] ring_voltage: 14 is not 0 or 15..66" },
-        { "[line2]\nring_voltage = 67\n", "t.conf:2: [line2] ring_voltage: 67 is not 0 or 15..66" },
         { "[line]\nstandby_voltage = 29\n", "t.conf:2: [line] standby_voltage: 29 is out of range 30..48" },
         { "[line2]\nstandby_voltage = 49\n", "t.conf:2: [line2] standby_voltage: 49 is out of range 30..48" },
         { "[line]\ncadence = uk\n", "t.conf:2: [line] cadence: 'uk' is not one of: region, us, eu" },
@@ -2080,21 +2078,20 @@ static void test_ringing(void)
         if (strncmp(err, wrong[i].what, strlen(wrong[i].what))) printf("    case %u: got \"%s\"\n", (unsigned)i, err);
         CHECK(strncmp(err, wrong[i].what, strlen(wrong[i].what)) == 0);
     }
-    CHECK_EQ_I(parse(&c, "[line]\nring_voltage = 0\n"), CFG_OK); CHECK_EQ_I(c.ring_voltage, 0);
     /* the region of each line */
     CHECK_EQ_I(parse(&c, "[line2]\ntones = eu\n"), CFG_OK);
     for (p = 0; p < 2; p++) {
         cfg_for_port(&c, p, &v);
         CHECK_EQ_I(cfg_ring_eu(&v), p); CHECK_EQ_I(cfg_cid(&v), p ? CFG_CID_ETSI : CFG_CID_MDMF);
-        CHECK(v.ring_voltage == 66 && v.standby_voltage == 48);
+        CHECK_EQ_I(v.standby_voltage, 48);
     }
     /* the second line's own values beside the first one's defaults */
     snprintf(t, sizeof t, "[line2]\ntones = eu\n%s", keys);
     CHECK_EQ_I(parse(&c, t), CFG_OK);
     cfg_for_port(&c, 1, &v);
-    CHECK(v.ring_voltage == 40 && v.standby_voltage == 30 && !cfg_ring_eu(&v) && cfg_cid(&v) == 1 && !v.cid_date);
+    CHECK(v.standby_voltage == 30 && !cfg_ring_eu(&v) && cfg_cid(&v) == 1 && !v.cid_date);
     cfg_for_port(&c, 0, &v);
-    CHECK(v.ring_voltage == 66 && v.cid_format == CFG_CID_REGION && v.cid_date);
+    CHECK(v.standby_voltage == 48 && v.cid_format == CFG_CID_REGION && v.cid_date);
     CHECK(cfg_write(&c, 0, text, sizeof text) > 0); CHECK(strstr(text, keys) != NULL && strstr(text, keys) > strstr(text, "[line2]"));
     CHECK_EQ_I(parse(&d, text), CFG_OK); CHECK(memcmp(&c, &d, sizeof c) == 0);
 }

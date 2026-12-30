@@ -106,7 +106,8 @@
 #include "settings.h"
 
 #define PORTS CFG_PORTS
-static int volts_told[PORTS], ring_v[PORTS] = { -1, -1 }, standby_v[PORTS] = { -1, -1 };   /* told to the line driver (line_volts) */
+static int volts_told[PORTS], standby_v[PORTS] = { -1, -1 };   /* told to the line driver (line_volts) */
+static int ring_err[PORTS] = { ENOENT, ENOENT }, standby_err[PORTS] = { ENOENT, ENOENT };    /* its answers */
 srv_t           S[PORTS];
 int             n_ports;
 int             heavy_inflight; /* shared heavy-call arbiter: calls now offering x2 or K56flex (one at a time) */
@@ -1568,19 +1569,31 @@ static uint32_t skipped_to[PORTS];      /* asleep: the server knows the time up 
 static struct timespec clock_was;       /* no line awake: the kernel's time at loop_ms */
 static uint32_t services_ms;            /* no line awake: when the services ran last */
 
-/* the voltages of the line: after the start and after each saving, which also
- * lets a line ring again that had a fault */
+/* The pages have settings for ringing only where a line can ring: the driver
+ * lets the port ring, or says so with its blocks. */
+static void ring_pages(void)
+{
+    int p, ring = 0, standby = 0;
+    for (p = 0; p < n_ports; p++) {
+        ring |= !ring_err[p] || (line[p].state & LINE_CAN_RING);
+        standby |= !standby_err[p];
+    }
+    settings_set_ringing(ring, standby);
+}
+
+/* that the line may ring, and its voltage on hook: after the start and after
+ * each saving, which also lets a line ring again that had a fault */
 static void line_volts(int p)
 {
-    const int ring = S[p].cfg.ring_voltage, standby = S[p].cfg.standby_voltage, news = ring != ring_v[p] || standby != standby_v[p];
-    const int r = line_set_ring_v(p, ring), s = line_set_standby_v(p, standby);
-    volts_told[p] = 1; ring_v[p] = ring; standby_v[p] = standby;
+    const int standby = S[p].cfg.standby_voltage, news = standby != standby_v[p];
+    const int r = line_set_ring(p), s = line_set_standby_v(p, standby);
+    volts_told[p] = 1; standby_v[p] = standby;
+    ring_err[p] = r; standby_err[p] = s; ring_pages();
     if (!news || (r == ENOENT && s == ENOENT)) return;
     if (s) logf_(CFG_LOG_WARN, "port %d: standby voltage: %s", p + 1, strerror(s));
     if (r == EOPNOTSUPP) logf_(CFG_LOG_INFO, "port %d: does not ring: its line chip is not one the driver rings with", p + 1);
-    else if (r) logf_(CFG_LOG_WARN, "port %d: ringing voltage: %s", p + 1, strerror(r));
-    else if (ring) logf_(CFG_LOG_INFO, "port %d: ringing voltage %d V, standby voltage %d V", p + 1, ring, standby);
-    else logf_(CFG_LOG_INFO, "port %d: does not ring: its ringing voltage is 0 V; standby voltage %d V", p + 1, standby);
+    else if (r) logf_(CFG_LOG_WARN, "port %d: ringing: %s", p + 1, strerror(r));
+    else logf_(CFG_LOG_INFO, "port %d: can ring, standby voltage %d V", p + 1, standby);
 }
 
 /* the law, the receive band and the voltages of the settings in force (the port's own,
@@ -1938,7 +1951,7 @@ int main(int argc, char **argv)
                 if (!any_awake()) clock_line = p;
                 woken(p);
             }
-            if (callsvc_line(p, !!(line[p].state & LINE_CAN_RING), !!(line[p].state & LINE_FAULT))) loop_changed = 1;
+            if (callsvc_line(p, !!(line[p].state & LINE_CAN_RING), !!(line[p].state & LINE_FAULT))) { ring_pages(); loop_changed = 1; }
             if (is_lin != blk_lin[p]) {
                 blk_lin[p] = is_lin;
                 srv_set_rx_linear(&S[p], is_lin);      /* from the next call on */

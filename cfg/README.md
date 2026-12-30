@@ -121,9 +121,8 @@ daemon's decision.
 | modem | `law` | `ulaw`, `alaw` | `ulaw` |
 | line | `number` | the number callers must dial: 1..20 characters from `0-9 * #`, or `any` | `any` |
 | line | `tones` | `us`, `eu`: the region, North America or Europe: dial tone, ringback and busy tone, and the defaults of `cadence` and `caller_id` | `us` |
-| line | `ring_voltage` | 15..66 V, the peak of the ringing; 0 = the line does not ring. This key to `send_date`: only on a box that can ring its lines, and written only when it is not the default | `66` |
-| line | `standby_voltage` | 30..48 V between the wires on hook. European lines have at least 38 V (ES 202 971 6.2.2) | `48` |
-| line | `cadence` | `region`, `us`: 2 s of ringing, 4 s of pause, `eu`: 1 s and 4 s | `region` |
+| line | `standby_voltage` | 30..48 V between the wires on hook. European lines have at least 38 V (ES 202 971 6.2.2). This key to `send_date`: written only when it is not the default | `48` |
+| line | `cadence` | `region`, `us`: 2 s of ringing, 4 s of pause, `eu`: 1 s and 4 s. This key to `send_date`: only on a box that can ring its lines | `region` |
 | line | `caller_id` | what is sent after the first ring (tel/cid.h). `region`: `mdmf` in North America, `etsi` in Europe; `off`; `sdmf`: Bell 202, the number alone; `mdmf`: Bell 202, number and name; `etsi`: V.23, number and name (ETSI EN 300 659) | `region` |
 | line | `send_date` | `on`, `off`: the date and time go with the number, once the clock is set. `sdmf` always has a date: 1 January, 00:00 until the clock is set | `on` |
 | line | `busy_chance` | 0..100, percent of calls that get a busy signal instead of an answer | `0` |

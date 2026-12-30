@@ -213,8 +213,6 @@
  *                             0 = none
  *   idle_timeout = 0          0..10080 minutes without IP traffic before we
  *                             hang up, 0 = none
- *   ring_voltage = 66         V, the peak of the ringing: 15..66, 0 = the line
- *                             does not ring
  *   standby_voltage = 48      30..48 V between the wires on hook
  *   cadence = region          region | us | eu: 2 s of ringing in 6 s, or 1 s
  *                             in 5 s
@@ -222,7 +220,7 @@
  *                             (tel/cid.h), sent after the first ring; region:
  *                             mdmf or etsi
  *   send_date = on            on | off: the date and time go with the number.
- *                             These five are written only when they are not
+ *                             These four are written only when they are not
  *                             the default
  *   serial_port = 0           0..65535, a TCP port on the LAN where a computer
  *                             finds this phone port as a modem (telnet with
@@ -462,8 +460,6 @@ enum { CFG_NTP_DHCP, CFG_NTP_SERVERS, CFG_NTP_OFF };    /* cfg_t.ntp */
 #define CFG_CALL_NUMBER_MIN 2  /* the shortest port1_number and port2_number */
 /* what a line has of its own is the region's (CFG_TONES_*) unless it is set */
 enum { CFG_CADENCE_REGION = 0, CFG_CADENCE_US, CFG_CADENCE_EU, CFG_CADENCES };
-#define CFG_RING_V_MIN    15    /* ringing, V peak: the least and the most the line chip is set to */
-#define CFG_RING_V_MAX    66
 #define CFG_STANDBY_V_MIN 30    /* V between the wires on hook: the least the line chip is set to, */
 #define CFG_STANDBY_V_MAX 48    /* and the most, its value after the start */
 #define CFG_CID_FORMATS 4      /* CID_FORMATS */
@@ -664,7 +660,6 @@ typedef struct {
     cfg_dc_t   dc;
     int        dc_iwango;       /* 0/1, for the dreamcast service: the VPN that the IWANGO games' servers are behind (srv/main.c, OpenVPN) */
     int        sat_match;       /* 0/1, for the saturn service: pair players through the match server (srv/saturn.h); off = direct only */
-    int        ring_voltage;    /* V, the peak of the ringing: 0 = does not ring, CFG_RING_V_MIN..MAX */
     int        standby_voltage; /* V on hook, CFG_STANDBY_V_MIN..MAX */
     int        ring_cadence;    /* CFG_CADENCE_*; cfg_ring_eu tells which */
     int        cid_format;      /* CID_* (tel/cid.h) or CFG_CID_REGION; cfg_cid tells which */
@@ -744,7 +739,6 @@ typedef struct {
     cfg_dc_t   dc;
     int        dc_iwango;       /* 0/1, for the dreamcast service: the VPN that the IWANGO games' servers are behind (srv/main.c, OpenVPN) */
     int        sat_match;       /* 0/1, for the saturn service: pair players through the match server (srv/saturn.h); off = direct only */
-    int        ring_voltage;    /* V, the peak of the ringing: 0 = does not ring, CFG_RING_V_MIN..MAX */
     int        standby_voltage; /* V on hook, CFG_STANDBY_V_MIN..MAX */
     int        ring_cadence;    /* CFG_CADENCE_*; cfg_ring_eu tells which */
     int        cid_format;      /* CID_* (tel/cid.h) or CFG_CID_REGION; cfg_cid tells which */

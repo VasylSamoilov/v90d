@@ -90,6 +90,11 @@ static const ram_val general_3226x[] = {
     { R_SCALE_KAUDIO, 0x03A2E8BA },
 };
 
+/* What SLIC_BOARD_HT8XX has in place of the values above. */
+static const ram_val ht8xx_3226x[] = {
+    { R_P_TH_HVIC, 0x0048D15B }, { R_COEF_P_HVIC, 0x07FE4B00 },     /* power alarm: threshold, averaging */
+};
+
 /* Longitudinal balance trim. These are the results the stock firmware holds
  * for THIS unit (it reloads them instead of calibrating at every start); a
  * different unit should run the calibration instead. User-mode locations. */
@@ -299,7 +304,7 @@ int slic_present(const ps_bus *b)
 /* Stages 1-2: identify the part, load the general parameters, calibrate the
  * monitor ADC. The converter is left off and the line open. On a dual part
  * this runs for both channels before either converter is started. */
-int slic_setup(const ps_bus *b, slic_info *info)
+int slic_setup(const ps_bus *b, const slic_cfg *cfg, slic_info *info)
 {
     uint32_t w; int r;
 
@@ -316,8 +321,10 @@ int slic_setup(const ps_bus *b, slic_info *info)
     info->stage = 1;
     ps_wr(b, PS_ENHANCE, 0x00);
     ps_wr(b, PS_AUTO, 0x2F);
-    if (info->family == SLIC_FAM_3226X) { if ((r = load(b, general_3226x, N(general_3226x))) != 0) return r; }
-    else if ((r = load(b, general, N(general))) != 0) return r;
+    if (info->family == SLIC_FAM_3226X) {
+        if ((r = load(b, general_3226x, N(general_3226x))) != 0) return r;
+        if (cfg->board == SLIC_BOARD_HT8XX && (r = load(b, ht8xx_3226x, N(ht8xx_3226x))) != 0) return r;
+    } else if ((r = load(b, general, N(general))) != 0) return r;
     ps_wr(b, 68, (uint8_t)((ps_rd(b, 68) & 0xF9) | 0x60));    /* GPIO1/2: analogue sense inputs */
     ps_wr(b, PS_PDN, 0x80);                                    /* monitor ADC stays on with the line open */
     if ((r = load(b, general2, N(general2))) != 0) return r;
@@ -391,7 +398,7 @@ int slic_finish(const ps_bus *b, const slic_cfg *cfg, slic_info *info)
 int slic_init(const ps_bus *b, const slic_cfg *cfg, slic_info *info)
 {
     int r;
-    if ((r = slic_setup(b, info)) != 0) return r;
+    if ((r = slic_setup(b, cfg, info)) != 0) return r;
     if ((r = slic_converter(b, info)) != 0) return r;
     return slic_finish(b, cfg, info);
 }
@@ -426,13 +433,13 @@ void slic_dual_init(const ps_bus *b0, const ps_bus *b1, const slic_cfg *c0, cons
     slic_cfg d0 = *c0, d1 = *c1;
 
     d0.defer_service = d1.defer_service = 1;
-    r[0] = slic_setup(b0, i0);
+    r[0] = slic_setup(b0, c0, i0);
     if (part_failed(r[0])) {
         i1->id = i0->id; i1->family = i0->family; i1->stage = 0; i1->vbat_mv = 0;
         r[1] = r[0];
         return;
     }
-    r[1] = slic_setup(b1, i1);
+    r[1] = slic_setup(b1, c1, i1);
     /* the order that matters: no converter before both setups, both
      * converters before anything that loads a line */
     if (!r[0]) r[0] = slic_converter(b0, i0);

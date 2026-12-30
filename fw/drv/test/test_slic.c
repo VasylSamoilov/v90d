@@ -57,7 +57,7 @@ static void fresh(void)
     C.ram[1538] = 0x900000; C.ram[1575] = 0x1EC3FDBC; C.ram[767] = 0x03958100;
 }
 
-static const slic_cfg CFG = { SLIC_PCM_LINEAR, 0, 0 };
+static const slic_cfg CFG = { SLIC_PCM_LINEAR, 0, 0, SLIC_BOARD_PUBLISHED };
 
 /* the receive band filter lands at RAM 518..530, wide or standard, on a part
  * that is up (the obiline path: slic_init, then slic_rx_band on hook) */
@@ -114,7 +114,7 @@ static void test_healthy(void)
 
 static void test_companded_second_port(void)
 {
-    slic_info i; slic_cfg c = { SLIC_PCM_ULAW, 16, 0 };
+    slic_info i; slic_cfg c = { SLIC_PCM_ULAW, 16, 0, SLIC_BOARD_PUBLISHED };
     fresh();
     CHECK_EQ_I(slic_init(&B, &c, &i), SLIC_OK);
     CHECK_EQ_I(C.reg[11], 0x11);
@@ -149,12 +149,38 @@ static void test_si3226x(void)
     CHECK_EQ_I((long)C.ram[768], 0x051EB82A);               /* VBATR_EXPECT: 80 V, the Si3226x value */
 }
 
+/* The values of a board: what differs from the published ones of the Si3226x,
+ * and nothing else; none for a Si3217x. */
+static void test_boards(void)
+{
+    static const struct { unsigned addr; uint32_t published, ht8xx; } want[] = {
+        { 756, 0x005B05B2, 0x0048D15B }, { 759, 0x07FEB800, 0x07FE4B00 },
+        { 764, 0x000AD000, 0x000AD000 }, { 767, 0x03D70A20, 0x03D70A20 }, { 768, 0x051EB82A, 0x051EB82A },
+        { 1006, 0, 0 }, { 1007, 0x01C00000, 0x01C00000 }, { 1545, 0x00500000, 0x00500000 }, { 1546, 0, 0 },
+        { 1547, 0x00500000, 0x00500000 }, { 1548, 0x00800000, 0x00800000 },
+    };
+    static chipsim was; slic_cfg c = CFG; slic_info i; unsigned a, k; int differ = 0;
+    fresh(); C.reg[0] = 0xB3; CHECK_EQ_I(slic_init(&B, &c, &i), SLIC_OK);
+    for (k = 0; k < sizeof want / sizeof want[0]; k++) CHECK_EQ_I((long)C.ram[want[k].addr], (long)want[k].published);
+    was = C; c.board = SLIC_BOARD_HT8XX;
+    fresh(); C.reg[0] = 0xB3; CHECK_EQ_I(slic_init(&B, &c, &i), SLIC_OK);
+    for (k = 0; k < sizeof want / sizeof want[0]; k++) {
+        CHECK_EQ_I((long)C.ram[want[k].addr], (long)want[k].ht8xx);
+        differ += want[k].published != want[k].ht8xx;
+    }
+    for (a = 0; a < sizeof C.ram / sizeof C.ram[0]; a++) differ -= was.ram[a] != C.ram[a];
+    CHECK_EQ_I(differ, 0);
+    c.board = SLIC_BOARD_PUBLISHED; fresh(); C.reg[0] = 0xB2; CHECK_EQ_I(slic_init(&B, &c, &i), SLIC_OK); was = C;
+    c.board = SLIC_BOARD_HT8XX; fresh(); C.reg[0] = 0xB2; CHECK_EQ_I(slic_init(&B, &c, &i), SLIC_OK);
+    CHECK(!memcmp(was.ram, C.ram, sizeof C.ram));
+}
+
 /* With defer_service the line is left open at the end of slic_init (so both
  * channels of a dual part can be calibrated before either is in service), and
  * slic_service() puts it in service afterwards. */
 static void test_deferred_service(void)
 {
-    slic_cfg c = { SLIC_PCM_LINEAR, 0, 1 };
+    slic_cfg c = { SLIC_PCM_LINEAR, 0, 1, SLIC_BOARD_PUBLISHED };
     slic_info i;
     fresh();
     CHECK_EQ_I(slic_init(&B, &c, &i), SLIC_OK);
@@ -387,7 +413,7 @@ static int d_last(int ev, int ch)
     return -1;
 }
 
-static const slic_cfg C0 = { SLIC_PCM_ULAW, 0, 0 }, C1 = { SLIC_PCM_ULAW, 16, 0 };
+static const slic_cfg C0 = { SLIC_PCM_ULAW, 0, 0, SLIC_BOARD_PUBLISHED }, C1 = { SLIC_PCM_ULAW, 16, 0, SLIC_BOARD_PUBLISHED };
 
 /* the order that brought both ports of the issue #4 unit up: both setups,
  * then both converters back to back (channel 0 first), and nothing that
@@ -505,6 +531,7 @@ int main(void)
     test_companded_second_port();
     test_wrong_part();
     test_si3226x();
+    test_boards();
     test_rx_band();
     test_deferred_service();
     test_second_channel_cid();

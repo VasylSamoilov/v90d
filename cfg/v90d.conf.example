@@ -86,9 +86,7 @@ number = 6387825442
 # the region: us (default, North America) or eu (Europe): dial tone, ringback
 # and busy tone, and what `region` stands for below
 tones = us
-# the peak of the ringing, 15 to 66 V, 0 = the line does not ring; and the
-# voltage while on hook, 30 to 48 V. Only on a box that can ring
-ring_voltage = 66
+# the voltage while on hook, 30 to 48 V
 standby_voltage = 48
 # region (default); us: 2 s of ringing every 6 s; eu: 1 s every 5 s
 cadence = region

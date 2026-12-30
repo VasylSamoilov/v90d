@@ -29,7 +29,7 @@ enum {
     K_RINGS, K_LAW,
     K_NUMBER, K_TONES, K_BUSY, K_DROP, K_SESSION, K_IDLE, K_SERVICE, K_DCSERVER, K_DCPORT, K_DCPREFIX, K_DCHOST,
     K_DCNOW, K_DCLAN, K_DCUPNP, K_DCIWANGO, K_SATMATCH,
-    K_RINGV, K_STANDBYV, K_CADENCE, K_CID, K_CIDDATE, K_SERIAL, K_SERALLOW, K_SERNUMS,
+    K_STANDBYV, K_CADENCE, K_CID, K_CIDDATE, K_SERIAL, K_SERALLOW, K_SERNUMS,
     K_LISTEN, K_PORT, K_ADMINPW,                                /* [status] */
     K_LEVEL,                                                    /* [log] */
     K_USER,                                                     /* [ppp] */

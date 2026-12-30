@@ -34,7 +34,14 @@ typedef struct {
                                    to be put in service later with slic_service()
                                    (slic_dual_init does this for both channels).
                                    0: in service at the end, as slic_init has it. */
+    uint8_t  board;             /* SLIC_BOARD_* */
 } slic_cfg;
+
+/* Whose converter and alarm values a Si3226x gets. A Si3217x has one set. */
+enum {
+    SLIC_BOARD_PUBLISHED = 0,   /* the published ones for this converter */
+    SLIC_BOARD_HT8XX            /* HT801, HT802 and HT812: those of their original firmware */
+};
 
 enum {
     SLIC_OK = 0,
@@ -72,7 +79,7 @@ int  slic_init(const ps_bus *b, const slic_cfg *cfg, slic_info *info);
  * (calibrate / line / PCM) both -- so the second converter's start-up does not
  * trip the first. slic_init runs all three in turn for a single channel.
  * slic_setup must run before slic_converter, and both before slic_finish. */
-int  slic_setup(const ps_bus *b, slic_info *info);
+int  slic_setup(const ps_bus *b, const slic_cfg *cfg, slic_info *info);
 int  slic_converter(const ps_bus *b, slic_info *info);
 int  slic_finish(const ps_bus *b, const slic_cfg *cfg, slic_info *info);
 /* Put a line that was brought up with cfg->defer_service into service (forward

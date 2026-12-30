@@ -73,7 +73,7 @@ static int step(line_t *l, int audio)
 static void steps(line_t *l, int ms, int audio) { for (; ms > 0; ms -= 10) step(l, audio); }
 static void burst(line_t *l, int ms)
 {
-    CHECK_EQ_I(slic_ring_setup(&l->b, SLIC_FAM_3226X, 66), 0); CHECK_EQ_I(slic_ring(&l->b, 1), 0);
+    CHECK_EQ_I(slic_ring_setup(&l->b, SLIC_FAM_3226X), 0); CHECK_EQ_I(slic_ring(&l->b, 1), 0);
     for (; ms > 0; ms -= 10) { now += 10; part_runs(l); }
     CHECK_EQ_I(marked(l), 1);
     CHECK_EQ_I(slic_ring(&l->b, 0), 0); slic_feed_over(&l->f, now);
@@ -156,46 +156,32 @@ static void test_feed_fault(void)
 int main(void)
 {
     fresh();
-    /* the preset of the public API at its own voltage, to a volt's rounding */
+    /* the normal voltage: 67.2 V peak, 79.2 V of battery, 12 V between them */
     C.ram[1560] = 0x00200000;
-    CHECK_EQ_I(slic_ring_setup(&B, SLIC_FAM_3226X, 66), 0);
+    CHECK_EQ_I(slic_ring_setup(&B, SLIC_FAM_3226X), 0);
     CHECK_EQ_I((long)C.ram[1560], 0);       /* a fixed ringing battery */
-    CHECK_EQ_I((long)C.ram[845], 66L * 25301); CHECK_EQ_I((long)C.ram[768], 78L * 1073741);
-    CHECK(C.ram[768] <= 0x050AF108u && C.ram[845] <= 0x0019CA3Au);
-    CHECK_EQ_I((long)C.ram[749], (long)C.ram[768] / 2); CHECK_EQ_I((long)C.ram[482], (long)C.ram[749]);
+    CHECK_EQ_I((long)C.ram[845], 0x0019EFF5); CHECK_EQ_I((long)C.ram[768], 0x05113219);
+    CHECK_EQ_I((long)C.ram[845] * 10 / 25301, 671); CHECK_EQ_I((long)(C.ram[768] / 107374), 791);
+    CHECK_EQ_I((long)C.ram[749], 0x0288990C); CHECK_EQ_I((long)C.ram[482], 0x0288990C);
+    CHECK_EQ_I((long)C.ram[860], 0x0045CD65); CHECK_EQ_I((long)C.ram[848], 0x0039F240);
     CHECK_EQ_I((long)C.ram[844], 0x07EFE000); CHECK_EQ_I((long)C.ram[1547], 0x00500000);
     CHECK_EQ_I(C.reg[38], 0x80); CHECK_EQ_I(C.reg[80], 0x3E); CHECK_EQ_I(C.reg[30], 1);
     CHECK_EQ_I(rings, 0);
-    /* a low voltage: the battery stays the talk battery */
-    CHECK_EQ_I(slic_ring_setup(&B, SLIC_FAM_3226X, 15), 0);
-    CHECK_EQ_I((long)C.ram[845], 0x0005CA7B); CHECK_EQ_I((long)C.ram[768] / 1073741, 60);
-    CHECK_EQ_I((long)C.ram[1547], 0x00500000);
-    /* the battery of every voltage taken: 60 to 78 V, 8 V or more under the
-     * converter's 86 V limit, which is never written */
-    {
-        int v, taken = 0;
-        for (v = -5; v <= 400; v++) {
-            C.ram[768] = 0;
-            if (slic_ring_setup(&B, SLIC_FAM_3226X, v)) { CHECK_EQ_I((long)C.ram[768], 0); continue; }
-            taken++;
-            CHECK(C.ram[768] >= 60u * 1073741u && C.ram[768] <= 78u * 1073741u);
-            CHECK_EQ_I((long)C.ram[1547], 0x00500000);
-        }
-        CHECK_EQ_I(taken, 52);
-    }
-    /* another limit in the part: 89 V and 128 V are above ours, 83 V is too
-     * near a 78 V battery and enough for 60 V */
+    /* the converter's limit: above that of slic_init, or not above the battery */
     C.ram[768] = 0; C.ram[845] = 0;
-    C.ram[1547] = 0x00600000; CHECK_EQ_I(slic_ring_setup(&B, SLIC_FAM_3226X, 15), SLIC_E_RING);
-    C.ram[1547] = 0x01300000; CHECK_EQ_I(slic_ring_setup(&B, SLIC_FAM_3226X, 15), SLIC_E_RING);
-    C.ram[1547] = 0x00400000; CHECK_EQ_I(slic_ring_setup(&B, SLIC_FAM_3226X, 66), SLIC_E_RING);
+    C.ram[1547] = 0x00600000; CHECK_EQ_I(slic_ring_setup(&B, SLIC_FAM_3226X), SLIC_E_RING);
+    C.ram[1547] = 0x01300000; CHECK_EQ_I(slic_ring_setup(&B, SLIC_FAM_3226X), SLIC_E_RING);
+    C.ram[1547] = 0x00200000; CHECK_EQ_I(slic_ring_setup(&B, SLIC_FAM_3226X), SLIC_E_RING);
     CHECK_EQ_I((long)C.ram[768], 0); CHECK_EQ_I((long)C.ram[845], 0);
-    CHECK_EQ_I(slic_ring_setup(&B, SLIC_FAM_3226X, 45), 0); C.ram[1547] = 0x00500000;
-    /* refused */
-    CHECK_EQ_I(slic_ring_setup(&B, SLIC_FAM_3226X, 67), SLIC_E_RING);
-    CHECK_EQ_I(slic_ring_setup(&B, SLIC_FAM_3226X, 14), SLIC_E_RING);
-    CHECK_EQ_I(slic_ring_setup(&B, SLIC_FAM_3217X, 45), SLIC_E_RING);
-    C.reg[34] = 2; CHECK_EQ_I(slic_ring_setup(&B, SLIC_FAM_3226X, 45), SLIC_E_RING); CHECK_EQ_I(slic_ring(&B, 1), SLIC_E_RING); C.reg[34] = 0;
+    C.ram[1547] = 0x00500000;
+    /* refused: another part. Nothing is written */
+    {
+        const unsigned long before = C.frames;
+        CHECK_EQ_I(slic_ring_setup(&B, SLIC_FAM_3217X), SLIC_E_RING);
+        CHECK_EQ_I(slic_ring_setup(&B, -1), SLIC_E_RING);
+        CHECK(C.frames == before);
+    }
+    C.reg[34] = 2; CHECK_EQ_I(slic_ring_setup(&B, SLIC_FAM_3226X), SLIC_E_RING); CHECK_EQ_I(slic_ring(&B, 1), SLIC_E_RING); C.reg[34] = 0;
     C.reg[30] = 0; CHECK_EQ_I(slic_ring(&B, 1), SLIC_E_RING); CHECK_EQ_I(C.reg[30], 0);
     CHECK_EQ_I(slic_line_state(&B, 0), SLIC_E_RING); CHECK_EQ_I(C.reg[30], 0); C.reg[30] = 1;
     CHECK_EQ_I(rings, 0);
