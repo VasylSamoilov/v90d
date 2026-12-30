@@ -1022,7 +1022,8 @@ static void log_last_call(int port)
         char say[400];
         int i;
         logf_(CFG_LOG_INFO, "%s  taken as a fax: %s", who, status_fax_text(h->fax_why));
-        for (i = 0; i < 2; i++) {
+        /* the computer's faxes: sersvc.c says it */
+        for (i = 0; i < 2 && h->fax_why != ST_FAX_HOST; i++) {
             faxlog_line(&S[port].fax->last, i, say, sizeof say);
             if (say[0]) logf_(CFG_LOG_INFO, "%s  %s", who, say);
         }
@@ -1228,7 +1229,7 @@ static void memory_poll(uint32_t now)
 {
     (void)now;
     if (all_onhook()) {
-        if (fw_job.pid <= 0 && !fw_restarting) { rec_fit(); faxsvc_apply(&live, mem_available); }
+        if (fw_job.pid <= 0 && !fw_restarting) { sersvc_reserve(mem_available); rec_fit(); faxsvc_apply(&live, mem_available); }
         rec_apply();
     }
     status_diag(rec_ports, diagsvc_result());
@@ -1236,6 +1237,7 @@ static void memory_poll(uint32_t now)
 static void memory_wait(wake_t *w)
 {
     if (!all_onhook() || fw_job.pid > 0 || fw_restarting) return;
+    sersvc_reserve_wait(w);
     faxsvc_apply_wait(w);
     if (rec_retry) wake_at(w, rec_retry_ms);
 }

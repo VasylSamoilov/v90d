@@ -20,9 +20,9 @@ char page_mark[9];          /* page.h; httpd_init */
 static const char *const line_names[]  = { "idle", "ringing", "negotiating", "connected", "hanging up" };
 static const char *const mod_json[]    = { "none", "v90", "v34", "v32bis", "v22bis", "v22", "v21", "v92", "bell103", "bell212a", "x2", "k56flex", "v23", "hst", "vfc", "v32terbo", "v32", "fax" };
 static const char *const mod_html[]    = { "none", "V.90", "V.34", "V.32bis", "V.22bis", "V.22", "V.21", "V.92", "Bell 103", "Bell 212A", "x2", "K56flex", "V.23", "HST", "V.FC", "V.32terbo", "V.32", "Fax" };
-static const char *const fax_json[]    = { "number", "cng", "v8", "flags", "silent" };
-static const char *const fax_short[]   = { "", " (its tone)", " (its V.8 menu)", " (its flags)", " (no modem)" };
-static const char *const fax_text[]    = { "the fax number was dialed", "a fax calling tone (CNG) was heard", "the V.8 menu was a fax machine's",
+static const char *const fax_json[]    = { "number", "cng", "v8", "serial", "flags", "silent" };
+static const char *const fax_short[]   = { "", " (its tone)", " (its V.8 menu)", " (serial port)", " (its flags)", " (no modem)" };
+static const char *const fax_text[]    = { "the fax number was dialed", "a fax calling tone (CNG) was heard", "the V.8 menu was a fax machine's", "for the computer on the serial port",
     "a fax machine's flags were heard", "no modem answered ours" };
 typedef char fax_names_whole[COUNT(fax_json) == ST_FAX_COUNT && COUNT(fax_short) == ST_FAX_COUNT && COUNT(fax_text) == ST_FAX_COUNT ? 1 : -1];
 typedef char mod_names_whole[COUNT(mod_json) == ST_MOD_COUNT && COUNT(mod_html) == ST_MOD_COUNT ? 1 : -1];
@@ -187,7 +187,7 @@ static void ratings_json(sbuf_t *b, const status_t *s)
     sb_putc(b, '}');
 }
 
-static const char *const ser_modes[] = { "Commands", "Answering", "Online", "Online, commands", "Hanging up" };
+static const char *const ser_modes[] = { "Commands", "Answering", "Online", "Online, commands", "Hanging up", "Fax" };
 
 static void serial_json(sbuf_t *b, const st_serial_t *p)
 {

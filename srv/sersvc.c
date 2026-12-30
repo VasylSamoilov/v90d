@@ -1,11 +1,17 @@
 /* The phone ports as modems on a serial port (sersvc.h). Ours; written for
  * this project. */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE                 /* MAP_ANONYMOUS, MAP_POPULATE */
+#endif
+#include <sys/mman.h>
 #include <unistd.h>
 #include "daemon.h"
 #include "sersvc.h"
 #include "comhost.h"
 
 #define OUTQ 8192       /* to the computer: over a second of the fastest call */
+#define SPARE_KIB 4096  /* no memory is reserved for faxes with less than this available */
+#define RETRY_MS 30000
 
 static struct {
     comport_t tcp;
@@ -16,14 +22,73 @@ static struct {
     uint32_t  from_s;                   /* the box's up time when the computer came */
     int       ask;                      /* the allowed IPs are to be checked */
     int       have_kept;                /* the modem has had a computer: kept is &W's */
+    void      *mem;                     /* for a fax call: class2_memory() octets while the TCP port is on, or NULL */
+    faxcall_t *fax;                     /* it, from +FCLASS=2.0 to the end of the call */
+    int        retry;                   /* there was no memory: asked for again at retry_ms */
+    uint32_t   retry_ms;
 } P[PORTS];
 static const char *const NAME[PORTS] = { "port 1 as a serial port", "port 2 as a serial port" };
 
 /* ctx: the port's comhost_t */
 static srv_t *srv_of(void *ctx) { return &S[ctx == &P[0].h ? 0 : 1]; }
-static int answer(void *ctx) { return srv_host_answer(srv_of(ctx), dialout_narrow, &P[srv_of(ctx) - S].modem); }
+static int answer(void *ctx)
+{
+    srv_t *s = srv_of(ctx);
+    dialout_t *m = &P[s - S].modem;
+    srv_host_fax(s, m->fax.run ? class2_begin(m) : NULL, m->fax.v[C2_AA]);
+    return srv_host_answer(s, dialout_narrow, m);
+}
 static void hangup(void *ctx) { srv_host_hangup(srv_of(ctx)); }
 static size_t to_line(void *ctx, const uint8_t *oct, size_t n) { return srv_send_raw(srv_of(ctx), oct, n); }
+
+/* octets that surely fit into the computer's queue with each of them doubled;
+ * the rest of the queue is for the lines of text after them */
+static size_t room(void *ctx)
+{
+    const comhost_t *h = ctx;
+    size_t n = h->cap - h->n;
+    return n > 1024 ? (n - 1024) / 2 : 0;
+}
+
+static void *memory(void *ctx, int take)
+{
+    int k = (int)(srv_of(ctx) - S), i;
+    char say[400];
+    if (take) return P[k].fax = P[k].mem;
+    srv_host_fax(&S[k], NULL, 0);
+    for (i = 0; i < 2 && P[k].fax->last.state == FAX_KEPT; i++) {
+        faxlog_line(&P[k].fax->last, i, say, sizeof say);
+        if (say[0]) logf_(CFG_LOG_INFO, "%s: %s", NAME[k], say);
+    }
+    P[k].fax->last.state = FAX_FREE;        /* told: the next +FCLASS=2.0 may end without a call */
+    P[k].fax = NULL;
+    return NULL;
+}
+
+void sersvc_reserve(unsigned long (*available)(void))
+{
+    size_t n = class2_memory();
+    int k;
+    for (k = 0; k < n_ports; k++) {
+        void *p = MAP_FAILED;
+        if (!P[k].tcp.port) {
+            if (P[k].mem && !P[k].fax) { (void)munmap(P[k].mem, n); P[k].mem = NULL; }
+            P[k].retry = 0;
+            continue;
+        }
+        if (P[k].mem || (P[k].retry && (int32_t)(loop_ms - P[k].retry_ms) < 0)) continue;
+        if (available() >= SPARE_KIB) p = mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_POPULATE, -1, 0);
+        if (p != MAP_FAILED) { P[k].mem = p; continue; }
+        P[k].retry = 1; P[k].retry_ms = loop_ms + RETRY_MS;
+        logf_(CFG_LOG_WARN, "%s: not enough free memory, AT+FCLASS=2.0 is an error", NAME[k]);
+    }
+}
+
+void sersvc_reserve_wait(wake_t *w)
+{
+    int k;
+    for (k = 0; k < n_ports; k++) if (P[k].tcp.port && !P[k].mem && P[k].retry) wake_at(w, P[k].retry_ms);
+}
 
 void sersvc_init(void)
 {
@@ -59,7 +124,7 @@ void sersvc_from_modem(void *ctx, const uint8_t *oct, size_t n)
 /* what the status page tells */
 static void show(int k)
 {
-    static const uint8_t mode[] = { 0, 0, 0, 1, 2, 3, 4 };      /* DIALOUT_* to st_serial_t.mode */
+    static const uint8_t mode[] = { 0, 0, 0, 1, 2, 3, 4, 5 };   /* DIALOUT_* to st_serial_t.mode */
     st_serial_t *s = &S[k].status.serial;
     const comhost_t *h = &P[k].h;
     s->state = !P[k].tcp.port ? ST_SER_OFF : h->fd >= 0 ? ST_SER_CONNECTED : P[k].tcp.fd >= 0 ? ST_SER_LISTENING : ST_SER_CLOSED;
@@ -93,7 +158,7 @@ void sersvc_wait(wake_t *w)
 
 void sersvc_poll(uint32_t now_ms)
 {
-    static const dialout_line_t line = { answer, hangup, to_line };
+    static const dialout_line_t line = { answer, hangup, to_line, memory, room };
     int k, fd;
     for (k = 0; k < n_ports; k++) {
         comhost_t *h = &P[k].h;

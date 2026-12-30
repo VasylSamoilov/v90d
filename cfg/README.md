@@ -156,7 +156,7 @@ daemon's decision.
 | radius | `accounting_interval` | minutes between two reports of a call in progress, 0..1440; 0: as the RADIUS server says for the user (Acct-Interim-Interval), none if it says nothing | `0` |
 | fax | `number` | the number that receives faxes, 3 to 15 digits, on either line; empty: no faxes; needs an `admin_password` other than the default | empty |
 | fax | `id` | what the sending machine is told: up to 20 digits, `+` and blanks; empty: the fax number | `+1 800 555 0199`, which nobody has |
-| fax | `max_speed` | `14400`, `9600`, `4800`, `2400`: the fastest rate offered, bit/s | `14400` |
+| fax | `max_speed` | `14400`, `9600`, `4800`, `2400`: the fastest rate offered, bit/s; also the most that a computer on `serial_port` can have for its faxes | `14400` |
 | fax | `post_url` | where each fax is sent: `https://`, `http://` or `ftp://HOST[:PORT][/PATH]` (with ftp the folder); empty: nowhere. http and ftp are not encrypted | empty |
 | fax | `post_user` | the login there; empty: anonymous with ftp, none with http and https | empty |
 | fax | `post_secret` | its password; http and https without `post_user`: a bearer token. Shown as `<redacted>` | empty |

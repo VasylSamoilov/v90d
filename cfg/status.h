@@ -354,8 +354,9 @@ typedef struct {
 
 /* What made a call a fax: the fax number was dialed, or on the port's own
  * number ([line] fax_detect) the fax machine's calling tone, V.8 menu or the
- * flags of T.30's preamble, or no modem at the other end */
-enum { ST_FAX_NUMBER = 0, ST_FAX_CNG, ST_FAX_V8, ST_FAX_FLAGS, ST_FAX_SILENT, ST_FAX_COUNT };
+ * flags of T.30's preamble, or no modem at the other end; or the computer on
+ * the serial port took it as one */
+enum { ST_FAX_NUMBER = 0, ST_FAX_CNG, ST_FAX_V8, ST_FAX_HOST, ST_FAX_FLAGS, ST_FAX_SILENT, ST_FAX_COUNT };
 const char *status_fax_text(int why);
 
 /* How a call's PPP login went, and who decided ([radius], srv/radius.h):
@@ -378,7 +379,7 @@ typedef struct {
     int       data_bits, parity, stop;      /* parity 1..5 = N O E M S; stop 1, 2, 3 = 1.5 */
     int       dtr, rts, dcd;
     int       ri;               /* from the first ring to the answer or the caller's end, pauses included */
-    int       mode;             /* 0 commands, 1 answering, 2 online: data, 3 online: commands, 4 hanging up */
+    int       mode;             /* 0 commands, 1 answering, 2 online: data, 3 online: commands, 4 hanging up, 5 fax */
     uint64_t  from_host, to_host;           /* octets of this connection */
 } st_serial_t;
 

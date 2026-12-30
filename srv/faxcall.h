@@ -8,6 +8,9 @@
  *
  * One faxcall_t for each port, for one call at a time. Its fax machine
  * works in blocks of FAXCALL_BLOCK samples, one block behind the line.
+ *
+ * Without a store the pages go to somebody else (class2.h): setup then puts
+ * the callbacks for them into the fax machine's settings.
  * Portable C99, no allocation. */
 #ifndef V90D_FAXCALL_H
 #define V90D_FAXCALL_H
@@ -18,8 +21,11 @@
 #define FAXCALL_BLOCK 80
 #define FAXCALL_MAX_S 3600      /* the longest call, seconds */
 
-typedef struct {
-    faxstore_t *store;
+typedef struct faxcall {
+    faxstore_t *store;          /* NULL: setup says where the pages go */
+    void      (*setup)(struct faxcall *c, v90mfax_cfg *cfg);        /* the call begins with these settings; cfg->user stays */
+    void      (*event)(struct faxcall *c, const v90mfax_event *e);  /* with setup: each event, after the log has it */
+    int         max_rate;       /* with setup: bit/s; faxcall_begin's may be lower */
     v90mfax_t  *fax;            /* v90mfax_size() octets of the owner's */
     int         port;           /* from 1 */
     int         running;

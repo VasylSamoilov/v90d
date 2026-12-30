@@ -63,6 +63,7 @@ static void on_event(void *user, const v90mfax_event *e)
     faxcall_t *c = user;
     faxlog_event(&c->log, &c->last.rec, e);
     if (c->closing && e->type == V90MFAX_EV_FRAME && e->tx && faxlog_is_answer(e->fcf)) page_how(c, e->fcf & 0x7F);
+    if (c->setup) c->event(c, e);
 }
 
 /* what there is to look at: the store's page (or NULL) and, when more than 0
@@ -112,7 +113,7 @@ int faxcall_begin(faxcall_t *c, const char *id, int max_rate, int max_pages, int
     size_t n = strlen(id);
     v90mfax_cfg_default(&cfg);
     cfg.resolutions = V90MFAX_RES_FINE | V90MFAX_RES_SFINE;
-    cfg.reserved[V90MFAX_CFG_MAX_RATE] = max_rate;
+    cfg.reserved[V90MFAX_CFG_MAX_RATE] = c->setup && c->max_rate < max_rate ? c->max_rate : max_rate;
     if (since >= 0) {
         /* the fax machine's samples come one block late */
         int left = DIS_AFTER - since - FAXCALL_BLOCK;
@@ -123,6 +124,7 @@ int faxcall_begin(faxcall_t *c, const char *id, int max_rate, int max_pages, int
     memcpy(cfg.id, id, n); cfg.id[n] = 0;
     cfg.user = c;
     cfg.page_begin = page_begin; cfg.write = page_write; cfg.page_end = page_end;
+    if (c->setup) c->setup(c, &cfg);
     if (v90mfax_init(c->fax, &cfg) || v90mfax_on_event(c->fax, on_event)) return -1;
     memset(&c->last, 0, sizeof c->last);
     c->last.state = FAX_RECEIVING;
@@ -180,7 +182,7 @@ static void finish(faxcall_t *c, int why)
         c->f = NULL;
     }
     if (c->totals) faxlog_count(c->totals, l, kept);
-    c->store->seq++;
+    if (c->store) c->store->seq++;
 }
 
 int faxcall_tick(faxcall_t *c, int16_t rx, int16_t *tx)

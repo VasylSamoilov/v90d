@@ -62,6 +62,8 @@ static int mnp_on;
 static uint8_t s_tx = 0xFF;
 static double c_tx;
 static uint32_t now_ms;
+uint32_t loop_ms;
+int loop_changed;
 static wake_t w_ser;
 static long sub;
 static uint8_t cli[4096]; static size_t cli_n;
@@ -126,6 +128,7 @@ static void step(double tone)
     if (mnp_on && sub % 8 == 0) mnpcaller_tick(&M);
     if (++sub % 80) return;
     now_ms += 10;
+    loop_ms = now_ms;
     if (wake_step(&w_ser, sersvc_wait, now_ms)) sersvc_poll(now_ms);
     if (host >= 0 && reading) host_read(host);
 }

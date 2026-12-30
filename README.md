@@ -277,8 +277,9 @@ than that is taken for a fax machine. V.23 half duplex or with the caller
 sending the 1200 bit/s, and V.23 and Bell 103 without V.21, cannot be tried
 early: a silent fax machine then has to dial the fax number. The setting needs
 the fax number to be set and room for a fax. A line set to WebTV or Saturn, and
-the calls that a computer on the serial port answers, are left alone. The list
-of calls and the log say what made a call a fax.
+the calls that a computer on the serial port answers, are left alone; that
+computer can [receive faxes itself](#a-phone-port-as-a-modem-for-your-computer).
+The list of calls and the log say what made a call a fax.
 
 The page shows a call as it goes and draws the page coming in, line by line,
 and lists what was received: view, PNG, PDF, TIFF, delete. The PNG and the PDF
@@ -562,6 +563,21 @@ of the dial-out modem but for `ATD`, which is an error: the box cannot ring its
 phone ports. The port's settings are the most a call may have, and the
 commands can only take from them.
 **A computer that is connected and does not answer leaves the caller ringing.**
+
+A fax program on the computer can receive faxes with the commands of service
+class 2.0 (ITU-T T.32). After `AT+FCLASS=2.0`, `ATA` answers as a fax machine;
+with `+FAA=1` as well it answers as a modem, listens for a fax machine's
+calling tone and V.8 menu, and says `+FCO` for a fax or `+FDM` and `CONNECT`
+for a data call. `AT+FDR` gets each page, coded in MH or MR as the sender sent
+it, up to 14400 bit/s. Such a fax goes to the computer only: no copy is on the
+Fax page, and no fax number is needed. The class is 0 again after each call.
+The memory for it, about 100 KB for each such port, is set aside when the
+port's setting is turned on; if there was none, `AT+FCLASS=2.0` is an error.
+The program has some nine seconds after a page to ask for the next one, or the
+sender gives up. If it takes a page too slowly, 16 KB are held for it; what
+comes after that is lost, and the page is reported as bad. Not there: sending,
+error correction (`EC`), polling, the packet protocol (`+FPP=1` is an error),
+and the classes 1 and 2 (`+FCLASS=1`, `+FCLASS=2`).
 
 To keep the port's number for the box and give the computer numbers of its
 own, list them under Numbers to answer, as the caller dials them: up to 16

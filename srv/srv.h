@@ -123,7 +123,7 @@ typedef struct srv {
     callspec_t spec;            /* the call's start-up picture (callspec.h, 128 kB) */
     int        spec_last;       /* the newest call in the history has it (srv_spec) */
     faxcall_t *fax;             /* the port's fax machine (srv_set_fax), NULL = none */
-    faxcall_t *fax_now;         /* it, while it has the call in progress; NULL = none */
+    faxcall_t *fax_now;         /* the one that has the call in progress, the port's or the computer's; NULL = none */
     v90mfax_status fax_st;      /* of the last fax call */
     uint32_t   fax_kept;        /* its number in the store, 0 = none */
     int        fax_call;        /* the call in progress, or the last one, is a fax's: s->dce has no part in it */
@@ -146,6 +146,7 @@ typedef struct srv {
     int        host;            /* the call in progress is the computer's: SRV_HOST_* */
     int        host_only;       /* it is to a number of [line] serial_numbers: the box never answers it */
     void     (*host_narrow)(void *ctx, dce_cfg_t *c); void *host_ctx;      /* srv_host_answer's */
+    faxcall_t *host_fax; int host_detect;       /* srv_host_fax's */
     int        protoweb;        /* the call in progress came in on SRV_PROTOWEB */
     int        webtv;           /* the call in progress is a WebTV box's (srv_webtv) */
     /* srv_set_login_check: a login handed to the owner first (RADIUS) */
@@ -304,8 +305,14 @@ const char *srv_dialed(const srv_t *s);
  * of ringing), or _UP from the answer to the end of the call.
  * srv_host_answer: 0, or -1 when nobody is calling; narrow (may be NULL) is
  * called with ctx and the call's modem settings before it starts, to take from
- * them; one that leaves no modulation ends the call. */
+ * them; one that leaves no modulation ends the call.
+ * srv_host_fax, before srv_host_answer: the calls it answers from now on are
+ * f's, which receives a fax, or with detect a modem's until the caller is
+ * found to be a fax machine, as with [line] fax_detect, its calling tone heard
+ * from the first ring on; NULL, the default: a modem's. The port reads f until
+ * srv_host is no longer _UP. */
 enum { SRV_HOST_NONE = 0, SRV_HOST_CALLING, SRV_HOST_UP };
+void    srv_host_fax(srv_t *s, faxcall_t *f, int detect);
 void    srv_set_host(srv_t *s, int on);
 int     srv_host(const srv_t *s);
 int     srv_host_ringing(const srv_t *s);

@@ -1149,7 +1149,7 @@ int srv_host_answer(srv_t *s, void (*narrow)(void *ctx, dce_cfg_t *c), void *ctx
 
 void srv_host_hangup(srv_t *s)
 {
-    if (s->in_call) srv_hangup(s);
+    if (s->in_call || s->fax_now) srv_hangup(s);
     else if (s->host == SRV_HOST_UP) { s->host = SRV_HOST_NONE; (void)tel_end_unanswered(&s->tel); }
 }
 
@@ -1167,18 +1167,24 @@ static int fax_may_come(const srv_t *s)
         && srv_dial_where(&dl, d, &own) == SRV_TO_LINE;
 }
 
-/* who receives the fax if the call is one: the port's fax machine while its
- * store has room; NULL: nobody */
+void srv_host_fax(srv_t *s, faxcall_t *f, int detect) { s->host_fax = f; s->host_detect = detect; }
+
+/* who receives the fax if the call is one: the computer's, or the port's while
+ * its store has room; NULL: nobody */
 static faxcall_t *fax_taker(const srv_t *s)
 {
+    if (s->host == SRV_HOST_UP) return s->host_fax;
     return s->fax && fax_room(s->fax->store) >= FAX_ROOM ? s->fax : NULL;
 }
 
+/* When the call begins to ring and again when it is answered: listen for a fax
+ * machine, or stop. While it rings for the computer nobody knows yet whether
+ * it will answer with a fax class on, and the calling tone may come only then. */
 static void fax_listen(srv_t *s)
 {
-    if (!fax_may_come(s)) return;
-    cngdet_init(&s->cng);
-    s->fax_listen = 1; s->fax_tone = 0;
+    int on = s->host == SRV_HOST_CALLING || (s->host == SRV_HOST_UP ? s->host_fax != NULL : fax_may_come(s));
+    if (on && !s->fax_listen) { cngdet_init(&s->cng); s->fax_tone = 0; }
+    s->fax_listen = on;
 }
 
 /* the call that begins to ring is one for the computer on the port: one to a
@@ -1495,19 +1501,21 @@ static void fax_over(srv_t *s)
 {
     s->fax_st = s->fax_now->st;
     s->fax_kept = s->fax_now->kept;
-    s->fax_now = NULL;
+    s->fax_now = NULL; s->host = SRV_HOST_NONE;
 }
 
 /* the caller of a call answered as data is a fax machine: the modem is given
  * up with all that is kept of it, and the fax machine takes the line */
 static void fax_takeover(srv_t *s, faxcall_t *f, int why, int since)
 {
+    int host = s->host;
     if (s->rec && s->rec_call && s->rec->owner == (const void *)s) diagcap_drop(s->rec);
     s->rec_now = s->rec_call = 0;
     call_over(s);
+    s->host = host;
     s->neg_offered = 0; s->spec.kept = 0;
     s->link = SATURN_NONE; s->dc_remote = 0;
-    fax_start(s, f, why, since);
+    fax_start(s, f, host == SRV_HOST_UP ? ST_FAX_HOST : why, since);
 }
 
 /* A caller that has answered none of our modems: the last one that is offered
@@ -1578,6 +1586,7 @@ static int fax_instead(srv_t *s)
 static void fax_answer(srv_t *s)
 {
     int max = s->cfg.fax_max;
+    if (s->host == SRV_HOST_UP && s->host_fax->max_rate < max) max = s->host_fax->max_rate;
     (void)v90m_set_fax_answer(s->dce.line.modem, V90M_FAX_V27TER | (max >= 9600 ? V90M_FAX_V29 : 0) | (max >= 14400 ? V90M_FAX_V17 : 0));
 }
 
@@ -1614,8 +1623,9 @@ static void call_start(srv_t *s)
     s->call_start = s->clock; s->call_s = 0; s->ppp_up_once = 0; s->ppp_from_s = 0;
     s->fax_call = s->protoweb = s->webtv = 0;
     s->with_call = 0;
+    if (host && s->host_fax && !s->host_detect) { fax_start(s, s->host_fax, ST_FAX_HOST, -1); return; }
     if (to == SRV_TO_FAX) { fax_start(s, s->fax, ST_FAX_NUMBER, -1); return; }
-    if (!s->fax_listen) fax_listen(s);
+    fax_listen(s);
     s->webtv = to == SRV_TO_WEBTV && !host;
     bbs = to == SRV_TO_BBS;
     svc = to == SRV_TO_LIST || (to == SRV_TO_OWN && own->mode <= CFG_SVC_TELNET);
