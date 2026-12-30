@@ -26,6 +26,7 @@ static const char *const n_law[]    = { "ulaw", "alaw" };
 const char *const cfg_n_tones[2] = { "us", "eu" };
 const char *const cfg_dc_servers[CFG_DC_COUNT] = { "live", "dcnet", "other" };
 const char *const cfg_n_service[CFG_SERVICE_COUNT] = { "internet", "archive", "dreamcast", "saturn", "webtv" };
+const char *const cfg_n_ntp[3] = { "dhcp", "servers", "off" };
 static const char *const n_listen[] = { "off", "lan" };
 const char *const cfg_exact_names[CFG_EXACT_COUNT] = {
     "auto", "v90", "v92", "x2", "k56", "v34", "vfc", "terbo", "v32bis", "v32", "v22bis", "v22", "bell212a", "v23", "v21", "bell103", "hst"
@@ -37,7 +38,7 @@ static const char *const n_mods[]   = { "v90", "v34", "v32bis", "v22bis", "v22",
 static const char l_onoff[]  = "on, off";
 static const char l_mods[]   = "v90, v34, v32bis, v22bis, v22, v21";
 /* the value names of the T_ENUM keys (cfg_key.h) */
-enum { E_ONOFF, E_LAN, E_AUTH, E_LAW, E_TONES, E_SERVICE, E_DC, E_LISTEN, E_LEVEL, E_EXACT, E_V34PRE };
+enum { E_ONOFF, E_LAN, E_AUTH, E_LAW, E_TONES, E_SERVICE, E_DC, E_LISTEN, E_LEVEL, E_EXACT, E_V34PRE, E_NTP };
 const cfg_names_t cfg_enums[] = {
     { cfg_n_onoff, 2, l_onoff }, { cfg_n_lan, 2, "dhcp, static" }, { cfg_n_auth, 3, "none, pap, chap" },
     { n_law, 2, "ulaw, alaw" }, { cfg_n_tones, 2, "us, eu" },
@@ -46,6 +47,7 @@ const cfg_names_t cfg_enums[] = {
     { n_level, 4, "error, warn, info, debug" },
     { cfg_exact_names, CFG_EXACT_COUNT, "auto or a supported answer mode" },
     { cfg_v34pre_names, CFG_V34PRE_COUNT, "on, off, 28800" },
+    { cfg_n_ntp, 3, "dhcp, servers, off" },
 };
 
 /* the rows of cfg_keys[]: KEY(section, name, type, field, lo, hi), or
@@ -151,6 +153,11 @@ const cfg_key_t cfg_keys[] = {
     ONOFF(S_FAX, "post_delete", fax_post_delete),
     INT(S_FAX, "keep_hours", fax_keep, 0, 8760),
     INT(S_FAX, "max_pages", fax_pages, 1, CFG_FAX_PAGES_MAX),
+
+    OWN(S_SYSTEM, "time_zone"),
+    ENUM(S_SYSTEM, "ntp", ntp, E_NTP),
+    OWN(S_SYSTEM, "ntp_server1"), OWN(S_SYSTEM, "ntp_server2"),
+    ONOFF(S_SYSTEM, "ntp_serve", ntp_serve),
 
     ONOFF(S_SYSTEM, "update_check", update_check),
     OWN(S_NETWORK, "archive"),                  /* read and set aside: see cfg_parse */
@@ -268,6 +275,7 @@ void cfg_default(cfg_t *c)
     c->fax_max       = 14400;
     strcpy(c->fax_id, CFG_FAX_ID_DEF);
     c->fax_pages     = CFG_FAX_PAGES_MAX;
+    strcpy(c->ntp_server[0], CFG_NTP_SERVER);
     c->dc.port = CFG_DC_PORT;
     port_take(&c->port2, c);            /* the same modem and line settings */
     c->port2.ppp_peer = 0x0A404003u;    /* 10.64.64.3 */
@@ -630,6 +638,20 @@ static int printable(const char *z, size_t n)
     return i < n;
 }
 
+/* a server's name or IPv4 address, or nothing */
+static int check_host(const char *h, int mk, char *msg)
+{
+    uint32_t ip;
+    if (!h[0]) return 0;
+    if (strspn(h, "0123456789.") == strlen(h) && (cfg_parse_ip(h, &ip) || !host_ok(ip)))
+        return kerr(msg, mk, "invalid IPv4 address");
+    if (h[strspn(h, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-")] ||
+        h[0] == '-' || h[0] == '.' || h[strlen(h)-1] == '-' || h[strlen(h)-1] == '.' ||
+        strstr(h, "..") || strstr(h, ".-") || strstr(h, "-."))
+        return kerr(msg, mk, "invalid server name");
+    return 0;
+}
+
 /* the checks of their own (C_OWN, and the keys of type T_OWN that have
  * any); arguments as for check_key */
 static int check_own(const cfg_t *c, int k, int o, char *msg)
@@ -666,17 +688,7 @@ static int check_own(const cfg_t *c, int k, int o, char *msg)
         if (!memchr(c->dc.host, 0, sizeof c->dc.host) ||
             (c->dc.server == CFG_DC_OTHER && !c->dc.host[0]))
             return kerr(msg, mk, "enter a server name or IPv4 address");
-        if (c->dc.host[0]) {
-            const char *h = c->dc.host;
-            uint32_t ip;
-            if (strspn(h, "0123456789.") == strlen(h) && (cfg_parse_ip(h, &ip) || !host_ok(ip)))
-                return kerr(msg, mk, "invalid IPv4 address");
-            if (h[strspn(h, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-")] ||
-                h[0] == '-' || h[0] == '.' || h[strlen(h)-1] == '-' || h[strlen(h)-1] == '.' ||
-                strstr(h, "..") || strstr(h, ".-") || strstr(h, "-."))
-                return kerr(msg, mk, "invalid server name");
-        }
-        return 0;
+        return check_host(c->dc.host, mk, msg);
     case K_ADMINPW:
         if (!memchr(c->admin_password, '\0', sizeof c->admin_password))
             return kerr(msg, K_ADMINPW, "password is longer than %d octets", CFG_SECRET_MAX);
@@ -851,6 +863,14 @@ static int check_own(const cfg_t *c, int k, int o, char *msg)
     case K_FAX_SECRET:
         if (!printable(c->fax_post_secret, sizeof c->fax_post_secret)) return kerr(msg, k, "printable ASCII only");
         return 0;
+    case K_TIME_ZONE:
+        if (!memchr(c->time_zone, '\0', sizeof c->time_zone) || !zone_ok(c->time_zone))
+            return kerr(msg, k, "not a rule such as CET-1CEST,M3.5.0,M10.5.0/3");
+        return 0;
+    case K_NTP_SERVER1: case K_NTP_SERVER2: {
+        const char *h = c->ntp_server[k - K_NTP_SERVER1];
+        if (!memchr(h, '\0', sizeof c->ntp_server[0])) return kerr(msg, k, "server name too long");
+        return check_host(h, k, msg); }
     default:        /* ppp_peer2 (with port 2, in validate), realm and tunnel_secret (with lns) */
         return 0;
     }
@@ -961,7 +981,7 @@ static int validate(const cfg_t *c, char *msg, int *k1, int *k2)
     }
     *k2 = -1;
 
-    if (check_keys(c, K_DIAG_FULL, K_FAX_PAGES, 0, msg, k1)) return -1;
+    if (check_keys(c, K_DIAG_FULL, K_NTP_SERVE, 0, msg, k1)) return -1;
 
     /* port 2 */
     {
@@ -1356,6 +1376,9 @@ static int set_own(cfg_t *c, pctx_t *px, int k, int mk, int line, const char *v,
     case K_FAX_URL:   return set_diag_word(c->fax_post_url, CFG_DIAG_URL_MAX, mk, "URL", v, msg);
     case K_FAX_USER:  return set_password(c->fax_post_user, mk, "name", v, msg);
     case K_FAX_SECRET: return set_password(c->fax_post_secret, mk, "password", v, msg);
+    case K_TIME_ZONE: return set_diag_word(c->time_zone, ZONE_MAX, mk, "rule", v, msg);
+    case K_NTP_SERVER1: case K_NTP_SERVER2:
+        return set_diag_word(c->ntp_server[k - K_NTP_SERVER1], CFG_SVC_HOST_MAX, mk, "name", v, msg);
     default:          return -1;
     }
 }
@@ -1591,6 +1614,11 @@ static void w_quoted(sbuf_t *s, const char *z, size_t max)
     sb_putc(s, '"');
 }
 
+static void w_text(sbuf_t *s, int k, const char *z, size_t max)
+{
+    w_key(s, k); w_quoted(s, z, max); sb_putc(s, '\n');
+}
+
 /* key k of *c by its row, o as for check_key (keys of type T_OWN are
  * written where they come) */
 static void w_value(sbuf_t *s, const cfg_t *c, int k, int o)
@@ -1698,6 +1726,11 @@ int cfg_write(const cfg_t *c, int with_secrets, char *buf, size_t cap)
 
     sb_puts(&s, "\n[system]\n");
     w_value(&s, c, K_UPDATE_CHECK, 0);
+    w_text(&s, K_TIME_ZONE, c->time_zone, sizeof c->time_zone);
+    w_value(&s, c, K_NTP, 0);
+    w_text(&s, K_NTP_SERVER1, c->ntp_server[0], sizeof c->ntp_server[0]);
+    w_text(&s, K_NTP_SERVER2, c->ntp_server[1], sizeof c->ntp_server[1]);
+    w_value(&s, c, K_NTP_SERVE, 0);
 
     sb_puts(&s, "\n[services]\n");
     w_values(&s, c, K_SVC_NETSTALGIA, K_SVC_MENU, 0);

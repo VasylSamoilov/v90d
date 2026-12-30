@@ -15,6 +15,7 @@ extern const char *const cfg_n_lan[2];          /* lan_dhcp */
 extern const char *const cfg_n_auth[3];         /* CFG_AUTH_* */
 extern const char *const cfg_n_tones[2];        /* CFG_TONES_* */
 extern const char *const cfg_n_service[CFG_SERVICE_COUNT];
+extern const char *const cfg_n_ntp[3];          /* CFG_NTP_* */
 
 static inline int cfg_is_blank(char ch) { return ch == ' ' || ch == '\t'; }
 

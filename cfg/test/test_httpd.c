@@ -1487,6 +1487,13 @@ static void test_settings_origin(void)
     CHECK_EQ_I(code_of("GET /settings HTTP/1.1\r\nHost: 10.0.0.7:8080\r\n\r\n"), 200);
     CHECK_EQ_I(code_of("GET /config HTTP/1.1\r\nHost: 10.0.0.7\r\n\r\n"), 200);
     CHECK_EQ_I(code_of("GET /log HTTP/1.1\r\nHost: 10.0.0.7\r\n\r\n"), 200);
+    /* the network time's details: not there without their function */
+    CHECK_EQ_I(code_of("GET /ntp.txt HTTP/1.1\r\nHost: 10.0.0.7\r\n\r\n"), 404);
+    httpd_on_ntp(&H, diag_stub);
+    CHECK_EQ_I(code_of("GET /ntp.txt HTTP/1.1\r\nHost: evil.example\r\n\r\n"), 403);
+    CHECK(exchange("GET /ntp.txt HTTP/1.1\r\nHost: 10.0.0.7\r\n\r\n", resp, sizeof resp) > 0);
+    CHECK(strstr(resp, " 200 ") && strstr(resp, "Content-Type: text/plain") && strstr(resp, "DIAGTEST line two"));
+    httpd_on_ntp(&H, NULL);
     CHECK_EQ_I(code_of("GET / HTTP/1.1\r\nHost: evil.example\r\n\r\n"), 200);     /* the status page tells no secrets */
     CHECK_EQ_I(sv.calls, calls);
     /* with an admin password a name is fine: the hostile page has no credentials */

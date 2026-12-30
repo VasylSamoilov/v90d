@@ -19,6 +19,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include "sbuf.h"
 
 #define STATUS_NAME_MAX   63
 #define STATUS_MAX_CALLS  20
@@ -445,6 +446,9 @@ void status_model(const char *model);
 /* says whether a received fax is still kept: its call then links to its log.
  * NULL, the default: no such links. */
 void status_faxes(int (*kept)(uint32_t id));
+/* writes the value of the System table's row "Time" (HTML); NULL, the
+ * default: no such row */
+void status_time(void (*item)(sbuf_t *b));
 /* The page of the last calls: the newest STATUS_HISTORY finished calls of
  * both ports in one table, newest first (by the time they began; port 1
  * first when two began in the same second), each with the port it came in

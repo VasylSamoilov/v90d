@@ -505,13 +505,13 @@ void page_rail(sbuf_t *b, const char *help);
     " close();\n" \
     " pop=make('div','ov','',d.body);\n" \
     " var w=make('div','pop','',pop);w.setAttribute('role','dialog');w.setAttribute('aria-modal','true');\n" \
-    " w.setAttribute('aria-label','Call log');\n" \
+    " w.setAttribute('aria-label',q?'Call log':text.split('\\n')[0]);\n" \
     " var title=make('h2','',text.split('\\n')[0].replace(/^Port /,'Line '),w),x=make('button','','Close',title);\n" \
     " var l=make('div','tabs','',w),tb=[make('a','','Log',l),make('a','','Start-up picture',l),make('a','','Line response',l)],\n" \
     "  pn=[make('div','','',w),make('div','pic','',w),make('div','pic','',w)],i,\n" \
     "  t=make('textarea','','',pn[0]);t.readOnly=true;t.setAttribute('wrap','off');t.value=text;\n" \
     " if(!q){tb[0].hidden=true;t.style.height='0';t.style.height='min(75vh,'+(t.scrollHeight+t.offsetHeight-t.clientHeight)+'px)';}\n" \
-    " var p=make('p','bottom','',w),s=make('span','','',p),c=make('button','copy','Copy log',l),settings;\n" \
+    " var p=make('p','bottom','',w),s=make('span','','',p),c=make('button','copy',q?'Copy log':'Copy',l),settings;\n" \
     " l.setAttribute('role','tablist');l.setAttribute('aria-label','Call log');\n" \
     " for(i=0;i<3;i++){\n" \
     "  tb[i].id='ct'+i;tb[i].tabIndex=0;tb[i].setAttribute('role','tab');tb[i].setAttribute('aria-controls','cp'+i);\n" \

@@ -281,6 +281,7 @@ typedef struct httpd {
     int           (*save)(void *ctx, const cfg_t *newcfg);
     int           (*vpn)(void *ctx, const char *profile, size_t len); void *vpn_ctx;
     int           (*diag)(void *ctx, char *buf, size_t cap); void *diag_ctx;    /* GET /log */
+    int           (*ntp)(void *ctx, char *buf, size_t cap);     /* GET /ntp.txt */
     status_bbs_rows bbs; void *bbs_ctx;
     const char *bbs_query; size_t bbs_qlen;     /* of the request being answered */
     const char *query; size_t query_len;        /* the same, for the log of a call */
@@ -401,6 +402,10 @@ void httpd_on_fax(httpd_t *h, const httpd_fax_t *f);
  * login as the other pages. diag() writes at most cap-1 octets and a NUL into
  * buf and returns the length; without this callback /log says so. */
 void httpd_on_diag(httpd_t *h, int (*diag)(void *ctx, char *buf, size_t cap), void *ctx);
+/* GET /ntp.txt: the network time's details as plain text, for the window on
+ * the Status page; text() as diag() above, its ctx NULL. With /log's
+ * guards. Without it the page is not there. */
+void httpd_on_ntp(httpd_t *h, int (*text)(void *ctx, char *buf, size_t cap));
 
 /* Register the Firmware page's helpers (copied; NULL takes them away).
  * Without `text` the page shows the version only; without `take` it offers

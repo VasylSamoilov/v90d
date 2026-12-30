@@ -38,7 +38,7 @@
 
 enum { HC_FREE = 0, HC_RECV, HC_BODY, HC_SEND, HC_LINGER, HC_WAIT /* held for the owner: dcnow_wait */, HC_TURN };
 enum { TURN_HEAD = 0, TURN_BODY, TURN_LATE /* 408 */, TURN_LONG /* 431 */ };     /* what is to be answered */
-enum { V_ERROR = 0, V_HTML, V_JSON, V_CONFIG, V_HTML2, V_JSON2 /* port 2 */, V_CALLS, V_BBS, V_LOG, V_CALL_LOG, V_CALL_JSON, V_SYSLOG, V_CALL_SPEC, V_LIVE, V_LIVE_LOG };
+enum { V_ERROR = 0, V_HTML, V_JSON, V_CONFIG, V_HTML2, V_JSON2 /* port 2 */, V_CALLS, V_BBS, V_LOG, V_CALL_LOG, V_CALL_JSON, V_SYSLOG, V_CALL_SPEC, V_LIVE, V_LIVE_LOG, V_NTP };
 enum { M_GET, M_HEAD, M_POST, M_OTHER };
 
 #define CRED_MAX (6 + CFG_SECRET_MAX)   /* "admin:" and the longest password */
@@ -432,6 +432,9 @@ static void respond(httpd_t *h, httpd_conn_t *c, int code, int view, int head_on
         break;
     case V_SYSLOG:
         finish(h, c, code, CT_HTML, NULL, render_syslog(h, body, HTTPD_BODY_MAX), head_only, now);
+        break;
+    case V_NTP:
+        finish(h, c, code, CT_TEXT, NULL, (size_t)h->ntp(NULL, body, HTTPD_BODY_MAX), head_only, now);
         break;
     case V_LOG:
         if (h->diag)
@@ -1607,6 +1610,7 @@ static void handle(httpd_t *h, httpd_conn_t *c, size_t n, uint32_t now)
     else if (plen == 7 && memcmp(uri, "/config", 7) == 0) view = V_CONFIG;
     else if (plen == 4 && memcmp(uri, "/log", 4) == 0) view = V_LOG;
     else if (plen == 7 && memcmp(uri, "/syslog", 7) == 0) view = V_SYSLOG;
+    else if (h->ntp && plen == 8 && memcmp(uri, "/ntp.txt", 8) == 0) view = V_NTP;
     else if (plen == 6 && memcmp(uri, "/theme", 6) == 0) {
         /* the light and dark switch in the pages' header: no login needed, it
          * keeps nothing but the viewer's own look */
@@ -1638,7 +1642,7 @@ static void handle(httpd_t *h, httpd_conn_t *c, size_t n, uint32_t now)
      * the box by its address, not by a host name: a name can be pointed at the
      * box by a hostile page (DNS rebinding) to read them from a browser on the
      * LAN. */
-    if ((view == V_CONFIG || view == V_LOG || view == V_SYSLOG) && !h->cfg->admin_password[0] && !host_is_address(c->rx, n)) {
+    if ((view == V_CONFIG || view == V_LOG || view == V_SYSLOG || view == V_NTP) && !h->cfg->admin_password[0] && !host_is_address(c->rx, n)) {
         respond_text(h, c, 403, NULL, BY_ADDRESS, head_only, now);
         return;
     }
@@ -1839,6 +1843,7 @@ void httpd_on_save(httpd_t *h, int (*save)(void *ctx, const cfg_t *newcfg), void
     h->save_ctx = ctx;
 }
 
+void httpd_on_ntp(httpd_t *h, int (*text)(void *ctx, char *buf, size_t cap)) { h->ntp = text; }
 void httpd_on_diag(httpd_t *h, int (*diag)(void *ctx, char *buf, size_t cap), void *ctx)
 {
     h->diag = diag;
