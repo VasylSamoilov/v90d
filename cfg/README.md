@@ -68,8 +68,9 @@ daemon's decision.
 | ppp | `vj` | `on`, `off`: TCP/IP header compression (RFC 1144) | `on` |
 | ppp | `field_compression` | `on`, `off`: the shorter protocol, address and control fields (PFC and ACFC, RFC 1661) | `on` |
 | ppp | `mschap1_lm_ok` | `on`, `off`: accept the MS-CHAP v1 login of Windows 95, which has the LM response only. Weak, and makes no encryption keys | `off` |
+| ppp | `multilink` | `on`, `off`: a user may join both lines into one connection (RFC 1990). Needs `auth = login`, and `links=2` for the user or a RADIUS server's Port-Limit | `off` |
 | ppp | `encryption`, `encryption2`, `compression` | keys of older files. `compression = off` turns `deflate` and `mppc` off, unless the file has these keys; the other two are read and set aside | |
-| ppp | `user` | `NAME SECRET`, up to 16 lines | none |
+| ppp | `user` | `NAME SECRET`, then `links=2` if wanted; up to 16 lines | none |
 | modem | `exact_mode` | `auto`, `v90`, `v92`, `x2`, `k56`, `v34`, `vfc`, `terbo`, `v32bis`, `v32`, `v22bis`, `v22`, `bell212a`, `v23`, `v21`, `bell103` or `hst`. See Answer mode below. | `auto` |
 | modem | `v34_precoding` | `on`, `off`, `28800`: what V.34 does, answering, for a caller whose modem asks us to precode what we send. `on` is what V.34 asks. `off` ignores the request, which V.34 does not allow; for a caller that fails with precoding. `28800` precodes, but sends such a caller at 3429 baud at most 28800 bit/s; for the Trust Communicator 28K8, which decodes nothing at a faster start. Needs a libv90modem with `v90m_set_v34_precoding` | `on` |
 | modem | `modulations` | comma list out of `v90`, `v34`, `v32bis`, `v22bis`, `v22`, `v21` | all six |
@@ -1238,12 +1239,15 @@ event.
   and octets sent for them, `comp_rx_in` / `comp_rx_out`: octets received
   compressed and the IP in them, `mppe_weak`: `true` when the MPPE in use
   was keyed from MS-CHAP v1, the same key both ways, which is weak),
+  `multilink` (`null`, or for a connection that has or had both lines
+  `lines`, those it has now, and `down_bps` and `up_bps`, their speed together),
   `counters` (`rx_octets`, `tx_octets`, `rx_packets`, `tx_packets`,
   `rx_errors`, `tx_errors`), `calls_total` and `calls`, newest first, each
   with `number`, `log` (`true` when the call has a log, above), `start`
   (ISO 8601 UTC or `null` when the clock was not set), `start_unix`, `duration_s`, `dialed`, `tel_result`, `modulation`,
   `down_bps`, `up_bps`, `end`, `retrains` (libv90modem 0.8.15: the
-  retrains the call began, as its log says; `null` when no modem ran).
+  retrains the call began, as its log says; `null` when no modem ran) and,
+  for a call that shared its connection with the other line, `multilink_line`.
   The status page's Line section has the same as "Retraining" and
   "Retrains", and a line's box a "Retraining" row while it retrains.
 - `GET /ppp/status` and `/ppp/status2` show the PPP of line 1 and 2: the
@@ -1341,7 +1345,7 @@ field names are the config keys (`number`, `tones`, `rings`, `busy_chance`,
 `drop_mean`, `session_limit`, `idle_timeout`, `auth`, `max_downstream`,
 `max_upstream`, `v92`, `mppe`, `echo_interval`, `mru`, `admin_password`), plus the
 checkboxes `login_mschapv2`, `login_mschapv1`, `login_chap`, `login_pap`, `mppe_128`, `mppe_56`, `mppe_40`, `deflate`,
-`mppc`, `give_dns`, `vj`, `field_compression` and `mschap1_lm_ok` (1 or 0; with `ppp_form` = 1 those absent are off), `user0`..`user15`, `pass0`..`pass15`,
+`mppc`, `give_dns`, `vj`, `field_compression` and `mschap1_lm_ok` (1 or 0; with `ppp_form` = 1 those absent are off), `multilink`, `user0`..`user15`, `pass0`..`pass15`, `link0`..`link15` (1 or 2),
 `mod_v90`, `mod_v34`, `mod_v32bis`, `mod_v22bis`, `mod_v22`, `mod_v21` (1 or 0), `mods` (1: the
 `mod_` fields present are the whole set, as with the browser's checkboxes)
 and `admin_clear` (1: remove the admin password). The server decodes the

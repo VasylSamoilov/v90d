@@ -241,6 +241,19 @@ seconds. The number is fixed. Netstalgia answers the same number the same
 way. The marker is within about 5 ms of its time: the box works in 10 ms
 blocks.
 
+## Multilink
+
+A client with two modems can use both lines at once as one connection
+(Multilink PPP, RFC 1990). It is off by default. Turn it on on Internet / PPP,
+and set **Links** to 2 for the user on Users. The computer dials both lines
+and logs in on each with the same name. The two lines then have one address,
+and carry parts of the same packets, each by its speed. When one line ends,
+the connection goes on with the other, and the line can be dialled again.
+
+With Links at 1 a second line of the same computer is hung up, and also when
+there is no memory left for it; the first one goes on. Another computer that
+logs in with the same name gets a connection of its own.
+
 ## Fax
 
 Set a **fax number** on Status > Fax and a fax machine that dials it, on
@@ -415,18 +428,23 @@ never sent.
 An accept can limit the call: its length (Session-Timeout), the time without
 traffic (Idle-Timeout) and the user's calls at a time (Port-Limit). An
 address for the client (Framed-IP-Address) must be the one the port gives its
-client; any other counts as a reject, and the log says so.
+client; any other counts as a reject, and the log says so. With multilink on,
+a Port-Limit of 2 or more lets the user join both lines; without one the user
+has one line to a connection.
 
 **Accounting** (RFC 2866) is a switch of its own on the same page, off until
 you turn it on, with its own port (1813). Each client's call is then reported
 when its IP comes up and when it ends, with the user, the address, the length,
 the octets and packets each way and the reason for the end; and in between as
 often as the RADIUS server asks for the user (Acct-Interim-Interval) or as the
-page says. The Class of the accept goes back unchanged. Session names
-(Acct-Session-Id) begin with 64 random bits drawn at each start of the
-daemon, so they do not repeat after a restart. A report without an answer is
-sent again for several minutes and then given up, with a line in the log;
-calls never wait for it.
+page says. Each line of a multilink connection has a report of its own, with
+the octets of that line, framing included, and the packets of the whole
+connection on one of them; Acct-Multi-Session-Id is the same for all its lines
+and Acct-Link-Count says how many it has had. The Class of the accept goes back
+unchanged. Session names (Acct-Session-Id) begin with 64 random bits drawn at
+each start of the daemon, so they do not repeat after a restart. A report
+without an answer is sent again for several minutes and then given up, with a
+line in the log; calls never wait for it.
 
 The daemon's log has a line for each login that went to the server, such as
 `login "alice" (PAP): RADIUS rejected, local list accepted`, and each call's

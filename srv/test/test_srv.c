@@ -3569,6 +3569,8 @@ static void test_call_mtu(void)
         S.in_call = t[i].up;
         S.dce.ppp.phase = t[i].up ? PPP_PHASE_NETWORK : PPP_PHASE_ESTABLISH;
         S.dce.ppp.peer_mru = (uint16_t)t[i].peer;
+        S.dce.ppp.b = &S.dce.ppp.own;
+        S.dce.ppp.own.link = &S.dce.ppp;
         CHECK_EQ_I(srv_call_mtu(&S), t[i].want);
     }
 }

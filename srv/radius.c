@@ -34,6 +34,8 @@
 #define A_ACCT_IN_PACKETS  47
 #define A_ACCT_OUT_PACKETS 48
 #define A_ACCT_CAUSE       49
+#define A_ACCT_MULTI_ID    50
+#define A_ACCT_LINKS       51
 #define A_ACCT_IN_GIGA     52
 #define A_ACCT_OUT_GIGA    53
 #define A_EVENT_TIME       55
@@ -319,6 +321,7 @@ size_t radius_acct_build(uint8_t *out, size_t cap, uint8_t ident,
     attr32(&w, A_ACCT_AUTHENTIC, q->remote ? 1 : 2);    /* RADIUS, Local */
     port_attrs(&w, q->nas_ip, q->nas_port, 2, q->called);
     if (q->client_ip) attr32(&w, A_FRAMED_IP, q->client_ip);
+    if (q->multi) { attr(&w, A_ACCT_MULTI_ID, (const uint8_t *)q->multi, strlen(q->multi)); attr32(&w, A_ACCT_LINKS, q->links); }
     if (q->time) attr32(&w, A_EVENT_TIME, q->time);
     if (q->status != RADIUS_START) {
         attr32(&w, A_ACCT_TIME, q->seconds);

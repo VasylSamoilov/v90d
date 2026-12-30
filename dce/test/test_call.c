@@ -1252,8 +1252,8 @@ static void check_ppp_rates(const dce_status_t *s, uint32_t cfg_restart)
 
     CHECK_EQ_I((int)D.ppp.cfg.restart_ms, (int)restart);
     CHECK_EQ_I((int)D.ppp.lcp.restart_ms, (int)restart);
-    CHECK_EQ_I((int)D.ppp.ipcp.restart_ms, (int)restart);
-    CHECK_EQ_I((int)D.ppp.ccp.restart_ms, (int)restart);
+    CHECK_EQ_I((int)D.ppp.b->ipcp.restart_ms, (int)restart);
+    CHECK_EQ_I((int)D.ppp.b->ccp.restart_ms, (int)restart);
     CHECK_EQ_I((int)D.ppp.cfg.comp_reset_ms, (int)(restart + 15000000u / tx + 15000000u / rx));
     CHECK_EQ_I((int)D.ppp.comp_queue, (int)q);
 }
@@ -1303,7 +1303,7 @@ static void test_v90_rate_change_ppp(void)
 
     /* to a lower one: everything derived from it moves, and PPP goes on
      * where it was (no new negotiation, the same session) */
-    sent = D.ppp.cnt.tx_ip;
+    sent = D.ppp.b->cnt.tx_ip;
     n = s->rate_changes;
     CHECK_EQ_I(p34a_renegotiate(&C.p34, C.p34.cfg.Kd - 6, 0), 0);
     run_ms(2000);
@@ -1318,8 +1318,8 @@ static void test_v90_rate_change_ppp(void)
     check_ppp_rates(s, 1);
     CHECK_EQ_I(D.ppp.phase, PPP_PHASE_NETWORK);
     CHECK_EQ_I(D.ppp.lcp.state, PPP_FSM_OPENED);
-    CHECK_EQ_I(D.ppp.ipcp.state, PPP_FSM_OPENED);
-    CHECK(D.ppp.cnt.tx_ip >= sent);
+    CHECK_EQ_I(D.ppp.b->ipcp.state, PPP_FSM_OPENED);
+    CHECK(D.ppp.b->cnt.tx_ip >= sent);
 
     /* and the caller's V.34 upstream alone, as the answering modem does on a
      * line gone noisy (libv90modem modem/sup90d.c: a lower rate in our MP,

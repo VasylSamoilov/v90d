@@ -620,6 +620,19 @@ void netsvc_mtu(void *port)
         logf_(CFG_LOG_WARN, "%s: cannot set the packet size to %d: %s", tun_name[i], m, strerror(errno));
 }
 
+void netsvc_exchange(void *a, void *b, size_t n)
+{
+    uint8_t *x = a, *y = b, t;
+    for (; n--; x++, y++) { t = *x; *x = *y; *y = t; }
+}
+
+void netsvc_swap_tun(void)
+{
+    netsvc_exchange(&tun_fd[0], &tun_fd[1], sizeof tun_fd[0]);
+    netsvc_exchange(tun_name[0], tun_name[1], sizeof tun_name[0]);
+    netsvc_exchange(&tun_mtu[0], &tun_mtu[1], sizeof tun_mtu[0]);
+}
+
 static void net_apply(void)
 {
     char a[16], b[16];

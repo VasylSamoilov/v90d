@@ -80,7 +80,7 @@ static int figures(int p, uint32_t call, ppplog_sum_t *f, char user[PPP_NAME_MAX
     ppp_status_t st;
     memset(f, 0, sizeof *f);
     if (kept) { *f = *kept; return 1; }
-    if (call != S[p]->status.calls_total + !!S[p]->in_call) return 0;
+    if (call != S[p]->status.calls_total + !!S[p]->in_call || !ppp->b) return 0;
     ppp_get_status(ppp, &st);
     f->up_ms = st.counters.ip_up_ms;
     f->tx_ip = st.counters.tx_ip; f->rx_ip = st.counters.rx_ip; f->bad = bad_frames(&st.counters);
@@ -162,21 +162,65 @@ static void totals(sbuf_t *b, int p, uint32_t call, const ppplog_sum_t *f, int t
     sb_puts(b, text ? "\n" : "</table>\n");
 }
 
+/* octets, and their part of sum */
+static void part(sbuf_t *b, uint32_t v, uint64_t sum) { put(b, "|%u (%u %s)", v, (uint32_t)(sum ? ((uint64_t)v * 100u + sum / 2) / sum : 0), "%"); }
+/* the seconds since the IP of the port's call came up */
+static uint32_t up_for(const srv_t *s, const ppp_status_t *st) { return (s->dce.ppp.uptime_ms - st->counters.ip_up_ms) / 1000u; }
+
+/* the two lines of port p's connection */
+static void links(sbuf_t *b, int p)
+{
+    static const char *const cells[] = { "</th><td data-l=State>", "</td><td data-l=Speed>", "</td><td class=g data-l=\"Octets to client\">",
+                                         "</td><td data-l=\"From client\">", "</td><td class=g data-l=\"Bad frames\">" };
+    ppp_status_t st[2];
+    int have[2], i;
+    uint64_t tx = 0, rx = 0;
+
+    for (i = 0; i < 2; i++) {
+        const srv_t *s = S[i];
+        /* the figures stay with a call that is over until the line's next one */
+        have[i] = !s->dce_clean && s->dce.ppp.b && s->status.calls_total + !!s->in_call == (i == p ? s->status.calls_total + 1u : S[p]->with_call);
+        if (!have[i]) continue;
+        ppp_get_status(&s->dce.ppp, &st[i]);
+        tx += st[i].tx_octets; rx += st[i].rx_octets;
+    }
+    ppp_cells = cells;
+    sb_puts(b, "<section><h2>Links</h2><table class=ft><tr class=h><th>Link</th><th>State</th><th>Speed (bit/s)</th>"
+               "<th class=g>Octets to client</th><th>From client</th><th class=g>Bad frames</th></tr>\n");
+    for (i = 0; i < 2; i++) {
+        const srv_t *s = S[i];
+        const st_call_t *c = call_of(i, S[p]->with_call);
+        put(b, "^Line %u|", i + 1);
+        if (have[i] && s->in_call) {
+            sb_puts(b, "<i class=led></i>");
+            if (s->clock) put(b, "Since %t UTC", s->clock - up_for(s, &st[i]));
+            put(b, "|%u / %u", s->status.down_bps, s->status.up_bps);
+        } else if (c) {
+            put(b, "Ended %t UTC", c->start_time + c->duration_s);
+            put(b, c->end == ST_END_CALLER_HANGUP ? ": the client hung up|%u / %u" : "|%u / %u", c->down_bps, c->up_bps);
+        } else put(b, "Ended|&mdash;");
+        if (have[i]) { part(b, st[i].tx_octets, tx); part(b, st[i].rx_octets, rx); put(b, "|%u~", bad_frames(&st[i].counters)); }
+        else put(b, "|&mdash;|&mdash;|&mdash;~");
+    }
+    sb_puts(b, "</table></section>\n");
+}
+
 /* st: of the PPP in the call in progress, NULL without */
 static void session(sbuf_t *b, int p, const ppp_status_t *st)
 {
     const srv_t *s = S[p];
     const status_t *t = &s->status;
     static const char *const cells[] = { "</th><td>" };
+    const uint32_t with = st ? s->with_call : 0;
 
     ppp_cells = cells;
-    put(b, "<section><h2>Line %u &middot; Session</h2><table>\n^State|", p + 1);
+    put(b, with ? "<section><h2>Lines 1 and 2 &middot; Session</h2><table>\n^State|" : "<section><h2>Line %u &middot; Session</h2><table>\n^State|", p + 1);
     if (!st) {
         put(b, s->in_call ? "No PPP in this call~</table></section>\n" : "No call~</table></section>\n");
         return;
     }
     if (st->ip_up) {
-        uint32_t d = (s->dce.ppp.uptime_ms - st->counters.ip_up_ms) / 1000u;
+        uint32_t d = up_for(s, st) + s->dce.ppp.older_ms / 1000u;
         sb_puts(b, "<i class=led></i>Connected ");
         if (s->clock) put(b, "since %t UTC, ", s->clock - d);
         put(b, "for %d", d);
@@ -186,7 +230,14 @@ static void session(sbuf_t *b, int p, const ppp_status_t *st)
     if (st->peer_name[0]) {
         const int how = srv_login_how(s);
         put(b, how != ST_LOGIN_NONE ? "%h, %s" : "%h", st->peer_name, status_login_text(how));
+        if (with) sb_puts(b, " on each link");
     } else sb_puts(b, s->dce.ppp.cfg.auth ? "&mdash;" : "No login needed");
+    if (with) {
+        const int both = st->links > 1;
+        put(b, "~^Links|%u of 2 allowed~^Speed together|%u / %u bit/s", st->links,
+            t->down_bps + (both ? S[!p]->status.down_bps : 0), t->up_bps + (both ? S[!p]->status.up_bps : 0));
+        put(b, "~^Fragments lost|%u of %u from the client", st->counters.mp_lost, st->counters.mp_rx + st->counters.mp_lost);
+    }
     put(b, "~^Modem|");
     if (t->modulation != ST_MOD_NONE)
         put(b, "%s, %u / %u bit/s, %s &middot; ", status_mod_name(t->modulation, t->down_bps), t->down_bps, t->up_bps,
@@ -194,6 +245,7 @@ static void session(sbuf_t *b, int p, const ppp_status_t *st)
     put(b, "<a href=/%s>Line %u</a>~^Exchange|", p ? "port2" : "", p + 1);
     put(b, st->counters.ip_up_ms ? "Up %f s after PPP started" : "Not up yet", (st->counters.ip_up_ms + 50u) / 100u);
     if (ppplog_count(p, t->calls_total + 1u)) { sb_puts(b, " &middot; "); log_ref(b, "log", p, t->calls_total + 1u); sb_puts(b, "\">PPP log</a>"); }
+    if (with && ppplog_count(!p, with)) { sb_puts(b, " &middot; "); log_ref(b, "log", !p, with); put(b, "\">line %u</a>", !p + 1); }
     put(b, "~</table></section>\n");
 }
 
@@ -249,8 +301,12 @@ static int status_page(int p, char *buf, size_t cap)
     /* the script reads the page every 5 s; with another data-call it loads it anew */
     put(&b, "<div id=statusDetails data-call=\"%u", s->status.calls_total + 1u);
     if (with) put(&b, "-%u-%u", ppp->phase, kept ? kept->lines : 0u);
+    if (with && s->with_call) put(&b, "-%u-%u", s->with_call, st.links);
     sb_puts(&b, "\"><div class=head><h1>PPP</h1><span class=muted>Every 5 seconds &nbsp; | &nbsp; <a href=\"\">Refresh</a></span></div>");
     page_help(&b, HELP_STATUS);
+    if (with && s->with_call)
+        sb_puts(&b, "<p><b>One connection, two lines</b><br>Both modems carry parts of the same packets. Login, address, compression and encryption are shared.</p>"
+                    "<p><b>When a line ends</b><br>The connection goes on with the other one.</p>");
     sb_puts(&b, PAGE_HELP_END);
     if (n_ports > 1)
         sb_puts(&b, p ? "<div class=tabs><a href=/ppp/status>Line 1</a><a class=sel>Line 2</a></div><br>"
@@ -258,6 +314,7 @@ static int status_page(int p, char *buf, size_t cap)
     session(&b, p, with ? &st : NULL);
     sb_puts(&b, PAGE_RAIL_END);
     if (with) {
+        if (s->with_call) links(&b, p);
         sb_puts(&b, "<section><h2>Options"); if (kept) { log_ref(&b, "log", p, call); sb_puts(&b, "\">All messages</a>"); }
         sb_puts(&b, "</h2>");
         if (kept) option_table(&b, p, call, ppp->cnt.auth_result == 1 ? ppp->peer_name : "", 0);

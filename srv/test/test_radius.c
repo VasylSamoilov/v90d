@@ -861,6 +861,7 @@ static void test_accounting(void)
     memset(cls, 1, sizeof cls); cls[0] = 25; cls[1] = 255; cls[255] = 25; cls[256] = 255;
     memset(user, 'u', sizeof user);
     q.cls = cls; q.clen = 510; q.user = user; q.ulen = 253; q.nas_ip = 0x0a000001u;
+    q.multi = "0123456789ABCDEF00000001"; q.links = 2;
     n = radius_acct_build(p, sizeof p, 1, SECRET, SL, &q);
     CHECK(n > 0 && memcmp(p + n - 510, cls, 510) == 0);
     CHECK_EQ_I(radius_acct_build(p, n - 1, 1, SECRET, SL, &q), 0);

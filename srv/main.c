@@ -221,6 +221,28 @@ static void ip_to_kernel(void *ctx, const uint8_t *pkt, size_t len)
     if (tun_fd[i] >= 0 && tun_write(tun_fd[i], pkt, len) < 0) S[i].status.rx_errors++;
 }
 
+/* The network's side of a call. Its device is read in the line's block while
+ * tun_busy is set: from the pick-up, or a packet that poll() found, until a
+ * read gives nothing. In between it is only in the poll set (tun_watch). */
+static uint8_t tun_busy[PORTS];
+static int     tun_watch[PORTS] = { -1, -1 };
+static uint8_t pending[PORTS][1600];    /* a packet for the port's client that waits for room */
+static ssize_t pending_n[PORTS];
+static int     swapped;                 /* the ports have each other's client address and TUN device */
+
+/* the ports exchange the addresses of their clients: a connection of both
+ * lines has lost the one it began on, and keeps its address (srv_set_pair) */
+static void swap_ports(void)
+{
+    swapped = !swapped;
+    srv_swap_address(&S[0], &S[1]);
+    netsvc_swap_tun();
+    netsvc_exchange(pending[0], pending[1], sizeof pending[0]);
+    netsvc_exchange(&pending_n[0], &pending_n[1], sizeof pending_n[0]);
+    tun_busy[0] = tun_busy[1] = 1;      /* either may have got a packet that waits */
+    loop_changed = 1;
+}
+
 /* the terminal menu ([services] menu) is for the PPP services' numbers */
 /* the callers' name server ([network] dns_relay): on the PPP address */
 static void relay_want(const cfg_t *c)
@@ -652,6 +674,7 @@ static void adopt(const cfg_t *n)
     for (i = 0; i < n_ports; i++) {
         cfg_for_port(n, i, &view);
         netsvc_set_peer_conf(i, view.ppp_peer);
+        if (swapped) view.ppp_peer = i ? n->ppp_peer : n->port2.ppp_peer;
         if (cfg_dc_live(&view) && view.dc_lan && netsvc_lan_ip(i)) view.ppp_peer = netsvc_lan_ip(i);
         if (view.dc_lan != S[i].cfg.dc_lan || cfg_dc_live(&view) != cfg_dc_live(&S[i].cfg)) net_dirty = 1;
         if (view.webtv_server != S[i].cfg.webtv_server || view.webtv_addr != S[i].cfg.webtv_addr) net_dirty = 1;   /* a Dreamcast's 10.0.1.129 */
@@ -793,7 +816,7 @@ static void log_ppp_end(int port, const char *who, const dce_t *d)
         "the caller never logged in", "the caller stopped answering echo requests",
         "looped back (heard our own magic number)", "IPCP did not converge",
         "encryption is required and MPPE was not agreed",
-        "encryption fell out of step after a long outage" };
+        "encryption fell out of step after a long outage", "the user has no more links", "no memory for a second line" };
     ppp_status_t ps;
     const ppp_counters_t *k = &ps.counters;
     char mppe[96] = "", note[200];
@@ -1157,10 +1180,11 @@ static void apply_poll(uint32_t now)
 {
     (void)now;
     if (!all_onhook()) return;
+    if (swapped) swap_ports();
     if (have_unsaved) { have_unsaved = 0; (void)store(&unsaved); }
     if (net_dirty) { netsvc_apply(); clat_mtu(); loop_changed = 1; }
 }
-static void apply_wait(wake_t *w) { if ((have_unsaved || net_dirty) && all_onhook()) wake_in(w, 0); }
+static void apply_wait(wake_t *w) { if ((swapped || have_unsaved || net_dirty) && all_onhook()) wake_in(w, 0); }
 
 static void reap_poll(uint32_t now) { (void)now; job_reap(); }
 static void reap_wait(wake_t *w) { if (job_dying()) wake_in(w, WAKE_CHILD_MS); }
@@ -1386,12 +1410,6 @@ static unsigned runs[SVC_COUNT];
 static int      any_ready, next_timed, fds_changed = 1;
 static uint32_t next_due;               /* the earliest of all, with next_timed */
 
-/* The network's side of a call. Its device is read in the line's block while
- * tun_busy is set: from the pick-up, or a packet that poll() found, until a
- * read gives nothing. In between it is only in the poll set (tun_watch). */
-static uint8_t tun_busy[PORTS];
-static int     tun_watch[PORTS] = { -1, -1 };
-
 /* the poll set: the lines, the calls' network devices, then the services' descriptors */
 static struct pollfd pfd[PORTS + 1 + PORTS + SVC_COUNT * WAKE_FDS];
 static uint8_t       pfd_of[PORTS + 1 + PORTS + SVC_COUNT * WAKE_FDS];     /* a service, or SVC_COUNT and the port */
@@ -1592,7 +1610,6 @@ static void maybe_sleep(int p, int light)
 
 int main(int argc, char **argv)
 {
-    static uint8_t pending[PORTS][1600]; static ssize_t pending_n[PORTS];
     static cfg_t view;
     const char *line_spec[PORTS] = { NULL, NULL };
     char err[CFG_ERR_MAX];
@@ -1755,6 +1772,10 @@ int main(int argc, char **argv)
             dialsvc_apply(&live);
             settings_set_fxo(1);        /* its page, Modem (FXO) */
         }
+    }
+    if (n_ports > 1) {
+        uint8_t m[6];
+        srv_set_pair(&S[0], &S[1], if_mac(lan_if, m) == 0 ? m : NULL, swap_ports);
     }
     sersvc_init();
     sersvc_apply(&live);

@@ -45,7 +45,11 @@ give_dns = on
 vj = on
 # shorter protocol, address and control fields (RFC 1661)
 field_compression = on
-# up to 16 users: name, then secret. Quote anything with blanks; inside
+# on: a user with two modems can join both lines into one connection
+# (RFC 1990). Needs auth = login, and links=2 for the user. Default: off
+multilink = off
+# up to 16 users: name, then secret. links=2 after it lets the user join both
+# lines with multilink, 1 is the default. Quote anything with blanks; inside
 # quotes use \" \\ and \xHH.
 user = alice wonderland
 user = "bob smith" "correct horse \"battery\" staple"

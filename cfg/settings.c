@@ -17,7 +17,7 @@ enum {
     F_MODS, F_V90, F_V34, F_V32BIS, F_V22BIS, F_V22, F_V21, F_DOWN, F_UP, F_ADMINPW, F_ADMINCLR,
     F_LAN, F_ADDRESS, F_NETMASK, F_GATEWAY, F_DNS1, F_DNS2, F_WINS1, F_WINS2, F_PORT, F_SERVICE, F_V92,
     F_PPPFORM, F_MSCHAPV2, F_MSCHAPV1, F_CHAP, F_PAP, F_MPPE, F_MPPE128, F_MPPE56, F_MPPE40, F_DEFLATE, F_MPPC, F_GIVEDNS,
-    F_VJ, F_FIELDS, F_MSCHAP1LM, F_ECHO, F_MRU,     /* the Internet / PPP page */
+    F_VJ, F_FIELDS, F_MSCHAP1LM, F_ECHO, F_MRU, F_MULTILINK,     /* the Internet / PPP page */
     F_DCSERVER, F_DCHOST, F_DCPORT, F_DCPREFIX,
     F_DCNOW, F_DCLAN, F_DCUPNP, F_DCIWANGO, F_SATMATCH, F_UPDATE_CHECK, F_X2, F_K56,
     F_SVCNET, F_ADD, F_SVCMENU, F_DNSRELAY, F_IPV6, F_WTV, F_WTVADDR,
@@ -32,7 +32,7 @@ enum {
     F_ZONE, F_ZONERULE, F_NTP, F_NTPSRV1, F_NTPSRV2, F_NTPSERVE,       /* the System page: the time */
     F_OPT, F_OPT_LAST = F_OPT + CFG_OPT_COUNT - 1,     /* the Modem page: the further switches, CFG_OPT_* (names: cfg_opt_key) */
     F_COUNT,
-    F_USER = 160, F_PASS = 200,     /* plus the row */
+    F_USER = 160, F_PASS = 200, F_LINK = 280,     /* plus the row */
     F_SVC = 300                     /* plus 100 * the S_ column, plus the row */
 };
 /* the columns of the service rows */
@@ -60,6 +60,7 @@ static const field_t fields[F_COUNT] = {
     FS("ppp_form", "ppp"), FS("login_mschapv2", "ppp"), FS("login_mschapv1", "ppp"), FS("login_chap", "ppp"), FS("login_pap", "ppp"),
     FK("mppe", K_MPPE), FS("mppe_128", "ppp"), FS("mppe_56", "ppp"), FS("mppe_40", "ppp"), FS("deflate", "ppp"), FS("mppc", "ppp"),
     FS("give_dns", "ppp"), FS("vj", "ppp"), FS("field_compression", "ppp"), FS("mschap1_lm_ok", "ppp"), FK("echo_interval", K_ECHO), FK("mru", K_MRU),
+    FK("multilink", K_MULTILINK),
     FK("dreamcast_server", K_DCSERVER), FS("dreamcast_host", "line"), FK("dreamcast_port", K_DCPORT), FK("dreamcast_prefixes", K_DCPREFIX),
     FK("dreamcast_now", K_DCNOW), FK("dreamcast_lan", K_DCLAN), FK("dreamcast_upnp", K_DCUPNP), FK("dreamcast_iwango", K_DCIWANGO),
     FK("saturn_matchmaking", K_SATMATCH),
@@ -102,7 +103,7 @@ static const char *const t_v34pre[CFG_V34PRE_COUNT] = { "On, as V.34 asks", "Off
 static const char *const t_v8[] = { "Off", "Automatic negotiation" };
 static const char *const t_v42[] = { "Off", "LAPM when supported" };
 static const char *const t_faxdel[] = { "Off: it stays until its room is needed", "On: once the server has it" };
-static const char *const t_mnp[] = { "Off", "On" };
+static const char *const t_onoff[] = { "Off", "On" };
 static const char *const t_v42bis[] = { "Off", "V.42bis, V.44 or MNP 5" };
 static const char *const t_mods[]  = { "V.90", "V.34", "V.32bis", "V.22bis", "V.22", "V.21" };     /* bit i */
 static const char *const service_labels[] = { "Raw TCP", "Telnet", "Local PPP", "WebTV", "L2TP", "Archive", "RADIUS" };        /* CFG_SVC_* */
@@ -340,7 +341,7 @@ static void time_form(sbuf_t *b, const cfg_t *c)
         sb_puts(b, " value=\""); sb_html(b, c->ntp_server[i], sizeof c->ntp_server[i], 0); sb_puts(b, "\">");
         row_close(b, "host name or IPv4 address");
     }
-    in_select(b, "Give the time to the local network", F_NTPSERVE, c->ntp_serve, cfg_n_onoff, t_mnp, 2);
+    in_select(b, "Give the time to the local network", F_NTPSERVE, c->ntp_serve, cfg_n_onoff, t_onoff, 2);
     sb_puts(b, "</table></section>\n");
 }
 
@@ -483,8 +484,24 @@ int settings_render_html(const cfg_t *c, int saved, const char *error, char *buf
     return settings_render_page(c, SETTINGS_ALL, saved, error, buf, cap);
 }
 
+/* the start of a row's select, the field name with the row number */
+static void row_select(sbuf_t *b, const char *name, int i)
+{
+    sb_puts(b, "<select name=\""); sb_puts(b, name);
+    if (i == ROW_TEMPLATE) sb_puts(b, "IDX"); else sb_u64(b, (unsigned)i);
+    sb_puts(b, "\">");
+}
+
+static void option(sbuf_t *b, int value, int selected, const char *label)
+{
+    sb_puts(b, "<option value=\""); sb_u64(b, (unsigned)value);
+    sb_puts(b, value == selected ? "\" selected>" : "\">");
+    if (label) sb_html(b, label, 21, 0); else sb_u64(b, (unsigned)value);
+    sb_puts(b, "</option>");
+}
+
 /* one row of the users' table: user i (name[0..nl)), or a new one ("New") */
-static void user_row(sbuf_t *b, int i, const char *name, size_t nl, int used)
+static void user_row(sbuf_t *b, int i, const char *name, size_t nl, int used, int links)
 {
     sb_puts(b, used ? "<tr><td>" : "<tr class=\"new\"><td>");
     if (used) sb_u64(b, (uint64_t)i + 1u); else sb_puts(b, "New");
@@ -498,25 +515,10 @@ static void user_row(sbuf_t *b, int i, const char *name, size_t nl, int used)
     }
     sb_puts(b, "</td><td>");
     in_password(b, "pass", i);
-    sb_puts(b, "</td><td>");
+    sb_puts(b, "</td><td>"); row_select(b, "link", i); option(b, 1, links, NULL); option(b, 2, links, NULL);
+    sb_puts(b, "</select></td><td>");
     if (form_safe(name, nl)) sb_puts(b, "<button type=button class=remove hidden>Remove</button>");
     sb_puts(b, "</td></tr>\n");
-}
-
-/* one row of the numbers' table: e, or a new one (e NULL) */
-static void row_select(sbuf_t *b, int col, int i)
-{
-    sb_puts(b, "<select name=\""); sb_puts(b, svc_col[col]);
-    if (i == ROW_TEMPLATE) sb_puts(b, "IDX"); else sb_u64(b, (unsigned)i);
-    sb_puts(b, "\">");
-}
-
-static void option(sbuf_t *b, int value, int selected, const char *label)
-{
-    sb_puts(b, "<option value=\""); sb_u64(b, (unsigned)value);
-    sb_puts(b, value == selected ? "\" selected>" : "\">");
-    if (label) sb_html(b, label, 21, 0); else sb_u64(b, (unsigned)value);
-    sb_puts(b, "</option>");
 }
 
 static void profiles(sbuf_t *b, const cfg_t *c)
@@ -531,7 +533,7 @@ static void profiles(sbuf_t *b, const cfg_t *c)
         sb_puts(b, "<tr><td>"); sb_u64(b, i+1); sb_puts(b, "</td><td>");
         in_open(b, "text", svc_col[P_NAME], i, 15, 20);
         sb_puts(b, " value=\""); sb_html(b, p->name, sizeof p->name, 0);
-        sb_puts(b, "\"></td><td>"); row_select(b, P_MODS, i);
+        sb_puts(b, "\"></td><td>"); row_select(b, svc_col[P_MODS], i);
         option(b, 0, p->mods, "Line default");
         for (j = 0; j < CFG_MOD_COUNT; j++) {
             option(b, 1 << j, p->mods, labels[j]);
@@ -542,7 +544,7 @@ static void profiles(sbuf_t *b, const cfg_t *c)
         }
         if ((p->mods & (p->mods-1)) && p->mods != 62 && p->mods != 60 && p->mods != 56 && p->mods != 48)
             option(b, p->mods, p->mods, "Custom mask");
-        sb_puts(b, "</select></td><td>"); row_select(b, P_RINGS, i);
+        sb_puts(b, "</select></td><td>"); row_select(b, svc_col[P_RINGS], i);
         option(b, 0, p->rings, "Default");
         for (j = 1; j <= 10; j++) option(b, j, p->rings, NULL);
         sb_puts(b, "</select></td></tr>");
@@ -667,6 +669,7 @@ static void built_in(sbuf_t *b, const cfg_t *c)
     sb_puts(b, "</table></div></section>\n");
 }
 
+/* one row of the numbers' table: e, or a new one (e NULL) */
 static void svc_row(sbuf_t *b, const cfg_t *c, int i, const cfg_service_t *e)
 {
     int m;
@@ -680,12 +683,12 @@ static void svc_row(sbuf_t *b, const cfg_t *c, int i, const cfg_service_t *e)
     sb_puts(b, "</td><td>");
     in_open(b, "text", svc_col[S_NAME], i, 18, CFG_SVC_NAME_MAX);
     sb_puts(b, " value=\""); if (e) sb_html(b, e->name, sizeof e->name, 0); sb_puts(b, "\"></td><td>");
-    row_select(b, S_PROFILE, i);
+    row_select(b, svc_col[S_PROFILE], i);
     option(b, 0, e ? e->profile : 0, "Default");
     for (m = 0; m < CFG_PROFILES; m++) if (c->profiles[m].name[0])
         option(b, m+1, e ? e->profile : 0, c->profiles[m].name);
     sb_puts(b, "</select></td><td>");
-    row_select(b, S_MODE, i);
+    row_select(b, svc_col[S_MODE], i);
     for (m = 0; m < CFG_SVC_COUNT; m++) {
         sb_puts(b, "<option value=\""); sb_puts(b, cfg_modes[m]);
         sb_puts(b, e && e->mode == m ? "\" selected>" : "\">"); sb_puts(b, service_labels[m]); sb_puts(b, "</option>");
@@ -765,6 +768,9 @@ static void ppp_form(sbuf_t *b, const cfg_t *c, int open)
     sb_puts(b, "</table></section>\n<section id=internet><h2>Internet<a href=/network>Network</a></h2><table>\n");
     in_checks(b, "DNS and WINS", dns, 1, c->give_dns == 1, "");
     in_int(b, "Check the client is there", F_ECHO, c->echo_interval, "Seconds between echo requests, 0 = off");
+    sb_puts(b, "</table></section>\n<section id=multilink><h2>Multilink<a href=/users>Users</a></h2><table>\n");
+    in_select_note(b, "Multilink<small>MP</small>", F_MULTILINK, c->multilink, cfg_n_onoff, t_onoff, 2,
+                   "One user on both lines at once, with two modems. Links are set for each user.");
     sb_puts(b, "</table></section>\n<details class=adv id=advanced"); sb_puts(b, open ? " open" : "");
     sb_puts(b, "><summary>Advanced</summary><section><table>\n");
     in_checks(b, "VJ header<small>TCP header compression</small>", vj, 1, c->vj == 1, "");
@@ -1035,7 +1041,7 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
     in_int(&b, "V.90/V.92 power limit", F_V90LEVEL, c->v90_level, "dBm0, -16 to -6");
     in_select(&b, "V.8", F_V8, c->v8, cfg_n_onoff, t_v8, 2);
     in_select(&b, "V.42", F_V42, c->v42, cfg_n_onoff, t_v42, 2);
-    in_select(&b, "MNP", F_MNP, c->mnp, cfg_n_onoff, t_mnp, 2);
+    in_select(&b, "MNP", F_MNP, c->mnp, cfg_n_onoff, t_onoff, 2);
     in_select(&b, "Modem compression", F_V42BIS, c->v42bis, cfg_n_onoff, t_v42bis, 2);
     row_open(&b, "PPP compression"); sb_puts(&b, "<a href=/ppp#encryption>Internet / PPP</a>"); row_close(&b, "");
     sb_puts(&b, "</table></section>\n");
@@ -1067,8 +1073,9 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
     }
     if (ON(SETTINGS_USERS)) {
     sb_puts(&b, "<section class=wide><h2>PPP Login</h2>\n<table>\n");
-    row_open(&b, "Login");
-    sb_puts(&b, c->auth == CFG_AUTH_NONE ? "Not needed &middot; " : "Needed &middot; "); sb_puts(&b, "<a href=/ppp>Internet / PPP</a>");
+    row_open(&b, "Login, multilink");
+    sb_puts(&b, c->auth == CFG_AUTH_NONE ? "Login not needed" : "Login needed");
+    sb_puts(&b, c->multilink ? ", multilink on" : ", multilink off"); sb_puts(&b, " &middot; <a href=/ppp>Internet / PPP</a>");
     row_close(&b, "");
     row_open(&b, "RADIUS");
     if (c->radius_on) { sb_puts(&b, "Enabled &middot; "); sb_ip(&b, c->radius_addr); }
@@ -1079,17 +1086,18 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
     sb_puts(&b, " of ");
     sb_u64(&b, CFG_MAX_USERS);
     sb_puts(&b, "</span></h2><div class=\"x\"><table class=accounts>\n"
-                "<thead><tr><th>#</th><th>User name</th><th>Password</th><th>Action</th></tr></thead>\n<tbody id=\"urows\">\n");
+                "<thead><tr><th>#</th><th>User name</th><th>Password</th><th>Links</th><th>Action</th></tr></thead>\n<tbody id=\"urows\">\n");
     n = c->n_users < 0 ? 0 : c->n_users > CFG_MAX_USERS ? CFG_MAX_USERS : c->n_users;
     /* the users there are, and an empty row when there is none yet or Add
      * asked for one */
     for (i = 0; i < CFG_MAX_USERS && i < n + (n == 0) + add_rows; i++) {
         const char *name = i < n ? c->users[i].name : "";
-        user_row(&b, i, name, len_of(name, sizeof c->users[i].name), i < n);
+        user_row(&b, i, name, len_of(name, sizeof c->users[i].name), i < n, i < n && c->users[i].two_links ? 2 : 1);
     }
     sb_puts(&b, "</tbody></table></div>\n");
     if (n < CFG_MAX_USERS) add_button(&b, "utpl", "urows", CFG_MAX_USERS, 0);
     else sb_puts(&b, "<p class=bottom><input type=submit class=secondary name=add value=\"Add User\" disabled data-tpl=utpl data-rows=urows data-max=16></p>");
+    sb_puts(&b, "<p class=muted>Links: how many lines the user may join into one connection.</p>");
     sb_puts(&b, "<noscript>To remove a user, empty its name and save.</noscript></section>\n");
     }
     if (page == SETTINGS_RADIUS) {
@@ -1325,7 +1333,7 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
     sb_puts(&b, "</form>\n");
     /* the new rows the Add button copies (outside the form: never posted) */
     if (ON(SETTINGS_USERS)) {
-        sb_puts(&b, "<template id=\"utpl\">"); user_row(&b, ROW_TEMPLATE, "", 0, 0); sb_puts(&b, "</template>\n");
+        sb_puts(&b, "<template id=\"utpl\">"); user_row(&b, ROW_TEMPLATE, "", 0, 0, 1); sb_puts(&b, "</template>\n");
     }
     if (page == SETTINGS_SERVICES) {
         sb_puts(&b, "<template id=\"stpl\">"); svc_row(&b, c, ROW_TEMPLATE, NULL); sb_puts(&b, "</template>\n");
@@ -1382,7 +1390,7 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
 typedef struct {
     cfg_t      *out;
     uint64_t    seen[3];                    /* bit per fixed field (F_COUNT of them: at most 160) */
-    unsigned    user_seen, pass_seen;       /* bit per row */
+    unsigned    user_seen, pass_seen, link_seen;    /* bit per row */
     cfg_user_t  row[CFG_MAX_USERS];         /* names and passwords as posted */
     unsigned    svc_seen[S_COLS];           /* bit per service row */
     char        svc[S_COLS][CFG_MAX_SERVICES][VAL_MAX + 1];   /* the service rows as posted */
@@ -1497,7 +1505,7 @@ static int row_of(const char *p, size_t n, const char *prefix, int max)
 }
 
 /* F_ index of the field name p[0..n), F_USER + row, F_PASS + row,
- * F_SVC + 100 * column + row, or -1 */
+ * F_LINK + row, F_SVC + 100 * column + row, or -1 */
 static int field_of(const char *p, size_t n)
 {
     int f, k;
@@ -1507,7 +1515,7 @@ static int field_of(const char *p, size_t n)
     }
     for (k = 0; k < S_COLS; k++)
         if ((f = row_of(p, n, svc_col[k], k >= P_NAME ? CFG_PROFILES : CFG_MAX_SERVICES)) >= 0) return F_SVC + 100 * k + f;
-    if (n >= 5 && n <= 6 && (memcmp(p, "user", 4) == 0 || memcmp(p, "pass", 4) == 0)) {
+    if (n >= 5 && n <= 6 && (memcmp(p, "user", 4) == 0 || memcmp(p, "pass", 4) == 0 || memcmp(p, "link", 4) == 0)) {
         int row = p[4] - '0';
         if (row < 0 || row > 9) return -1;
         if (n == 6) {
@@ -1515,7 +1523,7 @@ static int field_of(const char *p, size_t n)
             row = 10 + (p[5] - '0');
         }
         if (row >= CFG_MAX_USERS) return -1;
-        return (p[0] == 'u' ? F_USER : F_PASS) + row;
+        return (p[0] == 'u' ? F_USER : p[0] == 'p' ? F_PASS : F_LINK) + row;
     }
     return -1;
 }
@@ -1601,6 +1609,11 @@ static void set_field(form_t *f, int fi, const char *v, size_t len)
         int k = (fi - F_SVC) / 100, row = (fi - F_SVC) % 100;
         memcpy(f->svc[k][row], v, (len > VAL_MAX ? VAL_MAX : len) + 1);
         if (len > VAL_MAX) fail(f, "[services] service %d: %s is too long", row + 1, svc_col[k]);
+        return;
+    }
+    if (fi >= F_LINK) {
+        if (len != 1 || (*v != '1' && *v != '2')) fail(f, "[ppp] user %d: links: 1 or 2", fi - F_LINK + 1);
+        else f->row[fi - F_LINK].two_links = *v == '2';
         return;
     }
     if (fi >= F_PASS) {
@@ -1804,6 +1817,8 @@ static void build_users(form_t *f, const cfg_t *cur)
         if (pw[0]) strcpy(u->secret, pw);
         else if (j < ncur) strcpy(u->secret, cur->users[j].secret);
         else fail(f, "[ppp] user '%s': a new user needs a password", cfg_safe(name, sn));
+        if ((f->link_seen >> i) & 1u) u->two_links = f->row[i].two_links;
+        else if (j < ncur) u->two_links = cur->users[j].two_links;
     }
     /* Closed up when all is well. On an error the page comes back with the
      * rows where they were posted, so the next post's row numbers still
@@ -1942,6 +1957,9 @@ int settings_apply(const cfg_t *cur, const char *body, size_t len, cfg_t *out,
             int k = (fi - F_SVC) / 100, row = (fi - F_SVC) % 100;
             if ((f.svc_seen[k] >> row) & 1u) goto bad;
             f.svc_seen[k] |= 1u << row;
+        } else if (fi >= F_LINK) {
+            if ((f.link_seen >> (fi - F_LINK)) & 1u) goto bad;
+            f.link_seen |= 1u << (fi - F_LINK);
         } else if (fi >= F_PASS) {
             if ((f.pass_seen >> (fi - F_PASS)) & 1u) goto bad;
             f.pass_seen |= 1u << (fi - F_PASS);
@@ -1998,6 +2016,8 @@ int settings_apply(const cfg_t *cur, const char *body, size_t len, cfg_t *out,
             if (whole || f.sw[ck_login[i].f] >= 0) out->logins = (out->logins & ~(1 << i)) | (f.sw[ck_login[i].f] == 1) << i;
         for (i = 0; i < 3; i++)
             if (whole || f.sw[ck_bits[i].f] >= 0) out->mppe_bits = (out->mppe_bits & ~(1 << i)) | (f.sw[ck_bits[i].f] == 1) << i;
+        if (out->multilink && out->auth == CFG_AUTH_NONE && !(cur->multilink && cur->auth == CFG_AUTH_NONE))
+            fail(&f, "[ppp] multilink: lines are joined by the user's name, so auth = login is needed");
     }
 
     if (f.sw[F_ADMINCLR] == 1 && f.admin_pw[0])

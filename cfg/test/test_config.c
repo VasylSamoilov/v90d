@@ -794,13 +794,14 @@ static void worst(cfg_t *c)
     c->ppp_peer = IP(192, 168, 100, 102);
     c->dns[0] = IP(208, 167, 222, 222);
     c->dns[1] = IP(208, 167, 220, 220);
-    c->auth = CFG_AUTH_LOGIN; c->logins = CFG_LOGINS_DEFAULT | CFG_LOGIN_PAP;
+    c->auth = CFG_AUTH_LOGIN; c->logins = CFG_LOGINS_DEFAULT | CFG_LOGIN_PAP; c->multilink = 1;
     c->status_port = 65535;
     c->log_level = CFG_LOG_DEBUG;
     c->n_users = CFG_MAX_USERS;
     for (i = 0; i < CFG_MAX_USERS; i++) {
         memset(c->users[i].name, 0x80 + i, CFG_NAME_MAX);
         memset(c->users[i].secret, 0x01 + i, CFG_SECRET_MAX);
+        c->users[i].two_links = 1;
     }
     memset(c->line_number, '8', CFG_NUMBER_MAX);
     c->line_tones = CFG_TONES_EU;
@@ -1923,6 +1924,27 @@ static void test_fax(void)
 #undef FAX_PW
 }
 
+/* [ppp] multilink, and how many lines a user may join */
+static void test_links(void)
+{
+    static const char *const bad[] = { "links=", "links=0", "links=3", "links=12", "links=2x", "links=2 x", "links=1 links=2" };
+    static char t[CFG_TEXT_MAX]; cfg_t c, d; char err[200], line[200]; size_t i; int n;
+    static const char ok[] = "[ppp]\nauth = login\nmultilink = on\nuser = alice wonderland links=2\nuser = bob \"\" links=2\n"
+                             "user = carol sample links=1\nuser = dave sample\n";
+    CHECK_EQ_I(cfg_parse(&c, "t", ok, strlen(ok), err, sizeof err), CFG_OK);
+    CHECK(c.multilink == 1 && c.users[0].two_links && c.users[1].two_links && !c.users[2].two_links && !c.users[3].two_links);
+    n = cfg_write(&c, 1, t, sizeof t); CHECK(n > 0);
+    CHECK(strstr(t, "multilink = on\n") && strstr(t, " links=2\n") && !strstr(t, "links=1"));
+    CHECK_EQ_I(cfg_parse(&d, "t", t, (size_t)n, err, sizeof err), CFG_OK); CHECK(memcmp(&c, &d, sizeof c) == 0);
+    for (i = 0; i < sizeof bad / sizeof *bad; i++) {
+        snprintf(line, sizeof line, "[ppp]\nuser = alice wonderland %s\n", bad[i]);
+        CHECK(cfg_parse(&c, "t", line, strlen(line), err, sizeof err) != CFG_OK);
+    }
+    /* off unless set, and then not in the file */
+    cfg_default(&c); CHECK_EQ_I(c.multilink, 0);
+    n = cfg_write(&c, 1, t, sizeof t); CHECK(n > 0 && !strstr(t, "multilink"));
+}
+
 /* [ppp]: the switches of the Internet / PPP page, and files with the keys
  * that they took the place of */
 static void test_ppp_keys(void)
@@ -2036,7 +2058,7 @@ static void test_ntp(void)
 
 int main(void)
 {
-    test_ppp_keys();
+    test_ppp_keys(); test_links();
     test_defaults();
     test_diag();
     test_fax();

@@ -344,6 +344,7 @@ typedef struct {
     int      outgoing;      /* the dial-out modem's call (the FXO line): we
                                called, so the CM was ours and the JM the far
                                end's, and down is what came from the far end */
+    int      ml_line;       /* multilink: the other line of the connection (1, 2), 0 = none */
     int      login;         /* how its PPP login went: ST_LOGIN_* */
     uint32_t fax;           /* the received fax it left (GET /fax/log?id=), 0 = none */
     st_neg_t neg;
@@ -429,6 +430,10 @@ typedef struct {
                                                and what went out for them */
     uint64_t  comp_rx_in, comp_rx_out;      /* octets that arrived compressed, and the IP in them */
     st_serial_t serial;
+    /* multilink: the lines (bit 0 line 1, bit 1 line 2) of a connection that
+     * has or had both, and their speed together; 0 lines: no such connection */
+    int       ml_lines;
+    uint32_t  ml_down_bps, ml_up_bps;
     /* counters, since start-up */
     uint64_t  rx_octets, tx_octets;
     uint64_t  rx_packets, tx_packets;

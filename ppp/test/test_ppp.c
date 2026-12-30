@@ -2466,8 +2466,8 @@ static void test_set_timers(void)
     CHECK_EQ_I((int)S.cfg.restart_ms, 5000);
     CHECK_EQ_I((int)S.cfg.comp_reset_ms, 7000);
     CHECK_EQ_I((int)S.lcp.restart_ms, 5000);
-    CHECK_EQ_I((int)S.ipcp.restart_ms, 5000);
-    CHECK_EQ_I((int)S.ccp.restart_ms, 5000);
+    CHECK_EQ_I((int)S.b->ipcp.restart_ms, 5000);
+    CHECK_EQ_I((int)S.b->ccp.restart_ms, 5000);
     /* the first request's 3000 ms run out as they would have */
     ppp_tick(&S, 1999);
     pull();

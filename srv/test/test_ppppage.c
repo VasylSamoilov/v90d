@@ -75,13 +75,13 @@ static ppp_t *begin(ppp_config_t *c)
     ppp_init(p, c);
     s->in_call = 1; s->clock = 1798554328u; s->status.calls_total = 11; s->call_start = 1798554066u;
     s->status.modulation = ST_MOD_V34; s->status.down_bps = 28800; s->status.up_bps = 26400;
-    p->phase = PPP_PHASE_NETWORK; p->ipcp.state = PPP_FSM_OPENED; p->lcp.state = PPP_FSM_OPENED;
+    p->phase = PPP_PHASE_NETWORK; p->b->ipcp.state = PPP_FSM_OPENED; p->lcp.state = PPP_FSM_OPENED;
     p->auth_proto = PPP_AUTH_MSCHAPV2; p->auth_done = p->auth_ok = 1; p->mppe_have = 1;
     p->cnt.auth_result = 1; strcpy(p->peer_name, "guest");
-    p->peer_ip = c->peer_ip; p->uptime_ms = 252600; p->cnt.ip_up_ms = 2600; p->cnt.our_mru = p->cnt.peer_mru = 1500;
+    p->b->peer_ip = c->peer_ip; p->uptime_ms = 252600; p->cnt.ip_up_ms = 2600; p->cnt.our_mru = p->cnt.peer_mru = 1500;
     p->rx_pfc = p->rx_acfc = p->tx_pfc = p->tx_acfc = 1;
-    p->cnt.vj_tx_slots = p->cnt.vj_rx_slots = 16;
-    p->cnt.comp_tx = p->cnt.comp_rx = PPP_COMP_MPPE; p->cnt.mppe_keybits = 128; p->cnt.mppe_stateful = p->cnt.mppe_mppc = 3;
+    p->b->cnt.vj_tx_slots = p->b->cnt.vj_rx_slots = 16;
+    p->b->cnt.comp_tx = p->b->cnt.comp_rx = PPP_COMP_MPPE; p->b->cnt.mppe_keybits = 128; p->b->cnt.mppe_stateful = p->b->cnt.mppe_mppc = 3;
     return p;
 }
 
@@ -101,15 +101,53 @@ static void test_words(void)
     CHECK_EQ_I(ppppage_render(NULL, HTTPD_PPP_STATUS, 3, 0, 0, h, sizeof h), STATUS_NO_CALL);
 }
 
+/* a connection of both lines, seen from line 2: line 1 is in its call 12, line 2 in its call 4 */
+static void test_links(void)
+{
+    ppp_config_t c; ppp_t *p = begin(&c), *q = &line[1].dce.ppp;
+    c.multilink = 1; p->cfg.multilink = 1; p->mp_mrru = 1500;
+    PAGE(0); CHECK(!strstr(h, "<h2>Links") && strstr(h, "Line 1 &middot; Session"));
+    ppp_init(q, &c);
+    q->phase = PPP_PHASE_NETWORK; q->lcp.state = PPP_FSM_OPENED; q->auth_ok = q->auth_done = 1; q->mp_mrru = 1500;
+    strcpy(q->peer_name, "guest"); q->uptime_ms = 200000; q->cnt.ip_up_ms = 3000; q->cnt.our_mru = q->cnt.peer_mru = 1500; q->cnt.auth_result = 1;
+    q->b = p->b; p->b->links[1] = q; p->b->n_links = 2;
+    line[1].in_call = 1; line[1].clock = line[0].clock; line[1].status.calls_total = 3; line[1].status.down_bps = 14400; line[1].status.up_bps = 12000;
+    line[0].with_call = 4; line[1].with_call = 12;
+    p->tx_octets = 3000; p->rx_octets = 700; q->tx_octets = 1000; q->rx_octets = 300; q->rx.bad_fcs = 2; q->older_ms = 53000;
+    p->b->cnt.mp_rx = 98; p->b->cnt.mp_lost = 2;
+    PAGE(1);
+    IS("Line 1", "Since 14:21:18 UTC|28800 / 26400|3000 (75 %)|700 (70 %)|0|"); IS("Line 2", "Since 14:22:11 UTC|14400 / 12000|1000 (25 %)|300 (30 %)|2|");
+    CHECK(strstr(h, "Lines 1 and 2 &middot; Session") && strstr(h, "guest, local list accepted on each link"));
+    CHECK(strstr(h, "Connected since 14:21:18 UTC, for 04:10") != NULL);
+    IS("Links", "2 of 2 allowed|"); IS("Speed together", "43200 / 38400 bit/s|"); IS("Fragments lost", "2 of 100 from the client|");
+    CHECK(strstr(h, "Both modems carry parts") != NULL); save("links.html");
+    /* line 1 has gone */
+    p->b->n_links = 1; p->b->links[0] = q; line[0].in_call = 0; line[0].status.calls_total = 12;
+    p->b->link = q;
+    line[0].status.n_calls = line[0].status.call_next = 1; line[0].status.calls[0].number = 12; line[0].status.calls[0].start_time = 1798554066u;
+    line[0].status.calls[0].duration_s = 300; line[0].status.calls[0].end = ST_END_CALLER_HANGUP;
+    line[0].status.calls[0].down_bps = 28800; line[0].status.calls[0].up_bps = 26400;
+    PAGE(1);
+    IS("Links", "1 of 2 allowed|"); IS("Speed together", "14400 / 12000 bit/s|");
+    IS("Line 1", "Ended 14:26:06 UTC: the client hung up|28800 / 26400|3000 (75 %)|700 (70 %)|0|");
+    save("links-one.html");
+    /* the line is made ready for its next call: the figures are being cleared */
+    line[0].dce_clean = 4096; PAGE(1); IS("Line 1", "Ended 14:26:06 UTC: the client hung up|28800 / 26400|&mdash;|&mdash;|&mdash;|");
+    line[0].dce_clean = 0;
+    /* its line is in another call: what it carried is no longer known */
+    line[0].in_call = 1; PAGE(1); IS("Line 1", "Ended 14:26:06 UTC: the client hung up|28800 / 26400|&mdash;|&mdash;|&mdash;|");
+    IS("Line 2", "Since 14:22:11 UTC|14400 / 12000|1000 (100 %)|300 (100 %)|2|");
+}
+
 static void test_counters(void)
 {
-    ppp_config_t c; ppp_t *p = begin(&c); ppp_counters_t *k = &p->cnt;
-    k->comp_tx_in = 300; k->comp_tx_out = 200; PAGE(0); CHECK(strstr(h, "300 octets sent as 200, 1.5 to 1</td>") != NULL);
+    ppp_config_t c; ppp_t *p = begin(&c); ppp_counters_t *k = &p->cnt, *b = &p->b->cnt;
+    b->comp_tx_in = 300; b->comp_tx_out = 200; PAGE(0); CHECK(strstr(h, "300 octets sent as 200, 1.5 to 1</td>") != NULL);
     IS("Bad frames", "Counted by the client|0|"); IS("Echo", "0 sent, 0 answered|0|"); IS("Largest TCP segment", "&mdash;|&mdash;|");
-    k->tx_ip = 4611; k->rx_ip = 3790; k->comp_tx = k->comp_rx = PPP_COMP_MPPC;
-    k->comp_tx_in = 2913400; k->comp_tx_out = 1387300; k->comp_rx_in = 317600; k->comp_rx_out = 412900;
-    k->vj_tx_comp = 4102; k->vj_tx_uncomp = 128; k->vj_rx_comp = 3370; k->vj_rx_uncomp = 142; k->vj_errors = 1; k->mss = 1456;
-    p->rx.bad_fcs = 2; p->rx.aborts = 1; k->comp_tx_resets = 1; k->comp_rx_errors = 3; k->comp_tx_purged = 2; k->comp_rx_dropped = 4;
+    b->tx_ip = 4611; b->rx_ip = 3790; b->comp_tx = b->comp_rx = PPP_COMP_MPPC;
+    b->comp_tx_in = 2913400; b->comp_tx_out = 1387300; b->comp_rx_in = 317600; b->comp_rx_out = 412900;
+    b->vj_tx_comp = 4102; b->vj_tx_uncomp = 128; b->vj_rx_comp = 3370; b->vj_rx_uncomp = 142; b->vj_errors = 1; b->mss = 1456;
+    p->rx.bad_fcs = 2; p->rx.aborts = 1; b->comp_tx_resets = 1; b->comp_rx_errors = 3; b->comp_tx_purged = 2; b->comp_rx_dropped = 4;
     p->lcp.again = 1; k->echo_tx = 48; k->echo_rx = 48; k->echo_ms = 182;
     PAGE(0);
     IS("IP packets", "4611|3790|");
@@ -121,7 +159,7 @@ static void test_counters(void)
     IS("Packets dropped until in step", "2|4|"); IS("Requests sent again", "1|0|");
     IS("Echo", "48 sent, 48 answered, last after 182 ms|0|");
     /* figures as large as they get, and the page still fits */
-    memset(k, 0xff, sizeof *k); k->comp_tx = k->comp_rx = PPP_COMP_DEFLATE; k->auth_result = 1; memset(p->peer_name, '<', PPP_NAME_MAX);
+    memset(k, 0xff, sizeof *k); memset(b, 0xff, sizeof *b); b->comp_tx = b->comp_rx = PPP_COMP_DEFLATE; k->auth_result = 1; memset(p->peer_name, '<', PPP_NAME_MAX);
     PAGE(0); printf("  largest status page %d of %d octets\n", (int)strlen(h), HTTPD_BODY_MAX);
 }
 
@@ -188,7 +226,7 @@ static void test_result(void)
     add(14, 0, 10, 0xc021, 1, 5, "0206000a0000 0408c02500000064 0702 0802 0304c023 0d0306 1104064e 1202 0903ff");
     add(14, 1, 10, 0xc021, 4, 5, "0408c02500000064 0702 0304c023 0d0306 1104064e 1202 0903ff");
     CHECK(row(14, "Link quality (LQR)", "yes", "-", "Refused, by server: not supported")); CHECK(row(14, "Callback (CBCP)", "CBCP", "-", "Refused, by server: not supported"));
-    CHECK(row(14, "Multilink (MRRU)", "1614", "-", "Refused, by server: not supported")); CHECK(row(14, "Option 9", "1 octets", "-", "Refused, by server: not supported"));
+    CHECK(row(14, "Multilink (MRRU)", "1614", "-", "Refused, by server: multilink is off")); CHECK(row(14, "Option 9", "1 octets", "-", "Refused, by server: not supported"));
     CHECK(row(14, "PFC", "yes", "-", "Refused, by server: turned off")); CHECK(row(14, "ACFC", "yes", "-", "No answer")); CHECK(row(14, "Login of the server", "PAP", "-", "Refused, by server: not supported"));
     add(14, 0, 10, 0xc021, 1, 6, "0206000a0000 0802"); add(14, 1, 10, 0xc021, 2, 6, "0206000a0000 0802"); CHECK(row(14, "ACFC", "yes", "-", "Granted, to client only"));
     CHECK(row(14, "ACCM", "000a0000", "-", "Granted, 000a0000 to client only"));
@@ -259,7 +297,7 @@ static void test_past(void)
 {
     ppp_config_t c; ppp_t *p; st_call_t e; int i; ppplog_sum_t f; char user[PPP_NAME_MAX + 1];
     ppplog_init(NULL); p = begin(&c); line[0].status.calls_total = 11;
-    p->cnt.ip_up_ms = 3030; p->cnt.tx_ip = 4611; p->cnt.rx_ip = 3790; p->rx.bad_fcs = 2; p->cnt.comp_tx_resets = 1; p->cnt.comp_rx_errors = 3;
+    p->cnt.ip_up_ms = 3030; p->b->cnt.tx_ip = 4611; p->b->cnt.rx_ip = 3790; p->rx.bad_fcs = 2; p->b->cnt.comp_tx_resets = 1; p->b->cnt.comp_rx_errors = 3;
     exchange(11); version_client(12);
     PAGE(0); CHECK(strstr(h, "<h2>Options<a href=\"/ppp/log?port=1&amp;call=12\">All messages</a></h2>") && strstr(h, "user guest accepted") && !strstr(h, "Last call"));
     memset(&e, 0, sizeof e); e.start_time = 1798554066u; e.duration_s = 262; e.end = ST_END_CALLER_HANGUP;
@@ -348,12 +386,12 @@ static void test_log(void)
 /* a status page to look at; its figures are examples, and the file says so */
 static void pages(void)
 {
-    ppp_config_t c; ppp_t *p = begin(&c); ppp_counters_t *k = &p->cnt;
+    ppp_config_t c; ppp_t *p = begin(&c); ppp_counters_t *k = &p->cnt, *b = &p->b->cnt;
     ppplog_init(NULL); version_client(12);
     p->uptime_ms = 1452600; line[0].clock = 1798555518u;
-    k->tx_ip = 4611; k->rx_ip = 3790; k->vj_tx_slots = k->vj_rx_slots = 0;
-    k->mss = 1456; p->rx.bad_fcs = 2; p->rx.aborts = 1; k->comp_tx_resets = 1; k->comp_rx_errors = 3; k->comp_tx_purged = 2; k->comp_rx_dropped = 4;
-    k->comp_tx_in = 2913400; k->comp_tx_out = 1387300; k->comp_rx_in = 317600; k->comp_rx_out = 412900;
+    b->tx_ip = 4611; b->rx_ip = 3790; b->vj_tx_slots = b->vj_rx_slots = 0;
+    b->mss = 1456; p->rx.bad_fcs = 2; p->rx.aborts = 1; b->comp_tx_resets = 1; b->comp_rx_errors = 3; b->comp_tx_purged = 2; b->comp_rx_dropped = 4;
+    b->comp_tx_in = 2913400; b->comp_tx_out = 1387300; b->comp_rx_in = 317600; b->comp_rx_out = 412900;
     p->lcp.again = 1; k->echo_tx = k->echo_rx = 48; k->echo_ms = 182;
     status_side(&line[0].status, &line[1].status); line[0].status.line = ST_LINE_CONNECTED;
     PAGE(0); save("status.html");
@@ -364,6 +402,6 @@ int main(int argc, char **argv)
     const srv_t *both[2] = { &line[0], &line[1] };
     if (argc > 1) dir = argv[1];
     ppppage_init(both, 2); ppplog_init(NULL);
-    test_words(); test_counters(); test_result(); test_version(); test_past(); test_log(); pages();
+    test_words(); test_counters(); test_links(); test_result(); test_version(); test_past(); test_log(); pages();
     T_REPORT("test_ppppage");
 }

@@ -254,7 +254,7 @@ static void test_escaping(void)
 {
     cfg_t c;
     const char *p;
-    int i;
+    int i, zone;
 
     /* markup in a user name and in a number that came from a bad post */
     base(&c);
@@ -320,12 +320,17 @@ static void test_escaping(void)
     /* fields outside their range do not index anything */
     base(&c);
     c.dc.server = c.dc.prefixes = 9;
-    c.line_tones = 7; c.auth = -3; c.lan_dhcp = 5; c.service = 9; c.dc_now = c.dc_lan = c.dc_upnp = c.dc_iwango = c.sat_match = 9; c.v92 = 9; c.x2 = 9; c.k56 = 9; c.v42 = 9; c.v42bis = 9; c.bell103 = 9; c.bell212a = 9; c.v23 = 9; c.mnp = 9; c.hst = 9; c.v8 = 9; c.mppe = 9; c.logins = c.mppe_bits = -1; c.deflate = c.mppc = c.give_dns = c.vj = c.field_compression = 9; c.mschap1_lm_ok = 9; c.update_check = 9; c.dns_relay = 9; c.ipv6 = 9; c.ntp = c.ntp_serve = 9; c.n_users = 1000; c.modulations = 0xffffffffu;
+    c.line_tones = 7; c.auth = -3; c.lan_dhcp = 5; c.service = 9; c.dc_now = c.dc_lan = c.dc_upnp = c.dc_iwango = c.sat_match = 9; c.v92 = 9; c.x2 = 9; c.k56 = 9; c.v42 = 9; c.v42bis = 9; c.bell103 = 9; c.bell212a = 9; c.v23 = 9; c.mnp = 9; c.hst = 9; c.v8 = 9; c.mppe = 9; c.logins = c.mppe_bits = -1; c.deflate = c.mppc = c.give_dns = c.vj = c.field_compression = 9; c.mschap1_lm_ok = 9; c.multilink = 9; c.update_check = 9; c.dns_relay = 9; c.ipv6 = 9; c.ntp = c.ntp_serve = 9; c.n_users = 1000; c.modulations = 0xffffffffu;
     c.rings = -2147483647 - 1; c.max_down = 2147483647;
     CHECK(settings_render_html(&c, 0, NULL, html, sizeof html) > 0);
     CHECK(has(html, "name=\"rings\" size=\"6\" maxlength=\"5\" value=\"-2147483648\">"));
-    p = strstr(html, " selected>");         /* only the time zone, which is one of the list */
-    CHECK(p && !strncmp(p, " selected>UTC<", 14) && !strstr(p + 1, " selected>"));
+    /* the time zone, which is one of the list; each user's links has one of
+     * two values; nothing else has any */
+    for (p = html, i = 0, zone = 0; (p = strstr(p, " selected>")) != NULL; p++) {
+        if (!strncmp(p, " selected>UTC<", 14)) zone++;
+        else { i++; CHECK(p[-2] == '1' && p[10] == '1'); }
+    }
+    CHECK_EQ_I(i, CFG_MAX_USERS + 1); CHECK_EQ_I(zone, 1);
     c.n_users = -5;
     CHECK(settings_render_html(&c, 0, NULL, html, sizeof html) > 0);
     CHECK(has(html, "name=\"user0\" size=\"24\" maxlength=\"63\" value=\"\">"));
@@ -1984,7 +1989,7 @@ static void test_round_trip(void)
     cfg_default(&c);
     CHECK(settings_render_html(&c, 0, NULL, html, sizeof html) > 0);
     n = submit(html, body, sizeof body);
-    CHECK_EQ_I(n, 2 + 9 + 1 + 1 + 6 + 2 + 2 * 1 + 6 + 1 + 1 + 1 + 1 + 5 + 1 + 1 + 1 + 1 + 1 + 4 + 4 + 1 + 1 + 1 + 13 + 6);     /* + the System page's six of the time */    /* no user: the new row only; + the Modem page's v42, v42bis, bell103, bell212a, v23, mnp, hst, tx_level and v90_level */     /* service, v92, x2, k56, the Dreamcast server fields and switches, the Saturn one, dns_relay, ipv6, the Internet / PPP page's */
+    CHECK_EQ_I(n, 2 + 9 + 1 + 1 + 6 + 2 + 3 * 1 + 1 + 6 + 1 + 1 + 1 + 1 + 5 + 1 + 1 + 1 + 1 + 1 + 4 + 4 + 1 + 1 + 1 + 13 + 6);     /* + the System page's six of the time */    /* no user: the new row only; + the Modem page's v42, v42bis, bell103, bell212a, v23, mnp, hst, tx_level and v90_level */     /* service, v92, x2, k56, the Dreamcast server fields and switches, the Saturn one, dns_relay, ipv6, the Internet / PPP page's */
     CHECK_EQ_I(apply(&c, body, &out), SETTINGS_OK);
     CHECK(memcmp(&c, &out, sizeof c) == 0);
 
@@ -2006,7 +2011,7 @@ static void test_round_trip(void)
     strcpy(c.users[1].name, "caf\xe9\x01");
     CHECK(settings_render_html(&c, 0, NULL, html, sizeof html) > 0);
     n = submit(html, body, sizeof body);
-    CHECK_EQ_I(n, 2 + 9 + 1 + 1 + 1 + 2 + 2 * 3 - 1 + 6 + 1 + 1 + 1 + 1 + 5 + 1 + 1 + 1 + 1 + 1 + 4 + 4 + 1 + 1 + 1 + 13 + 6);     /* the three users; + the Modem page's seven, tx_level and v90_level */     /* + x2, k56, dns_relay, ipv6, the Internet / PPP page's */
+    CHECK_EQ_I(n, 2 + 9 + 1 + 1 + 1 + 2 + 3 * 3 - 1 + 1 + 6 + 1 + 1 + 1 + 1 + 5 + 1 + 1 + 1 + 1 + 1 + 4 + 4 + 1 + 1 + 1 + 13 + 6);     /* the three users; + the Modem page's seven, tx_level and v90_level */     /* + x2, k56, dns_relay, ipv6, the Internet / PPP page's */
     CHECK_EQ_I(apply(&c, body, &out), SETTINGS_OK);
     CHECK(memcmp(&c, &out, sizeof c) == 0);
 
@@ -2555,6 +2560,30 @@ static void test_dcnow_form(void)
 #undef FORM
 }
 
+static void test_links(void)
+{
+    cfg_t cur, out;
+    base(&cur);
+    cur.users[1].two_links = 1;
+    CHECK_EQ_I(apply(&cur, "multilink=on&user0=alice&pass0=&link0=2&user1=bob&pass1=&link1=1", &out), SETTINGS_OK);
+    CHECK(out.multilink == 1 && out.users[0].two_links && !out.users[1].two_links);
+    /* a form without the field keeps it, also when the row moves */
+    CHECK_EQ_I(apply(&cur, "user0=alice&pass0=&user1=bob&pass1=", &out), SETTINGS_OK); CHECK(!out.users[0].two_links && out.users[1].two_links);
+    CHECK_EQ_I(apply(&cur, "user0=&pass0=&user1=bob&pass1=", &out), SETTINGS_OK); CHECK(out.users[0].two_links);
+    CHECK_EQ_I(apply(&cur, "user0=alice&pass0=&link0=3", &out), SETTINGS_INVALID); CHECK(strstr(err, "links: 1 or 2") != NULL);
+    CHECK_EQ_I(apply(&cur, "link0=1&link0=2", &out), SETTINGS_BAD);
+    CHECK_EQ_I(apply(&cur, "auth=none&multilink=on", &out), SETTINGS_INVALID); CHECK(strstr(err, "[ppp] multilink: ") != NULL);
+    cur.multilink = 1;
+    CHECK(settings_render_page(&cur, SETTINGS_USERS, 0, NULL, html, sizeof html) > 0);
+    CHECK(has(html, "<th>Links</th><th>Action</th>") && has(html, "name=\"link1\"><option value=\"1\">1</option><option value=\"2\" selected>2</option>"));
+    CHECK(has(html, "name=\"link0\"><option value=\"1\" selected>1</option>") && has(html, "name=\"linkIDX\""));
+    CHECK(has(html, "multilink on &middot; <a href=/ppp>"));
+    submit(html, body, sizeof body);
+    CHECK_EQ_I(apply(&cur, body, &out), SETTINGS_OK); CHECK(memcmp(&cur, &out, sizeof out) == 0);
+    CHECK(settings_render_page(&cur, SETTINGS_PPP, 0, NULL, html, sizeof html) > 0);
+    CHECK(has(html, "id=multilink") && has(html, "name=\"multilink\"") && has(html, "One user on both lines at once"));
+}
+
 /* the Internet / PPP page: what it shows and what its boxes set */
 static void test_ppp_page(void)
 {
@@ -2587,7 +2616,7 @@ static void test_ppp_page(void)
     c.auth = CFG_AUTH_NONE;
     /* the two pages they were on lead here */
     CHECK(settings_render_page(&c, SETTINGS_USERS, 0, NULL, html, sizeof html) > 0);
-    CHECK(has(html, "Not needed &middot; <a href=/ppp>") && !has(html, "name=\"auth\""));
+    CHECK(has(html, "Login not needed, multilink off &middot; <a href=/ppp>") && !has(html, "name=\"auth\""));
     CHECK(settings_render_page(&c, SETTINGS_MODEM, 0, NULL, html, sizeof html) > 0);
     CHECK(has(html, "<a href=/ppp#encryption>") && !has(html, "name=\"compression\""));
 }
@@ -2617,7 +2646,7 @@ int main(void)
     test_marks();
     test_services_page();
     test_apply();
-    test_users();
+    test_users(); test_links();
     test_invalid();
     test_malformed();
     test_round_trip();

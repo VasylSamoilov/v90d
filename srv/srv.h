@@ -84,6 +84,13 @@ typedef struct srv {
     int        echo_delay;
     int        rx_linear, max_tx_code;  /* bench settings: srv_set_rx_linear, srv_set_max_tx_code */
     int        originate;               /* bench setting: srv_set_originate */
+    /* multilink (srv_set_pair) */
+    struct srv *mate;           /* the other port */
+    int        line_bit;        /* the port in status_t.ml_lines: 1 or 2 */
+    void     (*swap)(void);
+    uint8_t    disc[7], disc_n; /* the endpoint discriminator, as in ppp_config_t */
+    uint32_t   with_call;       /* the other port's call whose line is or was joined with this one's, 0 = none */
+    int        rad_links;       /* how many links the last RADIUS accept in this call allows, 0 = none came */
     void     (*ppp_trace)(void *ctx, int out, uint32_t ms, uint16_t proto,
                           const uint8_t *pkt, size_t pn, size_t len);   /* srv_set_ppp_trace */
     int       *heavy_slot;      /* shared across ports: calls now offering a heavy modulation, x2 or K56flex (NULL = no guard) */
@@ -165,6 +172,13 @@ uint8_t srv_tick_lin(srv_t *s, int offhook, int16_t rx);
 /* n samples, with the same result as srv_tick_lin for each. In data mode,
  * when nothing is due between them, the modem takes up to 8 at once. */
 void srv_run_lin(srv_t *s, int offhook, const int16_t *rx, uint8_t *tx, int n);
+/* The two ports, for a client that joins both lines with multilink (RFC 1990).
+ * mac is the device's hardware address, by which such a client tells that
+ * both lines end here; NULL: not known. When the line that the connection
+ * began on goes and the other keeps it, swap is called: the owner lets the
+ * ports exchange their TUN devices and calls srv_swap_address. */
+void    srv_set_pair(srv_t *a, srv_t *b, const uint8_t mac[6], void (*swap)(void));
+void    srv_swap_address(srv_t *a, srv_t *b);
 /* An IP packet for the caller. 0 = queued; PPP_ERR_DOWN (nobody there),
  * PPP_ERR_SIZE, PPP_ERR_FULL (try again later). */
 int     srv_send_ip(srv_t *s, const uint8_t *pkt, size_t len);
