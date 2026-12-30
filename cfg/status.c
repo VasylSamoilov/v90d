@@ -1297,6 +1297,23 @@ static void lamp(sbuf_t *b, const char *cls, const char *name, const char *state
     sb_puts(b, "><i"); if (cls) { sb_puts(b, " class="); sb_puts(b, cls); }
     sb_puts(b, "></i>"); sb_puts(b, name); sb_puts(b, "</span>");
 }
+static void (*jacks_read)(st_jack_t j[2]);
+/* a network jack's lamp, lit with a link; after the link in words comes `more` */
+static void jack_lamp(sbuf_t *b, const st_jack_t *j, const char *name, const char *more)
+{
+    char state[72];
+    sbuf_t t;
+    sb_init(&t, state, sizeof state);
+    if (j->link <= 0) sb_puts(&t, j->link ? "link not known" : "no cable");
+    else if (!j->mbps) sb_puts(&t, "connected");
+    else {
+        sb_u64(&t, (uint64_t)j->mbps); sb_puts(&t, " Mbit/s ");
+        sb_puts(&t, j->full ? "full duplex" : "half duplex");
+    }
+    sb_puts(&t, more);
+    (void)sb_end(&t);
+    lamp(b, j->link > 0 ? "on" : NULL, name, state);
+}
 /* A port's lamp is lit as the box's own. The box's stays dark while the port
  * rings, hears a busy tone or has a fault: then the dot is marked, not lit. */
 static void port_lamp(sbuf_t *b, const status_t *s, const char *name)
@@ -1326,14 +1343,16 @@ static void glance(sbuf_t *b, const status_t *s, const char *name)
 static void side(sbuf_t *b)
 {
     const status_t *s = side_p[0];
+    st_jack_t jack[2] = { { -1, 0, 0 }, { -1, 0, 0 } };
     int i, n = side_p[1] ? 2 : 1;
+    if (jacks_read) jacks_read(jack);
     sb_puts(b, "<div class=lampbox role=\"group\" aria-label=\"The box's lamps\"><div class=label>");
     sb_puts(b, page_model ? page_model : "v90d");
     sb_puts(b, " FRONT PANEL</div><div class=lights>");
-    lamp(b, "on", "PWR", "On"); lamp(b, "on", "LAN", "On");
+    lamp(b, "on", "PWR", "On"); jack_lamp(b, &jack[0], "LAN", "");
     /* these two have a LAN and a WAN port */
     if (page_model && (strstr(page_model, "HT812") || strstr(page_model, "HT813")))
-        lamp(b, has_address ? "on" : NULL, "WAN", has_address ? "Has an IP address" : "No IP address");
+        jack_lamp(b, &jack[1], "WAN", !jack[1].link ? "" : has_address ? ", has an IP address" : ", no IP address");
     for (i = 0; i < n; i++) port_lamp(b, side_p[i], i ? "PH 2" : n == 2 ? "PH 1" : "PHONE");
     sb_puts(b, "</div></div><div class=label>At a glance</div><div class=meter>");
     for (i = 0; i < n; i++) glance(b, side_p[i], n == 1 ? "Line" : i ? "Line 2" : "Line 1");
@@ -1352,6 +1371,7 @@ void status_side(const status_t *port1, const status_t *port2)
 }
 void status_model(const char *model) { page_model = model; }
 void status_network(int address) { has_address = address; }
+void status_jacks(void (*read)(st_jack_t j[2])) { jacks_read = read; }
 int page_auto_reports, page_full_recording;
 static const char *diag_ports, *diag_upload;
 void status_diag(const char *ports, const char *upload) { diag_ports = ports; diag_upload = upload; }

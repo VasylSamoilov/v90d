@@ -2020,6 +2020,9 @@ static void test_call_source(void)
     status_side(NULL, NULL);
 }
 
+static st_jack_t jack_now[2];
+static void read_jacks(st_jack_t j[2]) { j[0] = jack_now[0]; j[1] = jack_now[1]; }
+
 /* The front panel on every page: each port's lamp in every state of its
  * line, on a box with one port and on one with two. */
 static void test_panel(void)
@@ -2067,10 +2070,31 @@ static void test_panel(void)
     CHECK(status_render_ports(two, 0, html, sizeof html) > 0 && has(html, ">LAN<") && !has(html, ">WAN<"));
     status_model("HT812");
     CHECK(status_render_ports(two, 0, html, sizeof html) > 0);
-    CHECK(has(html, "aria-label=\"LAN: On\"><i class=on></i>LAN<") && has(html, "aria-label=\"WAN: Has an IP address\"><i class=on></i>WAN<"));
-    status_network(0);
-    CHECK(status_render_ports(two, 0, html, sizeof html) > 0 && has(html, "aria-label=\"WAN: No IP address\"><i></i>WAN<"));
-    status_model(NULL); status_side(NULL, NULL);
+    /* nobody says anything about the jacks: dark, and said so */
+    CHECK(has(html, "aria-label=\"LAN: link not known\"><i></i>LAN<") && has(html, "aria-label=\"WAN: link not known, has an IP address\"><i></i>WAN<"));
+    /* the network jacks: each lamp follows its own link */
+    {
+        static const struct { st_jack_t j; const char *cls, *words; } n[] = {
+            { { 1, 1000, 1 }, " class=on", "1000 Mbit/s full duplex" }, { { 1, 100, 1 }, " class=on", "100 Mbit/s full duplex" },
+            { { 1, 100, 0 }, " class=on", "100 Mbit/s half duplex" }, { { 1, 10, 0 }, " class=on", "10 Mbit/s half duplex" },
+            { { 1, 0, 0 }, " class=on", "connected" }, { { 0, 0, 0 }, "", "no cable" }, { { -1, 0, 0 }, "", "link not known" }
+        };
+        const size_t last = sizeof n / sizeof n[0] - 1;
+        status_jacks(read_jacks);
+        for (i = 0; i <= last; i++) {
+            jack_now[0] = n[i].j; jack_now[1] = n[last - i].j;
+            status_network(i & 1);
+            CHECK(status_render_ports(two, 0, html, sizeof html) > 0);
+            snprintf(want, sizeof want, "title=\"LAN: %s\" aria-label=\"LAN: %s\"><i%s></i>LAN</span>", n[i].words, n[i].words, n[i].cls);
+            CHECK(has(html, want));
+            /* the address is not named without a cable */
+            snprintf(want, sizeof want, "aria-label=\"WAN: %s%s\"><i%s></i>WAN</span>", n[last - i].words,
+                     !n[last - i].j.link ? "" : i & 1 ? ", has an IP address" : ", no IP address", n[last - i].cls);
+            CHECK(has(html, want));
+        }
+        status_jacks(NULL);
+    }
+    status_network(0); status_model(NULL); status_side(NULL, NULL);
 }
 
 /* Status > Lines: the Hang up button of a line whose call can be ended

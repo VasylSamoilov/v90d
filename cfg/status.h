@@ -517,9 +517,15 @@ void status_side(const status_t *port1, const status_t *port2);
 /* the model the header and the lamps name ("HT802"), NULL = none; kept as
  * a pointer */
 void status_model(const char *model);
-/* the box has its address on the network: the WAN lamp of a model with two
- * network ports. 0 until told. */
+/* the box has its address on the network: said by the WAN lamp of a model
+ * with two network ports. 0 until told. */
 void status_network(int address);
+/* A network jack: link 1 = up, 0 = no cable, -1 = not known; with a link its
+ * speed in Mbit/s (0 = not known) and full duplex or not. */
+typedef struct { int link, mbps, full; } st_jack_t;
+/* reads the LAN jack into j[0] and the WAN jack into j[1], each time the
+ * lamps are written; NULL, the default: neither is known */
+void status_jacks(void (*read)(st_jack_t j[2]));
 /* says whether a received fax is still kept: its call then links to its log.
  * NULL, the default: no such links. */
 void status_faxes(int (*kept)(uint32_t id));

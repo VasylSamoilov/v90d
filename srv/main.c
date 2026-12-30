@@ -1283,6 +1283,20 @@ static void diag_wait(wake_t *w) { diagsvc_wait(all_onhook(), rec.seq, w); }
 static void fw_poll(uint32_t now) { (void)now; if (!fw_busy()) loop_changed = 1; }
 static void fw_wait(wake_t *w) { if (fw_job.pid > 0) wake_in(w, 500); }
 
+/* The network jacks for the lamps on the pages: looked at while a page is
+ * made, at most once a second. */
+static void jacks_read(st_jack_t j[2])
+{
+    static st_jack_t kept[2];
+    static uint32_t at;
+    static int have;
+    int i;
+    if (!have || loop_ms - at >= 1000u)
+        for (have = 1, at = loop_ms, i = 0; i < 2; i++)
+            kept[i].link = if_jack("/sys", lan_if, i ? "wan" : "lan", &kept[i].mbps, &kept[i].full);
+    memcpy(j, kept, sizeof kept);
+}
+
 /* The box's address on the network (DHCP may change it): the status page's
  * listener, NAS-IP-Address for RADIUS, the subnet that may use the serial
  * ports, and the network time, which starts when there is an address. The
@@ -1883,6 +1897,7 @@ int main(int argc, char **argv)
     settings_set_calling(callsvc_html);
     status_faxes(faxsvc_kept);
     status_time(ntpsvc_item);
+    status_jacks(jacks_read);
     httpd_on_ntp(&H, ntpsvc_text);
     {
         static const httpd_fw_t fw = { V90D_VERSION " (built " __DATE__ ")", fw_text, fw_take, fw_install, NULL };
