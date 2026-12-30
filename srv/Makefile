@@ -18,10 +18,10 @@ include ../libv90m.mk
 DAEMON_INC := -I. -I../tel -I../dce -I../cfg -I../ppp -I../term -I../fw/drv $(LIBV90M_INC)
 INC := -I. -I../tel -I../dce -I../dce/test -I../cfg -I../test -I../ppp -I../ppp/test -I../fw/drv $(LIBV90M_DEV_INC)
 PPP_SRC := $(addprefix ../ppp/,ppp_md5.c ppp_crypto.c ppp_hdlc.c ppp_fsm.c ppp_deflate.c ppp_mppc.c ppp_mppe.c ppp_vj.c ppp.c ppp_lcp.c ppp_auth.c ppp_ipcp.c ppp_ccp.c ppp_data.c)
-CFG_SRC := ../cfg/config.c ../cfg/status.c ../cfg/report.c ../cfg/rating.c ../cfg/sbuf.c ../cfg/pagetop.c ../cfg/wake.c
+CFG_SRC := ../cfg/config.c ../cfg/status.c ../cfg/report.c ../cfg/rating.c ../cfg/sbuf.c ../cfg/pagetop.c ../cfg/wake.c ../cfg/zone.c
 # everything portable that goes into the daemon
 # (the modem and V.42: libv90modem)
-CORE_SRC := srv.c faxstore.c faxcall.c faxlog.c linerep.c diagcap.c dialout.c callspec.c rfc2217.c console.c dclist.c dcnow.c upnp.c saturn.c stun.c bbs.c svc.c bbssig.c ed25519.c telnet.c bbsdial.c line.c ../tel/tel.c ../dce/dce.c $(PPP_SRC) $(CFG_SRC)
+CORE_SRC := srv.c ppptext.c faxstore.c faxcall.c faxlog.c linerep.c diagcap.c dialout.c callspec.c rfc2217.c console.c dclist.c dcnow.c upnp.c saturn.c stun.c bbs.c svc.c bbssig.c ed25519.c telnet.c bbsdial.c line.c ../tel/tel.c ../dce/dce.c $(PPP_SRC) $(CFG_SRC)
 # test side: the calling DCE and PPP client; the simulated line and caller
 # are in the library's dev archive (linked last, after the sources)
 SIM_SRC := ../dce/test/caller.c ../ppp/test/pppc.c $(LIBV90M_DEV)
@@ -55,14 +55,14 @@ $(OBJ_ARM)/_/%.o: ../%.c $(HDRS)
 	@mkdir -p $(@D)
 	$(ARM_CC) $(CFLAGS) $(INC) -c -o $@ $<
 
-DAEMON_SRC := main.c dialmark.c wideband.c ../fw/drv/rxband.c job.c faxsvc.c faxpost.c dcnowsvc.c logout.c diagjson.c diagsvc.c radius.c radsvc.c webtv.c satlink.c bbslink.c lfile.c termsvc.c dialsvc.c acts.c actsvc.c l2tp.c dnsrelay.c ra6.c xlat.c clat.c update.c netsvc.c tun.c nat.c ../cfg/httpd.c ../cfg/settings.c ../cfg/firmware.c ../cfg/vpn.c ../cfg/dcprof.c $(CORE_SRC) $(TERM_SRC)
+DAEMON_SRC := main.c dialmark.c wideband.c ../fw/drv/rxband.c job.c ntpsvc.c faxsvc.c faxpost.c dcnowsvc.c logout.c diagjson.c diagsvc.c radius.c radsvc.c webtv.c satlink.c bbslink.c lfile.c ppplog.c ppppage.c termsvc.c dialsvc.c acts.c actsvc.c l2tp.c dnsrelay.c ra6.c xlat.c clat.c update.c netsvc.c tun.c nat.c ../cfg/httpd.c ../cfg/settings.c ../cfg/firmware.c ../cfg/vpn.c ../cfg/dcprof.c $(CORE_SRC) $(TERM_SRC)
 # the firmware's version, shown on the pages: one place, fw/VERSION
 VERSION := $(shell cat ../fw/VERSION 2>/dev/null || echo dev)
 DAEMON_DEF := -DV90D_VERSION='"$(VERSION)"'
 NS_IN := test/ns_call.c tun.c $(filter-out $(call src2obj,$(OBJ),srv.c linerep.c dialout.c ../tel/tel.c ../dce/dce.c),$(CORE_OBJ)) $(SIM_OBJ)
 
-RIG_IN := ../rig/pppcall.c $(filter-out $(call src2obj,$(OBJ),srv.c faxcall.c faxlog.c linerep.c svc.c dialout.c ../tel/tel.c $(CFG_SRC)),$(CORE_OBJ)) $(SIM_OBJ)
-RIG_IN_ARM := ../rig/pppcall.c $(filter-out $(call src2obj,$(OBJ_ARM),srv.c faxcall.c faxlog.c linerep.c svc.c dialout.c ../tel/tel.c $(CFG_SRC)),$(CORE_OBJ_ARM)) $(SIM_OBJ_ARM)
+RIG_IN := ../rig/pppcall.c $(filter-out $(call src2obj,$(OBJ),srv.c faxcall.c faxlog.c linerep.c svc.c ppptext.c dialout.c ../tel/tel.c $(CFG_SRC)),$(CORE_OBJ)) $(SIM_OBJ)
+RIG_IN_ARM := ../rig/pppcall.c $(filter-out $(call src2obj,$(OBJ_ARM),srv.c faxcall.c faxlog.c linerep.c svc.c ppptext.c dialout.c ../tel/tel.c $(CFG_SRC)),$(CORE_OBJ_ARM)) $(SIM_OBJ_ARM)
 $(BUILD)/test_rig: test/test_rig.c $(RIG_IN) $(HDRS) ../rig/pppcall.h
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(INC) -I../rig -o $@ test/test_rig.c $(RIG_IN) $(LDLIBS)
@@ -234,7 +234,7 @@ test-ns: $(BUILD)/v90d-nstest $(BUILD)/ns_call test-ns-nat test-ns-upnp test-ns-
 	@rm -f $(BUILD)/ns_flash.bin
 	@$(MAKE) -s test-ns-pppd
 
-test: $(BUILD)/test_l2tp $(BUILD)/test_reports $(BUILD)/test_srv $(BUILD)/test_tickwork $(BUILD)/test_rig $(BUILD)/test_orig $(BUILD)/test_dialout $(BUILD)/test_rfc2217 $(BUILD)/test_update $(BUILD)/test_acts $(BUILD)/test_dnsrelay $(BUILD)/test_ra6 $(BUILD)/test_xlat $(BUILD)/test_webtv $(BUILD)/test_wideband $(BUILD)/test_radius $(BUILD)/test_radsvc $(DIAGSVC_TEST) $(BUILD)/test_logout $(BUILD)/test_job $(BUILD)/test_dcnowsvc $(BUILD)/test_tun $(BUILD)/test_nat $(BUILD)/test_dialsvc $(BUILD)/test_lfile $(BUILD)/test_netsvc $(BUILD)/test_satlink $(BUILD)/test_faxstore $(BUILD)/test_faxsvc $(BUILD)/test_faxpost $(BUILD)/test_faxdec $(BUILD)/test_fax $(BUILD)/test_dialmark
+test: $(BUILD)/test_l2tp $(BUILD)/test_reports $(BUILD)/test_srv $(BUILD)/test_tickwork $(BUILD)/test_rig $(BUILD)/test_orig $(BUILD)/test_dialout $(BUILD)/test_rfc2217 $(BUILD)/test_update $(BUILD)/test_acts $(BUILD)/test_dnsrelay $(BUILD)/test_ra6 $(BUILD)/test_xlat $(BUILD)/test_webtv $(BUILD)/test_wideband $(BUILD)/test_radius $(BUILD)/test_radsvc $(DIAGSVC_TEST) $(BUILD)/test_logout $(BUILD)/test_job $(BUILD)/test_ntpsvc $(BUILD)/test_dcnowsvc $(BUILD)/test_tun $(BUILD)/test_nat $(BUILD)/test_dialsvc $(BUILD)/test_ppplog $(BUILD)/test_ppppage $(BUILD)/test_lfile $(BUILD)/test_netsvc $(BUILD)/test_satlink $(BUILD)/test_faxstore $(BUILD)/test_faxsvc $(BUILD)/test_faxpost $(BUILD)/test_faxdec $(BUILD)/test_fax $(BUILD)/test_dialmark
 	./$(BUILD)/test_l2tp
 	./$(BUILD)/test_faxstore
 	./$(BUILD)/test_faxsvc
@@ -254,6 +254,7 @@ test: $(BUILD)/test_l2tp $(BUILD)/test_reports $(BUILD)/test_srv $(BUILD)/test_t
 	./$(BUILD)/test_update
 	./$(BUILD)/test_logout
 	./$(BUILD)/test_job
+	./$(BUILD)/test_ntpsvc
 	./$(BUILD)/test_dcnowsvc
 	./$(BUILD)/test_lfile
 	./$(BUILD)/test_netsvc
@@ -270,6 +271,8 @@ endif
 	./$(BUILD)/test_rfc2217
 	./$(BUILD)/test_dialout
 	./$(BUILD)/test_dialsvc
+	./$(BUILD)/test_ppplog
+	./$(BUILD)/test_ppppage
 	./$(BUILD)/test_radius
 	./$(BUILD)/test_radsvc
 # the same tests under AddressSanitizer and UndefinedBehaviorSanitizer, in a
@@ -282,7 +285,7 @@ ASAN_FLAGS ?= -fsanitize=address,undefined -fno-omit-frame-pointer -O1 -g -Wno-e
 test-asan:
 	@UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 $(MAKE) BUILD=build-asan CFLAGS="$(CFLAGS) $(ASAN_FLAGS)" test
 
-test-arm: $(BUILD)/arm_test_l2tp $(BUILD)/arm_test_srv $(BUILD)/arm_test_tickwork $(BUILD)/arm_test_rig $(BUILD)/arm_test_orig $(BUILD)/arm_test_dialout $(BUILD)/arm_test_rfc2217 $(BUILD)/arm_test_update $(BUILD)/arm_test_acts $(BUILD)/arm_test_dnsrelay $(BUILD)/arm_test_ra6 $(BUILD)/arm_test_xlat $(BUILD)/arm_test_webtv $(BUILD)/arm_test_wideband $(BUILD)/arm_test_radius $(BUILD)/arm_test_radsvc $(BUILD)/arm_test_logout $(BUILD)/arm_test_job $(BUILD)/arm_test_dcnowsvc $(BUILD)/arm_test_tun $(BUILD)/arm_test_nat $(BUILD)/arm_test_dialsvc $(BUILD)/arm_test_lfile $(BUILD)/arm_test_netsvc $(BUILD)/arm_test_satlink $(BUILD)/arm_test_faxstore $(BUILD)/arm_test_faxsvc $(BUILD)/arm_test_fax
+test-arm: $(BUILD)/arm_test_l2tp $(BUILD)/arm_test_srv $(BUILD)/arm_test_tickwork $(BUILD)/arm_test_rig $(BUILD)/arm_test_orig $(BUILD)/arm_test_dialout $(BUILD)/arm_test_rfc2217 $(BUILD)/arm_test_update $(BUILD)/arm_test_acts $(BUILD)/arm_test_dnsrelay $(BUILD)/arm_test_ra6 $(BUILD)/arm_test_xlat $(BUILD)/arm_test_webtv $(BUILD)/arm_test_wideband $(BUILD)/arm_test_radius $(BUILD)/arm_test_radsvc $(BUILD)/arm_test_logout $(BUILD)/arm_test_job $(BUILD)/arm_test_ntpsvc $(BUILD)/arm_test_dcnowsvc $(BUILD)/arm_test_tun $(BUILD)/arm_test_nat $(BUILD)/arm_test_dialsvc $(BUILD)/arm_test_ppplog $(BUILD)/arm_test_ppppage $(BUILD)/arm_test_lfile $(BUILD)/arm_test_netsvc $(BUILD)/arm_test_satlink $(BUILD)/arm_test_faxstore $(BUILD)/arm_test_faxsvc $(BUILD)/arm_test_fax
 	$(QEMU) ./$(BUILD)/arm_test_l2tp
 	$(QEMU) ./$(BUILD)/arm_test_faxstore
 	$(QEMU) ./$(BUILD)/arm_test_faxsvc
@@ -298,6 +301,7 @@ test-arm: $(BUILD)/arm_test_l2tp $(BUILD)/arm_test_srv $(BUILD)/arm_test_tickwor
 	$(QEMU) ./$(BUILD)/arm_test_update
 	$(QEMU) ./$(BUILD)/arm_test_logout
 	$(QEMU) ./$(BUILD)/arm_test_job
+	$(QEMU) ./$(BUILD)/arm_test_ntpsvc
 	$(QEMU) ./$(BUILD)/arm_test_dcnowsvc
 	$(QEMU) ./$(BUILD)/arm_test_lfile
 	$(QEMU) ./$(BUILD)/arm_test_netsvc
@@ -309,6 +313,8 @@ test-arm: $(BUILD)/arm_test_l2tp $(BUILD)/arm_test_srv $(BUILD)/arm_test_tickwor
 	$(QEMU) ./$(BUILD)/arm_test_rfc2217
 	$(QEMU) ./$(BUILD)/arm_test_dialout
 	$(QEMU) ./$(BUILD)/arm_test_dialsvc
+	$(QEMU) ./$(BUILD)/arm_test_ppplog
+	$(QEMU) ./$(BUILD)/arm_test_ppppage
 	$(QEMU) ./$(BUILD)/arm_test_radius
 	$(QEMU) ./$(BUILD)/arm_test_radsvc
 $(BUILD)/test_dialout: test/test_dialout.c $(CORE_OBJ) $(SIM_OBJ) $(HDRS)
@@ -324,6 +330,20 @@ $(BUILD)/test_dialsvc: test/test_dialsvc.c dialsvc.c $(CORE_OBJ) $(SIM_OBJ) $(HD
 $(BUILD)/arm_test_dialsvc: test/test_dialsvc.c dialsvc.c $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(HDRS)
 	@mkdir -p $(BUILD)
 	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_dialsvc.c dialsvc.c $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(LDLIBS)
+# the PPP log's store and text
+$(BUILD)/test_ppplog: test/test_ppplog.c ppplog.c ppptext.c ../cfg/sbuf.c $(HDRS)
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) $(INC) -o $@ test/test_ppplog.c ppptext.c ../cfg/sbuf.c $(LDLIBS)
+$(BUILD)/arm_test_ppplog: test/test_ppplog.c ppplog.c ppptext.c ../cfg/sbuf.c $(HDRS)
+	@mkdir -p $(BUILD)
+	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_ppplog.c ppptext.c ../cfg/sbuf.c $(LDLIBS)
+# the PPP pages
+$(BUILD)/test_ppppage: test/test_ppppage.c ppppage.c ppplog.c $(CORE_OBJ) $(SIM_OBJ) $(HDRS)
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) $(INC) -o $@ test/test_ppppage.c $(CORE_OBJ) $(SIM_OBJ) $(LDLIBS)
+$(BUILD)/arm_test_ppppage: test/test_ppppage.c ppppage.c ppplog.c $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(HDRS)
+	@mkdir -p $(BUILD)
+	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_ppppage.c $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(LDLIBS)
 # the network services and the match server's side, their programs stood in
 # for (each test includes its .c and looks at its state)
 NETSVC_SRC := nat.c job.c tun.c webtv.c ../cfg/vpn.c
@@ -392,7 +412,7 @@ $(BUILD)/arm_test_xlat: test/test_xlat.c xlat.c xlat.h bbsdial.c bbsdial.h | $(B
 # test_reports has flags of its own (the daemon's includes, its version,
 # sections): its objects are in a directory of their own, compiled with them.
 OBJ_REP   := $(BUILD)/obj-reports
-REP_SRC   := test/test_reports.c job.c logout.c srv.c faxstore.c faxcall.c faxlog.c faxsvc.c faxpost.c linerep.c diagjson.c diagcap.c diagsvc.c callspec.c dcnowsvc.c ../cfg/httpd.c ../cfg/dcprof.c $(CFG_SRC) ../dce/dce.c
+REP_SRC   := test/test_reports.c job.c logout.c srv.c ppptext.c faxstore.c faxcall.c faxlog.c faxsvc.c faxpost.c linerep.c diagjson.c diagcap.c diagsvc.c callspec.c dcnowsvc.c ../cfg/httpd.c ../cfg/dcprof.c $(CFG_SRC) ../dce/dce.c
 REP_OBJ   := $(call src2obj,$(OBJ_REP),$(REP_SRC))
 REP_FLAGS := $(CFLAGS) $(DAEMON_INC) -I$(BUILD)/synthetic -I$(BUILD) $(DAEMON_DEF) -ffunction-sections -fdata-sections
 REP_DEPS  := main.c logout.h $(HDRS) $(BUILD)/build_epoch.h $(PAGE_GZ) $(BUILD)/synthetic/diagtoken.h
@@ -414,7 +434,15 @@ $(BUILD)/test_reports: $(REP_OBJ) $(LIBV90M_A)
 	$(CC) $(REP_FLAGS) -Wl,--gc-sections -o $@ $(REP_OBJ) $(LIBV90M_A) $(LDLIBS)
 
 $(BUILD)/test_diagsvc: test/test_diagsvc.c diagsvc.c diagsvc.h job.c ../cfg/config.c ../cfg/sbuf.c $(HDRS) $(BUILD)/v90capup $(BUILD)/v90capup-late $(BUILD)/capup_roots.h $(MB_HOST)/.built $(wildcard test/tls/*.pem)
-	$(CC) $(CFLAGS) $(INC) $(TLS_HOST) $(TEST_FLOOR) -o $@ test/test_diagsvc.c diagsvc.c job.c ../cfg/config.c ../cfg/sbuf.c ../cfg/wake.c $(TLS_HOST_LD) $(LDLIBS)
+	$(CC) $(CFLAGS) $(INC) $(TLS_HOST) $(TEST_FLOOR) -o $@ test/test_diagsvc.c diagsvc.c job.c ../cfg/config.c ../cfg/sbuf.c ../cfg/wake.c ../cfg/zone.c $(TLS_HOST_LD) $(LDLIBS)
+# the network time, with a script in ntpd's place
+NTP_WITH := job.c ../cfg/config.c ../cfg/sbuf.c ../cfg/zone.c ../cfg/wake.c
+$(BUILD)/test_ntpsvc: test/test_ntpsvc.c ntpsvc.c ntpsvc.h $(NTP_WITH) $(HDRS)
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) $(INC) -o $@ test/test_ntpsvc.c $(NTP_WITH) $(LDLIBS)
+$(BUILD)/arm_test_ntpsvc: test/test_ntpsvc.c ntpsvc.c ntpsvc.h $(NTP_WITH) $(HDRS)
+	@mkdir -p $(BUILD)
+	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_ntpsvc.c $(NTP_WITH) $(LDLIBS)
 $(BUILD)/test_logout: test/test_logout.c logout.c logout.h | $(BUILD)
 	$(CC) $(CFLAGS) $(INC) -o $@ test/test_logout.c logout.c $(LDLIBS)
 $(BUILD)/arm_test_logout: test/test_logout.c logout.c logout.h | $(BUILD)

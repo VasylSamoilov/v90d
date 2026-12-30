@@ -6,6 +6,7 @@
 #include "status.h"
 #include "report.h"
 #include "rating.h"
+#include "zone.h"
 
 #define IP(a, b, c, d) (((uint32_t)(a) << 24) | ((uint32_t)(b) << 16) | ((uint32_t)(c) << 8) | (uint32_t)(d))
 
@@ -200,7 +201,7 @@ static void test_idle(void)
     CHECK(has(html, "<nav class=\"tb\"><a class=\"sel\" href=\"/\">Status</a><a href=\"/services\">Dialplan</a><a href=\"/line\">Phone Lines</a>"
                     "<a href=\"/modem\">Modem</a><a href=\"/users\">Users</a><a href=\"/profiles\">Services</a>"
                     "<a href=\"/network\">Administration</a></nav>"));
-    CHECK(has(html, "href=\"/\">Lines</a><a href=\"/calls\">Call Log</a><a href=\"/fax\">Fax</a><a href=\"/syslog\">System Log</a>"));
+    CHECK(has(html, "href=\"/\">Lines</a><a href=\"/calls\">Call Log</a><a href=\"/ppp/status\">PPP</a><a href=\"/fax\">Fax</a><a href=\"/syslog\">System Log</a>"));
 
     CHECK(has(html, "<title>V.9x-OS status</title>"));
     CHECK(has(html, "<div class=name>" PAGE_LOGO "<div><strong>V.9x-OS</strong><small>Dial-up Access Server &middot; v90d</small></div>"));
@@ -212,6 +213,7 @@ static void test_idle(void)
     CHECK(!has(html, "\xe2\x80\x94"));
 }
 
+static void a_time(sbuf_t *b) { sb_puts(b, "Not set<br>x"); }
 static void test_values(void)
 {
     status_t s;
@@ -345,6 +347,7 @@ static void test_values(void)
     CHECK(has(html, "Peer name</th><td>alice"));
     CHECK(has(html, "Peer address</th><td>10.64.64.2"));
     CHECK(has(html, "<tr><th>Up time</th><td>2 days, 03:04:05</td></tr>"));
+    CHECK(!has(html, "<th>Time</th>"));
     CHECK(has(html, "<td>V.90</td>"));
     CHECK(has(html, "<span id=v-up>31200 bit/s</span>"));
     CHECK(has(html, "<span id=v-rtd>12 ms</span>"));
@@ -356,6 +359,12 @@ static void test_values(void)
     CHECK(has(html, "<td>10.64.64.1</td>"));
     CHECK(has(html, "<td>123456789012</td>"));
     CHECK(has(html, "<td>18446744073709551615</td>"));
+
+    /* the time, by whoever knows it */
+    status_time(a_time);
+    CHECK(status_render_html(&s, html, sizeof html) > 0);
+    CHECK(has(html, "<tr><th>Time</th><td>Not set<br>x</td></tr>"));
+    status_time(NULL);
 
     /* fixed-point corners */
     s.rx_level_x10 = -5; s.snr_x10 = 0;
@@ -600,6 +609,14 @@ static void test_calls(void)
     CHECK(has(html, "<td>2023-11-15 04:53:20</td><td>1</td><td title=\"Dialed: 5551234, answered, 40024 / 30024 bit/s\">V.90</td><td>1:57:04</td><td>caller hung up</td>"));
 
     CHECK(!has(html, "<td>30004</td>"));
+
+    /* with a time zone the page has its time, the JSON UTC */
+    zone_set("CET-1CEST,M3.5.0,M10.5.0/3");
+    CHECK(calls_html(&s) > 0);
+    CHECK(has(html, "<th>Start (local)</th>") && has(html, "<td>2023-11-15 05:53:20</td>"));
+    CHECK(status_render_json(&s, json, sizeof json) > 0);
+    CHECK(has(json, "\"start\":\"2023-11-15T04:53:20Z\",\"start_unix\":1700024000,"));
+    zone_set("");
 
     /* the dashboard has no table of calls any more: they are on /calls */
     CHECK(status_render_html(&s, html, sizeof html) > 0);
@@ -850,6 +867,8 @@ static unsigned count_of(const char *hay, const char *needle)
     return n;
 }
 
+static int every_ppp_log(int port, uint32_t number) { (void)port; (void)number; return 1; }
+
 /* the page of the last calls of both ports together */
 static void test_history(void)
 {
@@ -925,20 +944,23 @@ static void test_history(void)
             s->calls[k] = c;
         }
     }
+    status_ppp_logs(every_ppp_log);
     n = status_render_calls(both, html, sizeof html);
-    CHECK(n > 0 && n < STATUS_HTML_MAX);
+    CHECK(n > 0 && n < STATUS_HTML_MAX && has(html, "/ppp/log?port=1&amp;call="));
     printf("  largest call history: %d octets of %d\n", n, STATUS_HTML_MAX);
     CHECK_EQ_I(status_render_calls(both, html, 2000), -1);
+    status_ppp_logs(NULL);
 }
 
 /* a fax call links to its fax's log, for as long as that fax is kept */
 static uint32_t kept_fax;
 static int is_kept(uint32_t id) { return id == kept_fax; }
+static int only_1_1(int port, uint32_t number) { return port == 1 && number == 1; }
 static void test_fax_link(void)
 {
     static const char link[] = "<a href=\"/fax/log?id=7\" data-pop>";
     static status_t p1;
-    const status_t *one[STATUS_PORTS] = { &p1, NULL, NULL };
+    const status_t *one[STATUS_PORTS] = { &p1, NULL, NULL }, *two[STATUS_PORTS] = { &p1, &p1, NULL };
     st_call_t c;
     memset(&c, 0, sizeof c); memset(&p1, 0, sizeof p1);
     c.start_time = 1; c.modulation = ST_MOD_FAX; c.up_bps = 9600; c.tel_result = ST_TEL_ANSWERED; c.end = ST_END_CALLER_HANGUP;
@@ -954,6 +976,12 @@ static void test_fax_link(void)
     CHECK(status_render_calls(one, html, sizeof html) > 0 && !has(html, "/fax/log"));
     CHECK(status_render_html(&p1, html, sizeof html) > 0 && !has(html, "/fax/log"));
     status_faxes(NULL);
+    /* a call with a PPP log links to it */
+    CHECK(!has(html, "/ppp/log"));
+    status_ppp_logs(only_1_1);
+    CHECK(status_render_calls(one, html, sizeof html) > 0 && has(html, " &middot; <a href=\"/ppp/log?port=1&amp;call=1\">PPP</a>"));
+    CHECK(status_render_calls(two, html, sizeof html) > 0 && !has(html, "/ppp/log?port=2"));
+    status_ppp_logs(NULL);
 }
 
 /* a call whose log is as full as it can be */

@@ -142,7 +142,7 @@ static size_t trace_shown(unsigned proto, const uint8_t *d, size_t n)
             unsigned rp = (unsigned)d[4] << 8 | d[5];
             keep = 6 + (rp >= 0x8000 ? trace_shown(rp, d + 6, n - 6) : 0);
         } else if (d[0] >= LCP_ECHO_REQ && d[0] <= LCP_TIME_LEFT) {
-            keep = 4 + 4;                       /* the magic number */
+            keep = ppp_ident_version(d, n) ? n : 4 + 4;     /* the magic number */
         } else if ((d[0] == PPP_TERM_REQ || d[0] == PPP_TERM_ACK) && n == 16 &&
                    memcmp(d + 8, mark, 4) == 0) {
             keep = n;                           /* magic number, this mark, error number */
@@ -396,6 +396,8 @@ int negotiate(ppp_t *p, ppp_fsm_t *f, judge_fn judge,
 
 void network_start(ppp_t *p)
 {
+    if (p->cfg.mppe_off || !mppe_allowed(p))
+        p->mppe_have = 0;       /* as if the login had given no keys */
     if (mppe_need(p) && !p->mppe_have) {
         /* encryption required, but the login gave no MPPE keys (it was not
          * MS-CHAPv2): nothing could ever be carried, so do not open IPCP */
@@ -825,4 +827,6 @@ void ppp_get_status(const ppp_t *p, ppp_status_t *st)
     st->counters.rx_runts = p->rx.runts;
     st->counters.rx_overlong = p->rx.overlong;
     st->counters.rx_aborts = p->rx.aborts;
+    st->counters.tx_again = (uint32_t)p->lcp.again + p->ipcp.again + p->ccp.again;
+    st->counters.rx_again = (uint32_t)p->lcp.peer_again + p->ipcp.peer_again + p->ccp.peer_again;
 }

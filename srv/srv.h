@@ -93,6 +93,7 @@ typedef struct srv {
     int        episode;         /* the line is off hook and not yet in the history */
     int        hangup_sent;
     int        operator_end;    /* this call was ended from the web page (srv_operator_hangup) */
+    int        operator_ended;  /* the same for the last call that was over, kept until the next one is */
     tel_state  last_tel;
     int        sub;             /* samples into the current second */
     int64_t    rx_pow, rx_pow_last;    /* received power: sum of squares this second, mean of the last */
@@ -129,6 +130,8 @@ typedef struct srv {
     /* srv_set_login_check: a login handed to the owner first (RADIUS) */
     int      (*login_fn)(void *ctx, struct srv *s, const ppp_login_t *l);
     void      *login_ctx;
+    void     (*mtu_fn)(void *ctx);          /* srv_set_mtu_fn */
+    void      *mtu_ctx;
     uint8_t    pkt[1500];
     /* octets cleared or initialised in the last srv_tick: the call object,
      * the start-up picture (the tests' measure of a sample's work) */
@@ -337,8 +340,10 @@ void        srv_stop_mods(int modulation, int conn, const dce_stop_t *k, st_mod_
 int     srv_tun_mtu(const cfg_t *c);
 /* The MTU for the call there is: srv_tun_mtu's, or less when the client's
  * MRU is smaller, less MPPE's 4 octets in the same way. srv_tun_mtu's while
- * no call carries IP. */
+ * no call is that far. fn is called when it may have changed: LCP has agreed
+ * the MRU or is negotiated again, or the call has ended. */
 int     srv_call_mtu(const srv_t *s);
+void    srv_set_mtu_fn(srv_t *s, void (*fn)(void *ctx), void *ctx);
 /* the packet sizes of a call for its log: each side's MRU, the TCP SYNs
  * clamped to fit (ppp_mss_clamp) and the packets too big for the caller;
  * "" (0) when both took 1500 and nothing was clamped or dropped */

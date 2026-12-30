@@ -28,7 +28,7 @@ the stock firmware stays in the box, one click away.
   Van Jacobson TCP/IP header compression (RFC 1144: Windows' "Use IP
   header compression", classic Mac OS, BinModem), which makes typing in a
   remote session much quicker at modem speeds;
-  MPPE encryption for any caller that asks for it, with no setting (MS-CHAPv2
+  MPPE encryption for a client that asks for it, or required of all (MS-CHAPv2
   is offered first; 128-bit keys, or 40/56-bit for Windows 9x/ME without
   the 128-bit upgrade), compressed first when the caller asks for both, NAT to the
   network on the Ethernet port, DNS handed to the
@@ -411,6 +411,22 @@ names itself `v90d` (NAS-Identifier) and sends its LAN address, the port
 (NAS-Port 1 or 2, Async), Service-Type Framed-User, Framed-Protocol PPP and
 the number dialled (Called-Station-Id). A WebTV box's built-in login is
 never sent.
+
+An accept can limit the call: its length (Session-Timeout), the time without
+traffic (Idle-Timeout) and the user's calls at a time (Port-Limit). An
+address for the client (Framed-IP-Address) must be the one the port gives its
+client; any other counts as a reject, and the log says so.
+
+**Accounting** (RFC 2866) is a switch of its own on the same page, off until
+you turn it on, with its own port (1813). Each client's call is then reported
+when its IP comes up and when it ends, with the user, the address, the length,
+the octets and packets each way and the reason for the end; and in between as
+often as the RADIUS server asks for the user (Acct-Interim-Interval) or as the
+page says. The Class of the accept goes back unchanged. Session names
+(Acct-Session-Id) begin with 64 random bits drawn at each start of the
+daemon, so they do not repeat after a restart. A report without an answer is
+sent again for several minutes and then given up, with a line in the log;
+calls never wait for it.
 
 The daemon's log has a line for each login that went to the server, such as
 `login "alice" (PAP): RADIUS rejected, local list accepted`, and each call's

@@ -230,6 +230,7 @@ typedef struct {
     uint32_t our_ip;           /* announced in our IPCP request */
     uint32_t peer_ip;          /* assigned to the peer; 0 accepts what it asks */
     uint32_t dns1, dns2;       /* RFC 1877 answers; 0 rejects the option */
+    uint32_t wins1, wins2;     /* the same for its NetBIOS name servers (WINS) */
 
     /* --- link --- */
     uint16_t mru;              /* our MRU, 0 or 1500 = default (not sent) */
@@ -264,6 +265,10 @@ typedef struct {
                                   (a Windows client on a modem). Default off.
                                   A login checked elsewhere can require MPPE
                                   for its caller alone (ppp_login_keys_t). */
+    uint8_t  mppe_off;         /* nonzero: no MPPE, whoever asks */
+    uint8_t  mppe_lens;        /* the key lengths allowed, PPP_MPPE_LEN_*;
+                                  0 = all three. A client that asks for none
+                                  of them counts as one that did not ask */
     uint8_t  comp_no_rx;       /* nonzero: compress what we send only; ask
                                   the peer for nothing */
     uint8_t  deflate_wbits;    /* Deflate window we ask the peer to use
@@ -306,7 +311,8 @@ typedef struct {
      * challenge answer is given, the content comes only with packets known
      * to hold none: the options and callback fields of LCP, IPCP, CCP and
      * CBCP, the magic number of LCP's Echo-Request to Time-Remaining (not
-     * the text after it), the error number some Terminate-Requests carry,
+     * the text after it, but for a version: ppp_ident_version), the error
+     * number some Terminate-Requests carry,
      * and the header of a packet that a reject repeats. Every other packet
      * or protocol, PAP and CHAP too, gives its 4-octet header alone.
      * Received packets are traced as they arrive, before they are judged
@@ -319,6 +325,18 @@ typedef struct {
     uint8_t  no_vj;
 } ppp_config_t;
 #define PPP_TRACE_MAX 64
+/* 1: the n octets are an LCP Identification (RFC 1570 1.1) whose text is
+ * "MSRASV" with digits and dots, the version of the client's system, and
+ * nothing else */
+static inline int ppp_ident_version(const uint8_t *pkt, size_t n)
+{
+    static const uint8_t mark[] = { 'M', 'S', 'R', 'A', 'S', 'V' };
+    size_t i;
+    if (n < 15 || pkt[0] != 12 || ((size_t)pkt[2] << 8 | pkt[3]) != n) return 0;
+    for (i = 8; i < n; i++)
+        if (i < 14 ? pkt[i] != mark[i - 8] : (pkt[i] < '0' || pkt[i] > '9') && pkt[i] != '.') return 0;
+    return 1;
+}
 
 typedef struct {
     uint32_t rx_frames;        /* good frames */
@@ -382,6 +400,12 @@ typedef struct {
     uint32_t vj_rx_comp, vj_rx_uncomp;  /* received and rebuilt */
     uint32_t vj_errors;                 /* received and dropped: tossed after a lost
                                            frame, or malformed */
+    uint32_t echo_tx, echo_rx;          /* LCP echoes: ours sent, and answered */
+    uint32_t echo_ms;                   /* what the last answer took */
+    uint32_t echo_peer;                 /* the peer's */
+    uint32_t tx_again, rx_again;        /* requests sent again without an answer, and the
+                                           peer's Configure-Requests that came again */
+    uint32_t ip_up_ms;                  /* ppp_init to the first time IP was up, 0 = not yet */
 } ppp_counters_t;
 #define PPP_MPPE_SEEN_REQ 1u
 #define PPP_MPPE_SEEN_NAK 2u
@@ -432,6 +456,7 @@ typedef struct ppp {
     /* keepalive */
     uint32_t echo_timer;
     uint8_t  echo_pending;
+    uint8_t  echo_id, echo_open;   /* our last Echo-Request; 1 while its answer has not come */
 
     /* authentication */
     uint8_t  auth_proto;       /* PPP_AUTH_* in force */
