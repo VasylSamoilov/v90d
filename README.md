@@ -269,9 +269,10 @@ HT802 with two line chips. The OBi200 does not ring yet, and has no page and no
 settings for it.
 
 What a line rings with is its own, under Phone Lines > Line Settings: the
-standby voltage, the rhythm and the caller ID. The line's region, North America
-or Europe, gives the defaults: 2 s of ringing in 6 s and caller ID as Bell 202
-with number and name, or 1 s in 5 s and ETSI data.
+standby voltage, the rhythm, the ring frequency and the caller ID. The line's
+region, North America or Europe, gives the defaults: 2 s of ringing in 6 s and
+caller ID as Bell 202 with number and name, or 1 s in 5 s and ETSI data. The
+ring frequency is 20 Hz in both, and can be set to 25 Hz.
 
 **Caller ID** is sent after the first ring: as Bell 202, a single data message
 (number) or a multiple one (number and name), or as V.23 to ETSI EN 300 659-1

@@ -335,13 +335,13 @@ static void test_volts(void)
     static const char *const name[] = { "ring", "ring2", "standby", "standby2" };
     char dir[] = "/tmp/v90volts.XXXXXX", path[200]; const char *was = line_driver_dir; int i;
     CHECK(mkdtemp(dir) != NULL); line_driver_dir = dir;
-    CHECK_EQ_I(line_set_ring(0), ENOENT);     /* no device */
+    CHECK_EQ_I(line_set_ring(0, 20), ENOENT); /* no device */
     snprintf(path, sizeof path, "%s/5f00000.line", dir); CHECK_EQ_I(mkdir(path, 0700), 0);
-    CHECK_EQ_I(line_set_ring(0), ENOENT);     /* a driver without the attribute */
+    CHECK_EQ_I(line_set_ring(0, 25), ENOENT); /* a driver without the attribute */
     for (i = 0; i < 4; i++) { FILE *f; snprintf(path, sizeof path, "%s/5f00000.line/%s", dir, name[i]); f = fopen(path, "w"); CHECK(f != NULL); if (f) fclose(f); }
-    CHECK_EQ_I(line_set_ring(0), 0); CHECK_EQ_I(line_set_ring(1), 0);
+    CHECK_EQ_I(line_set_ring(0, 20), 0); CHECK_EQ_I(line_set_ring(1, 25), 0);
     CHECK_EQ_I(line_set_standby_v(0, 48), 0); CHECK_EQ_I(line_set_standby_v(1, 30), 0);
-    attr_is(dir, "ring", "1\n"); attr_is(dir, "ring2", "1\n"); attr_is(dir, "standby", "48\n"); attr_is(dir, "standby2", "30\n");
+    attr_is(dir, "ring", "20\n"); attr_is(dir, "ring2", "25\n"); attr_is(dir, "standby", "48\n"); attr_is(dir, "standby2", "30\n");
     for (i = 0; i < 4; i++) { snprintf(path, sizeof path, "%s/5f00000.line/%s", dir, name[i]); CHECK_EQ_I(unlink(path), 0); }
     snprintf(path, sizeof path, "%s/5f00000.line", dir); CHECK_EQ_I(rmdir(path), 0); CHECK_EQ_I(rmdir(dir), 0);
     line_driver_dir = "/nonexistent"; CHECK_EQ_I(line_set_standby_v(0, 48), ENOENT);

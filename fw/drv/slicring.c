@@ -23,31 +23,39 @@ enum { LF_OPEN = 0, LF_ACTIVE = 1, LF_ONHOOK = 2, LF_RINGING = 4 };
 
 /* volts of peak, effective and battery; ring trip */
 static const slic_ring_set sets[] = {
-    { SLIC_FAM_3226X, 2, 0x0019EFF5, 0x05113219, 0x0045CD65, 0x0039F240, LIMIT_86V },   /* 67.2, 47.5, 79.2; 32 mA */
-    { SLIC_FAM_3226X, 1, 0x001AD989, 0x0537E974, 0x004D8EE2, 0x00534C3C, LIMIT_86V },   /* 69.5, 49.2, 81.5; 46 mA */
-    { SLIC_FAM_3217X, 2, 0x001AFD79, 0x053DDE47, 0x004D8EE2, 0x00534C3C, LIMIT_128V },  /* 69.9, 49.4, 81.9; 46 mA */
-    { SLIC_FAM_3217X, 1, 0x001C9ABA, 0x05825DC0, 0x004D8EE2, 0x00534C3C, LIMIT_128V },  /* 74.1, 52.4, 86.1; 46 mA */
+    { SLIC_FAM_3226X, 2, 20, 0x0019EFF5, 0x05113219, 0x0045CD65, 0x0039F240, LIMIT_86V },   /* 67.2, 47.5, 79.2; 32 mA */
+    { SLIC_FAM_3226X, 2, 25, 0x002073B5, 0x0511686B, 0x0045CD65, 0x0039F240, LIMIT_86V },   /* 67.2, 47.5, 79.2; 32 mA */
+    { SLIC_FAM_3226X, 1, 20, 0x001AD989, 0x0537E974, 0x004D8EE2, 0x00534C3C, LIMIT_86V },   /* 69.5, 49.2, 81.5; 46 mA */
+    { SLIC_FAM_3226X, 1, 25, 0x002198F8, 0x053843FD, 0x004D8EE2, 0x00534C3C, LIMIT_86V },   /* 69.6, 49.2, 81.6; 46 mA */
+    { SLIC_FAM_3217X, 2, 20, 0x001AFD79, 0x053DDE47, 0x004D8EE2, 0x00534C3C, LIMIT_128V },  /* 69.9, 49.4, 81.9; 46 mA */
+    { SLIC_FAM_3217X, 2, 25, 0x0021C615, 0x053E3E62, 0x004D8EE2, 0x0044CFAC, LIMIT_128V },  /* 69.9, 49.5, 81.9; 38 mA */
+    { SLIC_FAM_3217X, 1, 20, 0x001C9ABA, 0x05825DC0, 0x004D8EE2, 0x00534C3C, LIMIT_128V },  /* 74.1, 52.4, 86.1; 46 mA */
+    { SLIC_FAM_3217X, 1, 25, 0x0023CCED, 0x0582FDEE, 0x004D8EE2, 0x0044CFAC, LIMIT_128V },  /* 74.1, 52.4, 86.1; 38 mA */
 };
 
-const slic_ring_set *slic_ring_board(int family, int lines)
+const slic_ring_set *slic_ring_board(int family, int lines, int hz)
 {
     unsigned i;
     for (i = 0; i < sizeof sets / sizeof sets[0]; i++)
-        if (sets[i].family == family && sets[i].lines == lines) return &sets[i];
+        if (sets[i].family == family && sets[i].lines == lines && sets[i].hz == hz) return &sets[i];
     return 0;
 }
 
 static const struct { uint16_t addr; uint32_t val; } preset[] = {
-    { 755, 0x00050000 },        /* RTPER: ring trip averaging */
-    { 844, 0x07EFE000 },        /* RINGFR: 20 Hz */
     { 846, 0 }, { 843, 0 },     /* RINGPHAS, RINGOF: no DC offset */
     { 637, 0x15E5200E },        /* SLOPE_RING: 100 ohms */
     { 847, 0x0FFFFFFF },        /* RTDCTH: DC ring trip not used */
-    { 850, 0x00006000 }, { 849, 0x00006000 },   /* RTACDB, RTDCDB: 75 ms */
     { 753, 0x00C49BA0 }, { 896, 0 },            /* VOV_RING_BAT 12 V, VOV_RING_GND */
     { 920, 0x01893740 },        /* VBAT_TRACK_MIN_RNG */
     { 483, 0x003126E8 },        /* DELTA_VCM */
     { 1560, 0 },                /* DCDC_RNGTYPE: 0, a fixed battery while ringing (VBATR_EXPECT) */
+};
+/* by the frequency, at 20 and at 25 Hz */
+static const struct { uint16_t addr; uint32_t val[2]; } by_hz[] = {
+    { 844, { 0x07EFE000, 0x07E6C000 } },    /* RINGFR */
+    { 755, { 0x00050000, 0x00040000 } },    /* RTPER: ring trip averaging */
+    { 850, { 0x00006000, 0x00008000 } },    /* RTACDB, RTDCDB: 75 and 100 ms */
+    { 849, { 0x00006000, 0x00008000 } },
 };
 
 static int state(const ps_bus *b) { return ps_rd(b, PS_LINEFEED) & 0x07; }
@@ -67,6 +75,8 @@ int slic_ring_setup(const ps_bus *b, const slic_ring_set *set)
     if (limit > set->limit || set->bat / BAT_PER_V >= LIMIT_V(limit)) return SLIC_E_RING;
     for (i = 0; i < sizeof preset / sizeof preset[0]; i++)
         if (ps_ram_wr(b, preset[i].addr, preset[i].val)) return SLIC_E_BUS;
+    for (i = 0; i < sizeof by_hz / sizeof by_hz[0]; i++)
+        if (ps_ram_wr(b, by_hz[i].addr, by_hz[i].val[set->hz == 25])) return SLIC_E_BUS;
     if (ps_ram_wr(b, 860, set->iring) || ps_ram_wr(b, 848, set->trip) ||
         ps_ram_wr(b, 845, set->amp) || ps_ram_wr(b, 768, set->bat) ||
         ps_ram_wr(b, 749, set->bat / 2) || ps_ram_wr(b, 482, set->bat / 2))   /* VCM_RING, VCM_RING_FIXED: half the battery */

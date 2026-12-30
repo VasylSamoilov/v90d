@@ -216,11 +216,12 @@
  *   standby_voltage = 48      30..48 V between the wires on hook
  *   cadence = region          region | us | eu: 2 s of ringing in 6 s, or 1 s
  *                             in 5 s
+ *   ring_frequency = 20       20 | 25, Hz; not by the region
  *   caller_id = region        region | off | sdmf | mdmf | etsi: the signal
  *                             (tel/cid.h), sent after the first ring; region:
  *                             mdmf or etsi
  *   send_date = on            on | off: the date and time go with the number.
- *                             These four are written only when they are not
+ *                             These five are written only when they are not
  *                             the default
  *   serial_port = 0           0..65535, a TCP port on the LAN where a computer
  *                             finds this phone port as a modem (telnet with
@@ -662,6 +663,7 @@ typedef struct {
     int        sat_match;       /* 0/1, for the saturn service: pair players through the match server (srv/saturn.h); off = direct only */
     int        standby_voltage; /* V on hook, CFG_STANDBY_V_MIN..MAX */
     int        ring_cadence;    /* CFG_CADENCE_*; cfg_ring_eu tells which */
+    int        ring_25hz;       /* 1 = the line rings at 25 Hz, 0 at 20 */
     int        cid_format;      /* CID_* (tel/cid.h) or CFG_CID_REGION; cfg_cid tells which */
     int        cid_date;        /* 1 = the date and time are sent too */
     int        serial_port;     /* TCP port where a computer has this phone port as its modem (srv/sersvc.h), 0 = off */
@@ -741,6 +743,7 @@ typedef struct {
     int        sat_match;       /* 0/1, for the saturn service: pair players through the match server (srv/saturn.h); off = direct only */
     int        standby_voltage; /* V on hook, CFG_STANDBY_V_MIN..MAX */
     int        ring_cadence;    /* CFG_CADENCE_*; cfg_ring_eu tells which */
+    int        ring_25hz;       /* 1 = the line rings at 25 Hz, 0 at 20 */
     int        cid_format;      /* CID_* (tel/cid.h) or CFG_CID_REGION; cfg_cid tells which */
     int        cid_date;        /* 1 = the date and time are sent too */
     int        serial_port;     /* TCP port where a computer has this phone port as its modem (srv/sersvc.h), 0 = off */

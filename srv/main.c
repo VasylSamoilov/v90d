@@ -106,7 +106,7 @@
 #include "settings.h"
 
 #define PORTS CFG_PORTS
-static int volts_told[PORTS], standby_v[PORTS] = { -1, -1 };   /* told to the line driver (line_volts) */
+static int volts_told[PORTS], standby_v[PORTS] = { -1, -1 }, ring_hz[PORTS];   /* told to the line driver (line_volts) */
 static int ring_err[PORTS] = { ENOENT, ENOENT }, standby_err[PORTS] = { ENOENT, ENOENT };    /* its answers */
 srv_t           S[PORTS];
 int             n_ports;
@@ -1573,27 +1573,29 @@ static uint32_t services_ms;            /* no line awake: when the services ran 
  * lets the port ring, or says so with its blocks. */
 static void ring_pages(void)
 {
-    int p, ring = 0, standby = 0;
+    int p, ring = 0, standby = 0, hz = 0;
     for (p = 0; p < n_ports; p++) {
         ring |= !ring_err[p] || (line[p].state & LINE_CAN_RING);
         standby |= !standby_err[p];
+        hz |= !ring_err[p];
     }
-    settings_set_ringing(ring, standby);
+    settings_set_ringing(ring, standby, hz);
 }
 
-/* that the line may ring, and its voltage on hook: after the start and after
- * each saving, which also lets a line ring again that had a fault */
+/* that the line may ring, at what frequency, and its voltage on hook: after
+ * the start and after each saving, which also lets a line ring again that had a fault */
 static void line_volts(int p)
 {
-    const int standby = S[p].cfg.standby_voltage, news = standby != standby_v[p];
-    const int r = line_set_ring(p), s = line_set_standby_v(p, standby);
-    volts_told[p] = 1; standby_v[p] = standby;
+    const int standby = S[p].cfg.standby_voltage, hz = S[p].cfg.ring_25hz ? 25 : 20;
+    const int news = standby != standby_v[p] || hz != ring_hz[p];
+    const int r = line_set_ring(p, hz), s = line_set_standby_v(p, standby);
+    volts_told[p] = 1; standby_v[p] = standby; ring_hz[p] = hz;
     ring_err[p] = r; standby_err[p] = s; ring_pages();
     if (!news || (r == ENOENT && s == ENOENT)) return;
     if (s) logf_(CFG_LOG_WARN, "port %d: standby voltage: %s", p + 1, strerror(s));
     if (r == EOPNOTSUPP) logf_(CFG_LOG_INFO, "port %d: does not ring: its line chip is not one the driver rings with", p + 1);
     else if (r) logf_(CFG_LOG_WARN, "port %d: ringing: %s", p + 1, strerror(r));
-    else logf_(CFG_LOG_INFO, "port %d: can ring, standby voltage %d V", p + 1, standby);
+    else logf_(CFG_LOG_INFO, "port %d: can ring at %d Hz, standby voltage %d V", p + 1, hz, standby);
 }
 
 /* the law, the receive band and the voltages of the settings in force (the port's own,

@@ -31,6 +31,7 @@ const char *const cfg_n_tones[2] = { "us", "eu" };
 const char *const cfg_dc_servers[CFG_DC_COUNT] = { "live", "dcnet", "other" };
 const char *const cfg_n_service[CFG_SERVICE_COUNT] = { "internet", "archive", "dreamcast", "saturn", "webtv" };
 const char *const cfg_n_cadence[CFG_CADENCES] = { "region", "us", "eu" };
+const char *const cfg_n_ring_hz[2] = { "20", "25" };
 const char *const cfg_n_cid[CFG_CID_FORMATS + 1] = { "off", "sdmf", "mdmf", "etsi", "region" };
 const char *const cfg_n_identity[3] = { "shown", "private", "unavailable" };
 const char *const cfg_n_ntp[3] = { "dhcp", "servers", "off" };
@@ -45,7 +46,7 @@ static const char *const n_mods[]   = { "v90", "v34", "v32bis", "v22bis", "v22",
 static const char l_onoff[]  = "on, off";
 static const char l_mods[]   = "v90, v34, v32bis, v22bis, v22, v21";
 /* the value names of the T_ENUM and T_LIST keys (cfg_key.h) */
-enum { E_ONOFF, E_LAN, E_AUTH, E_LAW, E_TONES, E_SERVICE, E_DC, E_LISTEN, E_LEVEL, E_EXACT, E_V34PRE, E_MPPE, E_LOGINS, E_MPPE_BITS, E_CADENCE, E_CID, E_IDENTITY, E_NTP };
+enum { E_ONOFF, E_LAN, E_AUTH, E_LAW, E_TONES, E_SERVICE, E_DC, E_LISTEN, E_LEVEL, E_EXACT, E_V34PRE, E_MPPE, E_LOGINS, E_MPPE_BITS, E_CADENCE, E_RINGHZ, E_CID, E_IDENTITY, E_NTP };
 const cfg_names_t cfg_enums[] = {
     { cfg_n_onoff, 2, l_onoff }, { cfg_n_lan, 2, "dhcp, static" }, { cfg_n_auth, 2, "none, login" },
     { n_law, 2, "ulaw, alaw" }, { cfg_n_tones, 2, "us, eu" },
@@ -55,7 +56,7 @@ const cfg_names_t cfg_enums[] = {
     { cfg_exact_names, CFG_EXACT_COUNT, "auto or a supported answer mode" },
     { cfg_v34pre_names, CFG_V34PRE_COUNT, "on, off, 28800" },
     { cfg_n_mppe, 3, "request, off, required" }, { n_logins, 4, "mschapv2, mschapv1, chap, pap" }, { n_mppe_bits, 3, "128, 56, 40" },
-    { cfg_n_cadence, CFG_CADENCES, "region, us, eu" },
+    { cfg_n_cadence, CFG_CADENCES, "region, us, eu" }, { cfg_n_ring_hz, 2, "20, 25" },
     { cfg_n_cid, CFG_CID_FORMATS + 1, "region, off, sdmf, mdmf, etsi" },
     { cfg_n_identity, 3, "shown, private, unavailable" },
     { cfg_n_ntp, 3, "dhcp, servers, off" },
@@ -133,6 +134,7 @@ const cfg_key_t cfg_keys[] = {
     ONOFF(S_LINE, "saturn_matchmaking", sat_match),
     INT(S_LINE, "standby_voltage", standby_voltage, CFG_STANDBY_V_MIN, CFG_STANDBY_V_MAX),
     ENUM(S_LINE, "cadence", ring_cadence, E_CADENCE),
+    ENUM(S_LINE, "ring_frequency", ring_25hz, E_RINGHZ),
     ENUM(S_LINE, "caller_id", cid_format, E_CID),
     ONOFF(S_LINE, "send_date", cid_date),
     INT(S_LINE, "serial_port", serial_port, 0, 65535),
@@ -231,7 +233,7 @@ static void port_take(cfg_port_t *p, const cfg_t *c)
     p->session_limit_min = c->session_limit_min; p->idle_timeout_min = c->idle_timeout_min;
     p->dc = c->dc;
     p->service = c->service; p->dc_now = c->dc_now; p->dc_lan = c->dc_lan; p->dc_upnp = c->dc_upnp; p->dc_iwango = c->dc_iwango; p->sat_match = c->sat_match; p->serial_port = c->serial_port;
-    p->standby_voltage = c->standby_voltage; p->ring_cadence = c->ring_cadence;
+    p->standby_voltage = c->standby_voltage; p->ring_cadence = c->ring_cadence; p->ring_25hz = c->ring_25hz;
     p->cid_format = c->cid_format; p->cid_date = c->cid_date;
     memcpy(p->serial_allow, c->serial_allow, sizeof p->serial_allow);
     memcpy(p->serial_numbers, c->serial_numbers, sizeof p->serial_numbers);
@@ -250,7 +252,7 @@ static void port_give(const cfg_port_t *p, cfg_t *c)
     c->session_limit_min = p->session_limit_min; c->idle_timeout_min = p->idle_timeout_min;
     c->dc = p->dc;
     c->service = p->service; c->dc_now = p->dc_now; c->dc_lan = p->dc_lan; c->dc_upnp = p->dc_upnp; c->dc_iwango = p->dc_iwango; c->sat_match = p->sat_match; c->serial_port = p->serial_port;
-    c->standby_voltage = p->standby_voltage; c->ring_cadence = p->ring_cadence;
+    c->standby_voltage = p->standby_voltage; c->ring_cadence = p->ring_cadence; c->ring_25hz = p->ring_25hz;
     c->cid_format = p->cid_format; c->cid_date = p->cid_date;
     memcpy(c->serial_allow, p->serial_allow, sizeof c->serial_allow);
     memcpy(c->serial_numbers, p->serial_numbers, sizeof c->serial_numbers);
@@ -2039,6 +2041,7 @@ static void w_port(sbuf_t *s, const cfg_t *c, int o)
     w_values(s, c, K_DCNOW, K_SATMATCH, o);
     if (c->standby_voltage != CFG_STANDBY_V_MAX) w_value(s, c, K_STANDBYV, o);
     if (c->ring_cadence) w_value(s, c, K_CADENCE, o);
+    if (c->ring_25hz) w_value(s, c, K_RINGHZ, o);
     if (c->cid_format != CFG_CID_REGION) w_value(s, c, K_CID, o);
     if (!c->cid_date) w_value(s, c, K_CIDDATE, o);
     if (c->serial_port) w_value(s, c, K_SERIAL, o);

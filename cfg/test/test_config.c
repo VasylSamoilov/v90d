@@ -813,7 +813,7 @@ static void worst(cfg_t *c)
     memcpy(c->port2.serial_allow, c->serial_allow, sizeof c->serial_allow);
     c->serial_port = 65533; c->port2.serial_port = 65534;
     c->standby_voltage = c->port2.standby_voltage = 47;
-    c->ring_cadence = c->port2.ring_cadence = CFG_CADENCE_EU; c->cid_format = c->port2.cid_format = CFG_CID_ETSI;
+    c->ring_cadence = c->port2.ring_cadence = CFG_CADENCE_EU; c->ring_25hz = c->port2.ring_25hz = 1; c->cid_format = c->port2.cid_format = CFG_CID_ETSI;
     c->cid_date = c->port2.cid_date = 0;
     { int k; for (k = 0; k < CFG_NUMS_MAX; k++) snprintf(c->serial_numbers[k], sizeof c->serial_numbers[k], "_444444%c%c[0-9].", '0' + k / 10, '0' + k % 10); }
     memcpy(c->port2.serial_numbers, c->serial_numbers, sizeof c->serial_numbers);
@@ -2060,11 +2060,12 @@ static void test_calling(void)
 static void test_ringing(void)
 {
     static char text[CFG_TEXT_MAX];
-    static const char keys[] = "standby_voltage = 30\ncadence = us\ncaller_id = sdmf\nsend_date = off\n";
+    static const char keys[] = "standby_voltage = 30\ncadence = us\nring_frequency = 25\ncaller_id = sdmf\nsend_date = off\n";
     static const struct { const char *text, *what; } wrong[] = {
         { "[line]\nstandby_voltage = 29\n", "t.conf:2: [line] standby_voltage: 29 is out of range 30..48" },
         { "[line2]\nstandby_voltage = 49\n", "t.conf:2: [line2] standby_voltage: 49 is out of range 30..48" },
         { "[line]\ncadence = uk\n", "t.conf:2: [line] cadence: 'uk' is not one of: region, us, eu" },
+        { "[line2]\nring_frequency = 50\n", "t.conf:2: [line2] ring_frequency: '50' is not one of: 20, 25" },
         { "[line]\ncaller_id = fsk\n", "t.conf:2: [line] caller_id: 'fsk' is not one of: region, off, sdmf, mdmf, etsi" },
         { "[line2]\nsend_date = yes\n", "t.conf:2: [line2] send_date: 'yes' is not one of: on, off" },
     };
@@ -2072,7 +2073,7 @@ static void test_ringing(void)
     char t[600];
     cfg_default(&c);
     CHECK(cfg_write(&c, 0, text, sizeof text) > 0);
-    CHECK(!strstr(text, "voltage") && !strstr(text, "cadence") && !strstr(text, "caller_id") && !strstr(text, "send_"));
+    CHECK(!strstr(text, "voltage") && !strstr(text, "cadence") && !strstr(text, "ring_frequency") && !strstr(text, "caller_id") && !strstr(text, "send_"));
     for (i = 0; i < sizeof wrong / sizeof wrong[0]; i++) {
         CHECK_EQ_I(parse(&c, wrong[i].text), CFG_ERR);
         if (strncmp(err, wrong[i].what, strlen(wrong[i].what))) printf("    case %u: got \"%s\"\n", (unsigned)i, err);
@@ -2089,9 +2090,9 @@ static void test_ringing(void)
     snprintf(t, sizeof t, "[line2]\ntones = eu\n%s", keys);
     CHECK_EQ_I(parse(&c, t), CFG_OK);
     cfg_for_port(&c, 1, &v);
-    CHECK(v.standby_voltage == 30 && !cfg_ring_eu(&v) && cfg_cid(&v) == 1 && !v.cid_date);
+    CHECK(v.standby_voltage == 30 && !cfg_ring_eu(&v) && cfg_cid(&v) == 1 && !v.cid_date && v.ring_25hz);
     cfg_for_port(&c, 0, &v);
-    CHECK(v.standby_voltage == 48 && v.cid_format == CFG_CID_REGION && v.cid_date);
+    CHECK(v.standby_voltage == 48 && v.cid_format == CFG_CID_REGION && v.cid_date && !v.ring_25hz);
     CHECK(cfg_write(&c, 0, text, sizeof text) > 0); CHECK(strstr(text, keys) != NULL && strstr(text, keys) > strstr(text, "[line2]"));
     CHECK_EQ_I(parse(&d, text), CFG_OK); CHECK(memcmp(&c, &d, sizeof c) == 0);
 }

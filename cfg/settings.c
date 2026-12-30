@@ -22,7 +22,7 @@ enum {
     F_DCNOW, F_DCLAN, F_DCUPNP, F_DCIWANGO, F_SATMATCH, F_UPDATE_CHECK, F_X2, F_K56,
     F_SVCNET, F_ADD, F_SVCMENU, F_DNSRELAY, F_IPV6, F_WTV, F_WTVADDR,
     F_DO_RAW, F_DO_RFC2217,         /* the dial-out modem (Modem (FXO)) */
-    F_STANDBYV, F_CADENCE, F_CID, F_CIDDATE,   /* what the line rings with */
+    F_STANDBYV, F_CADENCE, F_RINGHZ, F_CID, F_CIDDATE,   /* what the line rings with */
     F_SERIAL, F_SERALLOW, F_SERNUMS,    /* the Line tab: the port as a serial port */
     F_RADON, F_RADSERVER, F_RADPORT, F_RADSECRET, F_RADTIMEOUT, F_RADTRIES, F_RADREQMA, F_RADACCT, F_RADACCTPORT, F_RADACCTEVERY,   /* the RADIUS page */
     F_V42, F_V42BIS, F_BELL103, F_BELL212A, F_V23, F_MNP, F_HST, F_V8, F_EXACT, F_V34PRE,    /* the Modem page: error control, the older modulations, V.8 */
@@ -70,7 +70,7 @@ static const field_t fields[F_COUNT] = {
     FK("netstalgia", K_SVC_NETSTALGIA), FS("add", "status"), FK("menu", K_SVC_MENU), FK("dns_relay", K_DNS_RELAY), FK("ipv6", K_IPV6),
     FS("webtv_server", "services"), FS("webtv_addr", "services"),
     FK("fxo_raw_port", K_DO_RAW), FK("fxo_rfc2217_port", K_DO_RFC2217),
-    FK("standby_voltage", K_STANDBYV), FK("cadence", K_CADENCE), FK("caller_id", K_CID), FK("send_date", K_CIDDATE),
+    FK("standby_voltage", K_STANDBYV), FK("cadence", K_CADENCE), FK("ring_frequency", K_RINGHZ), FK("caller_id", K_CID), FK("send_date", K_CIDDATE),
     FK("serial_port", K_SERIAL), FK("serial_allow", K_SERALLOW), FK("serial_numbers", K_SERNUMS),
     FK("radius", K_RAD_ON), FK("radius_server", K_RAD_SERVER), FK("radius_port", K_RAD_PORT),
     FS("radius_secret", "radius"), FK("radius_timeout", K_RAD_TIMEOUT), FK("radius_tries", K_RAD_TRIES),
@@ -96,6 +96,7 @@ static const field_t fields[F_COUNT] = {
 static const char *const t_tones[] = { "North America", "Europe" };
 static const char *const t_calling[] = { "Off", "On: the server can ring the phone lines" };
 static const char *const t_cadence[CFG_CADENCES] = { "As the region", "2 s, pause 4 s", "1 s, pause 4 s" };
+static const char *const t_ring_hz[] = { "20 Hz", "25 Hz" };
 /* the caller ID formats (CID_*, tel/cid.h) as the page lists them; with a
  * group's name: the first of it */
 static const struct { signed char v; const char *group, *text; } cid_list[CFG_CID_FORMATS + 1] = {
@@ -452,8 +453,8 @@ void settings_set_two_ports(int two) { two_ports = two != 0; }
 static int has_fxo;             /* no FXO line unless told otherwise */
 void settings_set_fxo(int fxo) { has_fxo = fxo != 0; page_fxo_tab = has_fxo; }
 
-static int can_ring = 1, can_standby = 1;
-void settings_set_ringing(int ring, int standby) { can_ring = page_calling_tab = ring != 0; can_standby = standby != 0; }
+static int can_ring = 1, can_standby = 1, can_hz = 1;
+void settings_set_ringing(int ring, int standby, int hz) { can_ring = page_calling_tab = ring != 0; can_standby = standby != 0; can_hz = hz != 0; }
 
 int settings_page_of(const char *path, size_t len)
 {
@@ -771,6 +772,7 @@ static void ring_form(sbuf_t *b, const cfg_t *c)
     sb_puts(b, "<section><h2>Ringing and caller ID</h2>\n<table>\n");
     in_select_note(b, "Ringing", F_CADENCE, c->ring_cadence, cfg_n_cadence, t_cadence, CFG_CADENCES,
                    "North America: 2 s, pause 4 s; Europe: 1 s, pause 4 s");
+    if (can_hz) in_select_note(b, "Ring frequency", F_RINGHZ, c->ring_25hz, cfg_n_ring_hz, t_ring_hz, 2, "default 20 Hz in every region");
     row_open(b, "Caller ID");
     sb_puts(b, "<select name=\""); sb_puts(b, fields[F_CID].name); sb_puts(b, "\">");
     for (i = 0; i <= CFG_CID_FORMATS; i++) {
@@ -963,7 +965,7 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
         if (page == SETTINGS_LINE && can_standby)
             sb_puts(&b, "<p data-pane=telephone><b>Voltage</b><br>European lines have at least 38 V on hook (ES 202 971).</p>");
         if (page == SETTINGS_LINE && can_ring)
-            sb_puts(&b, "<p data-pane=telephone><b>Ringing and caller ID</b><br>The region gives the default of both. For the caller ID choose what the telephone or modem on the line understands. It is sent after the first ring. The single data message has the number and always a date: 1 January, 00:00 while the clock is not set. The time zone is set under <a href=/system>System</a>.</p>");
+            sb_puts(&b, "<p data-pane=telephone><b>Ringing and caller ID</b><br>The region gives the default of both, but not of the ring frequency. For the caller ID choose what the telephone or modem on the line understands. It is sent after the first ring. The single data message has the number and always a date: 1 January, 00:00 while the clock is not set. The time zone is set under <a href=/system>System</a>.</p>");
         if (page == SETTINGS_LINE || page == SETTINGS_MODEM) {
             sb_puts(&b, port2 ? "<p><b>Line 2" : "<p><b>Line 1");
             sb_puts(&b, "</b><br>The next call uses your changes. PPP compression applies to all lines.</p>");

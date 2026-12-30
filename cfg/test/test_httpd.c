@@ -2523,6 +2523,12 @@ static void test_pages(void)
     CHECK_EQ_I(post_to("/line", "Host: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n", "rings=5"), 303);
     CHECK(strstr(resp, "\r\nLocation: /line?saved=1\r\n") != NULL);
     CHECK_EQ_I(C.rings, 5);
+    /* the ring frequency, and one that there is not */
+    CHECK_EQ_I(post_to("/line", "Host: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n", "ring_frequency=25"), 303); CHECK_EQ_I(C.ring_25hz, 1);
+    len = exchange("GET /line HTTP/1.0\r\nHost: 192.168.1.2\r\n\r\n", resp, sizeof resp);
+    CHECK(strstr(resp, "<option value=\"25\" selected>25 Hz") != NULL);
+    CHECK_EQ_I(post_to("/line", "Host: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n", "ring_frequency=30"), 400); CHECK_EQ_I(C.ring_25hz, 1);
+    CHECK_EQ_I(post_to("/line", "Host: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n", "ring_frequency=20"), 303); CHECK_EQ_I(C.ring_25hz, 0);
     len = exchange("GET /line?saved=1 HTTP/1.0\r\nHost: 192.168.1.2\r\n\r\n", resp, sizeof resp);
     CHECK(strstr(resp, "<p><b>Settings saved.</b></p>") != NULL && strstr(resp, "action=\"/line\"") != NULL);
     CHECK_EQ_I(post_to("/network", "Host: 192.168.1.2\r\nOrigin: http://192.168.1.2\r\n", "gateway=192.168.1.1&lan=static"), 303);

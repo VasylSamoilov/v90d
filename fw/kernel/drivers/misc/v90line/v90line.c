@@ -211,7 +211,7 @@ struct v90port {
 	slic_feed feed;			/* the line feed after ringing; the port's thread only, but for feed.bad */
 	slic_free feed_free;		/* a new start for a line feed fault waits for free lines */
 	u8 ring_bits;			/* for the first octet of a read (LINE_*) */
-	int may_ring;			/* 1: the port may ring (ring_store) */
+	int may_ring;			/* the frequency it may ring with, Hz; 0: it may not (ring_store) */
 	int standby_v, standby_is;	/* the voltage on hook: asked for, and in the part */
 
 	/* for the stats attribute */
@@ -771,11 +771,11 @@ static void feed_step(struct v90port *p, int audio)
 	}
 }
 
-/* What this board rings with, or NULL. The ports are those the board has, also
+/* What this board rings with at hz, or NULL. The ports are those the board has, also
  * when a part does not answer; the second place of the HT813 is its FXO. */
-static const slic_ring_set *ring_set(struct v90line *l)
+static const slic_ring_set *ring_set(struct v90line *l, int hz)
 {
-	return slic_ring_board(l->family, of_machine_is_compatible("grandstream,ht813") ? 1 : l->ports);
+	return slic_ring_board(l->family, of_machine_is_compatible("grandstream,ht813") ? 1 : l->ports, hz);
 }
 
 /* every 10 ms, by the port's thread, with the part in service */
@@ -813,7 +813,7 @@ static void ring_step(struct v90port *p)
 		}
 	} else if (test_bit(RING_ON, &want) && may && !p->hook && !p->ring_fault && !READ_ONCE(o->ringing) &&
 		   !p->feed.ending && !p->feed.bad) {
-		if (slic_ring_setup(&p->bus, ring_set(p->l)) || slic_ring(&p->bus, 1)) {
+		if (slic_ring_setup(&p->bus, ring_set(p->l, may)) || slic_ring(&p->bus, 1)) {
 			ring_failed(p, "the SLIC does not ring");
 		} else {
 			WRITE_ONCE(p->ringing, 1);
@@ -1595,8 +1595,9 @@ static bool port_ours(struct v90port *p)
 }
 
 /*
- * Whether port 1 (ring) and port 2 (ring2) may ring: 1, or 0 (the default).
- * Writing it also forgets a fault.
+ * Whether port 1 (ring) and port 2 (ring2) may ring, and the frequency: 20 or
+ * 25 Hz, 1 for 20, or 0 (the default). It counts from the next burst. Writing
+ * it also forgets a fault.
  */
 static ssize_t ring_store_port(struct device *dev, const char *buf, size_t n, int i)
 {
@@ -1606,11 +1607,13 @@ static ssize_t ring_store_port(struct device *dev, const char *buf, size_t n, in
 
 	if (r)
 		return r;
-	if (v < 0 || v > 1)
+	if (v == 1)
+		v = 20;
+	if (v && v != 20 && v != 25)
 		return -ERANGE;
 	if (!port_ours(p))
 		return -ENODEV;
-	if (v && !ring_set(l))
+	if (v && !ring_set(l, v))
 		return -EOPNOTSUPP;
 	WRITE_ONCE(p->may_ring, v);
 	WRITE_ONCE(p->ring_want, 0);

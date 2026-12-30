@@ -605,12 +605,12 @@ static void test_one_port(void)
 /* a box that cannot ring: no choice for it, and what the file has is kept */
 static void test_no_ringing(void)
 {
-    static const char *const none[] = { "/calling", "Calling", "Ringing", "cadence", "caller_id", "Caller ID", "send_date" };
+    static const char *const none[] = { "/calling", "Calling", "Ringing", "cadence", "ring_frequency", "caller_id", "Caller ID", "send_date" };
     cfg_t c, out; int k, standby; unsigned i;
 
     base(&c); c.cid_date = 0; c.ring_cadence = CFG_CADENCE_EU;
     for (standby = 0; standby < 2; standby++) {
-        settings_set_ringing(0, standby);
+        settings_set_ringing(0, standby, 1);
         CHECK_EQ_I(settings_page_of("/calling", 8), -1);
         for (k = 0; k < 3; k++) {
             CHECK(settings_render_page(&c, k == 0 ? SETTINGS_LINE : k == 1 ? SETTINGS_LINE2 : SETTINGS_SERVICES, 0, NULL, html, sizeof html) > 0);
@@ -623,7 +623,13 @@ static void test_no_ringing(void)
         CHECK(submit(html, body, sizeof body) > 0);
         CHECK_EQ_I(apply(&c, body, &out), SETTINGS_OK); CHECK(memcmp(&c, &out, sizeof c) == 0);
     }
-    settings_set_ringing(1, 1);
+    /* a box that rings at 20 Hz alone has no choice of it, and keeps what the file has */
+    c.ring_25hz = 1; settings_set_ringing(1, 1, 0);
+    CHECK(settings_render_page(&c, SETTINGS_LINE, 0, NULL, html, sizeof html) > 0);
+    CHECK(has(html, "name=\"cadence\"")); CHECK(!has(html, "ring_frequency")); CHECK(!has(html, "Ring frequency"));
+    CHECK(submit(html, body, sizeof body) > 0);
+    CHECK_EQ_I(apply(&c, body, &out), SETTINGS_OK); CHECK(memcmp(&c, &out, sizeof c) == 0);
+    settings_set_ringing(1, 1, 1);
     CHECK_EQ_I(settings_page_of("/calling", 8), SETTINGS_CALLING);
     CHECK(settings_render_page(&c, SETTINGS_LINE, 0, NULL, html, sizeof html) > 0);
     for (i = 0; i < sizeof none / sizeof none[0]; i++) CHECK(has(html, none[i]));
@@ -1243,6 +1249,18 @@ static void test_calling_page(void)
     CHECK_EQ_I(apply(&c, "send_date=off&cadence=eu&standby_voltage=30", &out), SETTINGS_OK);
     CHECK(!out.cid_date && out.ring_cadence == CFG_CADENCE_EU && out.standby_voltage == 30 && out.port2.standby_voltage == c.port2.standby_voltage);
     CHECK_EQ_I(apply(&c, "port=2&standby_voltage=38&caller_id=off", &out), SETTINGS_OK);
+    CHECK_EQ_I(out.port2.ring_25hz, 0);
+    for (i = 0; i < 2; i++) {
+        c.ring_25hz = i;
+        CHECK(settings_render_page(&c, SETTINGS_LINE, 0, NULL, html, sizeof html) > 0);
+        CHECK(has(html, i ? "<option value=\"25\" selected>25 Hz" : "<option value=\"20\" selected>20 Hz"));
+        CHECK(submit(html, body, sizeof body) > 0); CHECK(has(body, i ? "ring_frequency=25" : "ring_frequency=20"));
+        CHECK_EQ_I(apply(&c, body, &out), SETTINGS_OK); CHECK(memcmp(&c, &out, sizeof c) == 0);
+    }
+    c.ring_25hz = 0;
+    CHECK_EQ_I(apply(&c, "port=2&ring_frequency=25", &out), SETTINGS_OK); CHECK(out.port2.ring_25hz && !out.ring_25hz);
+    CHECK_EQ_I(apply(&c, "ring_frequency=50", &out), SETTINGS_INVALID); CHECK(has(err, "[line] ring_frequency: "));
+    CHECK_EQ_I(apply(&c, "port=2&standby_voltage=38&caller_id=off", &out), SETTINGS_OK);
     CHECK(out.port2.standby_voltage == 38 && !out.port2.cid_format && out.standby_voltage == c.standby_voltage);
     CHECK_EQ_I(apply(&c, "standby_voltage=52", &out), SETTINGS_INVALID); CHECK(has(err, "[line] standby_voltage: "));
     CHECK_EQ_I(apply(&c, "call_rings=11", &out), SETTINGS_INVALID);
@@ -1553,7 +1571,7 @@ static void test_port2(void)
     /* untouched forms of port 2 post back to the config they came from */
     CHECK(settings_render_page(&c, SETTINGS_LINE2, 0, NULL, html, sizeof html) > 0);
     n = submit(html, body, sizeof body);
-    CHECK_EQ_I(n, 16);                      /* the three switches of the Dreamcast tab are not among them */
+    CHECK_EQ_I(n, 17);                      /* the three switches of the Dreamcast tab are not among them */
     CHECK_EQ_I(apply(&c, body, &out), SETTINGS_OK);
     CHECK(memcmp(&out, &c, sizeof c) == 0);
     CHECK(settings_render_page(&c, SETTINGS_MODEM2, 0, NULL, html, sizeof html) > 0);

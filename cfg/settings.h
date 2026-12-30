@@ -182,8 +182,9 @@ void settings_set_two_ports(int two);
 /* What the line driver can do: ring, ring a line; standby, set the voltage
  * on hook. Without the first there is no Calling page (/calling does not
  * resolve), and no settings for ringing, caller ID and the numbers that ring
- * a line; without the second none for the standby voltage. Both by default. */
-void settings_set_ringing(int ring, int standby);
+ * a line; without the second none for the standby voltage. hz: the lines ring
+ * at 25 Hz too, and there is a choice of the frequency. All by default. */
+void settings_set_ringing(int ring, int standby, int hz);
 /* Whether the box has an FXO line (the HT813; the daemon tells the web layer
  * once at start). With one, the Modem (FXO) page is there and the phone
  * ports' Modem page is called Modem (FXS); without, /dialout does not

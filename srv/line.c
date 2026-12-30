@@ -163,7 +163,7 @@ static int set_attr(const char *name, int port, int v)
     if (fd >= 0) { r = write(fd, text, (size_t)n) == n ? 0 : errno; close(fd); }
     return r;
 }
-int line_set_ring(int port) { return set_attr("ring", port, 1); }
+int line_set_ring(int port, int hz) { return set_attr("ring", port, hz); }
 int line_set_standby_v(int port, int volts) { return set_attr("standby", port, volts); }
 
 int line_sleep(line_t *l)

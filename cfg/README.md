@@ -123,6 +123,7 @@ daemon's decision.
 | line | `tones` | `us`, `eu`: the region, North America or Europe: dial tone, ringback and busy tone, and the defaults of `cadence` and `caller_id` | `us` |
 | line | `standby_voltage` | 30..48 V between the wires on hook. European lines have at least 38 V (ES 202 971 6.2.2). This key to `send_date`: written only when it is not the default | `48` |
 | line | `cadence` | `region`, `us`: 2 s of ringing, 4 s of pause, `eu`: 1 s and 4 s. This key to `send_date`: only on a box that can ring its lines | `region` |
+| line | `ring_frequency` | `20`, `25`: Hz, the frequency of the ringing. The voltage is the same at both. It does not follow the region | `20` |
 | line | `caller_id` | what is sent after the first ring (tel/cid.h). `region`: `mdmf` in North America, `etsi` in Europe; `off`; `sdmf`: Bell 202, the number alone; `mdmf`: Bell 202, number and name; `etsi`: V.23, number and name (ETSI EN 300 659) | `region` |
 | line | `send_date` | `on`, `off`: the date and time go with the number, once the clock is set. `sdmf` always has a date: 1 January, 00:00 until the clock is set | `on` |
 | line | `busy_chance` | 0..100, percent of calls that get a busy signal instead of an answer | `0` |

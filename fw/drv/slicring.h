@@ -1,9 +1,10 @@
 /* Ringing and on-hook transmission of one FXS port (slic.h), for the
  * Si3226x and Si3217x rev C.
  *
- * Values: those of the original firmware for each board (20 Hz sine, 100 ohm
- * source). The part and the number of FXS ports tell the board. Between the
- * wires with nothing connected they are 67.2 to 74.1 V peak.
+ * Values: those of the original firmware for each board, at 20 and at 25 Hz
+ * (sine, 100 ohm source). The part and the number of FXS ports tell the
+ * board. Between the wires with nothing connected they are 67.2 to 74.1 V
+ * peak.
  *
  * A port rings only when the driver is told that it may. */
 #ifndef V90D_FW_SLICRING_H
@@ -18,12 +19,13 @@ enum { SLIC_E_RING = -6 };      /* not a board that rings, or the line is not in
 /* What a board rings with. */
 typedef struct {
     int8_t   family, lines;     /* SLIC_FAM_*, FXS ports */
-    uint32_t amp, bat;          /* RINGAMP, 25301 for a volt of peak at 20 Hz; VBATR_EXPECT, 12 V above the peak */
+    int8_t   hz;                /* 20 or 25 */
+    uint32_t amp, bat;          /* RINGAMP, for a volt of peak 25301 at 20 Hz, 31649 at 25 Hz; VBATR_EXPECT, 12 V above the peak */
     uint32_t iring, trip;       /* IRING_LIM; RTACTH, 118674 for a milliampere AC */
     uint32_t limit;             /* DCDC_OVTHRESH as slic_init sets it */
 } slic_ring_set;
-/* NULL: no ringing on such a board */
-const slic_ring_set *slic_ring_board(int family, int lines);
+/* NULL: no ringing at hz on such a board */
+const slic_ring_set *slic_ring_board(int family, int lines, int hz);
 
 /* Load the values of set, on hook and not ringing: after slic_init, and
  * again before each burst. The converter's over-voltage limit is not

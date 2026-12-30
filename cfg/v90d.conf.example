@@ -90,6 +90,8 @@ tones = us
 standby_voltage = 48
 # region (default); us: 2 s of ringing every 6 s; eu: 1 s every 5 s
 cadence = region
+# the frequency of the ringing in Hz: 20 (default) or 25, whatever the region
+ring_frequency = 20
 # what the telephone or modem on the line understands, sent after the first
 # ring: region (default: mdmf or etsi); off; North America, Bell 202: sdmf
 # (the number alone), mdmf; Europe, V.23: etsi

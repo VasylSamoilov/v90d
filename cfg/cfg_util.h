@@ -17,6 +17,7 @@ extern const char *const cfg_n_auth[2];         /* CFG_AUTH_* */
 extern const char *const cfg_n_mppe[3];         /* CFG_MPPE_* */
 extern const char *const cfg_n_tones[2];        /* CFG_TONES_* */
 extern const char *const cfg_n_cadence[CFG_CADENCES];
+extern const char *const cfg_n_ring_hz[2];      /* ring_25hz */
 extern const char *const cfg_n_cid[CFG_CID_FORMATS + 1];     /* the last: CFG_CID_REGION */
 extern const char *const cfg_n_identity[3];
 extern const char *const cfg_n_service[CFG_SERVICE_COUNT];
