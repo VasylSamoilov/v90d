@@ -31,7 +31,8 @@ typedef void (*call_event_fn)(void *ctx, uint32_t id, int event, uint32_t number
 void     callsvc_init(srv_t *const *ports, int n);
 /* the settings in force */
 void     callsvc_apply(const cfg_t *c);
-/* what the line's driver says of port (0, 1): it can ring, it has a fault.
+/* what the line's driver says of port (0, 1): it can ring, it has a fault,
+ * which ends the port's call.
  * 1 = whether it can ring has changed, and with it the numbers that are answered */
 int      callsvc_line(int port, int can_ring, int fault);
 /* Ring a port: every call that the server makes or passes on is one of these,

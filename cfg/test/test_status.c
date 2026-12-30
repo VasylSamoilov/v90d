@@ -697,7 +697,7 @@ static void test_calls(void)
         };
         static const char *const ends[] = { "none", "caller_hangup", "carrier_lost", "train_failed",
             "auth_failed", "ppp_closed", "echo_timeout", "local", "error", "retrain_failed", "operator_hangup",
-            "encryption_required", "unknown" };
+            "encryption_required", "line_fault", "unknown" };
         char want[64];
         for (i = 0; i < sizeof d / sizeof d[0]; i++) {
             status_init(&s);
@@ -709,11 +709,11 @@ static void test_calls(void)
             CHECK(has(json, want));
             if (!has(json, want)) printf("  want %s\n", want);
         }
-        for (i = 0; i < 13; i++) {
+        for (i = 0; i < 14; i++) {
             status_init(&s);
             memset(&c, 0, sizeof c);
             c.end = (st_end_t)i;
-            c.modulation = (st_mod_t)(i == 12 ? 99 : 0);
+            c.modulation = (st_mod_t)(i == 13 ? 99 : 0);
             status_add_call(&s, &c);
             CHECK(status_render_json(&s, json, sizeof json) > 0);
             CHECK(json_ok(json));
@@ -2086,6 +2086,16 @@ static void test_encryption_end(void)
     CHECK(has(json, "\"tel_result\":\"answered\",") && has(json, "\"end\":\"encryption_required\""));
     CHECK(status_render_html(&s, html, sizeof html) > 0);
     CHECK(has(html, "encryption required, not agreed"));
+    c.end = ST_END_LINE_FAULT;
+    status_add_call(&s, &c);
+    CHECK(status_render_json(&s, json, sizeof json) > 0 && json_ok(json) && has(json, "\"end\":\"line_fault\""));
+    CHECK(status_render_html(&s, html, sizeof html) > 0 && has(html, "line fault"));
+    {
+        sbuf_t b;
+        c.tel_result = ST_TEL_ABANDONED;    /* before the answer too */
+        sb_init(&b, html, sizeof html); status_outcome(&b, &c);
+        CHECK(sb_end(&b) > 0 && !strcmp(html, "line fault"));
+    }
 }
 
 /* A connection over both lines is shown at each of them, with the speed of

@@ -208,6 +208,7 @@ struct v90port {
 	int ringing, ring_fault;
 	unsigned long line_is;		/* RING_OHT as the part has it */
 	unsigned long ring_end, trip_end, fault_end;	/* jiffies */
+	slic_feed feed;			/* the line feed after ringing; the port's thread only, but for feed.bad */
 	u8 ring_bits;			/* for the first octet of a read (LINE_*) */
 	int ring_v;			/* ringing voltage, peak; 0: the port does not ring (ring_store) */
 	int standby_v, standby_is;	/* the voltage on hook: asked for, and in the part */
@@ -233,6 +234,7 @@ struct v90line {
 	struct mutex spi_lock[PORTS];	/* per chip select: one register access at a time */
 	int redo;			/* dual: the second channel asks the owner to bring
 					   the whole part up again */
+	slic_free feed_free;		/* dual: a new start for a line feed fault waits for free lines */
 	struct v90port port[PORTS];
 	s16 lin16[2][256];		/* codeword to linear, per law */
 
@@ -718,7 +720,8 @@ enum { RING_ON = 0, RING_OHT = 1 };
 #define LINE_CAN_RING	0x10
 #define LINE_RINGS	0x20
 #define LINE_ANSWERED	0x40	/* ring trip, until the hook is believed */
-#define LINE_FAULT	0x80	/* an alarm while ringing: no more ringing until the voltage is written */
+#define LINE_FAULT	0x80	/* an alarm while ringing: no more ringing until the voltage is written;
+				 * or a line feed fault, until the part has been started again */
 
 static void line_stream(struct v90port *p);
 
@@ -745,6 +748,27 @@ static void standby_step(struct v90port *p)
 		dev_warn(p->l->dev, "port %d: the SLIC does not take %d V on hook\n", p->idx + 1, volts);
 }
 
+/* The line feed while the line does not ring (slicring.h). */
+static void feed_step(struct v90port *p, int audio)
+{
+	if (p->feed.given_up && !READ_ONCE(p->ring_fault))
+		memset(&p->feed, 0, sizeof(p->feed));	/* the voltage has been written */
+	switch (slic_feed_poll(&p->bus, &p->feed, jiffies_to_msecs(jiffies), audio)) {
+	case SLIC_FEED_LATE:
+		dev_warn(p->l->dev, "port %d: the ringing has not ended in %d ms, no caller ID after it\n",
+			 p->idx + 1, SLIC_RING_END_MS);
+		break;
+	case SLIC_FEED_BAD:
+		clear_bit(RING_ON, &p->ring_want);
+		dev_warn(p->l->dev, "port %d: line feed fault after ringing, the SLIC starts again when both lines are free\n",
+			 p->idx + 1);
+		break;
+	case SLIC_FEED_AGAIN:
+		ring_failed(p, "line feed fault again after a new start");
+		break;
+	}
+}
+
 /* every 10 ms, by the port's thread, with the part in service */
 static void ring_step(struct v90port *p)
 {
@@ -753,7 +777,7 @@ static void ring_step(struct v90port *p)
 	int volts = READ_ONCE(p->ring_v), st;
 	u8 bits;
 
-	if (!p->l->dual || (!volts && !p->ringing && !p->line_is && !p->fault_end)) {
+	if (!p->l->dual || (!volts && !p->ringing && !p->line_is && !p->fault_end && !p->feed.bad)) {
 		WRITE_ONCE(p->ring_bits, 0);
 		return;
 	}
@@ -764,6 +788,7 @@ static void ring_step(struct v90port *p)
 			if (slic_ring(&p->bus, 0))
 				st |= SLIC_RING_FAULT;
 			WRITE_ONCE(p->ringing, 0);
+			slic_feed_over(&p->feed, jiffies_to_msecs(jiffies));
 			if (st & SLIC_RING_TRIP)
 				p->trip_end = jiffies + msecs_to_jiffies(300);
 			if (st & SLIC_RING_FAULT)
@@ -777,7 +802,8 @@ static void ring_step(struct v90port *p)
 			if (!(ps_rd(&p->bus, PS_LINEFEED) & 7))
 				slic_service(&p->bus);
 		}
-	} else if (test_bit(RING_ON, &want) && volts && !p->hook && !p->ring_fault && !READ_ONCE(o->ringing)) {
+	} else if (test_bit(RING_ON, &want) && volts && !p->hook && !p->ring_fault && !READ_ONCE(o->ringing) &&
+		   !p->feed.ending && !p->feed.bad) {
 		if (slic_ring_setup(&p->bus, slic_family(&p->bus), volts) || slic_ring(&p->bus, 1)) {
 			ring_failed(p, "the SLIC does not ring");
 		} else {
@@ -787,10 +813,14 @@ static void ring_step(struct v90port *p)
 		}
 	}
 	line = volts ? want & BIT(RING_OHT) : 0;
+	if (volts && !p->ringing && !p->fault_end)
+		feed_step(p, line != 0);
 	if (!p->ringing && !p->ring_fault && !p->fault_end && line != p->line_is &&
+	    (!line || slic_feed_audio(&p->feed)) &&
 	    !slic_line_state(&p->bus, !!(line & BIT(RING_OHT))))
 		p->line_is = line;
-	bits = (volts ? LINE_CAN_RING : 0) | (p->ringing ? LINE_RINGS : 0) | (p->ring_fault ? LINE_FAULT : 0);
+	bits = (volts ? LINE_CAN_RING : 0) | (p->ringing ? LINE_RINGS : 0) |
+	       (p->ring_fault || p->feed.bad ? LINE_FAULT : 0);
 	if (p->trip_end && !p->hook && time_before(jiffies, p->trip_end))
 		bits |= LINE_ANSWERED;
 	else
@@ -799,6 +829,29 @@ static void ring_step(struct v90port *p)
 		WRITE_ONCE(p->ring_bits, bits);
 		line_stream(p);		/* a reader asleep is told */
 	}
+}
+
+/* The port is out of service until the part has been started. */
+static void port_down(struct v90port *p)
+{
+	slic_feed_start(&p->feed);
+	p->up = 0;
+}
+
+/* On a dual board, by port 1's thread: whether a line feed fault on either
+ * port wants a new start now. */
+static bool feed_restart(struct v90line *l)
+{
+	bool bad = false, in_use = false;
+	int i;
+
+	for (i = 0; i < PORTS; i++) {
+		struct v90port *p = &l->port[i];
+
+		bad |= READ_ONCE(p->feed.bad) != 0;
+		in_use |= READ_ONCE(p->hook) || READ_ONCE(p->ringing) || READ_ONCE(p->ring_want);
+	}
+	return slic_free_poll(&l->feed_free, bad, in_use, jiffies_to_msecs(jiffies));
 }
 
 static int line_thread(void *data)
@@ -828,7 +881,7 @@ static int line_thread(void *data)
 			int st = READ_ONCE(p->chan);
 
 			if (st != CH_UP) {
-				p->up = 0;
+				port_down(p);
 				if (st == CH_FAILED) {
 					fails++;
 					WRITE_ONCE(p->chan, CH_DOWN);
@@ -866,7 +919,12 @@ static int line_thread(void *data)
 			/* port 2 asks for the part to be started again: when our own
 			 * line is idle */
 			dev_info(p->l->dev, "starting the dual-channel SLIC again for port 2\n");
-			p->up = 0;
+			port_down(p);
+			pump_restart(p, 0);
+			continue;
+		} else if (p->l->dual && feed_restart(p->l)) {
+			dev_info(p->l->dev, "starting the dual-channel SLIC again after a line feed fault\n");
+			port_down(p);
 			pump_restart(p, 0);
 			continue;
 		}
@@ -885,8 +943,10 @@ static int line_thread(void *data)
 		/* the hook, believed when it reads the same three times running */
 		h = p->ringing ? 0 : slic_offhook(&p->bus);
 		if (h == seen) {
-			if (run < 3 && ++run == 3 && h != p->hook)
+			if (run < 3 && ++run == 3 && h != p->hook) {
 				pump_restart(p, h);
+				p->feed.soon = h;
+			}
 		} else {
 			seen = h;
 			run = 1;
@@ -899,7 +959,7 @@ static int line_thread(void *data)
 			/* the part resets itself on a fault it cannot ride out */
 			if (ps_rd(&p->bus, PS_PCMMODE) != (0x10 | pcmmode_of(p->law, p->lin))) {
 				dev_warn(p->l->dev, "port %d: SLIC lost its settings, starting it again\n", p->idx + 1);
-				p->up = 0;
+				port_down(p);
 				pump_restart(p, 0);
 				if (p->owner) {
 					/* only the owner may start the part: ask it */

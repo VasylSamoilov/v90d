@@ -114,8 +114,8 @@ typedef struct srv {
     int        in_call;         /* the call object is running */
     int        episode;         /* the line is off hook and not yet in the history */
     int        hangup_sent;
-    int        operator_end;    /* this call was ended from the web page (srv_operator_hangup) */
-    int        operator_ended;  /* the same for the last call that was over, kept until the next one is */
+    st_end_t   ended_here;      /* what ended this call at the telephone: ST_END_OPERATOR, ST_END_LINE_FAULT, or ST_END_NONE */
+    st_end_t   last_ended_here; /* the same for the last call that was over, kept until the next one is */
     tel_state  last_tel;
     int        sub;             /* samples into the current second */
     int64_t    rx_pow, rx_pow_last;    /* received power: sum of squares this second, mean of the last */
@@ -289,6 +289,9 @@ void    srv_hangup(srv_t *s);
  * was nothing to end. This port only. */
 int     srv_can_hangup(const srv_t *s);
 int     srv_operator_hangup(srv_t *s);
+/* The line's driver reports a fault: a call on the port ends the same way,
+ * with ST_END_LINE_FAULT. A port that is being rung is left to its caller. */
+int     srv_line_fault(srv_t *s);
 /* The bulletin board number (bbs.h) answers on a port of any service. That
  * call carries octets like a saturn call (srv_set_raw, srv_send_raw,
  * srv_hangup), with error control as [modem] says, and srv_link() reports

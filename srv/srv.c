@@ -623,16 +623,18 @@ static void unjoin(srv_t *s)
     if (o->tel.state == TEL_CONNECTING) tel_end_unanswered(&o->tel);    /* joined, and not a sample later */
 }
 
-int srv_operator_hangup(srv_t *s)
+static int end_here(srv_t *s, st_end_t why)
 {
     if (!srv_can_hangup(s)) return 0;
-    s->operator_end = 1;
+    s->ended_here = why;
     if (s->peer) unjoin(s);
     else if (s->tel.state == TEL_ANSWERED) srv_hangup(s);
     else tel_end_unanswered(&s->tel);
     refresh(s);
     return 1;
 }
+int srv_operator_hangup(srv_t *s) { return end_here(s, ST_END_OPERATOR); }
+int srv_line_fault(srv_t *s) { return s->tel.state != TEL_RINGOUT && end_here(s, ST_END_LINE_FAULT); }
 
 static void ip_from_caller(void *ctx, const uint8_t *pkt, size_t len)
 {
@@ -1513,7 +1515,7 @@ static void call_over(srv_t *s)
     linerep_end(&s->linerep, &s->report, &s->status, &s->dce, &s->ds);
     heavy_release(s);
     callspec_end(&s->spec);
-    s->operator_ended = s->operator_end;
+    s->last_ended_here = s->ended_here;
     s->in_call = 0; s->host = SRV_HOST_NONE;
     if (s->mtu_fn) s->mtu_fn(s->mtu_ctx);
 }
@@ -1825,10 +1827,10 @@ static void episode_end(srv_t *s)
         if (!s->tel.answered_this) h.tel_result = s->tel.end == TEL_END_NO_ANSWER ? ST_TEL_NO_ANSWER : ST_TEL_ABANDONED;
     }
     if (s->joined && s->tel.answered_this) { h.tel_result = ST_TEL_JOINED; h.end = s->tel.end == TEL_END_CALLER ? ST_END_CALLER_HANGUP : ST_END_LOCAL; }
-    if (s->operator_end) {      /* hung up from the web page: whatever followed is the effect of that */
-        h.tel_result = s->tel.answered_this ? ST_TEL_ANSWERED : ST_TEL_OPERATOR;
-        h.end = ST_END_OPERATOR;
-        s->operator_end = 0;
+    if (s->ended_here) {        /* whatever followed is the effect of that */
+        h.tel_result = s->tel.answered_this ? ST_TEL_ANSWERED : s->ended_here == ST_END_OPERATOR ? ST_TEL_OPERATOR : ST_TEL_ABANDONED;
+        h.end = s->ended_here;
+        s->ended_here = ST_END_NONE;
     }
     h.ml_line = s->tel.answered_this && s->with_call ? 3 - s->line_bit : 0;
     status_add_call(&s->status, &h);
@@ -1870,7 +1872,7 @@ uint8_t srv_tick_lin(srv_t *s, int offhook, int16_t lin)
              * one is made ready from now on (prep_step) */
             s->prep = 1; s->prep_credit = 0;
             s->spec_last = 0;
-            s->operator_end = 0;
+            s->ended_here = ST_END_NONE;
         }
         if (ts != TEL_ONHOOK) s->episode = 1;
         if (ts == TEL_ONHOOK && s->episode) {

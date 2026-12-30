@@ -113,3 +113,61 @@ int slic_line_state(const ps_bus *b, int onhook_audio)
     if (s == LF_OPEN || s == LF_RINGING) return SLIC_E_RING;
     return go(b, onhook_audio ? LF_ONHOOK : LF_ACTIVE);
 }
+
+#define RDC_SUM   1499
+#define RINGING_MARK 0x00400000ul
+
+/* 1 the part rings or has the mark of it, 0 not, -1 not read */
+static int mark(const ps_bus *b)
+{
+    uint32_t v;
+    if (ps_rd(b, PS_LINEFEED) & (LF_RINGING << 4 | LF_RINGING)) return 1;   /* the state in effect, and the one ordered */
+    if (ps_ram_rd(b, RDC_SUM, &v)) return -1;
+    return (v & RINGING_MARK) != 0;
+}
+
+void slic_feed_over(slic_feed *f, uint32_t now)
+{
+    f->over = now; f->ending = 1;
+    f->late = f->marked = 0;
+}
+
+int slic_feed_poll(const ps_bus *b, slic_feed *f, uint32_t now, int audio)
+{
+    int m;
+    if (f->bad || f->given_up) return 0;
+    if (!audio) f->late = 0;
+    if (f->ending) {
+        m = mark(b);
+        if (m && now - f->over < SLIC_RING_END_MS) return 0;
+        f->ending = 0; f->last = now; f->marked = m > 0;
+        if (!m) { f->tried = 0; return 0; }
+        f->late = 1;
+        return SLIC_FEED_LATE;
+    }
+    if (now - f->last < SLIC_FEED_LOOK_MS && (f->marked || !f->soon)) return 0;
+    f->last = now; f->soon = 0;
+    m = mark(b);
+    if (m <= 0 || !f->marked) { f->marked = m > 0; return 0; }
+    f->marked = 0;
+    if (f->tried) { f->given_up = 1; return SLIC_FEED_AGAIN; }
+    f->bad = 1;
+    return SLIC_FEED_BAD;
+}
+
+int slic_feed_audio(const slic_feed *f) { return !f->ending && !f->late && !f->bad && !f->given_up; }
+
+void slic_feed_start(slic_feed *f)
+{
+    if (f->bad) f->tried = 1;
+    f->ending = f->late = f->soon = f->marked = f->bad = 0;
+}
+
+int slic_free_poll(slic_free *w, int bad, int in_use, uint32_t now)
+{
+    if (!bad) { w->waits = 0; return 0; }
+    if (in_use || !w->waits) { w->waits = 1; w->since = now; return 0; }
+    if (now - w->since < SLIC_FEED_FREE_MS) return 0;
+    w->waits = 0;
+    return 1;
+}

@@ -36,4 +36,46 @@ int  slic_ring_poll(const ps_bus *b);
  * (SLIC_E_RING) while it rings or is open. */
 int  slic_line_state(const ps_bus *b, int onhook_audio);
 
+/* The end of a burst, and the line feed after it.
+ *
+ * The part marks a line as ringing (bit 22 of RDC_SUM). It sets the mark in
+ * a burst and clears it some 60 ms after the line has been ordered back to
+ * service. An order for another state before that leaves the mark set and the
+ * line feed out of order, on hook and off, until the part is started again.
+ *
+ * All times are a millisecond clock that may wrap. */
+#define SLIC_RING_END_MS  300   /* the longest wait for the end of a burst; caller ID data starts 700 ms after it */
+#define SLIC_FEED_LOOK_MS 1000  /* between two looks at a line that does not ring */
+#define SLIC_FEED_FREE_MS 5000  /* both lines free before the part is started again: longer than the pause between two rings */
+
+typedef struct {
+    uint32_t over, last;        /* the end of the last burst, the last look */
+    uint8_t  ending;            /* the part is still busy with the end of a burst */
+    uint8_t  late;              /* it took too long: no on-hook audio in this pause */
+    uint8_t  soon;              /* look at the next pass: the line has just been answered */
+    uint8_t  marked;            /* the last look found the mark */
+    uint8_t  bad;               /* fault: the part has to be started again */
+    uint8_t  tried;             /* it has been, and no burst has ended well since */
+    uint8_t  given_up;          /* the fault came back after that */
+} slic_feed;                    /* all 0 at first */
+enum { SLIC_FEED_LATE = 1, SLIC_FEED_BAD, SLIC_FEED_AGAIN };    /* slic_feed_poll */
+
+/* slic_ring(b, 0) has been called. */
+void slic_feed_over(slic_feed *f, uint32_t now);
+/* Every 10 ms while the line does not ring; audio: on-hook audio is wanted.
+ * Reads the part until a burst has ended, then once in SLIC_FEED_LOOK_MS.
+ * SLIC_FEED_LATE the burst has not ended in time. SLIC_FEED_BAD two looks in
+ * a row have found the mark: a fault. SLIC_FEED_AGAIN the same after a new
+ * start. Each is told once. */
+int  slic_feed_poll(const ps_bus *b, slic_feed *f, uint32_t now, int audio);
+/* 1: the burst has ended, on-hook audio may be turned on */
+int  slic_feed_audio(const slic_feed *f);
+/* The part is about to be started again, for whatever reason. */
+void slic_feed_start(slic_feed *f);
+
+/* A new start resets both channels and would cut a call or a ring on either:
+ * 1 once a line has been bad and both free for SLIC_FEED_FREE_MS. */
+typedef struct { uint32_t since; uint8_t waits; } slic_free;
+int  slic_free_poll(slic_free *w, int bad, int in_use, uint32_t now);
+
 #endif

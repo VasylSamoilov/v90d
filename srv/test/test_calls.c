@@ -207,6 +207,34 @@ static void test_no_modem(void)
 
 static void dial(const char *number) { P[0].off = 1; run(500); for (; *number; number++) key(&P[0], *number); }
 
+/* a fault ends the call of its own line, answered or not, once */
+static void test_fault(void)
+{
+    const st_call_t *h; int i;
+    start(CID_MDMF);
+    CHECK_EQ_I(srv_line_fault(&S[0]), 0);
+    P[1].off = 1; run(500); CHECK_EQ_I(S[1].tel.state, TEL_DIALTONE);
+    CHECK(ring_port(1) != 0); run(500);
+    modem(&P[0], V90M_ROLE_ANSWER, V90M_MOD_V34 | V90M_MOD_V32BIS | V90M_MOD_V22 | V90M_MOD_V21);
+    P[0].off = 1; run(3000);
+    CHECK_EQ_I(S[0].tel.state, TEL_ANSWERED);
+    callsvc_line(0, 1, 1);
+    for (i = 0; i < 1000 && S[0].tel.state == TEL_ANSWERED; i++) block();
+    CHECK_EQ_I(S[0].tel.state, TEL_ENDED); CHECK_EQ_I(S[1].tel.state, TEL_DIALTONE);
+    P[0].off = 0; run(400);
+    h = status_call(&S[0].status, 0);
+    CHECK(h && h->tel_result == ST_TEL_ANSWERED && h->end == ST_END_LINE_FAULT && h->outgoing);
+    CHECK_EQ_I(E.ev[E.n - 1], CALL_ENDED); CHECK_EQ_I(ring_port(1), 0);
+    /* the fault stays: the next call is not ended by it, and has its own end */
+    P[0].off = 1; for (i = 0; i < 50; i++) { callsvc_line(0, 1, 1); block(); }
+    CHECK_EQ_I(S[0].tel.state, TEL_DIALTONE); P[0].off = 0; run(400);
+    CHECK_EQ_I(status_call(&S[0].status, 0)->end, ST_END_NONE);
+    /* not answered yet */
+    P[1].off = 1; callsvc_line(1, 1, 1); run(20); CHECK_EQ_I(S[1].tel.state, TEL_ENDED);
+    P[1].off = 0; run(400); h = status_call(&S[1].status, 0);
+    CHECK(h && h->tel_result == ST_TEL_ABANDONED && h->end == ST_END_LINE_FAULT);
+}
+
 static void test_port_to_port(void)
 {
     v90m_state a, b; const st_call_t *h; int i;
@@ -408,6 +436,6 @@ static void test_page(void)
 int main(void)
 {
     test_line(); test_volts(); test_page(); test_fields(); test_source();
-    test_no_modem(); test_port_tones(); test_ring_modem(); test_port_to_port();
+    test_no_modem(); test_fault(); test_port_tones(); test_ring_modem(); test_port_to_port();
     T_REPORT("test_calls");
 }

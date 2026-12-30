@@ -1298,9 +1298,10 @@ A call ended with the Hang up button has `end` `operator_hangup` ("hung up
 from the web page"), whatever happened on the line after it; the other
 values of `end` are `none`, `caller_hangup`, `carrier_lost`,
 `train_failed`, `auth_failed`, `ppp_closed`, `echo_timeout`, `local`,
-`error`, `retrain_failed` and `encryption_required` ("encryption required,
+`error`, `retrain_failed`, `encryption_required` ("encryption required,
 not agreed": the RADIUS server required it for this user, or the caller asked
-for it, and it did not come up) (`far_end_hangup` for a dial-out call the
+for it, and it did not come up) and `line_fault` (the line's driver reported
+a fault during the call) (`far_end_hangup` for a dial-out call the
 other end hung up), and new ones are only ever added.
 
 The daemon fills both in and also adds calls that were never answered; the

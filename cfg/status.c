@@ -29,18 +29,18 @@ static const char *const ppp_names[]   = { "dead", "establish", "authenticate", 
 static const char *const end_json[]    = { "none", "caller_hangup", "carrier_lost", "train_failed",
                                            "auth_failed", "ppp_closed", "echo_timeout", "local",
                                            "error", "retrain_failed", "operator_hangup",
-                                           "encryption_required" };
+                                           "encryption_required", "line_fault" };
 #define HUNG_UP_HERE "hung up from the web page"
 static const char *const end_html[]    = { "-", "caller hung up", "carrier lost", "negotiation failed",
                                            "authentication failed", "closed by peer",
                                            "echo timeout", "cleared locally", "error", "retrain failed",
-                                           HUNG_UP_HERE, "encryption required, not agreed" };
+                                           HUNG_UP_HERE, "encryption required, not agreed", "line fault" };
 static const char *const tel_json[]    = { "answered", "busy", "wrong_number", "abandoned",
                                            "dropped", "session_limit", "idle", "dialed", "operator", "no_answer", "joined" };
 static const char *const tel_html[]    = { "answered", "busy", "wrong number", "hung up, aborted",
                                            "line dropped", "session limit", "idle timeout", "dialed",
                                            HUNG_UP_HERE, "no answer", "joined to the other line" };
-typedef char end_names_whole[COUNT(end_json) == ST_END_ENCRYPTION + 1 && COUNT(end_html) == ST_END_ENCRYPTION + 1 ? 1 : -1];
+typedef char end_names_whole[COUNT(end_json) == ST_END_LINE_FAULT + 1 && COUNT(end_html) == ST_END_LINE_FAULT + 1 ? 1 : -1];
 typedef char tel_names_whole[COUNT(tel_json) == ST_TEL_JOINED + 1 && COUNT(tel_html) == ST_TEL_JOINED + 1 ? 1 : -1];
 
 static const char *const login_text[ST_LOGIN_COUNT] = {
@@ -408,6 +408,7 @@ static void log_link(sbuf_t *b, const st_call_t *c, int port)
 void status_outcome(sbuf_t *b, const st_call_t *c)
 {
     if (!c) sb_puts(b, "&mdash;");
+    else if (c->end == ST_END_LINE_FAULT && c->tel_result == ST_TEL_ABANDONED) sb_puts(b, end_text(c, 0));
     else if ((c->tel_result != ST_TEL_ANSWERED && !c->outgoing) || c->tel_result >= ST_TEL_NO_ANSWER) sb_puts(b, name_of(tel_html, COUNT(tel_html), (long)c->tel_result));
     else if (c->end == ST_END_TRAIN_FAILED) sb_puts(b, "<span class=fail>Negotiation failed</span>");
     else sb_puts(b, end_text(c, 0));

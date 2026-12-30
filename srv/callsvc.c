@@ -107,7 +107,10 @@ void callsvc_apply(const cfg_t *c) { cf = *c; numbers(); }
 int callsvc_line(int port, int can_ring, int fault)
 {
     if (port < 0 || port >= n_pt) return 0;
-    if (fault && !pt[port].fault) say(port, "the line driver reports a fault");
+    if (fault && !pt[port].fault) {
+        say(port, "the line driver reports a fault");
+        (void)srv_line_fault(pt[port].s);
+    }
     pt[port].fault = fault;
     if (can_ring == pt[port].can_ring) return 0;
     pt[port].can_ring = can_ring; numbers();
