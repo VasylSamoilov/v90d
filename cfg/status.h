@@ -62,7 +62,7 @@ typedef enum {
 
 typedef struct {
     st_v42_t protocol;
-    enum { ST_MODEM_NONE, ST_MODEM_V42BIS, ST_MODEM_V44 } algorithm;
+    enum { ST_MODEM_NONE, ST_MODEM_V42BIS, ST_MODEM_V44, ST_MODEM_MNP5 } algorithm;
     unsigned dict_tx, dict_rx, max_string;
     uint32_t retransmits, rate_changes;
 } st_link_t;

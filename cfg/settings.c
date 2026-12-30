@@ -103,7 +103,7 @@ static const char *const t_v8[] = { "Off", "Automatic negotiation" };
 static const char *const t_v42[] = { "Off", "LAPM when supported" };
 static const char *const t_faxdel[] = { "Off: it stays until its room is needed", "On: once the server has it" };
 static const char *const t_mnp[] = { "Off", "On" };
-static const char *const t_v42bis[] = { "Off", "V.42bis or V.44" };
+static const char *const t_v42bis[] = { "Off", "V.42bis, V.44 or MNP 5" };
 static const char *const t_mods[]  = { "V.90", "V.34", "V.32bis", "V.22bis", "V.22", "V.21" };     /* bit i */
 static const char *const service_labels[] = { "Raw TCP", "Telnet", "Local PPP", "WebTV", "L2TP", "Archive", "RADIUS" };        /* CFG_SVC_* */
 static const char *const t_svcnet[] = { "Off - Local only",
@@ -839,7 +839,7 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
                    "<p><b>WebTV</b><br>WebTV accepts any login and bypasses RADIUS.</p><a href=/webtv>WebTV settings</a>";
             break;
         case SETTINGS_MODEM:
-            help = "<p data-pane=basic><b>Modem</b><br>Choose only the protocols you want to offer. V.92 requires V.90. V.32terbo requires V.32bis.</p>"
+            help = "<p data-pane=basic><b>Modem</b><br>Choose only the protocols you want to offer. V.92 requires V.90. V.32terbo requires V.32bis. MNP 5 is offered with MNP and Modem compression on.</p>"
                    "<p data-pane=repair><b>Line repair</b><br>Enable only the repairs needed for this line. Check decisions in the System Log.</p>"
                    "<p data-pane=advanced><b>Advanced</b><br>WebTV adaptations change the V.FC answer timing when V.FC is offered.</p>";
             break;

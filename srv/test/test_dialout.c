@@ -463,13 +463,13 @@ static void test_extended(void)
     /* what a call then gets */
     dce_cfg_default(&c);
     c.modulations = V90M_MOD_V92 | V90M_MOD_V90 | V90M_MOD_V34 | V90M_MOD_V32BIS | V90M_MOD_V22 | V90M_MOD_V21 | V90M_MOD_V23;
-    c.v42.mnp.enable = 1; c.max_down = 0; c.max_up = 14400;
+    c.v42.mnp.enable = 1; c.mnp5 = 1; c.max_down = 0; c.max_up = 14400;
     CHECK(answers("AT+MS=V32B,1,0,9600,0,33600;+ES=3,0,1;+DS=1\r", OK_));
     dialout_narrow(&D, &c);
     CHECK_EQ_I(c.modulations, V90M_MOD_V32BIS | V90M_MOD_V22 | V90M_MOD_V21 | V90M_MOD_V23);
     CHECK_EQ_I(c.max_down, 9600); CHECK_EQ_I(c.max_up, 14400);          /* never above the settings */
     CHECK_EQ_I(c.v42.detect, 1); CHECK_EQ_I(c.v42.fallback, 1); CHECK_EQ_I(c.v42.mnp.enable, 0);
-    CHECK_EQ_I(c.v42.lapm.v42bis_rx, 0);
+    CHECK_EQ_I(c.v42.lapm.v42bis_rx, 0); CHECK_EQ_I(c.mnp5, 0);          /* class 5 is both ways only */
     dce_cfg_default(&c); c.v42.mnp.enable = 1;
     CHECK(answers("AT+MS=V21\\N4\r", ERR_));                             /* no ';' after an extended command */
     CHECK(answers("AT\\N4\r", OK_));

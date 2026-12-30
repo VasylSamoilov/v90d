@@ -30,6 +30,7 @@ static int set_opt(int fd, int level, int opt, const void *v, socklen_t n)
 #include "waketest.h"
 #include "caller.h"
 #include "channel.h"
+#include "mnpcaller.h"
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -55,6 +56,8 @@ void logf_(int level, const char *fmt, ...)
 static caller_t C;
 static channel_t CH;
 static int hook, modem_on;
+static mnpcaller_t M;
+static int mnp_on;
 static uint8_t s_tx = 0xFF;
 static double c_tx;
 static uint32_t now_ms;
@@ -119,6 +122,7 @@ static void step(double tone)
     (void)srv_tick(&S[1], 0, 0xFF);
     x = (int16_t)lround(crx);
     c_tx = modem_on ? caller_tick_pcm(&C, x, s_tx) : tone;
+    if (mnp_on && sub % 8 == 0) mnpcaller_tick(&M);
     if (++sub % 80) return;
     now_ms += 10;
     if (wake_step(&w_ser, sersvc_wait, now_ms)) sersvc_poll(now_ms);
@@ -153,7 +157,7 @@ static void dial(const char *num)
 static void hang_up(void)
 {
     if (modem_on) caller_hangup(&C);
-    modem_on = 0; hook = 0; c_tx = 0;
+    modem_on = mnp_on = 0; hook = 0; c_tx = 0;
     run_ms(800);
 }
 static void caller_modem(int v90)
@@ -380,6 +384,46 @@ static void test_narrowed(void)
     run_ms(1000);
     CHECK_EQ_I(slot, 0);
     srv_set_heavy_slot(&S[0], NULL); srv_reconfigure(&S[0], &was);
+}
+
+/* a caller that asks for MNP: class 5 is told where it is in use, and only there */
+static void test_mnp(int offer, int comp)
+{
+    static uint8_t text[1024];
+    cfg_t c = S[0].cfg, was = c;
+    int i, five = offer && comp;
+    printf("  MNP, class 5 %s, compression %s:\n", offer ? "offered" : "not offered", comp ? "on" : "off");
+    c.mnp = 1; c.v42bis = comp;
+    srv_reconfigure(&S[0], &c);
+    host_on();
+    type("AT+MR=1;+ER=1;+DR=1\r"); CHECK(see("OK", 100));
+    dial("5551234");
+    CHECK(see("RING", 5000));
+    type("ATA\r\n"); run_ms(100);
+    caller_modem(0);
+    mnpcaller_start(&M, &C, 3, offer); mnp_on = 1;
+    CHECK(see("CONNECT ", 45000)); run_ms(1100);
+    printf("    the computer saw: %s", got);
+    CHECK(strstr(got, "+ER: ALT\r") != NULL);
+    CHECK(strstr(got, five ? "+DR: MNP5\r" : "+DR: NONE\r") != NULL);
+    CHECK(strstr(got, five ? "CONNECT 2400/ARQ/V22BIS/MNP/MNP5\r" : "CONNECT 2400/ARQ/V22BIS/MNP\r") != NULL);
+    {
+        static char page[STATUS_JSON_MAX];
+        CHECK(status_render_json(&S[0].status, page, sizeof page) > 0);
+        CHECK(strstr(page, five ? "\"error_control\":\"mnp\",\"modem_compression\":\"mnp5\"" : "\"error_control\":\"mnp\",\"modem_compression\":\"none\"") != NULL);
+    }
+    for (i = 0; i < (int)sizeof text; i++) text[i] = (uint8_t)"class five "[i % 11];
+    clear(); mnpcaller_say(&M, text, sizeof text);
+    CHECK_EQ_I(send(host, text, sizeof text, 0), sizeof text);
+    for (i = 0; i < 2000 && (got_n < sizeof text || M.got_n < sizeof text); i++) run_ms(10);
+    CHECK(got_n == sizeof text && memcmp(got, text, sizeof text) == 0);
+    CHECK(M.got_n == sizeof text && memcmp(M.got, text, sizeof text) == 0);
+    hang_up(); run_ms(1000);
+    CHECK_EQ_I(status_call(&S[0].status, 0)->neg.link.protocol, ST_V42_MNP);
+    CHECK_EQ_I(status_call(&S[0].status, 0)->neg.link.algorithm, five ? ST_MODEM_MNP5 : ST_MODEM_NONE);
+    type("ATI6\r"); run_ms(100); CHECK(strstr(got, five ? "Data compression MNP 5\r" : "Data compression None\r") != NULL);
+    host_off();
+    srv_reconfigure(&S[0], &was);
 }
 
 static void test_nobody(void)
@@ -812,6 +856,7 @@ int main(void)
     test_purge();
     test_nobody();
     test_narrowed();
+    test_mnp(1, 1); test_mnp(1, 0); test_mnp(0, 1);
     test_call(1);
     test_not_reading();
     test_escape_and_ath();

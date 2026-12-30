@@ -99,13 +99,14 @@ static void result(dialout_t *d, int code)
     if (d->v.quiet || d->silent) return;
     if (!d->v.verbose) { snprintf(b, sizeof b, "%d%c", code, d->v.s[S_CR]); outs(d, b); return; }
     if (code == R_CONNECT && d->rate > 0 && d->v.xlevel && d->v.detail) {
-        /* rate[/ARQ]/modulation[/LAPM[/V42BIS|V44]] */
+        /* rate[/ARQ]/modulation[/LAPM[/V42BIS|V44]] or [/MNP[/MNP5]] */
         const dce_status_t *s = &d->ds;
         const char *name = conn_name(s->modulation);
         snprintf(b, sizeof b, "CONNECT %d%s%s%s%s%s", d->rate,
                  s->error_control ? "/ARQ" : "", name ? "/" : "", name ? name : "",
                  s->error_control ? (s->ec_protocol == V90M_EC_PROTO_MNP ? "/MNP" : "/LAPM") : "",
-                 !s->error_control || !(s->comp_tx || s->comp_rx) ? "" : s->comp_alg == V90M_EC_COMP_V44 ? "/V44" : "/V42BIS");
+                 !s->error_control || !(s->comp_tx || s->comp_rx) ? "" : s->comp_alg == V90M_EC_COMP_V44 ? "/V44" :
+                 s->comp_alg == V90M_EC_COMP_MNP5 ? "/MNP5" : "/V42BIS");
     }
     else if (code == R_CONNECT && d->rate > 0 && d->v.xlevel) snprintf(b, sizeof b, "CONNECT %d", d->rate);
     else snprintf(b, sizeof b, "%s", RTEXT[code]);
@@ -129,7 +130,8 @@ static void reports(dialout_t *d)
     if (d->v.rep_ec) line(d, !s->error_control ? "+ER: NONE" : s->ec_protocol == V90M_EC_PROTO_MNP ? "+ER: ALT" : "+ER: LAPM");
     if (d->v.rep_comp) {
         static const char *const way[4] = { "", " TD", " RD", "" };
-        snprintf(b, sizeof b, "+DR: %s%s", !s->error_control || !dir ? "NONE" : s->comp_alg == V90M_EC_COMP_V44 ? "V44" : "V42B",
+        snprintf(b, sizeof b, "+DR: %s%s", !s->error_control || !dir ? "NONE" : s->comp_alg == V90M_EC_COMP_V44 ? "V44" :
+                 s->comp_alg == V90M_EC_COMP_MNP5 ? "MNP5" : "V42B",
                  s->error_control ? way[dir] : "");
         line(d, b);
     }
@@ -192,6 +194,7 @@ void dialout_narrow(void *ctx, dce_cfg_t *c)
     if (ec == DIALOUT_EC_OFF) c->modulations &= ~V90M_MOD_V92;      /* it counts on LAPM (srv.c) */
     if (!(c->modulations & V90M_MOD_HST)) c->options &= ~V90M_OPT_HST_XID;
     if (!(c->modulations & V90M_MOD_V32BIS)) c->modulations &= ~V90M_MOD_V32TERBO;
+    if (v->comp != 3) c->mnp5 = 0;                  /* it is both ways or not at all */
     if (!(v->comp & 1)) c->v42.lapm.v42bis_tx = 0;
     if (!(v->comp & 2)) c->v42.lapm.v42bis_rx = 0;
     if (!(v->comp44 & 1)) c->v42.lapm.v44_tx = 0;
@@ -290,7 +293,7 @@ static void ati6(dialout_t *d)
     dce_stop_t st;
     char b[128], t1[16], t2[16];
     unsigned stops = d->ds.call_ms || d->in_call ? d->line ? d->ds.retrains : dce_last_stop(d->dce, &st) : 0;
-    const char *comp = d->comp_seen == 2 ? "V.44" : d->comp_seen == 1 ? "V.42bis" : "None";
+    const char *comp = d->comp_seen == 3 ? "MNP 5" : d->comp_seen == 2 ? "V.44" : d->comp_seen == 1 ? "V.42bis" : "None";
     if (!d->in_call && !s->call_ms) { outs(d, "\r\nNo call yet\r\n"); return; }
     snprintf(b, sizeof b, "\r\nChars sent    %10lu      Chars received   %10lu\r\n", d->chars_tx, d->chars_rx); outs(d, b);
     snprintf(b, sizeof b, "Octets sent   %10lu      Octets received  %10lu\r\n",
@@ -740,7 +743,7 @@ static void call_block(dialout_t *d)
     if (d->ds.snr_db10 >= 0) d->snr_db10 = d->ds.snr_db10;
     if (d->ds.error_control) {
         d->ec_seen = d->ds.ec_protocol;
-        if (d->ds.comp_tx || d->ds.comp_rx) d->comp_seen = d->ds.comp_alg == V90M_EC_COMP_V44 ? 2 : 1;
+        if (d->ds.comp_tx || d->ds.comp_rx) d->comp_seen = d->ds.comp_alg == V90M_EC_COMP_V44 ? 2 : d->ds.comp_alg == V90M_EC_COMP_MNP5 ? 3 : 1;
     }
     if (d->state == DIALOUT_CONNECTING && d->ds.state >= DCE_ONLINE && d->ds.state < DCE_CLOSING) {
         d->rate = d->ds.rx_bitrate > 0 ? d->ds.rx_bitrate : d->ds.bitrate;
@@ -750,7 +753,7 @@ static void call_block(dialout_t *d)
         result(d, R_CONNECT);
         logm(d, "dial-out: connected, modulation %s, %d / %d bit/s (from / to the far end), SNR %d.%d dB%s",
              v90m_conn_name(d->ds.conn), d->ds.rx_bitrate, d->ds.bitrate, d->ds.snr_db10 / 10, d->ds.snr_db10 % 10,
-             d->ds.ec_protocol == V90M_EC_PROTO_MNP ? ", MNP" :
+             d->ds.ec_protocol == V90M_EC_PROTO_MNP ? (d->ds.comp_tx || d->ds.comp_rx ? ", MNP with compression" : ", MNP") :
              d->ds.error_control ? (d->ds.comp_tx || d->ds.comp_rx ? ", LAPM with compression" : ", LAPM") : ", no error control");
     }
     if (d->state == DIALOUT_CONNECTING && d->st_n >= d->deadline) {

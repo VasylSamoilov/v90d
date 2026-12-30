@@ -928,7 +928,8 @@ static st_link_t link_info(const dce_status_t *d)
                  d->ec_protocol == V90M_EC_PROTO_LAPM ? ST_V42_LAPM :
                  d->ec_protocol == V90M_EC_PROTO_ASYNC ? ST_V42_ASYNC : ST_V42_OFF;
     l.algorithm = d->agreed_alg == V90M_EC_COMP_V44 ? ST_MODEM_V44 :
-                  d->agreed_alg == V90M_EC_COMP_V42BIS ? ST_MODEM_V42BIS : ST_MODEM_NONE;
+                  d->agreed_alg == V90M_EC_COMP_V42BIS ? ST_MODEM_V42BIS :
+                  d->agreed_alg == V90M_EC_COMP_MNP5 ? ST_MODEM_MNP5 : ST_MODEM_NONE;
     l.dict_tx = d->dict_tx; l.dict_rx = d->dict_rx; l.max_string = d->max_string;
     l.retransmits = d->lapm_retx;
     l.rate_changes = d->rate_changes;
@@ -1260,8 +1261,11 @@ static void call_modem_options(srv_t *s, dce_cfg_t *d, int bbs, int acts, int we
         d->v42.mnp.enable = 0;
         d->v42.lapm.v42bis_tx = 0; d->v42.lapm.v42bis_rx = 0; d->v42.lapm.v44_tx = 0; d->v42.lapm.v44_rx = 0;
     }
+    /* class 5 is MNP's compression: with the owner's MNP, not with the MNP
+     * that HST alone turns on */
+    d->mnp5 = c->mnp && c->v42bis && d->v42.mnp.enable;
     if (!c->v42bis) {
-        /* the switch is for data compression as a whole: V.42 bis and V.44 */
+        /* the switch is for data compression as a whole: V.42 bis, V.44 and MNP 5 */
         d->v42.lapm.v42bis_tx = 0; d->v42.lapm.v42bis_rx = 0;
         d->v42.lapm.v44_tx = 0; d->v42.lapm.v44_rx = 0;
     }

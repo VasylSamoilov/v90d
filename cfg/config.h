@@ -85,7 +85,9 @@
  *   v90_level = -12           the most power in dBm0, -16..-6, that a V.90
  *                             or V.92 caller may choose for what we send it
  *   v42 = on                  on | off
- *   v42bis = on               on | off; on needs v42 = on
+ *   v42bis = on               on | off; on needs v42 = on. Modem compression
+ *                             as a whole: V.42bis, V.44, and with mnp = on
+ *                             MNP class 5
  *   v92 = on                  on | off: offer V.92 PCM upstream to callers
  *                             whose modem asks for it. Has an effect only
  *                             with v90 in modulations.

@@ -136,7 +136,7 @@ static void j_str(sbuf_t *b, const char *k, const char *v, const char *tail)
 
 static void link_json(sbuf_t *b, const st_link_t *l)
 {
-    static const char *const alg[] = { "none", "v42bis", "v44" };
+    static const char *const alg[] = { "none", "v42bis", "v44", "mnp5" };
     j_str(b, "error_control", name_of(v42_json, COUNT(v42_json), l->protocol), ",");
     j_str(b, "modem_compression", name_of(alg, COUNT(alg), l->algorithm), ",");
     j_num(b, "dictionary_tx", l->dict_tx, ",");
@@ -154,7 +154,7 @@ static void modem_comp(sbuf_t *b, const st_link_t *l)
     } else if (l->algorithm == ST_MODEM_V44) {
         sb_puts(b, "V.44 (TX/RX codewords "); sb_u64(b, l->dict_tx);
         sb_putc(b, '/'); sb_u64(b, l->dict_rx); sb_putc(b, ')');
-    } else sb_puts(b, "off");
+    } else sb_puts(b, l->algorithm == ST_MODEM_MNP5 ? "MNP 5" : "off");
 }
 
 static void j_ip(sbuf_t *b, const char *k, uint32_t a, const char *tail)

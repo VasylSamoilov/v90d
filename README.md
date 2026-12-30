@@ -20,7 +20,7 @@ the stock firmware stays in the box, one click away.
 
 - Answers a modem on either phone port: V.92, V.90, V.34, V.32bis, V.22bis,
   V.22, V.21, Bell 212A and Bell 103, with V.42 error correction and V.42bis / V.44
-  compression.
+  compression, or MNP with class 5 compression (`mnp`, off by default).
 - Can also offer the two pre-V.90 56k schemes to a modem that speaks one:
   x2 (U.S. Robotics, 1997) and K56flex (1996, experimental). Both are
   answering only, off by default, and share one call at a time; see "Modems".
@@ -490,7 +490,7 @@ The commands:
 | `+++` | back to commands during a call, with S12 of silence either side; `ATO` goes back to it |
 | `AT+MS=V90` | the modulations offered: `V92`, `V90`, `V34` (the default when dialling), `V32B`, `V32`, `V22B`, `V22`, `V21`, each with those below it; `AT+MS=V34,1,0,28800,0,28800` also caps the rates sent and received; `AT+MS?` shows it. The settings of the box stay the limit |
 | `AT+ES=3,0,2` | V.250's error control: when we call `1` none, `3,0` if the far end has it (the default), `3,2` or hang up, `3,3` V.42 or hang up; the third number the same for a call we answer: `1`, `2` (the default), `4`, `5`. `AT\N0`, `\N3`, `\N2`, `\N4` do both at once |
-| `AT+DS=3`, `AT+DS44=3` | V.42bis and V.44 compression: `0` off, `1` sent only, `2` received only, `3` both; `AT%C0` and `AT%C1` switch both kinds |
+| `AT+DS=3`, `AT+DS44=3` | V.42bis and V.44 compression: `0` off, `1` sent only, `2` received only, `3` both; `AT%C0` and `AT%C1` switch both kinds. MNP 5 is taken only with `AT+DS=3` |
 | `AT+MR=1`, `AT+ER=1`, `AT+DR=1` | report the modulation and rates, the error control and the compression before `CONNECT` |
 | `AT+GMI`, `+GMM`, `+GMR`, `+GCAP` | who we are and what we have; several extended commands on a line have `;` between them |
 | `AT&W` | keep the settings until the box restarts: `ATZ` and the next connection bring them back, `AT&F` the defaults |
@@ -503,7 +503,8 @@ The commands:
 V.42 and V.42bis are used when the far end has them. `CONNECT` gives the
 rate from the far end, then (with `\V1`) `/ARQ` when V.42 is up, the
 modulation (`V90`, `V34`, `V32`, `V22BIS`, ...), and `/LAPM` with
-`/V42BIS` or `/V44` when compression is on; a call without error
+`/V42BIS` or `/V44` when compression is on (an MNP caller of a phone port:
+`/MNP`, with `/MNP5` when class 5 is on; `+DR: MNP5`); a call without error
 control reads `CONNECT 19200/V34`. Results so far are in [BOARDS.md](BOARDS.md) (the HT813): V.90
 at about 40 000 bit/s down when dialling v90d on another box.
 

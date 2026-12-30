@@ -1700,6 +1700,18 @@ static void test_call_log(void)
         CHECK(has(json, "{\"at_ms\":64900,\"dur_ms\":30010,\"since_ip_ms\":8460,\"kind\":\"retrain\",\"cause\":\"far\","
                         "\"mod_before\":null,\"tx_before\":28800,\"rx_before\":28800,\"open\":true,"
                         "\"mod_after\":null,\"tx_after\":null,\"rx_after\":null}],\"events_dropped\":0,"));
+        {   /* the same with class 5 */
+            st_call_t w = v;
+            static status_t p5;
+            const status_t *five[STATUS_PORTS] = { &p5, NULL, NULL };
+            status_init(&p5);
+            w.neg.link.algorithm = ST_MODEM_MNP5;
+            status_add_call(&p5, &w);
+            CHECK(status_render_call_log(five, 1, 1, 0, html, sizeof html) > 0);
+            CHECK(has(html, "\nError control: MNP\nModem compression: MNP 5\nRetransmits: 12\n"));
+            CHECK(status_render_call_log(five, 1, 1, 1, json, sizeof json) > 0 && json_ok(json));
+            CHECK(has(json, "\"error_control\":\"mnp\",\"modem_compression\":\"mnp5\""));
+        }
         CHECK(status_render_json(&pr, json, sizeof json) > 0 && json_ok(json));
         CHECK(has(json, "\"end\":\"retrain_failed\",\"retrains\":3}"));
         CHECK(status_render_calls(only, html, sizeof html) > 0);
