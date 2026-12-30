@@ -1121,6 +1121,7 @@ static void host_offer(srv_t *s, int to, const cfg_service_t *route)
 /* Reject an incomplete console command or an unavailable exact mode. */
 static void reject_call(srv_t *s)
 {
+    heavy_release(s);
     memset(&s->ds, 0, sizeof s->ds);
     s->ds.state = DCE_ENDED; s->ds.end_reason = DCE_END_LOCAL;
     s->in_call = 0;
@@ -1460,6 +1461,8 @@ static void call_start(srv_t *s)
     }
     if (host && s->host_narrow) {
         s->host_narrow(s->host_ctx, &d);
+        /* the place for a heavy call is another line's again */
+        if (!(d.modulations & (V90M_MOD_X2 | V90M_MOD_K56))) heavy_release(s);
         if (!d.modulations) { reject_call(s); return; }
     }
     call_ppp_options(s, &d, bbs);

@@ -390,10 +390,10 @@ static int set_es(dialout_t *d, const char **p)
 /* p behind the '+'. 0, or -1: an error */
 static int extended(dialout_t *d, const char **p)
 {
-    enum { X_MS, X_ES, X_DS, X_DS44, X_MR, X_ER, X_DR, X_FCLASS, X_IFC, X_ILRR, X_SET, X_GMI = X_SET, X_GMM, X_GMR, X_GCAP, X_N };
-    static const char *const name[X_N] = { "MS", "ES", "DS", "DS44", "MR", "ER", "DR", "FCLASS", "IFC", "ILRR", "GMI", "GMM", "GMR", "GCAP" };
+    enum { X_MS, X_ES, X_DS, X_DS44, X_MR, X_ER, X_DR, X_FCLASS, X_IFC, X_ILRR, X_IPR, X_SET, X_GMI = X_SET, X_GMM, X_GMR, X_GCAP, X_N };
+    static const char *const name[X_N] = { "MS", "ES", "DS", "DS44", "MR", "ER", "DR", "FCLASS", "IFC", "ILRR", "IPR", "GMI", "GMM", "GMR", "GCAP" };
     static const char *const may[X_SET] = { "(V21,V22,V22B,V32,V32B,V34,V90,V92),(1),(0,300),(0,300-56000),(0,300),(0,300-56000)",
-        "(1,3),(0,2,3),(1,2,4,5)", "(0-3),(0)", "(0-3),(0)", "(0,1)", "(0,1)", "(0,1)", "0", "(2),(2)", "(0)" };
+        "(1,3),(0,2,3),(1,2,4,5)", "(0-3),(0)", "(0-3),(0)", "(0,1)", "(0,1)", "(0,1)", "0", "(2),(2)", "(0)", "(0,300-921600)" };
     char n[8], b[112]; size_t k = 0; int x, v[2] = { 0, 0 };
     dialout_set_t *s = &d->v;
     while ((**p >= 'A' && **p <= 'Z') || (**p >= 'a' && **p <= 'z') || (**p >= '0' && **p <= '9')) {
@@ -429,6 +429,7 @@ static int extended(dialout_t *d, const char **p)
         case X_DS: snprintf(b + k, sizeof b - k, "%d,0", s->comp); break;
         case X_DS44: snprintf(b + k, sizeof b - k, "%d,0", s->comp44); break;
         case X_FCLASS: snprintf(b, sizeof b, "0"); break;
+        case X_IPR: snprintf(b + k, sizeof b - k, "%d", s->ipr); break;
         case X_IFC: snprintf(b + k, sizeof b - k, "2,2"); break;
         default: snprintf(b + k, sizeof b - k, "%d", x == X_MR ? s->rep_mod : x == X_ER ? s->rep_ec : x == X_DR ? s->rep_comp : 0); break;
         }
@@ -444,6 +445,11 @@ static int extended(dialout_t *d, const char **p)
         v[0] = 3;
         if (values(p, v, 2) || v[0] > 3 || v[1]) return -1;
         if (x == X_DS) s->comp = v[0]; else s->comp44 = v[0];
+        return 0;
+    }
+    if (x == X_IPR) {               /* the network has no rate of its own: kept for the answer */
+        if (values(p, v, 1) || (v[0] && v[0] < 300) || v[0] > 921600) return -1;
+        s->ipr = v[0];
         return 0;
     }
     if (values(p, v, 1) || v[0] > (x == X_MR || x == X_ER || x == X_DR)) return -1;

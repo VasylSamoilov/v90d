@@ -20,7 +20,8 @@
  * far as the base configuration allows; the FXO line's default is V34: see
  * dialout.c, defaults), +ES (error control), +DS and +DS44 (compression),
  * +MR, +ER and +DR (reports before CONNECT), +GMI, +GMM, +GMR, +GCAP, and
- * +FCLASS, +IFC and +ILRR, which have one value here. An extended command or
+ * +FCLASS, +IFC and +ILRR, which have one value here, and +IPR (the rate of
+ * the serial port, which changes nothing). An extended command or
  * a value that we do not have is an error. "+++" with a guard time of S12
  * fiftieths of a second either side goes from data back to commands. \V1
  * (the default) gives the single-line "CONNECT 49333/ARQ/V90/LAPM/V42BIS"
@@ -83,6 +84,7 @@ typedef struct {
     int         ec_call, ec_ans;        /* +ES, \N: DIALOUT_EC_* when we call, when we answer */
     int         comp, comp44;   /* +DS, +DS44, %C: bit 0 what we send, bit 1 what we receive */
     int         rep_mod, rep_ec, rep_comp;      /* +MR, +ER, +DR */
+    int         ipr;            /* +IPR */
 } dialout_set_t;
 
 /* a phone port's calls, run by its owner; ctx is dialout_init_port's */

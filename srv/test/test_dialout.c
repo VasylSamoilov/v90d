@@ -436,7 +436,7 @@ static void test_extended(void)
     int k;
     static const char *const bad[] = { "AT+FCLASS=1\r", "AT+FCLASS=2\r", "AT+NONE\r", "AT+NONE?\r", "AT+VERYLONGNAME=1\r", "AT+MS=V34,0\r",
         "AT+MS=V34,1,0,100\r", "AT+MS=V34,1,x\r", "AT+MS=V34,1,0,0,0,0,0\r", "AT+ES=2\r", "AT+ES=3,1\r", "AT+ES=3,0,3\r", "AT+DS=4\r", "AT+DS=3,1\r",
-        "AT+IFC=1,1\r", "AT+ILRR=1\r", "AT+MR=2\r", "AT+GMI=1\r", "AT+MS=V34 X\r", "ATE2\r", "ATQ2\r", "ATV2\r", "ATX8\r", "ATH1\r", "AT&C2\r",
+        "AT+IFC=1,1\r", "AT+ILRR=1\r", "AT+IPR=299\r", "AT+IPR=921601\r", "AT+IPR=9600,1\r", "AT+MR=2\r", "AT+GMI=1\r", "AT+MS=V34 X\r", "ATE2\r", "ATQ2\r", "ATV2\r", "ATX8\r", "ATH1\r", "AT&C2\r",
         "AT&D4\r", "AT\\N5\r", "ATS3=128\r", "ATS7=0\r" };
     printf("  extended commands:\n");
     setup();
@@ -445,6 +445,8 @@ static void test_extended(void)
     CHECK(answers("AT+GMI\r", "\r\nv90d\r\n" OK_));
     CHECK(answers("AT+FCLASS=?\r", "\r\n0\r\n" OK_));
     CHECK(answers("AT+FCLASS=0;+FCLASS?\r", "\r\n0\r\n" OK_));
+    CHECK(answers("AT+IPR=115200;+IPR?\r", "\r\n+IPR: 115200\r\n" OK_));
+    CHECK(answers("AT+IPR=0;+IPR?;+IPR=?\r", "\r\n+IPR: 0\r\n\r\n+IPR: (0,300-921600)\r\n" OK_));
     CHECK(answers("AT+IFC=2,2;+IFC?\r", "\r\n+IFC: 2,2\r\n" OK_));
     CHECK(answers("AT+MS?\r", "\r\n+MS: V34,1,0,0,0,0\r\n" OK_));
     CHECK(answers("AT+ES?\r", "\r\n+ES: 3,0,2\r\n" OK_));
