@@ -192,7 +192,7 @@ static void test_idle(void)
         }
         /* The header, navigation, help and port links all stay local. */
 
-        CHECK_EQ_I(n_links, 27);
+        CHECK_EQ_I(n_links, 28);
     }
     CHECK(has(html, "<meta http-equiv=\"refresh\" content=\"5\">"));
     /* the look: the router's frame, the line in a box with its state in
