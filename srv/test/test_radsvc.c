@@ -491,7 +491,7 @@ static void acct_calls(void)
     CHECK_EQ_I(radsrv_open(&F), 0);
     G.fd = radsrv_socket(&G.port);
     CHECK(G.fd >= 0);
-    base_cfg(&c, CFG_AUTH_PAP);
+    base_cfg(&c, CFG_AUTH_LOGIN); c.logins |= CFG_LOGIN_PAP;
     c.radius_acct_port = G.port;
     line_init();
     srv_init(&S, &c, 77, lan_rx, NULL); srv_init(&S2, &c, 78, lan_rx, NULL);
