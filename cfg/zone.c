@@ -64,7 +64,7 @@ int zone_ok(const char *p)
  * the C library into the daemon: the first call copies the list of
  * variables, with room for this one. A longer list is left as it is, and
  * the time is UTC. */
-#define VARIABLES 64
+#define VARIABLES 256
 void zone_set(const char *rule)
 {
     static char tz[3 + ZONE_MAX + 1] = "TZ=", *list[VARIABLES + 2];
