@@ -522,13 +522,13 @@ static void test_consoles_page(void)
     /* a saturn port alone brings the tab up too */
     c.port2.service = CFG_SERVICE_SATURN;
     CHECK(settings_render_page(&c, SETTINGS_LINE, 0, NULL, html, sizeof html) > 0);
-    CHECK(settings_render_page(&c, SETTINGS_SERVICES, 0, NULL, html, sizeof html) > 0 && has(html, "<a href=\"/dreamcast\">Consoles</a>"));   /* beside the Services pages */
+    CHECK(settings_render_page(&c, SETTINGS_PROFILES, 0, NULL, html, sizeof html) > 0 && has(html, "<a href=\"/dreamcast\">Consoles</a>"));   /* beside the Services pages */
     base(&c);
     c.service = CFG_SERVICE_DREAMCAST; c.dc_lan = 1;
     c.port2.service = CFG_SERVICE_SATURN; c.port2.sat_match = 1;
     CHECK(settings_render_page(&c, SETTINGS_LINE, 0, NULL, html, sizeof html) > 0);
     CHECK(!has(html, "name=\"dreamcast_now\"")); CHECK(!has(html, "name=\"saturn_matchmaking\""));
-    CHECK(settings_render_page(&c, SETTINGS_SERVICES, 0, NULL, html, sizeof html) > 0 && has(html, "<a href=\"/dreamcast\">Consoles</a>"));   /* beside the Services pages */
+    CHECK(settings_render_page(&c, SETTINGS_PROFILES, 0, NULL, html, sizeof html) > 0 && has(html, "<a href=\"/dreamcast\">Consoles</a>"));   /* beside the Services pages */
     /* the page itself: both sections, the Dreamcast switches and the Saturn one */
     CHECK(settings_render_page(&c, SETTINGS_CONSOLES, 0, NULL, html, sizeof html) > 0);
     CHECK(has(html, "<b>Consoles</b>")); CHECK(!has(html, "<a href=\"/dreamcast\">Consoles</a>"));
@@ -591,10 +591,27 @@ static void test_one_port(void)
     settings_set_two_ports(1);                                  /* back for the other tests */
 }
 
-/* The Numbers page, the longest, as the daemon shows it: with the left
+/* The Dialplan page, the longest, as the daemon shows it: with the left
  * side of both lines, the model and a look of its own, 16 rows and an error.
  * A post it refuses comes back as it was typed, quotes and all. */
-static size_t no_rows(char *buf, size_t cap, int *shown, int *left) { (void)buf; (void)cap; *shown = 0; *left = 99999; return 0; }
+static size_t no_rows(const cfg_t *c, char *buf, size_t cap, int *shown, int *left) { (void)c; (void)buf; (void)cap; *shown = 0; *left = 99999; return 0; }
+/* every row with a mark for each line, as long as they come */
+static int long_marks(const cfg_t *c, int row, int i, settings_mark_t m[SETTINGS_MARKS])
+{
+    static const settings_mark_t mark = { SETTINGS_MARK_WITHOUT1, 1, SETTINGS_BY_LINE, 1, 1, 15, 1, "*#*#*#*#*#*#*#*#*#*#" };
+    (void)c; (void)row; (void)i;
+    m[0] = m[1] = mark; m[1].line = 2;
+    return 2;
+}
+static int many_numbers(const cfg_t *c, int i, settings_number_t *n)
+{
+    static const settings_number_t one = { "protoweb", "7768693200", "WebTV, toll-free", "/network", 3, NULL };
+    (void)c;
+    *n = one;
+    return i < 7;
+}
+static int begun;
+static void count_begin(const cfg_t *c) { (void)c; begun++; }
 static void test_numbers_page_fits(void)
 {
     static status_t st[2];
@@ -622,8 +639,22 @@ static void test_numbers_page_fits(void)
     status_side(&st[0], &st[1]); status_model("Grandstream HT802"); page_theme = 2;
     settings_set_svc_rows(no_rows); settings_set_fxo(1); settings_set_two_ports(1);
     n = settings_render_page(&c, SETTINGS_SERVICES, 0, msg, html, sizeof html);
-    printf("  worst-case Numbers page %d of %d bytes\n", n, SETTINGS_HTML_MAX);
+    printf("  worst-case Dialplan page %d of %d bytes\n", n, SETTINGS_HTML_MAX);
     CHECK(n > 0 && n < SETTINGS_HTML_MAX);
+    /* the settings in use, with marks: a number and a host have no character
+     * that grows in HTML */
+    for (i = 0; i < CFG_MAX_SERVICES; i++) {
+        cfg_service_t *e = &c.services[i];
+        memset(e->number, '5', sizeof e->number - 1);
+        memset(e->host, 'h', sizeof e->host - 1);
+    }
+    strcpy(c.fax_number, "555555555555555");
+    settings_set_numbers(many_numbers); settings_set_marks(long_marks, count_begin); begun = 0;
+    n = settings_render_page(&c, SETTINGS_SERVICES, 1, NULL, html, sizeof html);
+    printf("  longest Dialplan page with marks %d of %d bytes\n", n, SETTINGS_HTML_MAX);
+    CHECK(n > 0 && n < SETTINGS_HTML_MAX && begun == 1);
+    CHECK(has(html, "Line 2: only without 1 in front: <a href=#line2>*#*#*#*#*#*#*#*#*#*#</a> (Line 2) and 15 more connect first</small>"));
+    settings_set_numbers(NULL); settings_set_marks(NULL, NULL);
     page_side = NULL; page_model = NULL; page_theme = 0;
     settings_set_svc_rows(NULL); settings_set_fxo(0);
 }
@@ -850,7 +881,7 @@ static void test_radius_page(void)
     CHECK(has(html, "<h2>RADIUS</h2>"));
     CHECK(has(html, "<form method=\"post\" action=\"/radius\">"));
     /* in the Users section: its tab is on, its menu has both pages */
-    CHECK(has(html, "<a class=\"sel\" href=\"/services\">Services</a>"));
+    CHECK(has(html, "<a class=\"sel\" href=\"/profiles\">Services</a>"));
     CHECK(has(html, "<a href=\"/dreamcast\">Consoles</a><a class=\"sel\" aria-current=page href=\"/radius\">RADIUS</a>"));
     CHECK(has(html, "<select name=\"radius\"><option value=\"off\" selected>"));
     CHECK(has(html, "name=\"radius_server\" size=\"16\" maxlength=\"15\" value=\"\">"));
@@ -2008,10 +2039,10 @@ static void test_fuzz(void)
 
 /* the Services page: the owner's numbers, the switch, Netstalgia's list */
 static int rows_called; static size_t rows_fill;
-static size_t fill_rows(char *buf, size_t cap, int *shown, int *left)
+static size_t fill_rows(const cfg_t *c, char *buf, size_t cap, int *shown, int *left)
 {
     size_t n = 0; static const char row[] = "<tr><td>13855961775</td><td>&quot;&quot;&quot;&quot;&quot;&quot;&quot;&quot;</td><td>raw</td><td>h:1</td></tr>\n";
-    rows_called++; *shown = 0; *left = 0;
+    (void)c; rows_called++; *shown = 0; *left = 0;
     while (n + sizeof row - 1 <= cap && (size_t)*shown < rows_fill) { memcpy(buf + n, row, sizeof row - 1); n += sizeof row - 1; (*shown)++; }
     *left = (int)(rows_fill - (size_t)*shown);
     return n;
@@ -2060,6 +2091,90 @@ static void test_routes(void)
     CHECK_EQ_I(c.services[1].mode, CFG_SVC_L2TP);
 }
 
+static int two_numbers(const cfg_t *c, int i, settings_number_t *n)
+{
+    static const settings_number_t fixed[] = {
+        { "time", "3034944774", "Time service", "/network", 3, "off: the clock is not set" },
+        { "bbs", "8002273425", "BBS directory", "/bbs", 2, NULL } };
+    (void)c;
+    if (i > 1) return 0;
+    *n = fixed[i];
+    return 1;
+}
+/* the Dialplan page: the built-in numbers, each at its own anchor and with a
+ * link to the page where it is set */
+static void test_built_in_numbers(void)
+{
+    cfg_t c;
+    base(&c);
+    strcpy(c.line_number, "5551234"); c.port2.line_number[0] = 0; c.fax_number[0] = 0;
+    c.service = CFG_SERVICE_INTERNET; c.port2.service = CFG_SERVICE_WEBTV; c.svc_netstalgia = 0;
+    settings_set_two_ports(1); settings_set_numbers(two_numbers);
+    CHECK(settings_render_page(&c, SETTINGS_SERVICES, 0, NULL, html, sizeof html) > 0);
+    CHECK(has(html, "<tr id=line1><td><a href=/line>5551234</a></td><td><a href=/line>Line 1: Internet</a></td><td>1</td></tr>"));
+    CHECK(has(html, "<tr id=line2><td><a href=/line2>any number</a></td><td><a href=/line2>Line 2: WebTV</a></td><td>2</td></tr>"));
+    CHECK(has(html, "<tr class=muted id=fax><td><a href=/fax>none</a></td><td><a href=/fax>Fax</a></td><td>off: no fax number set</td></tr>"));
+    CHECK(has(html, "<tr class=muted id=time><td><a href=/network>303 494 4774</a></td>"));
+    CHECK(has(html, "<tr id=bbs><td><a href=/bbs>800 227 3425</a></td><td><a href=/bbs>BBS directory</a></td><td>2</td></tr>"));
+    CHECK(has(html, "<tr class=muted id=netstalgia>"));
+    strcpy(c.fax_number, "5559999"); c.svc_netstalgia = 1;
+    CHECK(settings_render_page(&c, SETTINGS_SERVICES, 0, NULL, html, sizeof html) > 0);
+    CHECK(has(html, "<tr id=fax><td><a href=/fax>5559999</a></td><td><a href=/fax>Fax</a></td><td>1</td></tr>"));
+    CHECK(has(html, "<tr id=netstalgia>"));
+    settings_set_numbers(NULL);
+}
+
+/* the words of a mark, its colour and its link, and which pages have marks */
+static settings_mark_t the_mark;
+static int asked;
+static int give_mark(const cfg_t *c, int row, int i, settings_mark_t m[SETTINGS_MARKS])
+{
+    (void)c;
+    asked++;
+    if (row != SETTINGS_ROW_OWN || i) return 0;
+    m[0] = the_mark;
+    return 1;
+}
+static void test_marks(void)
+{
+    static const struct { settings_mark_t m; const char *want; } t[] = {
+        { { SETTINGS_MARK_NEVER, 0, SETTINGS_BY_OWN, 4, 1, 0, 0, "555" }, "<small class=\"mark never\">Never reached: <a href=#n5>555</a> connects first</small>" },
+        { { SETTINGS_MARK_NEVER, 1, SETTINGS_BY_LINE, 0, 1, 0, 0, "555" }, "<small class=\"mark never\">Line 1: never reached: <a href=#line1>555</a> (Line 1) connects first</small>" },
+        { { SETTINGS_MARK_NEVER, 0, SETTINGS_BY_OWN, 1, 0, 2, 1, "_XXX" }, "<small class=\"mark never\">Never reached: <a href=#n2>_XXX</a> and 2 more take these numbers</small>" },
+        { { SETTINGS_MARK_NEVER, 0, SETTINGS_BY_BOARD, 0, 0, 0, 1, "227" }, "<small class=\"mark never\">Never reached: <a href=#board>BBS boards</a> take these numbers</small>" },
+        { { SETTINGS_MARK_NEVER, 0, SETTINGS_BY_LIST, 6, 0, 0, 0, "5550100" }, "<small class=\"mark never\">Never reached: <a href=#s7>5550100</a> (Netstalgia) takes this number</small>" },
+        { { SETTINGS_MARK_WEBTV, 0, 0, 0, 0, 0, 0, NULL }, "<small class=\"mark never\">Never reached: every line is for WebTV</small>" },
+        { { SETTINGS_MARK_WITH1, 0, SETTINGS_BY_FAX, 0, 1, 0, 0, "800" }, "<small class=mark>Only with 1 in front: <a href=#fax>800</a> (fax) connects first</small>" },
+        { { SETTINGS_MARK_PREFIX, 0, SETTINGS_BY_OWN, 0, 1, 0, 0, "555" }, "<small class=mark>Only with *68 or *69: <a href=#n1>555</a> connects first</small>" },
+        { { SETTINGS_MARK_CUT, 2, SETTINGS_BY_OWN, 0, 1, 1, 1, "555" }, "<small class=mark>Line 2: cut short at <a href=#n1>555</a> and 1 more</small>" },
+        { { SETTINGS_MARK_SATURN, 2, 0, 0, 0, 0, 1, NULL }, "<small class=mark>Line 2: not on a Saturn line</small>" },
+        { { SETTINGS_MARK_UNKNOWN, 0, 0, 0, 0, 0, 1, NULL }, "<small class=mark>Not checked</small>" },
+        { { SETTINGS_MARK_SUM, 0, 0, 3, 0, 2, 0, NULL }, "<small class=\"mark never\">2 of 3 never reached</small>" },
+        { { SETTINGS_MARK_BEING, 0, 0, 0, 0, 0, 0, NULL }, "<small class=mark>Being checked</small>" },
+    };
+    char buf[200], small[30];
+    cfg_t c;
+    size_t i;
+    base(&c);
+    c.n_services = 1;
+    strcpy(c.services[0].number, "5550100"); strcpy(c.services[0].name, "x"); strcpy(c.services[0].host, "h"); c.services[0].port = 23;
+    settings_set_marks(give_mark, count_begin);
+    for (i = 0; i < sizeof t / sizeof t[0]; i++) {
+        the_mark = t[i].m;
+        CHECK(settings_render_page(&c, SETTINGS_SERVICES, 0, NULL, html, sizeof html) > 0);
+        CHECK(settings_marks_on() && has(html, t[i].want));
+        CHECK(settings_mark_html(buf, sizeof buf, &the_mark) == strlen(t[i].want) && !strcmp(buf, t[i].want));
+        CHECK_EQ_I(settings_mark_html(small, sizeof small, &the_mark), 0);
+    }
+    /* none on a form that comes back, on one with a new row, on another page */
+    asked = 0;
+    CHECK(settings_render_page(&c, SETTINGS_SERVICES, 0, "wrong", html, sizeof html) > 0 && !settings_marks_on());
+    CHECK(settings_render_page_add(&c, SETTINGS_SERVICES, 0, 1, NULL, html, sizeof html) > 0 && !settings_marks_on());
+    CHECK(settings_render_page(&c, SETTINGS_LINE, 0, NULL, html, sizeof html) > 0 && !settings_marks_on());
+    CHECK_EQ_I(asked, 0);
+    settings_set_marks(NULL, NULL);
+}
+
 static void test_services_page(void)
 {
     cfg_t c, out; int i, n;
@@ -2068,9 +2183,9 @@ static void test_services_page(void)
     CHECK(strcmp(settings_page_path(SETTINGS_SERVICES), "/services") == 0);
     /* nothing of it on the page of all settings, the tab on every page */
     CHECK(settings_render_html(&c, 0, NULL, html, sizeof html) > 0);
-    CHECK(!has(html, "snum0") && has(html, "<a href=\"/services\">Services</a>"));
+    CHECK(!has(html, "snum0") && has(html, "<a href=\"/services\">Dialplan</a>"));
     CHECK(settings_render_page(&c, SETTINGS_SERVICES, 0, NULL, html, sizeof html) > 0);
-    CHECK(has(html, "aria-current=page href=\"/services\">Numbers</a><a href=\"/profiles\">Modem Profiles</a>"));
+    CHECK(has(html, "aria-current=page href=\"/services\">Dialplan</a></div>") && has(html, "<h1>Dialplan</h1>"));
     settings_set_svc_rows(NULL);
     CHECK(settings_render_page(&c, SETTINGS_SERVICES, 0, NULL, html, sizeof html) > 0);
     /* Add on this page too: the numbers there are and one more row */
@@ -2110,10 +2225,10 @@ static void test_services_page(void)
     }
     CHECK(settings_render_page(&c, SETTINGS_SERVICES, 0, NULL, html, sizeof html) > 0);
     /* none yet: one empty row, and Add for more */
-    CHECK(has(html, "<a class=\"sel\" href=\"/services\">Services</a>") && has(html, "name=\"snum0\"") && !has(html, "snum1"));
+    CHECK(has(html, "<a class=\"sel\" href=\"/services\">Dialplan</a>") && has(html, "name=\"snum0\"") && !has(html, "snum1"));
     CHECK(has(html, "name=\"add\" value=\"Add Number\" data-tpl="));
     CHECK(has(html, "class=routes") && has(html, "class=directory") && has(html, "Dialing options"));
-    CHECK(!has(html, "WebTV settings") && !has(html, "WebTV server:") && has(html, "href=\"/webtv\">WebTV</a>"));
+    CHECK(!has(html, "WebTV settings") && !has(html, "WebTV server:"));
     CHECK(has(html, "<select name=\"netstalgia\"><option value=\"off\">Off") && has(html, "<option value=\"on\" selected>On"));
     CHECK(has(html, "No list."));
     CHECK(has(html, "<select name=\"menu\"><option value=\"off\" selected>Off - PPP only"));
@@ -2418,6 +2533,8 @@ int main(void)
     test_dcnow_page();
     test_dcnow_form();
     test_routes();
+    test_built_in_numbers();
+    test_marks();
     test_services_page();
     test_apply();
     test_users();

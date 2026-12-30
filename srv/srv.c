@@ -64,17 +64,6 @@ void srv_set_raw(srv_t *s, srv_raw_fn raw_out) { s->raw_out = raw_out; }
 const char *srv_dialed(const srv_t *s) { return s->tel.dialed; }
 void srv_set_svc_lookup(srv_t *s, srv_svc_fn known) { s->svc_known = known; }
 
-int srv_svc_number(const srv_t *s, const char *dialed)
-{
-    const cfg_t *c = &s->cfg;
-    const cfg_service_t *e;
-    if (!dialed[0]) return 0;
-    e = cfg_route(c, dialed, NULL);
-    if (e) return e->mode <= CFG_SVC_TELNET ? SRV_SVC_OWN : 0;
-    if (c->svc_netstalgia && s->svc_known && s->svc_known(dialed) == 2) return SRV_SVC_LIST;
-    return 0;
-}
-
 void srv_set_protoweb(srv_t *s, int on) { s->protoweb_ok = on != 0; }
 void srv_set_entropy(srv_t *s, const uint8_t *b, size_t n)
 {
@@ -356,78 +345,147 @@ static int webtv_pap(void *ctx, const uint8_t *user, size_t ulen, const uint8_t 
     (void)ctx; (void)user; (void)ulen; (void)pass; (void)plen;
     return 1;
 }
-/* the PROTOWEB number answers on this port */
-static int protoweb_here(const srv_t *s)
-{
-    return s->protoweb_ok && (s->cfg.service == CFG_SERVICE_INTERNET || s->cfg.service == CFG_SERVICE_ARCHIVE);
-}
-
-/* the time service answers: the box knows the time (srv_set_clock) */
-static int acts_here(const srv_t *s) { return s->clock >= 1600000000u; }
-
-/* what has been dialled against the fax number, as cfg_svc_number_begins has it */
-static int fax_begins(const srv_t *s, const char *dialed)
-{
-    const cfg_t *c = &s->cfg;
-    if (!s->fax || !c->fax_number[0] || for_link(c) || webtv_here(s)) return 0;
-    return cfg_svc_number_begins(c->fax_number, dialed);
-}
-static int fax_dialed(const srv_t *s) { return !s->originate && fax_begins(s, s->tel.dialed) == 2; }
 void srv_set_fax(srv_t *s, faxcall_t *f) { s->fax = f; }
 
-/* the port's own number as the telephony layer takes it (tel.c, dialed_is):
- * a ten-digit one with the long distance 1 in front as well */
-static int own_number(const cfg_t *c, const char *dialed)
+void srv_dial_of(const srv_t *s, const cfg_t *c, int port, srv_dial_t *d)
 {
-    if (strcmp(dialed, c->line_number) == 0) return 1;
-    return strlen(c->line_number) == 10 && c->line_number[0] != '1' && dialed[0] == '1' && strcmp(dialed + 1, c->line_number) == 0;
+    d->cfg = c;
+    d->number = port ? c->port2.line_number : c->line_number;
+    d->service = port ? c->port2.service : c->service;
+    d->prefixes = port ? c->port2.dc.prefixes : c->dc.prefixes;
+    d->listed = c->svc_netstalgia ? s->svc_known : NULL;
+    d->fax = s->fax && c->fax_number[0] && d->service != CFG_SERVICE_SATURN && d->service != CFG_SERVICE_WEBTV;
+    d->protoweb = s->protoweb_ok && (d->service == CFG_SERVICE_INTERNET || d->service == CFG_SERVICE_ARCHIVE);
+    d->acts = s->clock >= 1600000000u;
+}
+
+/* the port's own number as the telephony layer takes it (tel.c, tel_dialed):
+ * a ten-digit one with the long distance 1 in front as well */
+static int own_number(const char *number, const char *dialed)
+{
+    if (strcmp(dialed, number) == 0) return 1;
+    return strlen(number) == 10 && number[0] != '1' && dialed[0] == '1' && strcmp(dialed + 1, number) == 0;
 }
 
 /* Return a server only for a complete line number. Any-number lines
  * wait for # or pause. Keep the original dial string for the call log. */
 enum { DC_BAD_NUMBER = -2, DC_DEFAULT = -1 };
-static int dc_override(const cfg_t *c, const char *d, int *progress)
+static int dc_override(const srv_dial_t *dl, const char *d, int *progress)
 {
     size_t n;
-    if (!for_console(c) || !c->dc.prefixes || d[0] != '*' || own_number(c, d)) return DC_DEFAULT;
+    if (dl->service != CFG_SERVICE_DREAMCAST || !dl->prefixes || d[0] != '*' || own_number(dl->number, d)) return DC_DEFAULT;
     n = strlen(d);
     if (strncmp("*69", d, n < 3 ? n : 3) && strncmp("*68", d, n < 3 ? n : 3)) return DC_DEFAULT;
-    if (!c->line_number[0]) {
+    if (!dl->number[0]) {
         if (n < 3) return DC_DEFAULT;
         if (!d[3] || strspn(d + 3, "0123456789") != n - 3) return DC_BAD_NUMBER;
-    } else if (n <= 3 || !own_number(c, d + 3)) {
-        if (progress && !*progress && (n <= 3 || cfg_svc_number_begins(c->line_number, d + 3))) *progress = 1;
+    } else if (n <= 3 || !own_number(dl->number, d + 3)) {
+        if (progress && !*progress && (n <= 3 || cfg_svc_number_begins(dl->number, d + 3))) *progress = 1;
         return DC_DEFAULT;
     }
     return d[2] == '9' ? CFG_DC_NET : CFG_DC_LIVE;
 }
 
-/* the telephony layer's question while digits come in (tel_cfg.more) */
-static int tel_more(void *ctx, const char *dialed)
+/* what has been dialled against the numbers of the port, as tel_cfg.more has it */
+static int dial_more(const srv_dial_t *dl, const char *dialed)
 {
-    const srv_t *s = ctx; const cfg_t *c = &s->cfg;
     int i, best = 0, m;
     /* a port that takes any number (tel.h): only a WebTV port's own numbers
      * end the dialling at once there; on the others it ends on the pause */
-    if (webtv_here(s)) {
+    if (dl->service == CFG_SERVICE_WEBTV) {
         for (i = 0; i < 3; i++) if ((m = cfg_svc_number_begins(webtv_numbers[i], dialed)) > best) best = m;
         return best;
     }
-    if (c->service == CFG_SERVICE_SATURN || !c->line_number[0]) return 0;
-    if ((m = fax_begins(s, dialed)) == 2) return 2;
-    cfg_route(c, dialed, &best);
+    if (dl->service == CFG_SERVICE_SATURN || !dl->number[0]) return 0;
+    m = dl->fax ? cfg_svc_number_begins(dl->cfg->fax_number, dialed) : 0;
+    if (m == 2) return 2;
+    cfg_route(dl->cfg, dialed, &best);
     if (m) best = best >= 2 ? 3 : 1;
-    if (dc_override(c, dialed, &best) >= 0) return 2;
+    if (dc_override(dl, dialed, &best) >= 0) return 2;
     if (best == 3) {
-        if ((c->svc_netstalgia && s->svc_known && s->svc_known(dialed) == 2) ||
-            (acts_here(s) && cfg_svc_number_match(SRV_ACTS, dialed)) ||
-            (protoweb_here(s) && cfg_svc_number_match(SRV_PROTOWEB, dialed))) return 2;
+        if ((dl->listed && dl->listed(dialed) == 2) ||
+            (dl->acts && cfg_svc_number_match(SRV_ACTS, dialed)) ||
+            (dl->protoweb && cfg_svc_number_match(SRV_PROTOWEB, dialed))) return 2;
         return best;
     }
-    if (best < 2 && c->svc_netstalgia && s->svc_known && (m = s->svc_known(dialed)) > best) best = m;
-    if (best < 2 && protoweb_here(s) && (m = cfg_svc_number_begins(SRV_PROTOWEB, dialed)) > best) best = m;
-    if (best < 2 && acts_here(s) && (m = cfg_svc_number_begins(SRV_ACTS, dialed)) > best) best = m;
+    if (best < 2 && dl->listed && (m = dl->listed(dialed)) > best) best = m;
+    if (best < 2 && dl->protoweb && (m = cfg_svc_number_begins(SRV_PROTOWEB, dialed)) > best) best = m;
+    if (best < 2 && dl->acts && (m = cfg_svc_number_begins(SRV_ACTS, dialed)) > best) best = m;
     return best;
+}
+
+/* the telephony layer's question while digits come in (tel_cfg.more) */
+static int tel_more(void *ctx, const char *dialed)
+{
+    const srv_t *s = ctx;
+    srv_dial_t dl;
+    srv_dial_of(s, &s->cfg, 0, &dl);
+    return dial_more(&dl, dialed);
+}
+
+/* the numbers that end the dialling on the port, for tel_dialed */
+static void dial_numbers(const srv_dial_t *dl, tel_cfg *t)
+{
+    memcpy(t->number, dl->number, TEL_NUMBER_MAX); t->number[TEL_NUMBER_MAX] = 0;
+    /* any number: on Saturn what is dialled is an instruction (saturn.h), a
+     * WebTV box's is the box's */
+    if (dl->service == CFG_SERVICE_SATURN || dl->service == CFG_SERVICE_WEBTV) t->number[0] = 0;
+    /* on every port: 1 800 BBS DIAL and the boards' own numbers (bbs.h) */
+    strcpy(t->also[0], BBS_NUMBER); strcpy(t->also[1], BBS_NUMBER_LONG);
+    strcpy(t->also[2], BBS_AREA "???????"); strcpy(t->also[3], "1" BBS_AREA "???????");
+}
+
+static int more_of(void *ctx, const char *dialed) { return dial_more(ctx, dialed); }
+void srv_dial_tel(srv_dial_t *dl, tel_cfg *t)
+{
+    memset(t, 0, sizeof *t);
+    dial_numbers(dl, t);
+    t->more = more_of; t->more_ctx = dl;
+}
+
+int srv_dial_where(const srv_dial_t *dl, const char *dialed, const cfg_service_t **own)
+{
+    char board[BBS_NUMBER_LEN + 1];
+    const cfg_service_t *e;
+    *own = NULL;
+    if (dl->fax && cfg_svc_number_match(dl->cfg->fax_number, dialed)) return SRV_TO_FAX;
+    /* a WebTV port: every call is the box's, whatever it dialled */
+    if (dl->service == CFG_SERVICE_WEBTV) return SRV_TO_WEBTV;
+    if (!dialed[0] || dc_override(dl, dialed, NULL) >= 0 || own_number(dl->number, dialed)) return SRV_TO_LINE;
+    /* a terminal program for a bulletin board (bbs.h) */
+    if (bbs_number(dialed, board) != BBS_NUM_NONE) return SRV_TO_BBS;
+    /* a number that connects straight to a service ([services]) */
+    if ((e = cfg_route(dl->cfg, dialed, NULL)) != NULL) {
+        /* on a Saturn port what is dialled is an address: a pattern does not take it to PPP */
+        if (e->mode >= CFG_SVC_PPP && dl->service == CFG_SERVICE_SATURN && e->number[0] == '_') return SRV_TO_LINE;
+        *own = e;
+        return SRV_TO_OWN;
+    }
+    if (dl->listed && dl->listed(dialed) == 2) return SRV_TO_LIST;
+    if (dl->protoweb && cfg_svc_number_match(SRV_PROTOWEB, dialed)) return SRV_TO_PROTOWEB;
+    if (dl->acts && cfg_svc_number_match(SRV_ACTS, dialed)) return SRV_TO_ACTS;
+    return SRV_TO_LINE;
+}
+
+int srv_svc_number(const srv_t *s, const char *dialed)
+{
+    srv_dial_t dl;
+    const cfg_service_t *own;
+    int to;
+    srv_dial_of(s, &s->cfg, 0, &dl);
+    to = srv_dial_where(&dl, dialed, &own);
+    if (to == SRV_TO_OWN && own->mode <= CFG_SVC_TELNET) return SRV_SVC_OWN;
+    return to == SRV_TO_LIST ? SRV_SVC_LIST : 0;
+}
+
+/* where the number of the call goes; a call that the port places itself has none */
+static int where(const srv_t *s, const cfg_service_t **own)
+{
+    srv_dial_t dl;
+    srv_dial_of(s, &s->cfg, 0, &dl);
+    if (!s->originate) return srv_dial_where(&dl, s->tel.dialed, own);
+    *own = NULL;
+    return webtv_here(s) ? SRV_TO_WEBTV : SRV_TO_LINE;
 }
 
 int srv_link(const srv_t *s, uint32_t *addr, int *online)
@@ -514,14 +572,10 @@ static void ip_from_caller(void *ctx, const uint8_t *pkt, size_t len)
 static void tel_settings(const srv_t *s, tel_cfg *t)
 {
     const cfg_t *c = &s->cfg;
+    srv_dial_t dl;
     memset(t, 0, sizeof *t);
-    memcpy(t->number, c->line_number, TEL_NUMBER_MAX); t->number[TEL_NUMBER_MAX] = 0;
-    /* any number: on Saturn what is dialled is an instruction (saturn.h), a
-     * WebTV box's is the box's */
-    if (c->service == CFG_SERVICE_SATURN || c->service == CFG_SERVICE_WEBTV) t->number[0] = 0;
-    /* on every port: 1 800 BBS DIAL and the boards' own numbers (bbs.h) */
-    strcpy(t->also[0], BBS_NUMBER); strcpy(t->also[1], BBS_NUMBER_LONG);
-    strcpy(t->also[2], BBS_AREA "???????"); strcpy(t->also[3], "1" BBS_AREA "???????");
+    srv_dial_of(s, c, 0, &dl);
+    dial_numbers(&dl, t);
     t->tones = c->line_tones == CFG_TONES_EU ? TEL_TONES_EU : TEL_TONES_US;
     t->rings = c->rings;
     t->busy_chance = c->busy_chance;
@@ -945,14 +999,8 @@ void srv_vfc_record(const dce_t *d, st_vfc_start_t *o)
 /* Select once, before ringback. Pending settings always win on hook. */
 static const cfg_service_t *select_route(srv_t *s)
 {
-    cfg_t *c = &s->cfg;
-    const char *d = s->tel.dialed;
     const cfg_service_t *e;
-    char board[BBS_NUMBER_LEN + 1];
-    if (s->originate || webtv_here(s) || own_number(c, d) || fax_dialed(s) || dc_override(c, d, NULL) >= 0 ||
-        bbs_number(d, board) != BBS_NUM_NONE) return NULL;
-    e = cfg_route(c, d, NULL);
-    if (!e || (for_link(c) && e->number[0] == '_')) return NULL;
+    if (where(s, &e) != SRV_TO_OWN || (for_link(&s->cfg) && e->number[0] == '_')) return NULL;
     return e;
 }
 
@@ -1277,9 +1325,11 @@ static void call_start(srv_t *s)
 {
     dce_cfg_t d;
     const cfg_t *c = &s->cfg;
-    const cfg_service_t *route = s->originate ? NULL : cfg_route(c, s->tel.dialed, NULL);
-    int override = s->originate ? DC_DEFAULT : dc_override(c, s->tel.dialed, NULL);
-    int bbs, svc, acts, webtv_tf, other; char board[BBS_NUMBER_LEN + 1];
+    const cfg_service_t *own;
+    srv_dial_t dl;
+    int bbs, svc, acts, webtv_tf, override, to = where(s, &own);
+    srv_dial_of(s, c, 0, &dl);
+    override = s->originate ? DC_DEFAULT : dc_override(&dl, s->tel.dialed, NULL);
     s->dc_remote = 0;
     s->link = SATURN_NONE;
 #ifdef V90M_HAS_V32_START
@@ -1290,27 +1340,19 @@ static void call_start(srv_t *s)
     s->rec_now = 0; s->rec_call = 0;        /* nor a recording */
     s->call_start = s->clock; s->call_s = 0; s->ppp_up_once = 0; s->ppp_from_s = 0;
     s->fax_call = s->protoweb = s->webtv = 0;
-    if (fax_dialed(s)) { fax_start(s); return; }
-    /* a WebTV port: every call is the box's, whatever it dialled */
-    s->webtv = webtv_here(s);
-    /* a number of something else than the port's own service */
-    other = override < 0 && !s->webtv && !own_number(c, s->tel.dialed);
-    /* a terminal program for a bulletin board (bbs.h) */
-    bbs = other && bbs_number(s->tel.dialed, board) != BBS_NUM_NONE;
-    /* a number that connects straight to a service ([services]) */
-    svc = other && !bbs && srv_svc_number(s, s->tel.dialed);
-    if (other && !bbs && route && route->mode >= CFG_SVC_PPP && !for_link(c)) {
-        other = 0;
-        if (s->tunnel_call) s->link = SRV_LINK_L2TP;
-    }
+    if (to == SRV_TO_FAX) { fax_start(s); return; }
+    s->webtv = to == SRV_TO_WEBTV;
+    bbs = to == SRV_TO_BBS;
+    svc = to == SRV_TO_LIST || (to == SRV_TO_OWN && own->mode <= CFG_SVC_TELNET);
+    if (to == SRV_TO_OWN && !svc && s->tunnel_call) s->link = SRV_LINK_L2TP;
     /* the PROTOWEB number: the port's dial-up connection, with the archive */
-    s->protoweb = other && !bbs && !svc && protoweb_here(s) && cfg_svc_number_match(SRV_PROTOWEB, s->tel.dialed);
+    s->protoweb = to == SRV_TO_PROTOWEB;
     /* WebTV's two 800 numbers (srv.h), V.34 at most: the toll-free one of a
      * box with no TellyScript, and 1-800-WEBTV-00; the 56K number 484 is not */
     webtv_tf = s->webtv && (cfg_svc_number_match(SRV_WEBTV_TF, s->tel.dialed)
                             || cfg_svc_number_match(SRV_WEBTV, s->tel.dialed));
     /* the time service (SRV_ACTS): ACTS's own terms, octets at the line's rate */
-    acts = other && !bbs && !svc && !s->protoweb && acts_here(s) && cfg_svc_number_match(SRV_ACTS, s->tel.dialed);
+    acts = to == SRV_TO_ACTS;
     if (bbs) s->link = SRV_LINK_BBS;
     else if (svc) s->link = SRV_LINK_SVC;
     else if (acts) s->link = SRV_LINK_ACTS;
@@ -1557,10 +1599,10 @@ uint8_t srv_tick_lin(srv_t *s, int offhook, int16_t lin)
     s->work = 0;
     if (ts != s->last_tel) {
         if (ts == TEL_CONNECTING) {
-            const cfg_service_t *e = select_route(s);
+            const cfg_service_t *e = select_route(s), *own;
             s->profile_v22 = 0;
             if (e) apply_route(s, e);
-            if (fax_dialed(s) && fax_room(s->fax->store) < FAX_ROOM) s->tel.will_busy = 1;
+            if (where(s, &own) == SRV_TO_FAX && fax_room(s->fax->store) < FAX_ROOM) s->tel.will_busy = 1;
         }
         if (ts == TEL_ANSWERED) call_start(s);
         else if (s->last_tel == TEL_ANSWERED && s->fax && s->fax->running) faxcall_gone(s->fax);

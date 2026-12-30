@@ -257,6 +257,24 @@ const char *srv_dialed(const srv_t *s);
 enum { SRV_SVC_OWN = 1, SRV_SVC_LIST = 2 };
 void    srv_set_svc_lookup(srv_t *s, srv_svc_fn known);
 int     srv_svc_number(const srv_t *s, const char *dialed);
+/* What decides where a dialled number goes on a port. srv_dial_of() fills it
+ * for port (0 or 1) of c from what the daemon knows now (s: the clock, the
+ * proxy, the lists, the fax). srv_dial_tel() gives the telephony layer's
+ * question with it (tel_dialed); d and t are used together. srv_dial_where()
+ * says where a complete number goes; *own is the owner's entry of
+ * SRV_TO_OWN, NULL otherwise. */
+typedef struct {
+    const cfg_t *cfg;           /* the owner's numbers and the fax number */
+    const char  *number;        /* the port's own number, "" = any */
+    int          service;       /* CFG_SERVICE_* of the port */
+    int          prefixes;      /* *68 and *69 (Dreamcast) */
+    int          fax, protoweb, acts;   /* 1 = that number answers on the port */
+    srv_svc_fn   listed;        /* Netstalgia's numbers, NULL = none */
+} srv_dial_t;
+enum { SRV_TO_LINE, SRV_TO_WEBTV, SRV_TO_FAX, SRV_TO_BBS, SRV_TO_OWN, SRV_TO_LIST, SRV_TO_PROTOWEB, SRV_TO_ACTS };
+void    srv_dial_of(const srv_t *s, const cfg_t *c, int port, srv_dial_t *d);
+void    srv_dial_tel(srv_dial_t *d, tel_cfg *t);
+int     srv_dial_where(const srv_dial_t *d, const char *dialed, const cfg_service_t **own);
 /* SRV_PROTOWEB, with or without a 1 in front, on a port whose service is
  * internet or archive, unless it is the port's own number: the dial-up
  * connection as on the port's own number (its PPP login), with the web,

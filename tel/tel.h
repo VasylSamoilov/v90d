@@ -89,7 +89,7 @@ typedef struct {
     char      dialed[TEL_NUMBER_MAX + 1];
     int       ndialed;
     int       overflow;         /* more digits than fit */
-    int       match;            /* dialed_is() of the digits so far, worked out once per digit */
+    int       match;            /* tel_dialed() of the digits so far, worked out once per digit */
     int       want_hangup;      /* TEL_ANSWERED: the owner should end the call in an
                                    orderly way and then call tel_call_ended(); `end`
                                    says why (limit or idle) */
@@ -121,6 +121,10 @@ int16_t tel_tick(tel_t *t, int offhook, int16_t rx);
 /* n samples of an answered call with the loop closed: 1 if tel_tick would only
  * count them, and they are counted; 0 if not, and nothing is done. */
 int tel_run(tel_t *t, int offhook, int n);
+/* What has been dialled so far and the numbers that connect: 2 = it is one of
+ * them and the dialling is over, 3 = it is one after a pause, 1 = it begins
+ * one, 0 = it can be none. */
+int tel_dialed(const tel_cfg *cfg, const char *dialed);
 /* The owner's call is over (carrier lost, PPP closed, modem never trained). */
 void    tel_call_ended(tel_t *t);
 /* The owner ends a call before it is answered (dial tone, dialling,

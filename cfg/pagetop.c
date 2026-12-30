@@ -7,7 +7,7 @@ void page_top(sbuf_t *b, const char *title, const char *head, int active, const 
         { "/", "Lines" }, { "/line", "Line Settings" }, { "/modem", "Modem Settings" }, { "/users", "Users" },
         { "/network", "Network" }, { "/system", "System" }, { "/firmware", "Firmware" },
         { "/calls", "Call Log" }, { "/dreamcast", "Consoles" }, { "/bbs", "BBS Directory" },
-        { "/services", "Numbers" }, { "/dialout", "Modem (FXO)" }, { "/radius", "RADIUS" },
+        { "/services", "Dialplan" }, { "/dialout", "Modem (FXO)" }, { "/radius", "RADIUS" },
         { "/syslog", "System Log" }, { "/diagnostics", "Diagnostics" }, { "/webtv", "WebTV" },
         { "/profiles", "Modem Profiles" }, { "/ppp", "Internet / PPP" }, { "/l2tp", "L2TP" },
         { "/fax", "Fax" }, { "/ppp/status", "PPP" },
@@ -15,10 +15,11 @@ void page_top(sbuf_t *b, const char *title, const char *head, int active, const 
     /* the sections and their pages, in the order they are shown; -1 ends a section */
     static const struct { const char *label; signed char tab[9]; } sections[] = {
         { "Status",         { 0, 7, PAGE_TAB_PPPSTATUS, PAGE_TAB_FAX, PAGE_TAB_SYSLOG, -1 } },
+        { "Dialplan",       { PAGE_TAB_SERVICES, -1 } },
         { "Phone Lines",    { 1, PAGE_TAB_FXO, -1 } },
         { "Modem",          { 2, -1 } },
         { "Users",          { 3, -1 } },
-        { "Services",       { PAGE_TAB_SERVICES, PAGE_TAB_PROFILES, PAGE_TAB_PPP, PAGE_TAB_L2TP, PAGE_TAB_WEBTV, PAGE_TAB_BBS, PAGE_TAB_CONSOLES, PAGE_TAB_RADIUS, -1 } },
+        { "Services",       { PAGE_TAB_PROFILES, PAGE_TAB_PPP, PAGE_TAB_L2TP, PAGE_TAB_WEBTV, PAGE_TAB_BBS, PAGE_TAB_CONSOLES, PAGE_TAB_RADIUS, -1 } },
         { "Administration", { 4, 5, PAGE_TAB_DIAG, PAGE_TAB_FIRMWARE, -1 } },
     };
     int s, k, here = -1;
