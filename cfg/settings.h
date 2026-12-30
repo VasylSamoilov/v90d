@@ -95,8 +95,8 @@
 #include "config.h"
 #include "dcprof.h"
 
-#define SETTINGS_HTML_MAX  36864  /* settings_render_html never needs more */
-#define SETTINGS_BODY_MAX  8192   /* a browser's post of the whole form with
+#define SETTINGS_HTML_MAX  39936  /* settings_render_html never needs more */
+#define SETTINGS_BODY_MAX  9216   /* a browser's post of the whole form with
                                      every field at its longest fits */
 #define SETTINGS_MSG_MAX   160    /* messages of settings_apply fit */
 
@@ -208,7 +208,8 @@ enum { SETTINGS_ROW_OWN,        /* c->services[i] */
        SETTINGS_ROW_LIST,       /* entry i of Netstalgia's list */
        SETTINGS_ROW_LISTS };    /* that list as a whole */
 enum { SETTINGS_BY_OWN, SETTINGS_BY_LINE, SETTINGS_BY_FAX, SETTINGS_BY_BBS, SETTINGS_BY_BOARD, SETTINGS_BY_PROTOWEB,
-       SETTINGS_BY_TIME, SETTINGS_BY_LIST };
+       SETTINGS_BY_TIME, SETTINGS_BY_LIST,
+       SETTINGS_BY_SERIAL };    /* entry index % CFG_NUMS_MAX of serial_numbers of line index / CFG_NUMS_MAX + 1 */
 enum { SETTINGS_MARK_NEVER,     /* no dialling reaches it */
        SETTINGS_MARK_WEBTV,     /* no line but WebTV ones, which take every call */
        SETTINGS_MARK_WITH1,     /* reached only with the long distance 1 in front */

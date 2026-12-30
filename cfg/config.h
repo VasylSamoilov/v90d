@@ -204,6 +204,27 @@
  *                             0 = none
  *   idle_timeout = 0          0..10080 minutes without IP traffic before we
  *                             hang up, 0 = none
+ *   serial_port = 0           0..65535, a TCP port on the LAN where a computer
+ *                             finds this phone port as a modem (telnet with
+ *                             RFC 2217); while it is connected, calls to the
+ *                             port's number are its to answer. 0 = off;
+ *                             written only when it is on
+ *   serial_allow = none       the IPs that may connect to it: up to 16 IPv4
+ *                             addresses and subnets (192.168.2.0/24, /1 to
+ *                             /32), commas or blanks between them, or none:
+ *                             any of the box's own network, the subnet of its
+ *                             LAN address. The host bits of a subnet are
+ *                             dropped. Written only when there are some
+ *   serial_numbers = none     the numbers, as the caller dials them, that the
+ *                             serial port answers: up to 16 with commas
+ *                             between them, each 3 to 15 digits or a pattern
+ *                             as for a service. None: calls to the port's
+ *                             number, while a computer is connected.
+ *                             With some, those alone and always: they ring
+ *                             until the caller gives up when no computer
+ *                             answers, and every other number is the box's.
+ *                             No effect while serial_port is 0. Written only
+ *                             when there are some
  *
  *   [modem2] and [line2]
  *   The box has two telephone ports. [modem] and [line] are port 1;
@@ -404,13 +425,19 @@ enum { CFG_NTP_DHCP, CFG_NTP_SERVERS, CFG_NTP_OFF };    /* cfg_t.ntp */
 #define CFG_DIAG_HEADER_MAX 40 /* [diag] token_header's longest */
 #define CFG_DIAG_HEADER_DEFAULT "X-Capture-Token"  /* [diag] token_header's default */
 #define CFG_PATH_MAX    255    /* longest path cfg_save takes */
+#define CFG_NETS_MAX    16     /* entries of a list of addresses */
+#define CFG_NETS_TEXT   320    /* the longest text of one, with the NUL */
+#define CFG_NETS_WHY    96     /* why one is refused, with the NUL */
+#define CFG_NUMS_MAX    16     /* entries of a list of numbers and patterns */
+#define CFG_NUMS_TEXT   320    /* the longest text of one, with the NUL */
+#define CFG_NUMS_WHY    96     /* why one is refused, with the NUL */
 #define CFG_LINE_MAX    640    /* longest line, without the line end */
-#define CFG_FILE_MAX    16384  /* largest file cfg_load reads */
+#define CFG_FILE_MAX    17408  /* largest file cfg_load reads */
 #define CFG_ERR_MAX     200    /* an error buffer of this size never truncates
                                   for file names up to 60 characters */
 /* cfg_write output never exceeds these (including the NUL) */
-#define CFG_TEXT_MAX          16128  /* with secrets */
-#define CFG_TEXT_REDACTED_MAX 11264  /* secrets redacted */
+#define CFG_TEXT_MAX          17408  /* with secrets */
+#define CFG_TEXT_REDACTED_MAX 12544  /* secrets redacted */
 
 /* return values */
 #define CFG_OK        0
@@ -514,6 +541,9 @@ enum { CFG_LOG_ERROR = 0, CFG_LOG_WARN = 1, CFG_LOG_INFO = 2, CFG_LOG_DEBUG = 3 
 enum { CFG_SVC_RAW, CFG_SVC_TELNET, CFG_SVC_PPP, CFG_SVC_WEBTV, CFG_SVC_L2TP,
        CFG_SVC_ARCHIVE, CFG_SVC_RADIUS, CFG_SVC_COUNT };
 #define CFG_PROFILES 7
+/* an address (mask 255.255.255.255) or a subnet, host order; mask 0: the list ends before it */
+typedef struct { uint32_t addr, mask; } cfg_net_t;
+
 typedef struct {
     char name[21];
     int mods, rings;  /* overrides, zero inherits the line */
@@ -583,6 +613,9 @@ typedef struct {
     cfg_dc_t   dc;
     int        dc_iwango;       /* 0/1, for the dreamcast service: the VPN that the IWANGO games' servers are behind (srv/main.c, OpenVPN) */
     int        sat_match;       /* 0/1, for the saturn service: pair players through the match server (srv/saturn.h); off = direct only */
+    int        serial_port;     /* TCP port where a computer has this phone port as its modem (srv/sersvc.h), 0 = off */
+    cfg_net_t  serial_allow[CFG_NETS_MAX];  /* the IPs that may connect there; none = the box's own network */
+    char       serial_numbers[CFG_NUMS_MAX][CFG_SVC_NUMBER_MAX + 1];  /* the numbers it answers; none = the port's own */
     int        dc_now, dc_lan, dc_upnp;    /* 0/1, for the dreamcast service: report to Dreamcast Now; the console
                                             * as a host on the LAN; ask the router for the game ports (UPnP) */
 } cfg_port_t;
@@ -654,6 +687,9 @@ typedef struct {
     cfg_dc_t   dc;
     int        dc_iwango;       /* 0/1, for the dreamcast service: the VPN that the IWANGO games' servers are behind (srv/main.c, OpenVPN) */
     int        sat_match;       /* 0/1, for the saturn service: pair players through the match server (srv/saturn.h); off = direct only */
+    int        serial_port;     /* TCP port where a computer has this phone port as its modem (srv/sersvc.h), 0 = off */
+    cfg_net_t  serial_allow[CFG_NETS_MAX];  /* the IPs that may connect there; none = the box's own network */
+    char       serial_numbers[CFG_NUMS_MAX][CFG_SVC_NUMBER_MAX + 1];  /* the numbers it answers; none = the port's own */
     int        dc_now, dc_lan, dc_upnp;    /* 0/1, for the dreamcast service: report to Dreamcast Now; the console
                                             * as a host on the LAN; ask the router for the game ports (UPnP) */
     /* [status] */
@@ -791,6 +827,28 @@ int cfg_svc_number_taken(const char *number);
 /* One dotted IPv4 address, nothing around it, into host byte order.
  * Returns 0, or -1 if v is not one. */
 int cfg_parse_ip(const char *v, uint32_t *out);
+/* a list of addresses and subnets as serial_allow has it; "" and "none"
+ * are an empty one. 0, or -1 with the reason, which names the entry, in why
+ * and *out as it was */
+int cfg_parse_nets(const char *v, cfg_net_t out[CFG_NETS_MAX], char why[CFG_NETS_WHY]);
+/* 1: the address (host order) is in the list */
+int cfg_nets_have(const cfg_net_t nets[CFG_NETS_MAX], uint32_t a);
+/* a list of numbers and patterns as serial_numbers has it, the same way */
+int cfg_parse_numbers(const char *v, char out[CFG_NUMS_MAX][CFG_SVC_NUMBER_MAX + 1], char why[CFG_NUMS_WHY]);
+/* 1: the port's serial port is on and answers the numbers of its list alone */
+int cfg_serial_listed(const cfg_t *c);
+/* how many numbers that list has, 0 while the serial port is off */
+int cfg_serial_count(const cfg_t *c);
+/* The entry of a list of n numbers and patterns that has the number dialled,
+ * or -1: a number before a pattern, of the patterns the most specific one.
+ * *progress as for cfg_serial_number. */
+int cfg_number_in(const char (*list)[CFG_SVC_NUMBER_MAX + 1], int n, const char *dialed, int *progress);
+/* Whether the serial port's list has the number dialled: CFG_SERNUM_NONE
+ * (also while cfg_serial_listed is 0), _PATTERN for one that only a pattern
+ * takes, _EXACT for one that is listed itself. *progress (may be NULL) is as
+ * cfg_route gives it. */
+enum { CFG_SERNUM_NONE = 0, CFG_SERNUM_PATTERN, CFG_SERNUM_EXACT };
+int cfg_serial_number(const cfg_t *c, const char *dialed, int *progress);
 /* [services] webtv_server: WebTV Redialed (followed by its name, srv/webtv.h),
  * HackTV's public minisrv, ZefieTV, or an IPv4 address of the owner's */
 enum { CFG_WTV_REDIALED = 0, CFG_WTV_HACKTV = 1, CFG_WTV_ZEFIE = 2, CFG_WTV_OTHER = 3, CFG_WTV_COUNT = 4 };

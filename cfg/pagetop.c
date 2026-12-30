@@ -87,7 +87,7 @@ void page_top(sbuf_t *b, const char *title, const char *head, int active, const 
             if (i == active) {
                 if (i == 2) sb_puts(b, "<a class=nested href=#basic>Basic</a><a class=nested href=#repair>Line repair</a>"
                                       "<a class=nested href=#advanced>Advanced</a>");
-                if (i == 1) sb_puts(b, "<a class=nested href=#telephone>Telephone line</a><a class=nested href=#limits>Call limits</a>");
+                if (i == 1) sb_puts(b, "<a class=nested href=#telephone>Telephone line</a><a class=nested href=#limits>Call limits</a><a class=nested href=#serial>Serial port</a>");
                 if (i == 5) sb_puts(b, "<a class=nested href=#general>General</a><a class=nested href=#maintenance>Maintenance</a>");
                 if (i == PAGE_TAB_CONSOLES) sb_puts(b, "<a class=nested href=#dreamcast>Dreamcast</a><a class=nested href=#saturn>Saturn</a>");
             }

@@ -235,6 +235,7 @@ int main(int argc, char **argv)
     c = off; c.opts |= CFG_OPT(CFG_OPT_STARTUP_REC); run(argv[1], argv[2], "the start-up recording", &c, 2, 0, print, 502, "");
     c = off; c.auth = CFG_AUTH_LOGIN; c.n_users = 1; strcpy(c.users[0].name, "alice"); strcpy(c.users[0].secret, "wonderland");
     c.radius_on = 1; c.radius_addr = 0xC0000201; strcpy(c.radius_secret, "s3"); run(argv[1], argv[2], "RADIUS", &c, 2, 0, print, 502, "");
+    c = off; c.serial_port = 2217; c.port2.serial_port = 2218; run(argv[1], argv[2], "both serial ports, nobody connected", &c, 2, 0, print, 502, "");
     /* the network time, with a script in ntpd's place that asks once and waits;
      * the servers are looked up every 30 s */
     {

@@ -28,7 +28,7 @@ Plain ASCII, line oriented:
 - `key = value` sets a key of the open section. Blanks around names and
   values are ignored.
 - Every key may appear once, except `user` (up to 16 times).
-- Lines are at most 640 characters, the file at most 16384 bytes, line ends
+- Lines are at most 640 characters, the file at most 17408 bytes, line ends
   are LF or CR LF.
 
 The loader is strict: an unknown section or key, a repeated key, a malformed
@@ -133,6 +133,9 @@ daemon's decision.
 | line | `dreamcast_lan` | `on`, `off`: with `service = dreamcast`, the console is a host on the network with an address of its own (DHCP) | `off` |
 | line | `dreamcast_upnp` | `on`, `off`: with `service = dreamcast`, ask the network's router to pass the games' ports on (UPnP) | `off` |
 | line | `saturn_matchmaking` | `on`, `off`: with `service = saturn`, pair players through saturn.dreampipe.net (off = direct only) | `off` |
+| line | `serial_port` | 0..65535: TCP port on the LAN where a computer finds this phone port as a modem (telnet with RFC 2217, srv/sersvc.h); while one is connected, calls to the port's number ring there; 0 = off, and then not written; not the port of another service of the box | `0` |
+| line | `serial_allow` | allowed IPs: up to 16 IPv4 addresses and subnets (`192.168.1.20, 192.168.2.0/24`; /1 to /32, host bits are dropped; commas or blanks between them) that may connect to `serial_port`, and no others; `none`: the box's own network, the subnet of its LAN address at that moment; other IPs get no answer and are not logged; not written when it is `none` | `none` |
+| line | `serial_numbers` | the numbers, as the caller dials them, that the serial port answers: up to 16 with commas between them, each 3 to 15 digits or a pattern as in `service` (`5551234, _555[2-5]XXX, _77.`). `none`: calls to the port's number while a computer is connected. With a list, only its numbers are the serial port's, and always: a call to one rings until the caller gives up when no computer is connected or it does not answer, and every other number, the port's own too, is answered as without a serial port. Faxes, boards, services, the time service and the other port's number go before a pattern; such a number listed itself is refused. No effect while `serial_port` is 0, but kept; not written when it is `none` | `none` |
 | status | `listen` | `lan`, `off` | `lan` |
 | status | `port` | 1..65535 | `80` |
 | status | `admin_password` | 0..64 octets, written like a user secret; empty = settings page open | empty |
@@ -1396,7 +1399,7 @@ Refusals of a `POST /settings`, in the order they are checked:
 | `Content-Type` is not `application/x-www-form-urlencoded` (parameters allowed) | 415 |
 | no `Content-Length` | 411 |
 | `Content-Length` not a plain number | 400 |
-| `Content-Length` above 8192 | 413, at once, the body is not read |
+| `Content-Length` above 9216 | 413, at once, the body is not read |
 | malformed body, unacceptable value, failed save | 400, 400, 500 as in the table above |
 
 - HTTP/1.0 answers with `Content-Length` and `Connection: close`; one

@@ -42,6 +42,7 @@
     "button:focus-visible,a:focus-visible{outline:2px solid orange}" \
     "input,select{accent-color:#0067a1;border:1px solid #8297a7;padding:5px;background:white;max-width:100%;color:#112432}" \
     "input[type=text]{width:170px}" \
+    "input[name=serial_allow],input[name=serial_numbers]{width:100%;max-width:420px}" \
     "input[type=checkbox]{vertical-align:middle;margin:0 6px 2px 0}" \
     ".frame{max-width:1152px;margin:auto;border:1px solid var(--edge);background:white}" \
     "header,.spread,.head,.bottom,.actions,footer{display:flex;align-items:center;justify-content:space-between;gap:10px}" \
@@ -63,6 +64,7 @@
     ".lampbox .label{padding:0 0 8px}" \
     ".lights{background:#072939;padding:9px 5px;display:flex;justify-content:space-around;font:bold 10px Arial;color:#b8d2dc;text-align:center}" \
     ".lights i,.led{display:block;width:10px;height:10px;background:#28434f;border:1px solid #52717d;border-radius:50%;margin:0 auto 6px}" \
+    "td .lights{display:inline-flex;gap:14px;padding:6px 10px}" \
     ".lights .on,.led{background:#65ec7e;border-color:#4ed36c;box-shadow:0 0 7px #52d87999}" \
     ".led{display:inline-block;vertical-align:middle;margin:0 7px 1px 0;width:8px;height:8px;background:#35af5a;border-color:#238a41;box-shadow:none}" \
     ".meter{padding:0;font-size:12px}" \

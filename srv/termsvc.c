@@ -146,6 +146,7 @@ const char *termsvc_where(int k)
     if (kind == SRV_LINK_L2TP) return "L2TP";
     if (kind == SRV_LINK_SVC) return "a service";
     if (kind == SRV_LINK_ACTS) return "the time service";
+    if (kind == SRV_LINK_HOST) return "a computer (serial port)";
     if (kind != SATURN_NONE) return "a Saturn game";
     switch (S[k].cfg.service) {
     case CFG_SERVICE_ARCHIVE: return "the archive (PPP)";

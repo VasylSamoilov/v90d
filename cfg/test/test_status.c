@@ -133,6 +133,10 @@ static void fill(status_t *s)
     s->tx_octets = 18446744073709551615ull;
     s->rx_packets = 1001; s->tx_packets = 2002;
     s->rx_errors = 3; s->tx_errors = 4;
+    s->serial.state = ST_SER_CONNECTED; s->serial.tcp_port = 65535; s->serial.host = IP(192, 168, 100, 200); s->serial.since_s = 4294967295u;
+    { int k; for (k = 0; k < CFG_NETS_MAX; k++) { s->serial.allow[k].addr = IP(192, 168, 100, 128) + ((uint32_t)k << 8); s->serial.allow[k].mask = 0xFFFFFF80u; } }
+    s->serial.baud = 4294967295u; s->serial.data_bits = 8; s->serial.parity = 1; s->serial.stop = 3; s->serial.mode = 3;
+    s->serial.from_host = s->serial.to_host = 18446744073709551615ull;
 }
 
 static void test_checker(void)
@@ -211,6 +215,55 @@ static void test_idle(void)
     CHECK(has(html, "Help for this page") && !has(html, "Modem settings"));
     CHECK(!has(html, "Last calls"));                       /* the calls have their own page */
     CHECK(!has(html, "\xe2\x80\x94"));
+}
+
+/* the port as a serial port: no section while it is off, else the same rows
+ * whether a computer is connected or not */
+static int rows(const char *h)
+{
+    int n = 0;
+    const char *p = strstr(h, "Serial port<a "), *end = p ? strstr(p, "</table>") : NULL;
+    for (; p && (p = strstr(p, "<tr")) != NULL && p < end; p += 3) n++;
+    return n;
+}
+
+static void test_serial(void)
+{
+    status_t s;
+    int n;
+    memset(&s, 0, sizeof s);
+    status_init(&s);
+    CHECK(status_render_html(&s, html, sizeof html) > 0);
+    CHECK(!has(html, "Serial port<a "));
+    CHECK(status_render_json(&s, json, sizeof json) > 0 && json_ok(json));
+    CHECK(has(json, "\"serial\":{\"state\":\"off\",\"tcp_port\":0,\"allowed\":[],\"host\":null}"));
+    s.serial.state = ST_SER_LISTENING; s.serial.tcp_port = 2217;
+    CHECK(status_render_html(&s, html, sizeof html) > 0);
+    CHECK(has(html, "Waiting on TCP port 2217") && has(html, "Any on your network") && has(html, "Nobody")
+          && has(html, "title=\"DTR off\"") && has(html, "title=\"DSR off\""));
+    n = rows(html);
+    CHECK_EQ_I(n, 9);
+    s.serial.state = ST_SER_CONNECTED; s.serial.host = 0xC0A80709; s.serial.since_s = 725;
+    s.serial.allow[0].addr = 0xC0A80709; s.serial.allow[0].mask = 0xFFFFFFFFu; s.serial.allow[1].addr = 0xC0A80800; s.serial.allow[1].mask = 0xFFFFFF00u;
+    s.serial.baud = 115200; s.serial.data_bits = 8; s.serial.parity = 1; s.serial.stop = 1;
+    s.serial.dtr = s.serial.dcd = 1; s.serial.mode = 2; s.serial.from_host = 1234; s.serial.to_host = 5678;
+    CHECK(status_render_html(&s, html, sizeof html) > 0);
+    CHECK_EQ_I(rows(html), n);
+    CHECK(has(html, "115200 8N1") && has(html, "Connected on TCP port 2217")
+          && has(html, "192.168.7.9, for 00:12:05") && has(html, "Allowed IPs") && has(html, ">192.168.7.9, 192.168.8.0/24<"));
+    CHECK(has(html, "<span role=img title=\"DTR on\" aria-label=\"DTR on\"><i class=on></i>DTR</span>")
+          && has(html, "<span role=img title=\"RTS off\" aria-label=\"RTS off\"><i></i>RTS</span>")
+          && has(html, "title=\"DSR on\"") && has(html, "title=\"CTS on\"") && has(html, "title=\"DCD on\"") && has(html, "title=\"RI off\""));
+    CHECK(status_render_json(&s, json, sizeof json) > 0 && json_ok(json));
+    CHECK(has(json, "\"allowed\":[\"192.168.7.9\",\"192.168.8.0/24\"],\"host\":\"192.168.7.9\",\"connected_s\":725,\"modem\":\"Online\",\"baud\":115200,") && has(json, "\"octets_from\":1234,\"octets_to\":5678}"));
+    /* a list too long for the row: the first and how many more */
+    s.serial.allow[2] = s.serial.allow[1];
+    CHECK(status_render_html(&s, html, sizeof html) > 0);
+    CHECK_EQ_I(rows(html), n);
+    CHECK(has(html, "<span title=\"192.168.7.9, 192.168.8.0/24, 192.168.8.0/24\">192.168.7.9 and 2 more</span>"));
+    s.serial.state = ST_SER_CLOSED;
+    CHECK(status_render_html(&s, html, sizeof html) > 0);
+    CHECK(has(html, "Cannot open TCP port 2217"));
 }
 
 static void a_time(sbuf_t *b) { sb_puts(b, "Not set<br>x"); }
@@ -1970,6 +2023,7 @@ int main(void)
     test_checker();
     test_idle();
     test_values();
+    test_serial();
     test_enums();
     test_escaping();
     test_calls();

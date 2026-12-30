@@ -61,6 +61,8 @@ typedef void (*srv_raw_fn)(void *ctx, const uint8_t *oct, size_t n);
 /* srv_link(): a call to the time service (srv/acts.h, srv/actsvc.c) */
 #define SRV_LINK_ACTS 19
 #define SRV_LINK_L2TP 20
+/* srv_link(): a call that a computer on the port answered (srv_set_host) */
+#define SRV_LINK_HOST 21
 /* the time service's number: NIST's ACTS number, which period time-setting
  * programs and the NTP ACTS driver come set to. Fixed; on every port, with
  * or without a 1 in front, while the box's clock is set (srv_set_clock). */
@@ -125,6 +127,10 @@ typedef struct srv {
     srv_svc_fn svc_known;       /* Netstalgia's numbers of services, NULL = none */
     int        protoweb_ok;     /* the box has the archive gateway: SRV_PROTOWEB answers */
     uint8_t    entropy[32]; size_t entropy_n;   /* srv_set_entropy: for the next call's PPP */
+    int        host_there;      /* srv_set_host */
+    int        host;            /* the call in progress is the computer's: SRV_HOST_* */
+    int        host_only;       /* it is to a number of [line] serial_numbers: the box never answers it */
+    void     (*host_narrow)(void *ctx, dce_cfg_t *c); void *host_ctx;      /* srv_host_answer's */
     int        protoweb;        /* the call in progress came in on SRV_PROTOWEB */
     int        webtv;           /* the call in progress is a WebTV box's (srv_webtv) */
     /* srv_set_login_check: a login handed to the owner first (RADIUS) */
@@ -247,6 +253,28 @@ int     srv_operator_hangup(srv_t *s);
  * SRV_LINK_BBS for it; srv_dialed() is what was dialled in the call in
  * progress (which of the numbers). */
 const char *srv_dialed(const srv_t *s);
+/* A computer on the network has the port as its modem (sersvc.h). While it
+ * is there (on = 1), a call to the port's own number is not answered by the
+ * box but rings until srv_host_answer(), and then carries octets, with error
+ * control as [modem] says (srv_set_raw, srv_send_raw, SRV_LINK_HOST). Calls
+ * to the numbers of boards and services, the numbers with a service of
+ * their own and all of a saturn port's stay as they are. When it goes while
+ * a call rings, the box answers that call itself.
+ * With [line] serial_numbers those numbers are the computer's instead, on a
+ * port of any service: a call to one rings until srv_host_answer() or the
+ * caller's end, whether a computer is there or not, and every other call is
+ * the box's.
+ * srv_host: SRV_HOST_NONE, _CALLING (srv_host_ringing: 1 during each burst
+ * of ringing), or _UP from the answer to the end of the call.
+ * srv_host_answer: 0, or -1 when nobody is calling; narrow (may be NULL) is
+ * called with ctx and the call's modem settings before it starts, to take from
+ * them; one that leaves no modulation ends the call. */
+enum { SRV_HOST_NONE = 0, SRV_HOST_CALLING, SRV_HOST_UP };
+void    srv_set_host(srv_t *s, int on);
+int     srv_host(const srv_t *s);
+int     srv_host_ringing(const srv_t *s);
+int     srv_host_answer(srv_t *s, void (*narrow)(void *ctx, dce_cfg_t *c), void *ctx);
+void    srv_host_hangup(srv_t *s);
 /* The numbers of services ([services] in config.h) answer like the bulletin
  * board numbers, on a port of any service, unless the number is the port's
  * own: the call carries octets (srv_set_raw, srv_send_raw, srv_hangup) and
@@ -266,15 +294,20 @@ int     srv_svc_number(const srv_t *s, const char *dialed);
 typedef struct {
     const cfg_t *cfg;           /* the owner's numbers and the fax number */
     const char  *number;        /* the port's own number, "" = any */
+    const char  *other;         /* the other port's */
+    int          serial;        /* the entries of serial_num: the numbers of the port's serial port */
+    const char (*serial_num)[CFG_SVC_NUMBER_MAX + 1];
     int          service;       /* CFG_SERVICE_* of the port */
     int          prefixes;      /* *68 and *69 (Dreamcast) */
     int          fax, protoweb, acts;   /* 1 = that number answers on the port */
     srv_svc_fn   listed;        /* Netstalgia's numbers, NULL = none */
 } srv_dial_t;
-enum { SRV_TO_LINE, SRV_TO_WEBTV, SRV_TO_FAX, SRV_TO_BBS, SRV_TO_OWN, SRV_TO_LIST, SRV_TO_PROTOWEB, SRV_TO_ACTS };
+enum { SRV_TO_LINE, SRV_TO_WEBTV, SRV_TO_FAX, SRV_TO_BBS, SRV_TO_OWN, SRV_TO_LIST, SRV_TO_PROTOWEB, SRV_TO_ACTS, SRV_TO_SERIAL };
 void    srv_dial_of(const srv_t *s, const cfg_t *c, int port, srv_dial_t *d);
 void    srv_dial_tel(srv_dial_t *d, tel_cfg *t);
 int     srv_dial_where(const srv_dial_t *d, const char *dialed, const cfg_service_t **own);
+/* the entry of serial_num that has the number of SRV_TO_SERIAL */
+const char *srv_dial_serial(const srv_dial_t *d, const char *dialed);
 /* SRV_PROTOWEB, with or without a 1 in front, on a port whose service is
  * internet or archive, unless it is the port's own number: the dial-up
  * connection as on the port's own number (its PPP login), with the web,

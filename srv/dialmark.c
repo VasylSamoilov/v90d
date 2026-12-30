@@ -21,8 +21,11 @@ typedef struct {
 typedef struct { int by, index; const char *number; } cause_t;
 
 /* What the numbers of a row come to on one line. The bit of a cause is by * 16 +
- * index; those of Netstalgia's entries start at LISTED_FROM. */
-#define LISTED_FROM (SETTINGS_BY_LIST * 16 + 16)
+ * index; those of the serial ports' numbers (SETTINGS_BY_SERIAL, line *
+ * CFG_NUMS_MAX + entry) start at SERIAL_FROM, those of Netstalgia's entries at
+ * LISTED_FROM. */
+#define SERIAL_FROM (SETTINGS_BY_LIST * 16)
+#define LISTED_FROM (SERIAL_FROM + 2 * CFG_NUMS_MAX)
 typedef struct {
     int     reached, over;      /* over: there were too many beginnings to remember */
     int     n_cuts, n_all;      /* different causes: those that end the number early, all */
@@ -85,6 +88,10 @@ static cause_t goes(const line_t *l, const char *dialed)
         w.by = fixed[to].by; w.index = 0; w.number = fixed[to].number;
         if (to == SRV_TO_BBS && bbs_number(dialed, board) == BBS_NUM_BOARD) { w.by = SETTINGS_BY_BOARD; w.number = BBS_AREA; }
         break;
+    case SRV_TO_SERIAL:
+        w.by = SETTINGS_BY_SERIAL; w.number = srv_dial_serial(&l->dial, dialed);
+        w.index = l->line * CFG_NUMS_MAX + (int)((w.number - l->dial.serial_num[0]) / (CFG_SVC_NUMBER_MAX + 1));
+        break;
     default: break;
     }
     return w;
@@ -99,7 +106,7 @@ static void earlier(cause_t *first, cause_t w)
 
 static void add(result_t *r, cause_t w, int cuts)
 {
-    const unsigned at = (unsigned)(w.by == SETTINGS_BY_LIST ? LISTED_FROM + w.index : w.by * 16 + w.index);
+    const unsigned at = (unsigned)(w.by == SETTINGS_BY_LIST ? LISTED_FROM + w.index : w.by == SETTINGS_BY_SERIAL ? SERIAL_FROM + w.index : w.by * 16 + w.index);
     const uint32_t bit = 1u << at % 32;
     if (r->had[cuts][at / 32] & bit) return;
     r->had[cuts][at / 32] |= bit;
@@ -143,14 +150,15 @@ typedef struct {
     int           n, enter;     /* the beginning d[0..n) and whether it is still to be asked about */
     char          d[TEL_NUMBER_MAX + 2];
     level_t       level[TEL_NUMBER_MAX + 1];
-    uint32_t      seen[SEEN];
+    uint64_t      seen[SEEN];
     int           n_seen;
 } walk_t;
 
 /* 1 the first time for the patterns that match n digits, -1 = no room */
-static int first_time(walk_t *w, uint32_t matching, int n)
+static int first_time(walk_t *w, uint64_t matching, int n)
 {
-    uint32_t key = (matching << 5 | (uint32_t)n) + 1u, at = key * 2654435761u >> 23;
+    const uint64_t key = (matching << 5 | (uint32_t)n) + 1u;
+    uint32_t at = (uint32_t)(key ^ key >> 32) * 2654435761u >> 23;
     while (w->seen[at % SEEN]) { if (w->seen[at % SEEN] == key) return 0; at++; }
     if (w->n_seen >= SEEN - 1) return -1;
     w->seen[at % SEEN] = key; w->n_seen++;
@@ -158,13 +166,15 @@ static int first_time(walk_t *w, uint32_t matching, int n)
 }
 
 /* the patterns among the numbers of the line that the digits match so far:
- * the owner's, one bit each, and the boards' */
-static uint32_t matching(const line_t *l, const char *d)
+ * the owner's, one bit each, the boards' and the serial port's */
+static uint64_t matching(const line_t *l, const char *d)
 {
-    uint32_t bits = 0;
+    uint64_t bits = 0;
     int i;
     for (i = 0; i < l->c->n_services; i++)
         if (l->c->services[i].number[0] == '_' && cfg_pattern_begins(l->c->services[i].number, d)) bits |= 1u << i;
+    for (i = 0; i < l->dial.serial; i++)
+        if (l->dial.serial_num[i][0] == '_' && cfg_pattern_begins(l->dial.serial_num[i], d)) bits |= (uint64_t)4 << (CFG_MAX_SERVICES + i);
     if (cfg_pattern_begins("_" BBS_AREA "XXXXXXX", d)) bits |= 1u << CFG_MAX_SERVICES;
     if (cfg_pattern_begins("_1" BBS_AREA "XXXXXXX", d)) bits |= 2u << CFG_MAX_SERVICES;
     return bits;
@@ -178,6 +188,10 @@ static int single(const line_t *l, const char *d)
     for (i = 0; i < (size_t)l->c->n_services; i++)
         if (l->c->services[i].number[0] != '_' && cfg_svc_number_begins(l->c->services[i].number, d)) return 1;
     if (l->dial.number[0] && cfg_svc_number_begins(l->dial.number, d)) return 1;
+    for (i = 0; i < (size_t)l->dial.serial; i++)
+        if (l->dial.serial_num[i][0] != '_' && cfg_svc_number_begins(l->dial.serial_num[i], d)) return 1;
+    /* a pattern of the serial port leaves out the other line's number */
+    if (l->dial.serial && l->dial.other[0] && cfg_svc_number_begins(l->dial.other, d)) return 1;
     if (l->c->fax_number[0] && cfg_svc_number_begins(l->c->fax_number, d)) return 1;
     for (i = 0; i < sizeof fixed / sizeof fixed[0]; i++) if (cfg_svc_number_begins(fixed[i], d)) return 1;
     return l->dial.listed && l->dial.listed(d) ? 1 : 0;
@@ -291,7 +305,8 @@ static uint32_t *kept_at(int at) { return &kept[at < AT_LIST ? 2 * at : AT_LIST 
 /* everything the marks depend on */
 typedef struct {
     struct { char number[CFG_SVC_NUMBER_MAX + 1]; int mode; } own[CFG_MAX_SERVICES];
-    struct { char number[CFG_NUMBER_MAX + 1]; int service, prefixes, fax, protoweb, acts, listed; } line[2];
+    struct { char number[CFG_NUMBER_MAX + 1]; int service, prefixes, fax, protoweb, acts, listed;
+             char serial[CFG_NUMS_MAX][CFG_SVC_NUMBER_MAX + 1]; } line[2];
     char     fax[CFG_SVC_NUMBER_MAX + 1];
     int      n_own;
     unsigned list;
@@ -310,6 +325,7 @@ static void inputs(const cfg_t *c, inputs_t *in)
     for (i = 0; i < n_dial; i++) {
         srv_dial_of(&ports[i], c, i, &d);
         strcpy(in->line[i].number, d.number);
+        if (d.serial) memcpy(in->line[i].serial, d.serial_num, (size_t)d.serial * sizeof d.serial_num[0]);
         in->line[i].service = d.service; in->line[i].prefixes = d.prefixes;
         in->line[i].fax = d.fax; in->line[i].protoweb = d.protoweb;
         in->line[i].acts = d.acts || from.clock_set(); in->line[i].listed = d.listed != NULL;
@@ -359,6 +375,7 @@ static void unpack(const cfg_t *c, uint32_t v, settings_mark_t *m)
     if (by < 0) return;
     m->by = by;
     m->number = by == SETTINGS_BY_OWN ? c->services[m->index].number : by == SETTINGS_BY_LINE ? (m->index ? c->port2.line_number : c->line_number) :
+                by == SETTINGS_BY_SERIAL ? (m->index < CFG_NUMS_MAX ? c->serial_numbers : c->port2.serial_numbers)[m->index % CFG_NUMS_MAX] :
                 by == SETTINGS_BY_FAX ? c->fax_number : by == SETTINGS_BY_LIST ? from.listed(m->index) : fixed[by];
 }
 

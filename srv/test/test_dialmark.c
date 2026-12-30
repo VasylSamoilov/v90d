@@ -13,7 +13,7 @@
 
 #define N(a) (int)(sizeof (a) / sizeof (a)[0])
 #define KEY 480                 /* samples of a tone and of the pause behind it */
-#define KINDS (SETTINGS_BY_LIST + 1)
+#define KINDS (SETTINGS_BY_SERIAL + 1)
 #define EACH 600                /* most entries of one kind */
 static srv_t S, ports[2];
 static cfg_t C, view[2];
@@ -62,6 +62,12 @@ static to_t answered(int line, const tel_t *t)
     server(&S, line);
     S.tel = *t; S.last_tel = TEL_DIALING;
     (void)srv_tick_lin(&S, 1, 0);
+    if (srv_host(&S) == SRV_HOST_CALLING) {     /* it rings for the computer on the serial port */
+        i = cfg_number_in(view[line].serial_numbers, cfg_serial_count(&view[line]), t->dialed, &on);
+        CHECK(i >= 0);
+        to.by = SETTINGS_BY_SERIAL; to.index = line * CFG_NUMS_MAX + i;
+        return to;
+    }
     S.tel.hold_answer = S.tel.will_busy = 0; S.tel.t = 50 * 8000;
     (void)srv_tick_lin(&S, 1, 0);
     link = srv_link(&S, &a, &on);
@@ -173,6 +179,13 @@ static void every(seen_t *f, const char *p, char *d, int n, to_t self, int extra
     for (k = lo; k <= hi; k++) { d[n] = (char)('0' + k); every(f, p + 1, d, n + 1, self, extra); }
 }
 
+/* whether what takes the numbers is a pattern of the owner's */
+static int by_pattern(int b, int i)
+{
+    if (b == SETTINGS_BY_SERIAL) return view[i / CFG_NUMS_MAX].serial_numbers[i % CFG_NUMS_MAX][0] == '_';
+    return b == SETTINGS_BY_OWN && C.services[i].number[0] == '_';
+}
+
 /* the first cause in the order of the page, one that ends the number early
  * before one that takes it whole, and the count of the others */
 static want_t name(int kind, const seen_t *f, int cuts_only)
@@ -183,7 +196,7 @@ static want_t name(int kind, const seen_t *f, int cuts_only)
     for (b = 0; b < KINDS; b++) for (i = 0; i < EACH; i++) {
         if (f->cut[b][i]) { cuts++; if (first_cut < 0) first_cut = b * EACH + i; }
         if (f->take[b][i] && first_take < 0) first_take = b * EACH + i;
-        if (f->take[b][i] && b == SETTINGS_BY_OWN && C.services[i].number[0] == '_') { patterns++; if (first_pattern < 0) first_pattern = i; }
+        if (f->take[b][i] && by_pattern(b, i)) { patterns++; if (first_pattern < 0) first_pattern = b * EACH + i; }
         all += f->cut[b][i] || f->take[b][i];
     }
     if (!all) return w;
@@ -247,8 +260,8 @@ static int expect(int line, int row, int i, want_t *w)
         every(&form[0], t + 1, d, 0, self, 3);
         /* behind a final dot also the numbers of the other patterns, which may be longer */
         only = t;
-        for (k = 0; k < C.n_services && form[0].open && !form[0].reached; k++) {
-            const char *q = C.services[k].number;
+        for (k = 0; k < C.n_services + cfg_serial_count(&view[line]) && form[0].open && !form[0].reached; k++) {
+            const char *q = k < C.n_services ? C.services[k].number : view[line].serial_numbers[k - C.n_services];
             if (q[0] == '_' && q[strlen(q) - 1] != '.') every(&form[0], q + 1, d, 0, self, 0);
         }
         only = NULL;
@@ -372,6 +385,13 @@ static int make(void)
         if (rnd(6)) number(x); else strcpy(x, "any");
         k = rnd(3) ? rnd(3) : rnd(5);
         n += sprintf(table + n, "[%s]\nservice = %s\nnumber = %s\ndreamcast_prefixes = %s\n", p ? "line2" : "line", service[k], x, rnd(3) ? "on" : "off");
+        if (rnd(3)) continue;
+        k = 1 + rnd(3);
+        for (i = 0; i < k; i++) {
+            if (rnd(2)) strcpy(x, some_patterns[rnd(N(some_patterns))]); else number(x);
+            n += sprintf(table + n, "%s%s", i ? ", " : "serial_port = 2300\nserial_numbers = ", x);
+        }
+        n += sprintf(table + n, "\n");
     }
     n_list = rnd(4);
     for (i = 0; i < n_list; i++) list[i] = some_numbers[rnd(N(some_numbers))];
@@ -428,7 +448,7 @@ static const char base[] = "[status]\nadmin_password = secret12\n[services]\nnet
     "service = _6XX - ppp x\nservice = 303 a.example:23 raw x\nservice = 776 a.example:23 raw x\n[fax]\nnumber = 7770123\n"
     "[line]\nnumber = 5550199\n[line2]\nservice = dreamcast\ndreamcast_prefixes = on\nnumber = 5550155\n";
 enum { IN_NUMBER, IN_MODE, IN_ENTRIES, IN_LINE1, IN_LINE2, IN_SERVICE1, IN_SERVICE2, IN_PREFIXES, IN_FAX, IN_MACHINE, IN_PROTOWEB, IN_CLOCK,
-       IN_NETSTALGIA, IN_LIST, IN_COUNT };
+       IN_NETSTALGIA, IN_LIST, IN_SERIAL, IN_COUNT };
 static void change(int which)
 {
     switch (which) {
@@ -445,6 +465,7 @@ static void change(int which)
     case IN_PROTOWEB: srv_set_protoweb(&ports[0], 0); srv_set_protoweb(&ports[1], 0); break;
     case IN_CLOCK: clock_now = 1800000000u; break;
     case IN_NETSTALGIA: C.svc_netstalgia = 0; break;
+    case IN_SERIAL: C.port2.serial_port = 2300; strcpy(C.port2.serial_numbers[0], "3035550100"); break;
     default: list[0] = "6045550100"; list_no++; break;
     }
 }

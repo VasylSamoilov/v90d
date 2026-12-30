@@ -83,6 +83,7 @@
 #include "dialmark.h"
 #include "termsvc.h"
 #include "dialsvc.h"
+#include "sersvc.h"
 #include "ppplog.h"
 #include "ppppage.h"
 #include "actsvc.h"
@@ -664,6 +665,7 @@ static void adopt(const cfg_t *n)
     termsvc_want(menu_wanted(n));
     relay_want(n);
     dialsvc_apply(n);
+    sersvc_apply(n);
     radsvc_apply(n);
     zone_set(n->time_zone);
     ntpsvc_apply(n);
@@ -1079,6 +1081,7 @@ static void raw_from_modem(void *ctx, const uint8_t *oct, size_t n)
     else if (kind == SRV_LINK_MENU) termsvc_from_modem(ctx, oct, n);
     else if (kind == SRV_LINK_ACTS) actsvc_from_modem(ctx, oct, n);
     else if (kind == SRV_LINK_L2TP) l2tp_from_modem(ctx, oct, n);
+    else if (kind == SRV_LINK_HOST) sersvc_from_modem(ctx, oct, n);
     else satlink_from_modem(ctx, oct, n);
 }
 
@@ -1222,13 +1225,16 @@ static void fw_poll(uint32_t now) { (void)now; if (!fw_busy()) loop_changed = 1;
 static void fw_wait(wake_t *w) { if (fw_job.pid > 0) wake_in(w, 500); }
 
 /* The box's address on the network (DHCP may change it): the status page's
- * listener, NAS-IP-Address for RADIUS, and the network time, which starts
- * when there is an address. The kernel tells of a change
- * (rtnetlink); without that, and while the listener cannot be had, it is
- * looked up every second. */
+ * listener, NAS-IP-Address for RADIUS, the subnet that may use the serial
+ * ports, and the network time, which starts when there is an address. The
+ * kernel tells of a change (rtnetlink); without that, and while the listener
+ * cannot be had, it is looked up every second. */
 static int addr_fd = -1, addr_run, listen_warned;
 static uint32_t listen_addr;
-static int addr_wanted(void) { return live.status_listen == CFG_LISTEN_LAN || live.radius_on || ntpsvc_on(); }
+static int addr_wanted(void)
+{
+    return live.status_listen == CFG_LISTEN_LAN || live.radius_on || live.serial_port || live.port2.serial_port || ntpsvc_on();
+}
 static void addr_poll(uint32_t now)
 {
     char b[16];
@@ -1249,6 +1255,7 @@ static void addr_poll(uint32_t now)
     }
     a = if_address(lan_if);
     radsvc_set_nas(a);
+    sersvc_address();
     ntpsvc_address(a, lan_if);
     if (live.status_listen != CFG_LISTEN_LAN || (a == listen_addr && H.listen_fd >= 0)) return;
     httpd_close(&H); listen_addr = a; loop_changed = 1;
@@ -1336,7 +1343,7 @@ static void web_wait(wake_t *w) { httpd_wait(&H, w); }
  * loop_changed, since what it does depends on settings and lines that its
  * X_wait() does not compare. tells: another service whose answer a run may
  * change; 0, the first, none, since that one is asked after every run. */
-enum { SVC_APPLY, SVC_SAT, SVC_BBS, SVC_MENU, SVC_FXO, SVC_TIME, SVC_L2TP, SVC_DNS, SVC_RADIUS, SVC_RA, SVC_CLAT, SVC_UPDATE, SVC_NET,
+enum { SVC_APPLY, SVC_SAT, SVC_BBS, SVC_MENU, SVC_FXO, SVC_SERIAL, SVC_TIME, SVC_L2TP, SVC_DNS, SVC_RADIUS, SVC_RA, SVC_CLAT, SVC_UPDATE, SVC_NET,
        SVC_TUN, SVC_MEMORY, SVC_ROWS, SVC_FAX, SVC_BAND, SVC_DIAG, SVC_FW, SVC_ADDR, SVC_NTP, SVC_WEB, SVC_MARKS, SVC_REAP, SVC_COUNT };
 static const struct {
     const char *name;
@@ -1349,6 +1356,7 @@ static const struct {
     [SVC_BBS]    = { "bbs",     bbslink_poll,  bbslink_wait,     0, SVC_MENU },
     [SVC_MENU]   = { "menu",    termsvc_poll,  termsvc_wait,     0, SVC_BBS },
     [SVC_FXO]    = { "fxo",     dialsvc_poll,  dialsvc_wait,     0, 0 },
+    [SVC_SERIAL] = { "serial",  sersvc_poll,   sersvc_wait,      0, 0 },
     [SVC_TIME]   = { "time",    time_poll,     actsvc_wait,      0, 0 },
     [SVC_L2TP]   = { "l2tp",    l2tp_poll,     l2tp_wait,        0, 0 },
     [SVC_DNS]    = { "dns",     dnsrelay_poll, dnsrelay_wait,    0, 0 },
@@ -1424,6 +1432,7 @@ static void services(void)
     ask(SVC_APPLY, 0);
     ask(SVC_REAP, 0);
     ask(SVC_MARKS, 0);
+    ask(SVC_SERIAL, 0);     /* the address (SVC_ADDR) is news for it too */
     next_timed = 0;
     for (i = 0; i < SVC_COUNT; i++) {
         if (!wake[i].timed) continue;
@@ -1745,6 +1754,8 @@ int main(int argc, char **argv)
             settings_set_fxo(1);        /* its page, Modem (FXO) */
         }
     }
+    sersvc_init();
+    sersvc_apply(&live);
     netsvc_apply();
     httpd_init(&H, &live, &S[0].status);
     if (n_ports > 1) httpd_status2(&H, &S[1].status);
@@ -1932,6 +1943,7 @@ int main(int argc, char **argv)
 
     httpd_close(&H);
     dialsvc_stop();
+    sersvc_stop();
     radsvc_stop();
     l2tp_stop();
     diagsvc_stop();
