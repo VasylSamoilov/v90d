@@ -4,7 +4,7 @@
 #include "status.h"
 #include "report.h"
 #include "rating.h"
-#include "sbuf.h"
+#include "zone.h"
 #include "cfg_util.h"
 #include "page.h"
 
@@ -370,6 +370,10 @@ static void put_port(sbuf_t *b, int port)
 
 static int (*fax_kept)(uint32_t id);
 void status_faxes(int (*f)(uint32_t id)) { fax_kept = f; }
+static int (*ppp_kept)(int port, uint32_t number);
+void status_ppp_logs(int (*f)(int port, uint32_t number)) { ppp_kept = f; }
+static void (*time_item)(sbuf_t *b);
+void status_time(void (*f)(sbuf_t *b)) { time_item = f; }
 
 static int has_log(const st_call_t *c)
 {
@@ -386,7 +390,7 @@ static void log_link(sbuf_t *b, const st_call_t *c, int port)
     sb_puts(b, "&amp;call="); sb_u64(b, c->number); sb_puts(b, "\" data-pop>");
 }
 
-static void outcome(sbuf_t *b, const st_call_t *c)
+void status_outcome(sbuf_t *b, const st_call_t *c)
 {
     if (!c) sb_puts(b, "&mdash;");
     else if (c->tel_result != ST_TEL_ANSWERED && !c->outgoing) sb_puts(b, name_of(tel_html, COUNT(tel_html), (long)c->tel_result));
@@ -410,7 +414,7 @@ static void rates_text(sbuf_t *b, const st_call_t *c)
 static void put_call(sbuf_t *b, const st_call_t *c, int port)
 {
     sb_puts(b, "<tr><td>");
-    if (c->start_time) sb_time(b, c->start_time, ' ', ""); else sb_putc(b, '-');
+    if (c->start_time) sb_local(b, c->start_time, ' ', 0); else sb_putc(b, '-');
     sb_puts(b, "</td><td>"); put_port(b, port);
     sb_puts(b, "</td><td title=\"Dialed: ");
     if (c->dialed[0]) sb_html(b, c->dialed, sizeof c->dialed, 0); else sb_putc(b, '-');
@@ -419,10 +423,14 @@ static void put_call(sbuf_t *b, const st_call_t *c, int port)
     sb_puts(b, " bit/s\">");
     sb_puts(b, status_mod_name(c->modulation, c->down_bps));
     sb_puts(b, "</td><td>"); length_text(b, c->duration_s);
-    sb_puts(b, "</td><td>"); outcome(b, c);
+    sb_puts(b, "</td><td>"); status_outcome(b, c);
     sb_puts(b, "</td><td></td><td>");
     if (has_log(c)) { log_link(b, c, port); sb_puts(b, "Log</a>"); }
     else sb_putc(b, '-');
+    if (port != STATUS_PORT_FXO && ppp_kept && ppp_kept(port, c->number)) {
+        sb_puts(b, " &middot; <a href=\"/ppp/log?port="); sb_u64(b, (uint64_t)port);
+        sb_puts(b, "&amp;call="); sb_u64(b, c->number); sb_puts(b, "\">PPP</a>");
+    }
     sb_puts(b, "</td></tr>\n");
 }
 
@@ -496,10 +504,10 @@ int status_render_bbs(status_bbs_rows rows, void *ctx, const char *query, size_t
     sb_init(&b, buf, cap);
     page_top(&b, "bbs", "", PAGE_TAB_BBS, NULL);
     sb_puts(&b, "<div class=head><h1>BBS Directory</h1></div><section><h2>Bulletin boards</h2>\n"
-                "<p>Every board has a telephone number of its own: <b>227</b> (BBS on the keys of a telephone) and seven digits, "
+                "<p>Every board has a telephone number of its own: <a href=/services#board>227</a> (BBS on the keys of a telephone) and seven digits, "
                 "the board's name on the same keys. Dial it from a terminal program on any phone port of the box, whatever the port's service, "
-                "and the box joins the call to that board: <b>227 835 3422</b> is Telehack.</p>\n"
-                "<p><b>1 800 227 3425</b> (1 800 BBS DIAL) is the operator: the box asks <code>BBS:</code>. "
+                "and the box joins the call to that board: <a href=/services#board>227 835 3422</a> is Telehack.</p>\n"
+                "<p><a href=/services#bbs>1 800 227 3425</a> (1 800 BBS DIAL) is the operator: the box asks <code>BBS:</code>. "
                 "Type a board's name or number as the table gives it, or <code>?</code> and part of a name to search.</p>\n"
                 "<p>Both numbers work with or without a 1 in front. The modem connects without PPP, the box reaches the board over telnet, "
                 "and when the board logs you off the line is dropped.</p>\n"
@@ -556,7 +564,9 @@ int status_render_calls(const status_t *const ports[STATUS_PORTS], char *buf, si
     page_top(&b, "calls", CALLS_HEAD, PAGE_TAB_CALLS, NULL);
     sb_puts(&b, "<div class=head><h1>Call Log</h1><a href=/diagnostics>Diagnostics settings</a></div>"
                 "<section id=\"calls\"><h2>Call History<small>Newest first</small></h2>\n<div class=x><table class=history>\n"
-                "<tr><th>Start (UTC)</th><th>Line</th><th>Mode</th><th>Length</th><th>Ended</th>"
+                "<tr><th>Start (");
+    sb_puts(&b, zone_word());
+    sb_puts(&b, ")</th><th>Line</th><th>Mode</th><th>Length</th><th>Ended</th>"
                 "<th>Start-up picture</th><th>Details</th></tr>\n");
     /* each port's calls are newest first already: take the newest head
      * (the lower port when two began in the same second) */
@@ -889,7 +899,7 @@ static void call_log_text(sbuf_t *b, const st_call_t *c, int port)
     if (port == STATUS_PORT_FXO) sb_puts(b, "Dial-out modem (FXO)");
     else { sb_puts(b, "Port "); sb_u64(b, (uint64_t)port); }
     sb_puts(b, ", call "); sb_u64(b, c->number);
-    if (c->start_time) { sb_puts(b, ", "); sb_time(b, c->start_time, ' ', " UTC"); }
+    if (c->start_time) { sb_puts(b, ", "); sb_local(b, c->start_time, ' ', 1); }
     sb_puts(b, "\nDialed: ");
     if (c->dialed[0]) {             /* digits from outside: printable ASCII only */
         for (i = 0; i < sizeof c->dialed && c->dialed[i]; i++)
@@ -1131,7 +1141,7 @@ static void line_row(sbuf_t *b, const status_t *s, int second)
     line_state(b, s);
     sb_puts(b, "</td><td>"); sb_puts(b, service_name(s));
     sb_puts(b, "</td><td>"); sb_u64(b, s->calls_total);
-    sb_puts(b, "</td><td>"); outcome(b, status_call(s, 0));
+    sb_puts(b, "</td><td>"); status_outcome(b, status_call(s, 0));
     sb_puts(b, "</td></tr>");
 }
 
@@ -1144,7 +1154,9 @@ static void recent(sbuf_t *b, const status_t *const *ports, const status_t *s)
     p[0] = ports ? ports[0] : s; p[1] = ports ? ports[1] : NULL;
     have[0] = kept(p[0]); have[1] = p[1] ? kept(p[1]) : 0;
     sb_puts(b, "<section><h2>Recent Calls<a href=\"/calls\">Full log</a></h2>\n<div class=x><table class=rates>\n"
-               "<tr><th>Time (UTC)</th><th>Line</th><th>Mode</th><th>Rx / Tx (bit/s)</th><th>Length</th><th>Ended</th></tr>\n");
+               "<tr><th>Time (");
+    sb_puts(b, zone_word());
+    sb_puts(b, ")</th><th>Line</th><th>Mode</th><th>Rx / Tx (bit/s)</th><th>Length</th><th>Ended</th></tr>\n");
     for (rows = 0; rows < RECENT_CALLS && (at[0] < have[0] || at[1] < have[1]); rows++) {
         const st_call_t *c;
         int k, log;
@@ -1167,7 +1179,7 @@ static void recent(sbuf_t *b, const status_t *const *ports, const status_t *s)
         if (c->down_bps || c->up_bps) rates_text(b, c);
         else sb_puts(b, "&mdash;");
         sb_puts(b, "</td><td>"); length_text(b, c->duration_s);
-        sb_puts(b, "</td><td>"); outcome(b, c);
+        sb_puts(b, "</td><td>"); status_outcome(b, c);
         sb_puts(b, "</td></tr>\n");
     }
     if (rows == 0) sb_puts(b, "<tr><td colspan=\"6\">none yet</td></tr>\n");
@@ -1412,6 +1424,7 @@ static int render(const status_t *s, const status_t *const *ports, int sel, char
     sb_u64(&b, s->uptime_s / 86400u); sb_puts(&b, (s->uptime_s / 86400u) == 1u ? " day, " : " days, ");
     put_hms(&b, s->uptime_s % 86400u, 1);
     h_close(&b);
+    if (time_item) { h_open(&b, "Time"); time_item(&b); h_close(&b); }
     /* the start-up recorder (srv/diagcap.h): on which lines, and what came
      * of sending the last recording */
     h_open(&b, page_full_recording ? "Full call recording" : "Start-up recording");

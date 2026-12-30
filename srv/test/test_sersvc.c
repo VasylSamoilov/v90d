@@ -357,7 +357,12 @@ static void test_purge(void)
  * error control, in a call from a modem that could do more */
 static void test_narrowed(void)
 {
+    static int slot;
+    cfg_t c = S[0].cfg, was = c;
     printf("  +MS=V22B, no error control:\n");
+    /* x2 is on: a call that may use it takes the one place for such a call,
+     * and gives it back where the computer's settings leave x2 out */
+    c.x2 = 1; srv_reconfigure(&S[0], &c); srv_set_heavy_slot(&S[0], &slot);
     host_on();
     type("AT+MS=V22B;+ES=1,0,1;+MR=1;+ER=1;+DR=1\r"); CHECK(see("OK", 100));
     dial("5551234");
@@ -365,6 +370,8 @@ static void test_narrowed(void)
     type("ATA\r\n"); run_ms(100);
     CHECK_EQ_I(S[0].dce.cfg.modulations & (V90M_MOD_V92 | V90M_MOD_V90 | V90M_MOD_V34 | V90M_MOD_V32BIS), 0);
     CHECK(S[0].dce.cfg.modulations & V90M_MOD_V22);
+    CHECK_EQ_I(S[0].dce.cfg.modulations & (V90M_MOD_X2 | V90M_MOD_K56), 0);
+    CHECK_EQ_I(S[0].cfg.x2, 1); CHECK_EQ_I(S[0].heavy_held, 0); CHECK_EQ_I(slot, 0);
     caller_modem(0);
     CHECK(see("CONNECT ", 45000));
     run_ms(100);
@@ -375,6 +382,8 @@ static void test_narrowed(void)
     run_ms(500);
     hang_up();
     run_ms(1000);
+    CHECK_EQ_I(slot, 0);
+    srv_set_heavy_slot(&S[0], NULL); srv_reconfigure(&S[0], &was);
 }
 
 /* a caller that asks for MNP: class 5 is told where it is in use, and only there */

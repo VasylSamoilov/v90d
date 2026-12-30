@@ -18,12 +18,15 @@
 #define LCP_ECHO_REQ     9
 #define LCP_ECHO_REP     10
 #define LCP_DISCARD_REQ  11
-#define LCP_TIME_LEFT    13  /* Time-Remaining (RFC 1570 1.2); 12 is Identification (1.1) */
+#define LCP_IDENT        12  /* Identification (RFC 1570 1.1) */
+#define LCP_TIME_LEFT    13  /* Time-Remaining (RFC 1570 1.2) */
 /* IPCP options (RFC 1332 section 3, RFC 1877 section 1) */
 #define IPCP_OPT_COMP    2   /* IP-Compression-Protocol (RFC 1332 3.2) */
 #define IPCP_OPT_ADDR    3
 #define IPCP_OPT_DNS1    129
 #define IPCP_OPT_DNS2    131
+#define IPCP_OPT_WINS1   130
+#define IPCP_OPT_WINS2   132
 /* PAP codes (RFC 1334 2.2) and CHAP codes (RFC 1994 section 4) */
 #define PAP_REQUEST      1
 #define PAP_ACK          2
@@ -137,6 +140,7 @@ int ccp_wanted(const ppp_t *p);
 int mppe_need(const ppp_t *p);
 uint32_t mppe_first(const ppp_t *p);
 int mppe_hold(const ppp_t *p);
+uint32_t mppe_allowed(const ppp_t *p);
 unsigned cw_bit(unsigned opt);
 void ccp_renegotiate(ppp_t *p);
 void comp_rx_error(ppp_t *p);

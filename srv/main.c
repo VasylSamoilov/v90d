@@ -55,6 +55,7 @@
 #include <sched.h>
 #include <sys/mman.h>
 #include <sys/klog.h>
+#include <sys/timerfd.h>
 #include <sys/wait.h>
 #include <sys/stat.h>
 #include <netdb.h>
@@ -79,9 +80,12 @@
 #include "job.h"
 #include "satlink.h"
 #include "bbslink.h"
+#include "dialmark.h"
 #include "termsvc.h"
 #include "dialsvc.h"
 #include "sersvc.h"
+#include "ppplog.h"
+#include "ppppage.h"
 #include "actsvc.h"
 #include "l2tp.h"
 #include "dnsrelay.h"
@@ -92,6 +96,7 @@
 #include "netsvc.h"
 #include "vpn.h"
 #include "radsvc.h"
+#include "ntpsvc.h"
 #include "diagjson.h"
 #include "diagsvc.h"
 #include "capup.h"
@@ -651,7 +656,7 @@ static void adopt(const cfg_t *n)
         if (view.dc_lan != S[i].cfg.dc_lan || cfg_dc_live(&view) != cfg_dc_live(&S[i].cfg)) net_dirty = 1;
         if (view.webtv_server != S[i].cfg.webtv_server || view.webtv_addr != S[i].cfg.webtv_addr) net_dirty = 1;   /* a Dreamcast's 10.0.1.129 */
         if (view.ppp_local != S[i].cfg.ppp_local || view.ppp_peer != S[i].cfg.ppp_peer || view.nat != S[i].cfg.nat || view.service != S[i].cfg.service || view.mru != S[i].cfg.mru
-            || (view.auth != CFG_AUTH_NONE) != (S[i].cfg.auth != CFG_AUTH_NONE))  /* the tun MTU follows it: MPPE possible (netsvc.c) */
+            || srv_tun_mtu(&view) != srv_tun_mtu(&S[i].cfg))
             net_dirty = 1;
         srv_reconfigure(&S[i], &view);
     }
@@ -662,6 +667,8 @@ static void adopt(const cfg_t *n)
     dialsvc_apply(n);
     sersvc_apply(n);
     radsvc_apply(n);
+    zone_set(n->time_zone);
+    ntpsvc_apply(n);
 }
 
 static int store(const cfg_t *n)
@@ -698,12 +705,24 @@ static const char *const tel_name[] = { "answered", "busy", "wrong number", "aba
 static const char *const mod_name[] = { "no carrier", "V.90", "V.34", "V.32bis", "V.22bis", "V.22", "V.21", "V.92", "Bell 103", "Bell 212A", "x2", "K56flex", "V.23", "HST", "V.FC", "V.32terbo", "V.32", "fax" };
 typedef char mod_names_whole[sizeof mod_name / sizeof mod_name[0] == ST_MOD_COUNT ? 1 : -1];
 
-/* each PPP control packet of a call, at debug level (set the log level to
- * debug to see a call's LCP, authentication, IPCP and CCP exchange) */
+/* memory for one more block of the PPP log: none is taken from the last megabyte */
+static int ppplog_spare(void)
+{
+    unsigned long kib = mem_available();
+    return !kib || kib >= 1024;
+}
+static int ppplog_kept(int port, uint32_t call)
+{
+    return ppplog_count(port - 1, call) != NULL;
+}
+
+/* each PPP control packet of a call: for the PPP log, and at debug level (set
+ * the log level to debug) for the system log */
 static void ppp_trace_log(void *ctx, int out, uint32_t ms, uint16_t proto, const uint8_t *pkt, size_t pn, size_t len)
 {
     char who[12] = "", t[300];
     unsigned port = (unsigned)((srv_t *)ctx - S) + 1u;
+    ppplog_add((int)port - 1, S[port - 1].status.calls_total + 1u, out, ms, proto, pkt, pn);
     if (log_level < CFG_LOG_DEBUG) return;
     if (n_ports > 1) snprintf(who, sizeof who, "port %u: ", port % 10u);
     srv_ppp_trace_text(out, ms, proto, pkt, pn, len, t, sizeof t);
@@ -1124,6 +1143,13 @@ static int phone_light(const srv_t *s, int offhook, unsigned *phase)
     return on;
 }
 
+/* what the port's caller takes may have changed */
+static void call_mtu(void *port)
+{
+    netsvc_mtu(port);
+    clat_mtu();
+}
+
 /* ---- the services: everything that is not a line. Each is called when its
  * X_wait() says so (wake.h), at most once in a block, and after the lines. */
 
@@ -1132,7 +1158,7 @@ static void apply_poll(uint32_t now)
     (void)now;
     if (!all_onhook()) return;
     if (have_unsaved) { have_unsaved = 0; (void)store(&unsaved); }
-    if (net_dirty) { netsvc_apply(); loop_changed = 1; }
+    if (net_dirty) { netsvc_apply(); clat_mtu(); loop_changed = 1; }
 }
 static void apply_wait(wake_t *w) { if ((have_unsaved || net_dirty) && all_onhook()) wake_in(w, 0); }
 
@@ -1201,12 +1227,16 @@ static void fw_poll(uint32_t now) { (void)now; if (!fw_busy()) loop_changed = 1;
 static void fw_wait(wake_t *w) { if (fw_job.pid > 0) wake_in(w, 500); }
 
 /* The box's address on the network (DHCP may change it): the status page's
- * listener, NAS-IP-Address for RADIUS, and the subnet that may use the serial
- * ports. The kernel tells of a change (rtnetlink); without that, and while
- * the listener cannot be had, it is looked up every second. */
+ * listener, NAS-IP-Address for RADIUS, the subnet that may use the serial
+ * ports, and the network time, which starts when there is an address. The
+ * kernel tells of a change (rtnetlink); without that, and while the listener
+ * cannot be had, it is looked up every second. */
 static int addr_fd = -1, addr_run, listen_warned;
 static uint32_t listen_addr;
-static int addr_wanted(void) { return live.status_listen == CFG_LISTEN_LAN || live.radius_on || live.serial_port || live.port2.serial_port; }
+static int addr_wanted(void)
+{
+    return live.status_listen == CFG_LISTEN_LAN || live.radius_on || live.serial_port || live.port2.serial_port || ntpsvc_on();
+}
 static void addr_poll(uint32_t now)
 {
     char b[16];
@@ -1228,6 +1258,7 @@ static void addr_poll(uint32_t now)
     a = if_address(lan_if);
     radsvc_set_nas(a);
     sersvc_address();
+    ntpsvc_address(a, lan_if);
     if (live.status_listen != CFG_LISTEN_LAN || (a == listen_addr && H.listen_fd >= 0)) return;
     httpd_close(&H); listen_addr = a; loop_changed = 1;
     /* on every address of the LAN interface where the system lets us
@@ -1252,6 +1283,33 @@ static void addr_wait(wake_t *w)
     wake_fd(w, addr_fd, POLLIN);
     if (addr_fd < 0 || (live.status_listen == CFG_LISTEN_LAN && H.listen_fd < 0)) wake_in(w, 1000);
 }
+
+/* The marks of the Dialplan page: worked out while the lines are on hook, when
+ * what they depend on has changed. The first setting of the clock, which the
+ * time service waits for, is told by a timer that a jump of the clock ends. */
+#ifndef TFD_TIMER_CANCEL_ON_SET
+#define TFD_TIMER_CANCEL_ON_SET 2       /* the kernel's value; uClibc's header has no name for it */
+#endif
+static int clock_ok, clock_fd = -1;
+static int clock_is_set(void) { return clock_ok; }
+static void clock_look(void)
+{
+    static const struct itimerspec far = { { 0, 0 }, { INT32_MAX, 0 } };
+    uint64_t v;
+    if (clock_ok) return;
+    if (clock_fd < 0 && (clock_fd = timerfd_create(CLOCK_REALTIME, TFD_NONBLOCK | TFD_CLOEXEC)) >= 0)
+        (void)timerfd_settime(clock_fd, TFD_TIMER_ABSTIME | TFD_TIMER_CANCEL_ON_SET, &far, NULL);
+    if (clock_fd >= 0 && read(clock_fd, &v, sizeof v) < 0) { }
+    clock_ok = time(NULL) > 1600000000;
+    if (clock_ok && clock_fd >= 0) { close(clock_fd); clock_fd = -1; }
+}
+static void marks_poll(uint32_t now) { (void)now; clock_look(); if (all_onhook()) (void)dialmark_step(&live); }
+static void marks_wait(wake_t *w)
+{
+    if (!clock_ok) wake_fd(w, clock_fd, POLLIN);
+    if (all_onhook() && dialmark_wanted(&live)) wake_in(w, 0);
+}
+static void marks_page(const cfg_t *c) { clock_look(); dialmark_page(c); }
 
 static void web_poll(uint32_t now)
 {
@@ -1288,7 +1346,7 @@ static void web_wait(wake_t *w) { httpd_wait(&H, w); }
  * X_wait() does not compare. tells: another service whose answer a run may
  * change; 0, the first, none, since that one is asked after every run. */
 enum { SVC_APPLY, SVC_SAT, SVC_BBS, SVC_MENU, SVC_FXO, SVC_SERIAL, SVC_TIME, SVC_L2TP, SVC_DNS, SVC_RADIUS, SVC_RA, SVC_CLAT, SVC_UPDATE, SVC_NET,
-       SVC_TUN, SVC_MEMORY, SVC_ROWS, SVC_FAX, SVC_BAND, SVC_DIAG, SVC_FW, SVC_ADDR, SVC_WEB, SVC_REAP, SVC_COUNT };
+       SVC_TUN, SVC_MEMORY, SVC_ROWS, SVC_FAX, SVC_BAND, SVC_DIAG, SVC_FW, SVC_ADDR, SVC_NTP, SVC_WEB, SVC_MARKS, SVC_REAP, SVC_COUNT };
 static const struct {
     const char *name;
     void (*poll)(uint32_t now_ms);
@@ -1316,8 +1374,10 @@ static const struct {
     [SVC_BAND]   = { "filter",  band_poll,     band_wait,        0, 0 },
     [SVC_DIAG]   = { "upload",  diag_poll,     diag_wait,        0, 0 },
     [SVC_FW]     = { "flash",   fw_poll,       fw_wait,          0, 0 },
-    [SVC_ADDR]   = { "address", addr_poll,     addr_wait,        0, SVC_SERIAL },
-    [SVC_WEB]    = { "web",     web_poll,      web_wait,         0, 0 },
+    [SVC_ADDR]   = { "address", addr_poll,     addr_wait,        0, SVC_NTP },
+    [SVC_NTP]    = { "ntp",     ntpsvc_poll,   ntpsvc_wait,      0, 0 },
+    [SVC_WEB]    = { "web",     web_poll,      web_wait,         0, SVC_MARKS },
+    [SVC_MARKS]  = { "marks",   marks_poll,    marks_wait,       0, 0 },
     [SVC_REAP]   = { "reap",    reap_poll,     reap_wait,        0, 0 },
 };
 static wake_t   wake[SVC_COUNT];
@@ -1373,6 +1433,8 @@ static void services(void)
     }
     ask(SVC_APPLY, 0);
     ask(SVC_REAP, 0);
+    ask(SVC_MARKS, 0);
+    ask(SVC_SERIAL, 0);     /* the address (SVC_ADDR) is news for it too */
     next_timed = 0;
     for (i = 0; i < SVC_COUNT; i++) {
         if (!wake[i].timed) continue;
@@ -1636,8 +1698,8 @@ int main(int argc, char **argv)
     if (!force_debug) log_level = live.log_level;
     if (r == CFG_DEFAULTS) logf_(CFG_LOG_WARN, "%s not found: running on the defaults", cfg_path);
     if (live.old_encryption)
-        logf_(CFG_LOG_WARN, "%s: encryption = on is no longer a setting (since 0.14): a caller that asks"
-              " for encryption gets it, but one that does not is served in the clear", cfg_path);
+        logf_(CFG_LOG_WARN, "%s: encryption = on is set aside: a client that does not ask for encryption"
+              " is served without it, unless [ppp] mppe = required", cfg_path);
 
     memset(&sa, 0, sizeof sa);
     sa.sa_handler = on_term; sigaction(SIGTERM, &sa, NULL); sigaction(SIGINT, &sa, NULL);
@@ -1648,6 +1710,7 @@ int main(int argc, char **argv)
     if (i >= 0) { if (read(i, &seed, sizeof seed) != (ssize_t)sizeof seed) seed = 0; close(i); }
     if (!seed) seed = (uint32_t)time(NULL) ^ ((uint32_t)getpid() << 16);
 
+    ppplog_init(ppplog_spare);
     for (p = 0; p < n_ports; p++) {
         if (line_open(&line[p], line_spec[p]) < 0) { logf_(CFG_LOG_ERROR, "line %s: %s", line_spec[p], strerror(errno)); return 1; }
         cfg_for_port(&live, p, &view);
@@ -1663,6 +1726,7 @@ int main(int argc, char **argv)
         srv_set_originate(&S[p], originate);
         srv_set_ppp_trace(&S[p], ppp_trace_log);
         srv_set_heavy_slot(&S[p], &heavy_inflight);   /* one heavy call (x2 or K56flex) at a time across the ports */
+        srv_set_mtu_fn(&S[p], call_mtu, &S[p]);
         radsvc_attach(&S[p], p);                     /* [radius]: each login to the server first */
         if ((size_t)p < strlen(rx_formats)) {
             if (line_set_linear(&line[p], rx_formats[p] == 'l') < 0)
@@ -1703,6 +1767,13 @@ int main(int argc, char **argv)
     httpd_on_vpn(&H, netsvc_on_vpn, NULL);
     httpd_on_bbs(&H, bbslink_rows, NULL);
     httpd_on_diag(&H, diag_fill, NULL);
+    {
+        const srv_t *port[PORTS];
+        for (p = 0; p < PORTS; p++) port[p] = &S[p];
+        ppppage_init(port, n_ports);
+        httpd_on_ppp(&H, ppppage_render, NULL);
+        status_ppp_logs(ppplog_kept);
+    }
     { const char *sd = getenv("V90D_SPEC_DIR"); if (sd && sd[0]) spec_dir = sd; }
     callspec_clear(spec_dir);           /* the numbers begin again at 1 */
     httpd_spec_dir(&H, spec_dir);
@@ -1717,6 +1788,8 @@ int main(int argc, char **argv)
     httpd_on_fax(&H, &faxsvc_http);
     settings_set_fax(faxsvc_list);
     status_faxes(faxsvc_kept);
+    status_time(ntpsvc_item);
+    httpd_on_ntp(&H, ntpsvc_text);
     {
         static const httpd_fw_t fw = { V90D_VERSION " (built " __DATE__ ")", fw_text, fw_take, fw_install, NULL };
         httpd_on_firmware(&H, &fw);
@@ -1726,8 +1799,17 @@ int main(int argc, char **argv)
     termsvc_want(menu_wanted(&live));
     relay_want(&live);
     settings_set_svc_rows(bbslink_svc_rows);
+    settings_set_numbers(bbslink_numbers);
+    {
+        static const dialmark_from_t marks_from = { bbslink_svc_number, bbslink_svc_gen, clock_is_set };
+        clock_look();
+        dialmark_init(S, n_ports, &marks_from);
+        settings_set_marks(dialmark_row, marks_page);
+    }
     radsvc_set_nas(if_address(lan_if));
     radsvc_apply(&live);
+    zone_set(live.time_zone);
+    ntpsvc_apply(&live);
     H.recording = rec_request;
     H.full_audio = full_audio;
 
@@ -1826,7 +1908,6 @@ int main(int argc, char **argv)
             /* packets for the caller; one that does not fit yet is kept */
             if (S[p].tel.state == TEL_ONHOOK) { pending_n[p] = 0; tun_busy[p] = 1; }
             else if (tun_fd[p] >= 0) {
-                netsvc_mtu(p);
                 tun_flush(tun_fd[p]);               /* (the rest of a frame to the kernel, the PPP way) */
                 for (i = 0; i < 16 && tun_busy[p]; i++) {
                     if (pending_n[p] <= 0) pending_n[p] = tun_read(tun_fd[p], pending[p], sizeof pending[p]);
@@ -1838,7 +1919,7 @@ int main(int argc, char **argv)
             }
             i = tun_busy[p] ? -1 : tun_fd[p];
             if (tun_watch[p] != i) { tun_watch[p] = i; fds_changed = 1; }
-            if (S[p].status.calls_total != calls_seen[p]) { calls_seen[p] = S[p].status.calls_total; log_last_call(p); feed_entropy(p); store_spec(p); rec_save(p, loop_ms); }
+            if (S[p].status.calls_total != calls_seen[p]) { calls_seen[p] = S[p].status.calls_total; ppppage_ended(p); log_last_call(p); feed_entropy(p); store_spec(p); rec_save(p, loop_ms); }
             line_settings(p);
             if (S[p].tel.state != TEL_ONHOOK || (port_was[p] & 15u) != TEL_ONHOOK || S[p].have_next) {
                 uint64_t now = port_state(&S[p]);
@@ -1872,6 +1953,7 @@ int main(int argc, char **argv)
     netsvc_stop();
     bbslink_stop();
     update_stop();
+    ntpsvc_stop();
     for (p = 0; p < n_ports; p++) {
         if (led_fd[p] >= 0) {
             if (led_on[p] == 1 && pwrite(led_fd[p], "0\n", 2, 0) < 0) { }
