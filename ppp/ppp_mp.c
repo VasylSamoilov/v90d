@@ -8,6 +8,7 @@
 #define MP_MASK   0xffffffu     /* sequence numbers have 24 bits, or 12 of these */
 #define MP_MIN    64u           /* octets of a packet that are worth a fragment */
 #define MP_ASTRAY 64u           /* fragments in a row with old numbers: the peer counts anew */
+#define MP_TURN   100u          /* ms that one link is ticked before the other's turn, at most */
 #define MP_HOLD   1000u         /* ms before a link that joined is used, when nothing comes on it */
 
 /* how far a is ahead of b, below 0: behind */
@@ -219,6 +220,28 @@ void mp_input(ppp_t *p, const uint8_t *d, size_t n)
     mp_run(b, 0);
 }
 
+/* How much of the ms that pass on link p are new to its bundle. Both links
+ * tell the time, in turns of some ms each, and either may stop for a while:
+ * a modem that retrains has its PPP held (dce.c). What one link has run, the
+ * other does not run again, up to MP_TURN: a link that comes back after a
+ * long time is not waited for when the other one stops next. */
+uint32_t mp_time(ppp_t *p, uint32_t ms)
+{
+    ppp_bundle_t *b = p->b;
+    uint32_t ran = p->mp_ran_ms < ms ? p->mp_ran_ms : ms;
+    ppp_t *q;
+
+    if (b->n_links < 2)
+        return ms;
+    p->mp_ran_ms -= ran;
+    ms -= ran;
+    q = b->links[b->links[0] == p];
+    q->mp_ran_ms += ms;
+    if (q->mp_ran_ms > MP_TURN)
+        q->mp_ran_ms = ms > MP_TURN ? ms : MP_TURN;
+    return ms;
+}
+
 /* Time passes. A packet waits for a fragment that does not come: after
  * PPP_MP_WAIT_MS it is given up, and the links that are behind hold nothing
  * up any more until they bring a number that is still wanted. */
@@ -382,6 +405,12 @@ int bundle_cuts(const ppp_bundle_t *b, size_t n)
 
 unsigned ppp_session_mru(const ppp_t *p) { return bundle_mru(p->b); }
 
+int ppp_login_is(const ppp_t *p, const char *name)
+{
+    size_t n = strlen(name);
+    return n == p->login_ulen && memcmp(name, p->login_user, n) == 0;
+}
+
 int ppp_same_client(const ppp_t *p, const ppp_t *q)
 {
     return p->mp_mrru && q->mp_mrru && p->peer_disc_n == q->peer_disc_n &&
@@ -401,7 +430,8 @@ int bundle_join(ppp_t *p)
     uint8_t both = 0;
 
     if (!q || q == p || q->phase != PPP_PHASE_NETWORK || !p->auth_ok || !q->auth_ok ||
-        strcmp(p->peer_name, q->peer_name) != 0 || !ppp_same_client(p, q))
+        p->login_ulen != q->login_ulen || memcmp(p->login_user, q->login_user, p->login_ulen) != 0 ||
+        !ppp_same_client(p, q))
         return 0;
     b = q->b;
     if (b->n_links >= max || b->n_links >= PPP_MP_LINKS) {
@@ -439,6 +469,7 @@ int bundle_join(ppp_t *p)
     p->mp_last = (b->mp.next - 1u) & MP_MASK;
     p->mp_stalled = 0;
     p->mp_hold_ms = MP_HOLD;
+    p->mp_ran_ms = q->mp_ran_ms = 0;
     p->cnt.ip_up_ms = q->cnt.ip_up_ms ? p->uptime_ms : 0;
     p->older_ms = q->cnt.ip_up_ms ? q->uptime_ms - q->cnt.ip_up_ms + q->older_ms : 0;
     set_phase(p, PPP_PHASE_NETWORK);
@@ -457,7 +488,11 @@ int bundle_leave(ppp_t *p)
     p->own.cnt = b->cnt;
     if (b == &p->own) {
         ppp_bundle_t *t = &q->own;
+        uint32_t ip = p->cfg.peer_ip;
 
+        /* the client keeps its address, so what p begins next has q's */
+        p->cfg.peer_ip = q->cfg.peer_ip;
+        q->cfg.peer_ip = ip;
         memcpy(t, b, sizeof *t);
         t->link = q;
         t->cfg.ctx = q->cfg.ctx;

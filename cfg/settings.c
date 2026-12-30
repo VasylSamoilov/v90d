@@ -22,12 +22,14 @@ enum {
     F_DCNOW, F_DCLAN, F_DCUPNP, F_DCIWANGO, F_SATMATCH, F_UPDATE_CHECK, F_X2, F_K56,
     F_SVCNET, F_ADD, F_SVCMENU, F_DNSRELAY, F_IPV6, F_WTV, F_WTVADDR,
     F_DO_RAW, F_DO_RFC2217,         /* the dial-out modem (Modem (FXO)) */
+    F_SERIAL, F_SERALLOW, F_SERNUMS,    /* the Line tab: the port as a serial port */
     F_RADON, F_RADSERVER, F_RADPORT, F_RADSECRET, F_RADTIMEOUT, F_RADTRIES, F_RADREQMA, F_RADACCT, F_RADACCTPORT, F_RADACCTEVERY,   /* the RADIUS page */
     F_V42, F_V42BIS, F_BELL103, F_BELL212A, F_V23, F_MNP, F_HST, F_V8, F_EXACT, F_V34PRE,    /* the Modem page: error control, the older modulations, V.8 */
     F_TXLEVEL, F_V90LEVEL,          /* the Modem page: the transmit level, and V.90's and V.92's highest */
     F_DIAGURL, F_DIAGHDR, F_DIAGTOKEN, F_DIAGTOKCLR,   /* manual uploads */
     F_AUTO, F_FULL, F_DIAGFORM, F_REC2, F_DAILY, F_DAILYFORM, F_LNS, F_TUNNEL, F_TUNCLEAR, F_REALM,
     F_FAXNUM, F_FAXID, F_FAXMAX, F_FAXURL, F_FAXUSER, F_FAXSECRET, F_FAXDEL, F_FAXKEEP, F_FAXPAGES,    /* the Fax page */
+    F_ZONE, F_ZONERULE, F_NTP, F_NTPSRV1, F_NTPSRV2, F_NTPSERVE,       /* the System page: the time */
     F_OPT, F_OPT_LAST = F_OPT + CFG_OPT_COUNT - 1,     /* the Modem page: the further switches, CFG_OPT_* (names: cfg_opt_key) */
     F_COUNT,
     F_USER = 160, F_PASS = 200, F_LINK = 280,     /* plus the row */
@@ -66,6 +68,7 @@ static const field_t fields[F_COUNT] = {
     FK("netstalgia", K_SVC_NETSTALGIA), FS("add", "status"), FK("menu", K_SVC_MENU), FK("dns_relay", K_DNS_RELAY), FK("ipv6", K_IPV6),
     FS("webtv_server", "services"), FS("webtv_addr", "services"),
     FK("fxo_raw_port", K_DO_RAW), FK("fxo_rfc2217_port", K_DO_RFC2217),
+    FK("serial_port", K_SERIAL), FK("serial_allow", K_SERALLOW), FK("serial_numbers", K_SERNUMS),
     FK("radius", K_RAD_ON), FK("radius_server", K_RAD_SERVER), FK("radius_port", K_RAD_PORT),
     FS("radius_secret", "radius"), FK("radius_timeout", K_RAD_TIMEOUT), FK("radius_tries", K_RAD_TRIES),
     FK("radius_require_message_authenticator", K_RAD_REQMA), FK("radius_accounting", K_RAD_ACCT),
@@ -80,6 +83,8 @@ static const field_t fields[F_COUNT] = {
     FS("fax_number", "fax"), FS("fax_id", "fax"), FK("fax_speed", K_FAX_MAX),
     FS("fax_post_url", "fax"), FS("fax_post_user", "fax"), FS("fax_post_secret", "fax"),
     FK("fax_post_delete", K_FAX_DELETE), FK("fax_keep_hours", K_FAX_KEEP), FK("fax_max_pages", K_FAX_PAGES),
+    FS("time_zone", "system"), FS("time_rule", "system"),
+    FK("ntp", K_NTP), FS("ntp_server1", "system"), FS("ntp_server2", "system"), FK("ntp_serve", K_NTP_SERVE),
 };
 
 static const char *const t_tones[] = { "North America", "Europe" };
@@ -99,7 +104,7 @@ static const char *const t_v8[] = { "Off", "Automatic negotiation" };
 static const char *const t_v42[] = { "Off", "LAPM when supported" };
 static const char *const t_faxdel[] = { "Off: it stays until its room is needed", "On: once the server has it" };
 static const char *const t_onoff[] = { "Off", "On" };
-static const char *const t_v42bis[] = { "Off", "V.42bis or V.44" };
+static const char *const t_v42bis[] = { "Off", "V.42bis, V.44 or MNP 5" };
 static const char *const t_mods[]  = { "V.90", "V.34", "V.32bis", "V.22bis", "V.22", "V.21" };     /* bit i */
 static const char *const service_labels[] = { "Raw TCP", "Telnet", "Local PPP", "WebTV", "L2TP", "Archive", "RADIUS" };        /* CFG_SVC_* */
 static const char *const t_svcnet[] = { "Off - Local only",
@@ -269,6 +274,77 @@ static void in_select(sbuf_t *b, const char *label, int f, int v, const char *co
     in_select_note(b, label, f, v, names, texts, count, "");
 }
 
+/* the time zones offered: label, NUL, rule (zone.h), NUL; an empty label ends them */
+static const char zones[] =
+    "UTC\0" "\0"
+    "Hawaii\0" "HST10\0"
+    "Alaska\0" "AKST9AKDT,M3.2.0,M11.1.0\0"
+    "US Pacific (Los Angeles)\0" "PST8PDT,M3.2.0,M11.1.0\0"
+    "Arizona\0" "MST7\0"
+    "US Mountain (Denver)\0" "MST7MDT,M3.2.0,M11.1.0\0"
+    "Mexico City\0" "CST6\0"
+    "US Central (Chicago)\0" "CST6CDT,M3.2.0,M11.1.0\0"
+    "US Eastern (New York)\0" "EST5EDT,M3.2.0,M11.1.0\0"
+    "Atlantic (Halifax)\0" "AST4ADT,M3.2.0,M11.1.0\0"
+    "Newfoundland\0" "NST3:30NDT,M3.2.0,M11.1.0\0"
+    "Brazil (Sao Paulo)\0" "<-03>3\0"
+    "Azores\0" "<-01>1<+00>,M3.5.0/0,M10.5.0/1\0"
+    "United Kingdom (London)\0" "GMT0BST,M3.5.0/1,M10.5.0\0"
+    "Portugal (Lisbon)\0" "WET0WEST,M3.5.0/1,M10.5.0\0"
+    "Central Europe (Berlin, Paris, Warsaw)\0" "CET-1CEST,M3.5.0,M10.5.0/3\0"
+    "Eastern Europe (Kyiv, Athens, Helsinki)\0" "EET-2EEST,M3.5.0/3,M10.5.0/4\0"
+    "South Africa\0" "SAST-2\0"
+    "Turkey\0" "<+03>-3\0"
+    "East Africa (Nairobi)\0" "EAT-3\0"
+    "Gulf (Dubai)\0" "<+04>-4\0"
+    "Pakistan\0" "PKT-5\0"
+    "India\0" "IST-5:30\0"
+    "Bangladesh\0" "<+06>-6\0"
+    "Thailand, Vietnam\0" "<+07>-7\0"
+    "China\0" "CST-8\0"
+    "Singapore\0" "<+08>-8\0"
+    "Western Australia\0" "AWST-8\0"
+    "Japan\0" "JST-9\0"
+    "South Korea\0" "KST-9\0"
+    "South Australia\0" "ACST-9:30ACDT,M10.1.0,M4.1.0/3\0"
+    "Queensland\0" "AEST-10\0"
+    "Sydney, Melbourne\0" "AEST-10AEDT,M10.1.0,M4.1.0/3\0"
+    "New Zealand\0" "NZST-12NZDT,M9.5.0,M4.1.0/3\0";
+
+static void time_form(sbuf_t *b, const cfg_t *c)
+{
+    static const char *const t_ntp[] = { "From DHCP, else the servers below", "The servers below", "Off" };
+    const char *z, *rule;
+    int listed = 0, i;
+    sb_puts(b, "<section><h2>Time</h2>\n<table>\n");
+    row_open(b, "Time zone");
+    sb_puts(b, "<select name=\"time_zone\">");
+    for (z = zones; *z; z = rule + strlen(rule) + 1) {
+        int is;
+        rule = z + strlen(z) + 1;
+        is = !strcmp(rule, c->time_zone);
+        listed |= is;
+        sb_puts(b, "<option value=\""); sb_html(b, rule, ZONE_MAX, 0);
+        sb_puts(b, is ? "\" selected>" : "\">"); sb_puts(b, z); sb_puts(b, "</option>");
+    }
+    sb_puts(b, listed ? "<option value=\"other\">" : "<option value=\"other\" selected>");
+    sb_puts(b, "Other: the rule below</option></select>");
+    row_close(b, "");
+    row_open(b, "Rule");
+    in_open(b, "text", "time_rule", -1, 30, ZONE_MAX);
+    sb_puts(b, " value=\""); if (!listed) sb_html(b, c->time_zone, sizeof c->time_zone, 0); sb_puts(b, "\">");
+    row_close(b, "only for Other, such as CET-1CEST,M3.5.0,M10.5.0/3");
+    in_select(b, "Network time", F_NTP, c->ntp, cfg_n_ntp, t_ntp, 3);
+    for (i = 0; i < 2; i++) {
+        row_open(b, i ? "Second time server" : "Time server");
+        in_open(b, "text", fields[F_NTPSRV1 + i].name, -1, 28, CFG_SVC_HOST_MAX);
+        sb_puts(b, " value=\""); sb_html(b, c->ntp_server[i], sizeof c->ntp_server[i], 0); sb_puts(b, "\">");
+        row_close(b, "host name or IPv4 address");
+    }
+    in_select(b, "Give the time to the local network", F_NTPSERVE, c->ntp_serve, cfg_n_onoff, t_onoff, 2);
+    sb_puts(b, "</table></section>\n");
+}
+
 /* the further switches on the Modem page: on / off selects, a section of
  * them at a time (V.FC and V.32terbo are in the Modulations row) */
 typedef struct { signed char opt; const char *label; const char *t[2]; } opt_row_t;
@@ -370,6 +446,13 @@ int settings_page_of(const char *path, size_t len)
 
 static settings_svc_rows_fn svc_rows;
 void settings_set_svc_rows(settings_svc_rows_fn fn) { svc_rows = fn; }
+static settings_numbers_fn fixed_numbers;
+void settings_set_numbers(settings_numbers_fn fn) { fixed_numbers = fn; }
+static settings_marks_fn row_marks;
+static int marks_on;            /* the page shows settings that are in use, not a form that came back */
+static void (*marks_begin)(const cfg_t *c);
+void settings_set_marks(settings_marks_fn fn, void (*begin)(const cfg_t *c)) { row_marks = fn; marks_begin = begin; }
+int settings_marks_on(void) { return marks_on; }
 static settings_fax_fn fax_list;
 void settings_set_fax(settings_fax_fn fn) { fax_list = fn; }
 #define FAX_FORM_MAX 5120       /* the rest of the Fax page, after the list */
@@ -392,7 +475,7 @@ void settings_set_vpn(const char *remote)
     snprintf(vpn_remote, sizeof vpn_remote, "%s", remote ? remote : "");
 }
 
-/* empty rows to show on the Users and Numbers pages beyond those that are
+/* empty rows to show on the Users and Dialplan pages beyond those that are
  * always there (settings_render_page_add) */
 static int add_rows;
 
@@ -469,15 +552,135 @@ static void profiles(sbuf_t *b, const cfg_t *c)
     sb_puts(b, "</tbody></table></div><div class=bottom>Clear an unused profile's name to remove it.</div></section>");
 }
 
+static void mark_link(sbuf_t *b, const settings_mark_t *m)
+{
+    static const char *const at[] = { "n", "line", "fax", "bbs", "board", "protoweb", "time", "s" };
+    static const char *const who[] = { NULL, NULL, "fax", "BBS directory", "BBS boards", "Protoweb", "time service", "Netstalgia" };
+    if (m->by == SETTINGS_BY_SERIAL) {      /* on the Line page */
+        const int two = m->index >= CFG_NUMS_MAX;
+        sb_puts(b, two ? "<a href=/line2>" : "<a href=/line>"); sb_html(b, m->number, CFG_NUMBER_MAX, 0);
+        sb_puts(b, two ? "</a> (serial port, Line 2)" : "</a> (serial port, Line 1)");
+        return;
+    }
+    sb_puts(b, "<a href=#"); sb_puts(b, at[m->by]);
+    if (m->by == SETTINGS_BY_OWN || m->by == SETTINGS_BY_LINE || m->by == SETTINGS_BY_LIST) sb_u64(b, (unsigned)m->index + 1u);
+    sb_putc(b, '>');
+    if (m->by == SETTINGS_BY_BOARD) { sb_puts(b, "BBS boards</a>"); return; }
+    sb_html(b, m->number, CFG_NUMBER_MAX, 0); sb_puts(b, "</a>");
+    if (m->by == SETTINGS_BY_LINE) { sb_puts(b, " (Line "); sb_u64(b, (unsigned)m->index + 1u); sb_putc(b, ')'); }
+    else if (who[m->by]) { sb_puts(b, " ("); sb_puts(b, who[m->by]); sb_putc(b, ')'); }
+}
+
+static void put_mark(sbuf_t *b, const settings_mark_t *m)
+{
+    static const char *const text[][2] = {
+        [SETTINGS_MARK_NEVER] = { "Never reached", "never reached" },
+        [SETTINGS_MARK_WEBTV] = { "Never reached: every line is for WebTV", "" },
+        [SETTINGS_MARK_WITH1] = { "Only with 1 in front", "only with 1 in front" },
+        [SETTINGS_MARK_WITHOUT1] = { "Only without 1 in front", "only without 1 in front" },
+        [SETTINGS_MARK_PREFIX] = { "Only with *68 or *69", "only with *68 or *69" },
+        [SETTINGS_MARK_CUT] = { "Cut short at ", "cut short at " },
+        [SETTINGS_MARK_SATURN] = { "Not on a Saturn line", "not on a Saturn line" },
+        [SETTINGS_MARK_UNKNOWN] = { "Not checked", "not checked" },
+        [SETTINGS_MARK_SUM] = { " never reached", "" },
+        [SETTINGS_MARK_BEING] = { "Being checked", "" },
+    };
+    sb_puts(b, m->kind <= SETTINGS_MARK_WEBTV || m->kind == SETTINGS_MARK_SUM ? "<small class=\"mark never\">" : "<small class=mark>");
+    if (m->kind == SETTINGS_MARK_SUM) { sb_u64(b, (unsigned)m->more); sb_puts(b, " of "); sb_u64(b, (unsigned)m->index); }
+    if (m->line) { sb_puts(b, "Line "); sb_u64(b, (unsigned)m->line); sb_puts(b, ": "); }
+    sb_puts(b, text[m->kind][m->line != 0]);
+    if (m->number && m->kind != SETTINGS_MARK_SATURN && m->kind != SETTINGS_MARK_UNKNOWN) {
+        const int several = m->more > 0 || m->by == SETTINGS_BY_BOARD;
+        if (m->kind != SETTINGS_MARK_CUT) sb_puts(b, ": ");
+        mark_link(b, m);
+        if (m->more) { sb_puts(b, " and "); sb_u64(b, (unsigned)m->more); sb_puts(b, " more"); }
+        if (m->kind != SETTINGS_MARK_CUT) {
+            if (m->cuts) sb_puts(b, several ? " connect first" : " connects first");
+            else { sb_puts(b, several ? " take " : " takes "); sb_puts(b, m->many ? "these numbers" : "this number"); }
+        }
+    }
+    sb_puts(b, "</small>");
+}
+
+size_t settings_mark_html(char *buf, size_t cap, const settings_mark_t *m)
+{
+    sbuf_t b;
+    int n;
+    sb_init(&b, buf, cap);
+    put_mark(&b, m);
+    n = sb_end(&b);
+    return n > 0 ? (size_t)n : 0;
+}
+
+static void marks(sbuf_t *b, const cfg_t *c, int row, int i)
+{
+    settings_mark_t m[SETTINGS_MARKS];
+    int k, n = marks_on ? row_marks(c, row, i, m) : 0;
+    for (k = 0; k < n; k++) put_mark(b, &m[k]);
+}
+
+/* one row of the built-in numbers; ten digits are shown as 3, 3 and 4 */
+static void number_row(sbuf_t *b, const cfg_t *c, const settings_number_t *n, int row, int k)
+{
+    size_t i, len = strlen(n->number);
+    int digits = len == 10 && strspn(n->number, "0123456789") == len;
+    sb_puts(b, n->off ? "<tr class=muted id=" : "<tr id="); sb_puts(b, n->id);
+    sb_puts(b, "><td><a href="); sb_puts(b, n->href); sb_putc(b, '>');
+    for (i = 0; i < len; i++) {
+        if (digits && (i == 3 || i == 6)) sb_putc(b, ' ');
+        sb_html(b, n->number + i, 1, 0);
+    }
+    if (!len) sb_puts(b, "none");
+    sb_puts(b, "</a>");
+    if (!n->off) marks(b, c, row, k);
+    sb_puts(b, "</td><td><a href="); sb_puts(b, n->href); sb_putc(b, '>'); sb_puts(b, n->name);
+    sb_puts(b, "</a></td><td>");
+    if (n->off) sb_puts(b, n->off);
+    else sb_puts(b, n->lines == 3 ? "1, 2" : n->lines == 2 ? "2" : "1");
+    sb_puts(b, "</td></tr>\n");
+}
+
+static void built_in(sbuf_t *b, const cfg_t *c)
+{
+    static const char *const service[CFG_SERVICE_COUNT] = { "Internet", "Archive", "Dreamcast", "Saturn", "WebTV" };
+    const int all = two_ports ? 3 : 1;
+    settings_number_t n;
+    int i, fax = 0;
+    sb_puts(b, "<section class=directory><h2>Built-in numbers</h2><div class=x><table>\n<tr><th>Number</th><th>Service</th><th>Lines</th></tr>\n");
+    for (i = 0; i <= two_ports; i++) {
+        const int s = i ? c->port2.service : c->service;
+        const char *own = i ? c->port2.line_number : c->line_number;
+        char name[40];
+        const int any = !own[0] || s == CFG_SERVICE_SATURN || s == CFG_SERVICE_WEBTV;
+        snprintf(name, sizeof name, "Line %d: %s", i + 1, (unsigned)s < CFG_SERVICE_COUNT ? service[s] : "-");
+        n.id = i ? "line2" : "line1"; n.number = any ? "any number" : own; n.name = name;
+        n.href = i ? "/line2" : "/line"; n.lines = 1 << i; n.off = NULL;
+        number_row(b, c, &n, SETTINGS_ROW_LINE, i);
+        if (s != CFG_SERVICE_SATURN && s != CFG_SERVICE_WEBTV) fax |= 1 << i;
+    }
+    n.id = "fax"; n.number = c->fax_number; n.name = "Fax"; n.href = "/fax"; n.lines = fax;
+    n.off = !c->fax_number[0] ? "off: no fax number set" : !fax ? "off: no line takes faxes" : NULL;
+    number_row(b, c, &n, SETTINGS_ROW_FAX, 0);
+    for (i = 0; fixed_numbers && fixed_numbers(c, i, &n); i++) { n.lines &= all; number_row(b, c, &n, SETTINGS_ROW_FIXED, i); }
+    n.id = "netstalgia"; n.number = "listed below"; n.name = "Netstalgia"; n.href = "#dialing"; n.lines = 0;
+    for (i = 0; i <= two_ports; i++) if ((i ? c->port2.service : c->service) != CFG_SERVICE_WEBTV) n.lines |= 1 << i;
+    n.off = !c->svc_netstalgia ? "off under Dialing options" : !n.lines ? "off: every line is for WebTV" : NULL;
+    number_row(b, c, &n, SETTINGS_ROW_LISTS, 0);
+    sb_puts(b, "</table></div></section>\n");
+}
+
 /* one row of the numbers' table: e, or a new one (e NULL) */
 static void svc_row(sbuf_t *b, const cfg_t *c, int i, const cfg_service_t *e)
 {
     int m;
-    sb_puts(b, e ? "<tr><td>" : "<tr class=\"new\"><td>");
+    if (e) { sb_puts(b, "<tr id=n"); sb_u64(b, (unsigned)i + 1u); sb_puts(b, "><td>"); }
+    else sb_puts(b, "<tr class=\"new\"><td>");
     if (e) sb_u64(b, (uint64_t)i + 1u); else sb_puts(b, "New");
     sb_puts(b, "</td><td>");
     in_open(b, "text", svc_col[S_NUM], i, 13, CFG_SVC_NUMBER_MAX);
-    sb_puts(b, " value=\""); if (e) sb_html(b, e->number, sizeof e->number, 0); sb_puts(b, "\"></td><td>");
+    sb_puts(b, " value=\""); if (e) sb_html(b, e->number, sizeof e->number, 0); sb_puts(b, "\">");
+    if (e) marks(b, c, SETTINGS_ROW_OWN, i);
+    sb_puts(b, "</td><td>");
     in_open(b, "text", svc_col[S_NAME], i, 18, CFG_SVC_NAME_MAX);
     sb_puts(b, " value=\""); if (e) sb_html(b, e->name, sizeof e->name, 0); sb_puts(b, "\"></td><td>");
     row_select(b, svc_col[S_PROFILE], i);
@@ -517,6 +720,22 @@ int settings_render_page_add(const cfg_t *c, int page, int saved, int add, const
     r = settings_render_page(c, page, saved, error, buf, cap);
     add_rows = 0;
     return r;
+}
+
+static void serial_form(sbuf_t *b, const cfg_t *c)
+{
+    sb_puts(b, "<section data-pane=serial><h2>Serial port (RFC 2217)</h2><table>");
+    in_int(b, "TCP port", F_SERIAL, c->serial_port, "0 = off");
+    row_open(b, "Allowed IPs");
+    in_open(b, "text", fields[F_SERALLOW].name, -1, 40, CFG_NETS_TEXT);
+    sb_puts(b, " value=\""); cfg_put_nets(b, c->serial_allow); sb_puts(b, "\">");
+    row_close(b, "addresses or subnets, e.g. 192.168.1.20, 192.168.2.0/24; empty: any on your network");
+    row_open(b, "Numbers to answer");
+    in_open(b, "text", fields[F_SERNUMS].name, -1, 40, CFG_NUMS_TEXT);
+    sb_puts(b, " value=\""); cfg_put_numbers(b, c->serial_numbers); sb_puts(b, "\">");
+    row_close(b, "numbers or patterns with commas, e.g. 5551234, _555[2-5]XXX, _77.; empty: the phone number while a computer is connected");
+    sb_puts(b, "</table><p><b>Not encrypted, no password.</b> Anyone who can connect takes this line's calls and can read them. Name the"
+               " allowed IPs above unless you trust your whole network. Dial-up callers cannot reach it.</p></section>\n");
 }
 
 /* a row of checkboxes, a field and its label each, on: bit i for item i */
@@ -571,6 +790,8 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
     int i, n, own = page, port2 = 0;
 
     sb_init(&b, buf, cap);
+    marks_on = row_marks && page == SETTINGS_SERVICES && !error && !add_rows;
+    if (marks_on) marks_begin(c);
     if (page < 0 || page >= SETTINGS_PAGES) page = own = SETTINGS_ALL;
     if (page == SETTINGS_LINE2 || page == SETTINGS_MODEM2 || page == SETTINGS_CONSOLES2) {
         /* port 2: the same sections, filled from its settings */
@@ -587,7 +808,7 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
     if (page) {
         static const char *const titles[SETTINGS_PAGES] = {
             "Settings", "Line Settings", "Modem Settings", "PPP Users", "Network", "System", "", "",
-            "Consoles", "", "Numbers", "Modem (FXO)", "RADIUS", "Diagnostics", "WebTV", "Modem Profiles", "Internet / PPP", "L2TP", "Fax"
+            "Consoles", "", "Dialplan", "Modem (FXO)", "RADIUS", "Diagnostics", "WebTV", "Modem Profiles", "Internet / PPP", "L2TP", "Fax"
         };
         sb_puts(&b, "<div class=head><h1>"); sb_puts(&b, titles[page]); sb_puts(&b, "</h1>");
         if (page == SETTINGS_USERS) sb_puts(&b, "<a href=/radius>RADIUS settings</a>");
@@ -613,7 +834,7 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
             break;
         case SETTINGS_WEBTV:
             help = "<p><b>Set up WebTV</b><br>Choose a server here and save. Open Phone Lines, select the port connected to the box and choose WebTV under Service.</p>"
-                   "<p><b>Dialing and login</b><br>A WebTV line accepts any number and login. PPP encryption is off.</p>"
+                   "<p><b>Dialing and login</b><br>A WebTV line accepts any number and login, <a href=/services#webtv>WebTV's own numbers</a> at once. PPP encryption is off.</p>"
                    "<p><b>Using your own server</b><br>Select Other to enter its IPv4 address.</p>"
                    "<p><b>Modem compatibility</b><br>V.FC settings are under Modem Settings, separate from the WebTV server.</p><a href=/modem#advanced>Advanced modem settings</a>";
             break;
@@ -624,23 +845,31 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
                    "<p><b>WebTV</b><br>WebTV accepts any login and bypasses RADIUS.</p><a href=/webtv>WebTV settings</a>";
             break;
         case SETTINGS_MODEM:
-            help = "<p data-pane=basic><b>Modem</b><br>Choose only the protocols you want to offer. V.92 requires V.90. V.32terbo requires V.32bis.</p>"
+            help = "<p data-pane=basic><b>Modem</b><br>Choose only the protocols you want to offer. V.92 requires V.90. V.32terbo requires V.32bis. MNP 5 is offered with MNP and Modem compression on.</p>"
                    "<p data-pane=repair><b>Line repair</b><br>Enable only the repairs needed for this line. Check decisions in the System Log.</p>"
                    "<p data-pane=advanced><b>Advanced</b><br>WebTV adaptations change the V.FC answer timing when V.FC is offered.</p>";
             break;
-        case SETTINGS_LINE: help = "<p><b>Telephone line</b><br>Set the number a caller dials, the service to answer with and how long to ring.</p>"; break;
+        case SETTINGS_LINE: help = "<p data-pane=telephone><b>Telephone line</b><br>Set the number a caller dials, the service to answer with and how long to ring.</p>"
+                   "<p data-pane=limits><b>Call limits</b><br>End calls after a time, or drop or refuse some of them. 0 is off.</p>"
+                   "<p data-pane=serial><b>Serial port</b><br>A computer that connects to this TCP port has this line as its modem, with AT commands. While it is"
+                   " connected, calls to the phone number ring there and only it answers them: ATA, or ATS0=1. With nobody connected the line works as usual, but for the numbers listed below.</p>"
+                   "<p data-pane=serial><b>Allowed IPs</b><br>Up to 16 IPv4 addresses or subnets. Other IPs get no answer and are not logged. A change counts for the next connection. An IP that is no longer allowed is disconnected when it has no call.</p>"
+                   "<p data-pane=serial><b>Numbers to answer</b><br>Up to 16, as the caller dials them. Only these ring at the computer; every other number, the phone number too, is"
+                   " answered as without a serial port. A listed number rings until the caller gives up when no computer is connected or it does not answer. In a pattern X is any digit,"
+                   " Z 1 to 9, N 2 to 9, [2-5] a range and a last dot one or more digits. Faxes, boards, services and the other line's number go before a pattern."
+                   " With the TCP port at 0 the list is kept and has no effect.</p>"; break;
         case SETTINGS_RADIUS: help = "<p><b>RADIUS server</b><br>The server checks remote accounts before the local list.</p>"
             "<p><b>Pre-authentication</b><br>Assign RADIUS to a number to check the dialed digits before answering. An authenticated accept selects local PPP or an IPv4 L2TP tunnel. Rejection or timeout returns busy.</p>"; break;
         case SETTINGS_FAX:
-            help = "<p><b>Receiving</b><br>Dial the fax number from a fax machine on either line. Black and white, V.27ter, V.29 and V.17 up to 14400 bit/s, with or without error correction.</p>"
+            help = "<p><b>Receiving</b><br>Dial the <a href=/services#fax>fax number</a> from a fax machine on either line. Black and white, V.27ter, V.29 and V.17 up to 14400 bit/s, with or without error correction.</p>"
                    "<p><b>Storage</b><br>Faxes are kept in memory only: a restart or a firmware update loses them. A fax you downloaded makes room for new ones, the oldest first. One you did not is never dropped for room: when none is left, callers hear busy tone. Set a time to keep faxes to have old ones deleted.</p>"; break;
         case SETTINGS_NETWORK: help = "<p><b>Ethernet</b><br>Use DHCP for automatic addressing. A new address can change how you reach this page.</p>"; break;
         case SETTINGS_PROFILES:
             help = "<p><b>Default</b><br>Use the settings of the line that answered.</p>"
                    "<p><b>Named profiles</b><br>Enter a name and override modulation or ring count. Other settings follow the line. A fixed modulation disables extra protocols such as x2 and V.92.</p>"
-                   "<p>Save here, then assign a profile under <a href=/services>Numbers</a>.</p>"; break;
+                   "<p>Save here, then assign a profile under <a href=/services>Dialplan</a>.</p>"; break;
         case SETTINGS_L2TP:
-            help = "<p><b>Remote PPP</b><br>The remote LNS handles login, addressing and routing. Save its IPv4 address, then select L2TP under <a href=/services>Numbers</a>.</p>"
+            help = "<p><b>Remote PPP</b><br>The remote LNS handles login, addressing and routing. Save its IPv4 address, then select L2TP under <a href=/services>Dialplan</a>.</p>"
                    "<p><b>Privacy</b><br>L2TP does not encrypt traffic. Use a trusted network or a protected path. The optional shared secret authenticates the tunnel.</p>"; break;
         case SETTINGS_PPP:
             help = "<p><b>Both lines</b><br>These settings apply to Internet logins on both lines, from the next call on.</p>"
@@ -650,13 +879,17 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
                    "<p><b>WebTV, consoles, L2TP</b><br>They keep their own PPP settings.</p>"
                    "<p><a href=/ppp/status>PPP status</a></p>"; break;
         case SETTINGS_SERVICES:
-            help = "<p><b>Local numbers</b><br>Enter 3 to 15 digits or a pattern. Local entries take priority over Netstalgia. Line and BBS numbers are reserved.</p>"
-                   "<p><b>Patterns</b><br>Start with _. X matches any digit, Z matches 1 to 9, N matches 2 to 9. Use [1-5] for a range and a final dot for one or more digits. Exact numbers win.</p>"
+            help = "<p><b>Order</b><br>A WebTV line takes every call. On the others: fax number, line number, BBS, your numbers, Netstalgia, Protoweb, time service.</p>"
+                   "<p><b>Local numbers</b><br>Enter 3 to 15 digits or a pattern. Local entries take priority over Netstalgia. Line and BBS numbers are reserved.</p>"
+                   "<p><b>Patterns</b><br>Start with _. X matches any digit, Z matches 1 to 9, N matches 2 to 9. Use [1-5] for a range and a final dot for one or more digits. Exact numbers win. A pattern with a final dot gets what no other number ends first.</p>"
+                   "<p><b>Marks</b><br>A call connects as soon as the digits are a complete number. A mark names the number that connects first or takes the call.</p>"
                    "<p><b>Modem profile</b><br>Default uses the answering line. Create exceptions in <a href=/profiles>Modem Profiles</a>.</p>"
                    "<p><b>Service</b><br>Raw TCP and Telnet need a host and port. L2TP uses your LNS. RADIUS checks the number before answering.</p>"
                    "<p><b>Terminal menu</b><br>Leave this off for PPP clients that wait for a prompt.</p>";
             break;
-        case SETTINGS_SYSTEM: help = "<p><b>General</b><br>Manage the administrator login for this box.</p>"; break;
+        case SETTINGS_SYSTEM: help = "<p><b>Time zone</b><br>For the times on the pages. Summer time is part of it.</p>"
+                   "<p><b>Network time</b><br>If DHCP names no time server, those entered here are asked. With none at all the clock is not set.</p>"
+                   "<p><b>Login</b><br>The administrator's password.</p>"; break;
         case SETTINGS_CONSOLES: help = "<p><b>Consoles</b><br>Select the game console and configure its online service.</p>"; break;
         default: help = "<p>Connect a computer on your network to the dial-out modem.</p>"; break;
         }
@@ -694,7 +927,7 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
     row_open(&b, "Phone number");
     in_open(&b, "text", fields[F_NUMBER].name, -1, 22, CFG_NUMBER_MAX);
     sb_puts(&b, " value=\""); sb_html(&b, c->line_number, sizeof c->line_number, 0); sb_puts(&b, "\">");
-    row_close(&b, "digits, * and #; empty: every number connects");
+    row_close(&b, port2 ? "digits, * and #; empty: every number connects &middot; <a href=/services#line2>Dialplan</a>" : "digits, * and #; empty: every number connects &middot; <a href=/services#line1>Dialplan</a>");
     in_select(&b, "Service", F_SERVICE, c->service, cfg_n_service, t_service, CFG_SERVICE_COUNT);
     in_select(&b, "Tones", F_TONES, c->line_tones, cfg_n_tones, t_tones, 2);
     in_int(&b, "Rings before answer", F_RINGS, c->rings, "1 to 10");
@@ -709,6 +942,7 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
     in_int(&b, "Session limit", F_SESSION, c->session_limit_min, "minutes, 0 = none");
     in_int(&b, "Idle timeout", F_IDLE, c->idle_timeout_min, "minutes without traffic, 0 = none");
     sb_puts(&b, "</table></section>\n");
+    serial_form(&b, c);
     }
     if (ON(SETTINGS_CONSOLES)) {
     sb_puts(&b, "<section data-pane=dreamcast><h2>Dreamcast</h2>\n<table>\n");
@@ -911,7 +1145,7 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
     row_open(&b, "Fax number");
     in_open(&b, "text", fields[F_FAXNUM].name, -1, 16, CFG_SVC_NUMBER_MAX);
     sb_puts(&b, " value=\""); sb_html(&b, c->fax_number, sizeof c->fax_number, 0); sb_puts(&b, "\">");
-    row_close(&b, "3 to 15 digits, on either line; empty: no faxes");
+    row_close(&b, "3 to 15 digits, on either line; empty: no faxes &middot; <a href=/services#fax>Dialplan</a>");
     row_open(&b, "Our identification");
     in_open(&b, "text", fields[F_FAXID].name, -1, 22, CFG_FAX_ID_MAX);
     sb_puts(&b, " value=\""); sb_html(&b, c->fax_id, sizeof c->fax_id, 0); sb_puts(&b, "\">");
@@ -971,6 +1205,7 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
     }
     if (ON(SETTINGS_SYSTEM)) {
     if (page) sb_puts(&b, "<div data-pane=general>");
+    time_form(&b, c);
     sb_puts(&b, "<section><h2>Login</h2>\n<table>\n");
     row_open(&b, "Admin password");
     in_password(&b, fields[F_ADMINPW].name, -1);
@@ -1065,10 +1300,11 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
         sb_puts(&b, "</tbody></table></div>\n");
         add_button(&b, "stpl", "srows", CFG_MAX_SERVICES, i >= CFG_MAX_SERVICES);
         sb_puts(&b, "<noscript>Clear all the fields in a row and save to remove it.</noscript></section>"
-                    "<section><h2>Dialing options</h2><table>");
+                    "<section id=dialing><h2>Dialing options</h2><table>");
         in_select(&b, "Netstalgia's numbers", F_SVCNET, c->svc_netstalgia, cfg_n_onoff, t_svcnet, 2);
         in_select(&b, "Terminal menu", F_SVCMENU, c->svc_menu, cfg_n_onoff, t_svcmenu, 2);
         sb_puts(&b, "</table></section>\n");
+        built_in(&b, c);
     }
     if (page == SETTINGS_WEBTV) {
     sb_puts(&b, "<section class=wide><h2>WebTV / MSN TV</h2><table>");
@@ -1129,7 +1365,7 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
         if (svc_rows && b.cap > b.len + sizeof tail + 128) {
             int shown = 0, left = 0;
             sb_puts(&b, "<div class=\"x\"><table>\n<tr><th>Number</th><th>Name</th><th>Mode</th><th>Host</th></tr>\n");
-            b.len += svc_rows(b.p + b.len, b.cap - b.len - sizeof tail, &shown, &left);
+            b.len += svc_rows(c, b.p + b.len, b.cap - b.len - sizeof tail, &shown, &left);
             if (!shown) sb_puts(&b, "<tr><td colspan=\"4\">None yet.</td></tr>\n");
             sb_puts(&b, "</table></div>\n");
             if (left) { sb_puts(&b, "<p>... and "); sb_u64(&b, (uint64_t)left); sb_puts(&b, " more.</p>"); }
@@ -1167,6 +1403,7 @@ typedef struct {
     char        wtv_addr[VAL_MAX + 1];      /* the WebTV server's address as posted (F_WTVADDR) */
     int         invalid;
     int         port2;                      /* the line and modem fields are port 2's */
+    int         own_zone;                   /* the zone list says Other: the rule field counts */
     int         add;                        /* the Add button: a new empty row after saving */
     int         bad;                        /* not a form of ours after all */
     char        msg[SETTINGS_MSG_MAX];
@@ -1195,6 +1432,17 @@ static const char *key_of(const form_t *f, int fi)
     /* and the upload's, in [diag] */
     if (fi == F_DIAGURL || fi == F_DIAGHDR || fi == F_DIAGTOKEN) return fields[fi].name + 5;
     return fname(fi);
+}
+
+/* a value without the blanks at its ends, into out[VAL_MAX + 1] */
+static const char *trimmed(const char *v, char out[VAL_MAX + 1])
+{
+    size_t n;
+    while (*v == ' ') v++;
+    n = strlen(v);
+    while (n && v[n - 1] == ' ') n--;
+    memcpy(out, v, n); out[n] = '\0';
+    return out;
 }
 
 /* note the first thing that is wrong with a value */
@@ -1431,6 +1679,41 @@ static void set_field(form_t *f, int fi, const char *v, size_t len)
         memcpy(to, v, len);
         break;
     }
+    case F_SERALLOW: {
+        char why[CFG_NETS_WHY];
+        if (len > CFG_LINE_MAX) fail(f, "[%s] serial_allow: longer than %d characters", sec_of(f, fi), CFG_LINE_MAX);
+        else if (cfg_parse_nets(v, c->serial_allow, why)) fail(f, "[%s] serial_allow: %s", sec_of(f, fi), why);
+        break;
+    }
+    case F_SERNUMS: {
+        char why[CFG_NUMS_WHY];
+        if (len > CFG_LINE_MAX) fail(f, "[%s] serial_numbers: longer than %d characters", sec_of(f, fi), CFG_LINE_MAX);
+        else if (cfg_parse_numbers(v, c->serial_numbers, why)) fail(f, "[%s] serial_numbers: %s", sec_of(f, fi), why);
+        break;
+    }
+    case F_NTPSRV1:
+    case F_NTPSRV2: {
+        char *to = c->ntp_server[fi - F_NTPSRV1];
+        while (len && *v == ' ') { v++; len--; }
+        while (len && v[len - 1] == ' ') len--;
+        if (len > CFG_SVC_HOST_MAX) { fail(f, "[system] %s: longer than %d characters", fields[fi].name, CFG_SVC_HOST_MAX); break; }
+        memset(to, 0, CFG_SVC_HOST_MAX + 1);
+        memcpy(to, v, len);
+        break;
+    }
+    case F_ZONE:
+        f->own_zone = !strcmp(v, "other");
+        if (f->own_zone) break;
+        /* fall through */
+    case F_ZONERULE: {
+        char t[VAL_MAX + 1];
+        const char *w = len <= VAL_MAX ? trimmed(v, t) : "-";
+        if (fi == F_ZONERULE && !f->own_zone) break;
+        if (!zone_ok(w)) { fail(f, "[system] time_zone: not a rule such as CET-1CEST,M3.5.0,M10.5.0/3"); break; }
+        memset(c->time_zone, 0, sizeof c->time_zone);
+        strcpy(c->time_zone, w);
+        break;
+    }
     case F_DCHOST:
         if (len >= sizeof c->dc.host) { fail(f, "[%s] dreamcast_host: server name too long", sec_of(f, fi)); break; }
         memset(c->dc.host, 0, sizeof c->dc.host);
@@ -1548,17 +1831,6 @@ static void build_users(form_t *f, const cfg_t *cur)
     c->n_users = f->invalid ? last + 1 : n;
 }
 
-/* a value without the blanks at its ends, into out[VAL_MAX + 1] */
-static const char *trimmed(const char *v, char out[VAL_MAX + 1])
-{
-    size_t n;
-    while (*v == ' ') v++;
-    n = strlen(v);
-    while (n && v[n - 1] == ' ') n--;
-    memcpy(out, v, n); out[n] = '\0';
-    return out;
-}
-
 /* the service table of the candidate, when any service field was posted */
 static void build_services(form_t *f, const cfg_t *cur)
 {
@@ -1669,7 +1941,7 @@ int settings_apply(const cfg_t *cur, const char *body, size_t len, cfg_t *out,
 
     while (pos < len) {
         const char *pair = body + pos, *eq;
-        char val[(CFG_DIAG_URL_MAX > VAL_MAX ? CFG_DIAG_URL_MAX : VAL_MAX) + 1];   /* the URL's is the longest */
+        char val[CFG_LINE_MAX + 1];             /* the list of IPs is the longest */
         size_t pl = 0, vlen;
         int fi;
 
@@ -1699,8 +1971,9 @@ int settings_apply(const cfg_t *cur, const char *body, size_t len, cfg_t *out,
             f.seen[fi / 64] |= (uint64_t)1 << (fi % 64);
         }
         /* every value is decoded to VAL_MAX octets (its set_field sees the
-         * whole length and refuses one too long), the upload URL to its own */
-        if (decode_max(eq + 1, pl - (size_t)(eq + 1 - pair), val, fi == F_DIAGURL || fi == F_FAXURL ? CFG_DIAG_URL_MAX : VAL_MAX, &vlen))
+         * whole length and refuses one too long), the upload URL and
+         * the lists of IPs and of numbers to their own */
+        if (decode_max(eq + 1, pl - (size_t)(eq + 1 - pair), val, fi == F_SERALLOW || fi == F_SERNUMS ? CFG_LINE_MAX : fi == F_DIAGURL || fi == F_FAXURL ? CFG_DIAG_URL_MAX : VAL_MAX, &vlen))
             goto bad;
         set_field(&f, fi, val, vlen);
         if (f.bad) goto bad;

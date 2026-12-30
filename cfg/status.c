@@ -4,7 +4,8 @@
 #include "status.h"
 #include "report.h"
 #include "rating.h"
-#include "sbuf.h"
+#include "zone.h"
+#include "cfg_util.h"
 #include "page.h"
 
 int page_fxo_tab;           /* page.h */
@@ -135,7 +136,7 @@ static void j_str(sbuf_t *b, const char *k, const char *v, const char *tail)
 
 static void link_json(sbuf_t *b, const st_link_t *l)
 {
-    static const char *const alg[] = { "none", "v42bis", "v44" };
+    static const char *const alg[] = { "none", "v42bis", "v44", "mnp5" };
     j_str(b, "error_control", name_of(v42_json, COUNT(v42_json), l->protocol), ",");
     j_str(b, "modem_compression", name_of(alg, COUNT(alg), l->algorithm), ",");
     j_num(b, "dictionary_tx", l->dict_tx, ",");
@@ -153,7 +154,7 @@ static void modem_comp(sbuf_t *b, const st_link_t *l)
     } else if (l->algorithm == ST_MODEM_V44) {
         sb_puts(b, "V.44 (TX/RX codewords "); sb_u64(b, l->dict_tx);
         sb_putc(b, '/'); sb_u64(b, l->dict_rx); sb_putc(b, ')');
-    } else sb_puts(b, "off");
+    } else sb_puts(b, l->algorithm == ST_MODEM_MNP5 ? "MNP 5" : "off");
 }
 
 static void j_ip(sbuf_t *b, const char *k, uint32_t a, const char *tail)
@@ -181,6 +182,34 @@ static void ratings_json(sbuf_t *b, const status_t *s)
     sb_putc(b, '}');
 }
 
+static const char *const ser_modes[] = { "Commands", "Answering", "Online", "Online, commands", "Hanging up" };
+
+static void serial_json(sbuf_t *b, const st_serial_t *p)
+{
+    static const char *const st[] = { "off", "closed", "listening", "connected" };
+    int i, on = p->state == ST_SER_CONNECTED;
+    j_key(b, "serial"); sb_putc(b, '{');
+    j_str(b, "state", name_of(st, COUNT(st), (long)p->state), ",");
+    j_num(b, "tcp_port", (uint64_t)p->tcp_port, ",");
+    j_key(b, "allowed"); sb_putc(b, '[');
+    for (i = 0; i < CFG_NETS_MAX && p->allow[i].mask; i++) {
+        sb_puts(b, i ? ",\"" : "\""); cfg_put_net(b, &p->allow[i]); sb_putc(b, '"');
+    }
+    sb_puts(b, "],");
+    j_key(b, "host"); if (on) { sb_putc(b, '"'); sb_ip(b, p->host); sb_putc(b, '"'); } else sb_puts(b, "null");
+    if (on) {
+        sb_putc(b, ',');
+        j_num(b, "connected_s", p->since_s, ",");
+        j_str(b, "modem", name_of(ser_modes, COUNT(ser_modes), (long)p->mode), ",");
+        j_num(b, "baud", p->baud, ","); j_num(b, "data_bits", (uint64_t)p->data_bits, ",");
+        j_num(b, "parity", (uint64_t)p->parity, ","); j_num(b, "stop", (uint64_t)p->stop, ",");
+        j_num(b, "dtr", (uint64_t)p->dtr, ","); j_num(b, "rts", (uint64_t)p->rts, ",");
+        j_num(b, "dcd", (uint64_t)p->dcd, ","); j_num(b, "ri", (uint64_t)p->ri, ",");
+        j_num(b, "octets_from", p->from_host, ","); j_num(b, "octets_to", p->to_host, "");
+    }
+    sb_puts(b, "},");
+}
+
 int status_render_json(const status_t *s, char *buf, size_t cap)
 {
     sbuf_t b;
@@ -198,6 +227,7 @@ int status_render_json(const status_t *s, char *buf, size_t cap)
     j_key(&b, "ppp_encryption"); sb_puts(&b, s->ppp_encryption ? "true," : "false,");
     j_key(&b, "startup_recording"); sb_puts(&b, s->startup_rec ? "true," : "false,");
     link_json(&b, &s->link);
+    serial_json(&b, &s->serial);
     j_str(&b, "line", name_of(line_names, COUNT(line_names), (long)s->line), ",");
     j_key(&b, "can_hang_up"); sb_puts(&b, s->can_hang_up ? "true," : "false,");
     j_str(&b, "modulation", name_of(mod_json, COUNT(mod_json), (long)s->modulation), ",");
@@ -349,6 +379,8 @@ static int (*fax_kept)(uint32_t id);
 void status_faxes(int (*f)(uint32_t id)) { fax_kept = f; }
 static int (*ppp_kept)(int port, uint32_t number);
 void status_ppp_logs(int (*f)(int port, uint32_t number)) { ppp_kept = f; }
+static void (*time_item)(sbuf_t *b);
+void status_time(void (*f)(sbuf_t *b)) { time_item = f; }
 
 static int has_log(const st_call_t *c)
 {
@@ -389,7 +421,7 @@ static void rates_text(sbuf_t *b, const st_call_t *c)
 static void put_call(sbuf_t *b, const st_call_t *c, int port)
 {
     sb_puts(b, "<tr><td>");
-    if (c->start_time) sb_time(b, c->start_time, ' ', ""); else sb_putc(b, '-');
+    if (c->start_time) sb_local(b, c->start_time, ' ', 0); else sb_putc(b, '-');
     sb_puts(b, "</td><td>"); put_port(b, port);
     sb_puts(b, "</td><td title=\"Dialed: ");
     if (c->dialed[0]) sb_html(b, c->dialed, sizeof c->dialed, 0); else sb_putc(b, '-');
@@ -479,10 +511,10 @@ int status_render_bbs(status_bbs_rows rows, void *ctx, const char *query, size_t
     sb_init(&b, buf, cap);
     page_top(&b, "bbs", "", PAGE_TAB_BBS, NULL);
     sb_puts(&b, "<div class=head><h1>BBS Directory</h1></div><section><h2>Bulletin boards</h2>\n"
-                "<p>Every board has a telephone number of its own: <b>227</b> (BBS on the keys of a telephone) and seven digits, "
+                "<p>Every board has a telephone number of its own: <a href=/services#board>227</a> (BBS on the keys of a telephone) and seven digits, "
                 "the board's name on the same keys. Dial it from a terminal program on any phone port of the box, whatever the port's service, "
-                "and the box joins the call to that board: <b>227 835 3422</b> is Telehack.</p>\n"
-                "<p><b>1 800 227 3425</b> (1 800 BBS DIAL) is the operator: the box asks <code>BBS:</code>. "
+                "and the box joins the call to that board: <a href=/services#board>227 835 3422</a> is Telehack.</p>\n"
+                "<p><a href=/services#bbs>1 800 227 3425</a> (1 800 BBS DIAL) is the operator: the box asks <code>BBS:</code>. "
                 "Type a board's name or number as the table gives it, or <code>?</code> and part of a name to search.</p>\n"
                 "<p>Both numbers work with or without a 1 in front. The modem connects without PPP, the box reaches the board over telnet, "
                 "and when the board logs you off the line is dropped.</p>\n"
@@ -539,7 +571,9 @@ int status_render_calls(const status_t *const ports[STATUS_PORTS], char *buf, si
     page_top(&b, "calls", CALLS_HEAD, PAGE_TAB_CALLS, NULL);
     sb_puts(&b, "<div class=head><h1>Call Log</h1><a href=/diagnostics>Diagnostics settings</a></div>"
                 "<section id=\"calls\"><h2>Call History<small>Newest first</small></h2>\n<div class=x><table class=history>\n"
-                "<tr><th>Start (UTC)</th><th>Line</th><th>Mode</th><th>Length</th><th>Ended</th>"
+                "<tr><th>Start (");
+    sb_puts(&b, zone_word());
+    sb_puts(&b, ")</th><th>Line</th><th>Mode</th><th>Length</th><th>Ended</th>"
                 "<th>Start-up picture</th><th>Details</th></tr>\n");
     /* each port's calls are newest first already: take the newest head
      * (the lower port when two began in the same second) */
@@ -872,7 +906,7 @@ static void call_log_text(sbuf_t *b, const st_call_t *c, int port)
     if (port == STATUS_PORT_FXO) sb_puts(b, "Dial-out modem (FXO)");
     else { sb_puts(b, "Port "); sb_u64(b, (uint64_t)port); }
     sb_puts(b, ", call "); sb_u64(b, c->number);
-    if (c->start_time) { sb_puts(b, ", "); sb_time(b, c->start_time, ' ', " UTC"); }
+    if (c->start_time) { sb_puts(b, ", "); sb_local(b, c->start_time, ' ', 1); }
     sb_puts(b, "\nDialed: ");
     if (c->dialed[0]) {             /* digits from outside: printable ASCII only */
         for (i = 0; i < sizeof c->dialed && c->dialed[i]; i++)
@@ -1143,7 +1177,9 @@ static void recent(sbuf_t *b, const status_t *const *ports, const status_t *s)
     p[0] = ports ? ports[0] : s; p[1] = ports ? ports[1] : NULL;
     have[0] = kept(p[0]); have[1] = p[1] ? kept(p[1]) : 0;
     sb_puts(b, "<section><h2>Recent Calls<a href=\"/calls\">Full log</a></h2>\n<div class=x><table class=rates>\n"
-               "<tr><th>Time (UTC)</th><th>Line</th><th>Mode</th><th>Rx / Tx (bit/s)</th><th>Length</th><th>Ended</th></tr>\n");
+               "<tr><th>Time (");
+    sb_puts(b, zone_word());
+    sb_puts(b, ")</th><th>Line</th><th>Mode</th><th>Rx / Tx (bit/s)</th><th>Length</th><th>Ended</th></tr>\n");
     for (rows = 0; rows < RECENT_CALLS && (at[0] < have[0] || at[1] < have[1]); rows++) {
         const st_call_t *c;
         int k, log;
@@ -1314,6 +1350,69 @@ int status_render_connect(const status_t *s, int port, char *buf, size_t cap)
     return sb_end(&b);
 }
 
+/* a row of lights, as on the front panel, that say their state without colour too */
+static void signals(sbuf_t *b, const char *const *name, const int *on, int n)
+{
+    int i;
+    sb_puts(b, "<div class=lights>");
+    for (i = 0; i < n; i++) {
+        const char *s = on[i] ? " on" : " off";
+        sb_puts(b, "<span role=img title=\""); sb_puts(b, name[i]); sb_puts(b, s);
+        sb_puts(b, "\" aria-label=\""); sb_puts(b, name[i]); sb_puts(b, s);
+        sb_puts(b, on[i] ? "\"><i class=on></i>" : "\"><i></i>"); sb_puts(b, name[i]); sb_puts(b, "</span>");
+    }
+    sb_puts(b, "</div>");
+}
+
+/* one line of the page: a list that is longer gives its first entry and how
+ * many more there are, and all of it as the title */
+static void allowed(sbuf_t *b, const cfg_net_t nets[CFG_NETS_MAX])
+{
+    char t[CFG_NETS_TEXT];
+    sbuf_t l;
+    int n = 0;
+    while (n < CFG_NETS_MAX && nets[n].mask) n++;
+    if (!n) { sb_puts(b, "Any on your network"); return; }
+    sb_init(&l, t, sizeof t);
+    cfg_put_nets(&l, nets);
+    if (sb_end(&l) <= 30) { sb_puts(b, t); return; }
+    sb_puts(b, "<span title=\""); sb_puts(b, t); sb_puts(b, "\">");
+    cfg_put_net(b, &nets[0]); sb_puts(b, " and "); sb_i32(b, n - 1); sb_puts(b, " more</span>");
+}
+
+/* the same rows whether a computer is connected or not */
+static void serial_section(sbuf_t *b, const status_t *s, int sel)
+{
+    static const char *const from[] = { "DTR", "RTS" }, *const to[] = { "DSR", "CTS", "DCD", "RI" };
+    const st_serial_t *p = &s->serial;
+    int on = p->state == ST_SER_CONNECTED;
+    const int in[] = { on && p->dtr, on && p->rts }, out[] = { on, on, on && p->dcd, on && p->ri };
+    if (p->state == ST_SER_OFF) return;
+    sb_puts(b, sel ? "<section><h2>Line 2 &middot; Serial port<a href=/line2#serial>Settings</a></h2><table>\n" : "<section><h2>Line 1 &middot; Serial port<a href=/line#serial>Settings</a></h2><table>\n");
+    h_open(b, "State");
+    if (p->state != ST_SER_CLOSED) sb_puts(b, "<i class=led></i>");
+    sb_puts(b, on ? "Connected on TCP port " : p->state == ST_SER_CLOSED ? "Cannot open TCP port " : "Waiting on TCP port ");
+    sb_u64(b, (uint64_t)p->tcp_port); h_close(b);
+    h_open(b, "Connected from");
+    if (on) { sb_ip(b, p->host); sb_puts(b, ", for "); put_hms(b, p->since_s, 1); } else sb_puts(b, "Nobody");
+    h_close(b);
+    h_open(b, "Allowed IPs"); allowed(b, p->allow); h_close(b);
+    h_open(b, "Modem"); sb_puts(b, on ? name_of(ser_modes, COUNT(ser_modes), (long)p->mode) : "&mdash;"); h_close(b);
+    h_open(b, "Port settings");
+    if (on) {
+        static const char *const stop[] = { "1", "2", "1.5" };
+        sb_u64(b, p->baud); sb_putc(b, ' '); sb_u64(b, (uint64_t)p->data_bits);
+        sb_putc(b, "NOEMS"[p->parity >= 1 && p->parity <= 5 ? p->parity - 1 : 0]);
+        sb_puts(b, stop[p->stop >= 1 && p->stop <= 3 ? p->stop - 1 : 0]);
+    } else sb_puts(b, "&mdash;");
+    h_close(b);
+    h_open(b, "Signals from computer"); signals(b, from, in, 2); h_close(b);
+    h_open(b, "Signals to computer"); signals(b, to, out, 4); h_close(b);
+    h_num(b, "Octets from computer", on ? p->from_host : 0, "");
+    h_num(b, "Octets to computer", on ? p->to_host : 0, "");
+    sb_puts(b, "</table></section>\n");
+}
+
 /* the page about line *s; ports: both lines of a two-port box, or NULL.
  * Laid out as a router's status page: each line in a box of its own with
  * its state in the title bar, the last calls of the box, the box itself
@@ -1348,6 +1447,7 @@ static int render(const status_t *s, const status_t *const *ports, int sel, char
     sb_u64(&b, s->uptime_s / 86400u); sb_puts(&b, (s->uptime_s / 86400u) == 1u ? " day, " : " days, ");
     put_hms(&b, s->uptime_s % 86400u, 1);
     h_close(&b);
+    if (time_item) { h_open(&b, "Time"); time_item(&b); h_close(&b); }
     /* the start-up recorder (srv/diagcap.h): on which lines, and what came
      * of sending the last recording */
     h_open(&b, page_full_recording ? "Full call recording" : "Start-up recording");
@@ -1435,7 +1535,9 @@ static int render(const status_t *s, const status_t *const *ports, int sel, char
     h_num(&b, "Packets sent", s->tx_packets, "");
     h_num(&b, "Receive errors", s->rx_errors, "");
     h_num(&b, "Transmit errors", s->tx_errors, "");
-    sb_puts(&b, "</table></section>\n</div>\n");
+    sb_puts(&b, "</table></section>\n");
+    serial_section(&b, s, sel);
+    sb_puts(&b, "</div>\n");
 
     sb_puts(&b, "</div></div>");
     sb_puts(&b, PAGE_END);

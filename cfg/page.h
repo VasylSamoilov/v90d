@@ -42,6 +42,7 @@
     "button:focus-visible,a:focus-visible{outline:2px solid orange}" \
     "input,select{accent-color:#0067a1;border:1px solid #8297a7;padding:5px;background:white;max-width:100%;color:#112432}" \
     "input[type=text]{width:170px}" \
+    "input[name=serial_allow],input[name=serial_numbers]{width:100%;max-width:420px}" \
     "input[type=checkbox]{vertical-align:middle;margin:0 6px 2px 0}" \
     ".frame{max-width:1152px;margin:auto;border:1px solid var(--edge);background:white}" \
     "header,.spread,.head,.bottom,.actions,footer{display:flex;align-items:center;justify-content:space-between;gap:10px}" \
@@ -63,6 +64,7 @@
     ".lampbox .label{padding:0 0 8px}" \
     ".lights{background:#072939;padding:9px 5px;display:flex;justify-content:space-around;font:bold 10px Arial;color:#b8d2dc;text-align:center}" \
     ".lights i,.led{display:block;width:10px;height:10px;background:#28434f;border:1px solid #52717d;border-radius:50%;margin:0 auto 6px}" \
+    "td .lights{display:inline-flex;gap:14px;padding:6px 10px}" \
     ".lights .on,.led{background:#65ec7e;border-color:#4ed36c;box-shadow:0 0 7px #52d87999}" \
     ".led{display:inline-block;vertical-align:middle;margin:0 7px 1px 0;width:8px;height:8px;background:#35af5a;border-color:#238a41;box-shadow:none}" \
     ".meter{padding:0;font-size:12px}" \
@@ -176,6 +178,7 @@
     "th{background:var(--head)}" \
     "footer,.bottom{background:var(--subtle)}" \
     "footer,.muted,.hint,small,header small{color:var(--mut)}" \
+    "tr.muted a{color:var(--mut)}.mark a{color:inherit;text-decoration:underline}.never{color:var(--warning)}" \
     ".c .help{background:var(--help)}" \
     ".c h2{background:#345364}" \
     ".fail{color:var(--warning)}" \
@@ -226,7 +229,7 @@
     ".routes .remove{color:var(--warning)}.routes tr:focus-within{background:var(--help)}" \
     ".routegrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;align-items:end;padding:5px}" \
     ".routegrid label{display:block;font-weight:bold}.routegrid label:nth-child(5){grid-column:span 2}" \
-    ".routegrid input,.routegrid select{display:block;margin-top:4px}.routeactions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}" \
+    ".routegrid .mark{grid-column:1/-1}.routegrid input,.routegrid select{display:block;margin-top:4px}.routeactions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}" \
     ".routes:not(.ready){min-width:720px}.profiles th:first-child{width:34px}" \
     "@media(max-width:700px){" \
     ".routegrid{grid-template-columns:repeat(2,minmax(0,1fr))}.routeactions{grid-column:1/-1}" \
@@ -531,13 +534,13 @@ void page_rail(sbuf_t *b, const char *help);
     " close();\n" \
     " pop=make('div','ov','',d.body);\n" \
     " var w=make('div','pop','',pop);w.setAttribute('role','dialog');w.setAttribute('aria-modal','true');\n" \
-    " w.setAttribute('aria-label','Call log');\n" \
+    " w.setAttribute('aria-label',q?'Call log':text.split('\\n')[0]);\n" \
     " var title=make('h2','',text.split('\\n')[0].replace(/^Port /,'Line '),w),x=make('button','','Close',title);\n" \
     " var l=make('div','tabs','',w),tb=[make('a','','Log',l),make('a','','Start-up picture',l),make('a','','Line response',l)],\n" \
     "  pn=[make('div','','',w),make('div','pic','',w),make('div','pic','',w)],i,\n" \
     "  t=make('textarea','','',pn[0]);t.readOnly=true;t.setAttribute('wrap','off');t.value=text;\n" \
     " if(!q){tb[0].hidden=true;t.style.height='0';t.style.height='min(75vh,'+(t.scrollHeight+t.offsetHeight-t.clientHeight)+'px)';}\n" \
-    " var p=make('p','bottom','',w),s=make('span','','',p),c=make('button','copy','Copy log',l),settings;\n" \
+    " var p=make('p','bottom','',w),s=make('span','','',p),c=make('button','copy',q?'Copy log':'Copy',l),settings;\n" \
     " l.setAttribute('role','tablist');l.setAttribute('aria-label','Call log');\n" \
     " for(i=0;i<3;i++){\n" \
     "  tb[i].id='ct'+i;tb[i].tabIndex=0;tb[i].setAttribute('role','tab');tb[i].setAttribute('aria-controls','cp'+i);\n" \
@@ -778,6 +781,7 @@ void page_rail(sbuf_t *b, const char *help);
     " heads[0].hidden=heads[5].hidden=heads[6].hidden=true;heads[7].hidden=false;\n" \
     " function prepare(row){\n" \
     "  var fields=[],action=row.insertCell(-1),panel=row.insertCell(-1),grid=make('div','routegrid','',panel);\n" \
+    "  var marks=[].slice.call(row.cells[1].querySelectorAll('.mark'));\n" \
     "  var edit=make('button','','Edit',action),done=make('button','secondary','Done',grid),remove=make('button','remove','Remove',grid);\n" \
     "  edit.type=done.type=remove.type='button';panel.colSpan=5;\n" \
     "  for(var k=1;k<=6;k++){\n" \
@@ -785,6 +789,7 @@ void page_rail(sbuf_t *b, const char *help);
     "   td.setAttribute('data-label',heads[k].textContent);\n" \
     "   fields[k]=td.firstChild;label.appendChild(fields[k]);\n" \
     "  }\n" \
+    "  marks.forEach(function(m){grid.appendChild(m.cloneNode(true));});\n" \
     "  var actions=make('div','routeactions','',grid);actions.appendChild(done);actions.appendChild(remove);\n" \
     "  function service(){\n" \
     "   var direct=fields[4].value==='raw'||fields[4].value==='telnet';\n" \
@@ -794,6 +799,8 @@ void page_rail(sbuf_t *b, const char *help);
     "   for(var k=0;k<8;k++)row.cells[k].hidden=on||!k||k===5||k===6;\n" \
     "   panel.hidden=!on;service();\n" \
     "   for(k=1;k<=4;k++)row.cells[k].textContent=k<3?fields[k].value:fields[k].options[fields[k].selectedIndex].text;\n" \
+    "   if(!on)for(k=1;k<3;k++){row.cells[k].textContent='';var a=make('a','',fields[k].value,row.cells[k]);a.href='#';a.onclick=function(e){e.preventDefault();edit.onclick();};}\n" \
+    "   if(!on&&marks[0]&&fields[1].value===fields[1].defaultValue)row.cells[1].appendChild(marks[0]);\n" \
     "   if(!on&&fields[5].value&&!fields[5].parentNode.hidden)make('small','',fields[5].value+':'+fields[6].value,row.cells[4]);\n" \
     "  }\n" \
     "  fields[4].onchange=service;\n" \

@@ -1503,6 +1503,13 @@ static void test_settings_origin(void)
     CHECK_EQ_I(code_of("GET /settings HTTP/1.1\r\nHost: 10.0.0.7:8080\r\n\r\n"), 200);
     CHECK_EQ_I(code_of("GET /config HTTP/1.1\r\nHost: 10.0.0.7\r\n\r\n"), 200);
     CHECK_EQ_I(code_of("GET /log HTTP/1.1\r\nHost: 10.0.0.7\r\n\r\n"), 200);
+    /* the network time's details: not there without their function */
+    CHECK_EQ_I(code_of("GET /ntp.txt HTTP/1.1\r\nHost: 10.0.0.7\r\n\r\n"), 404);
+    httpd_on_ntp(&H, diag_stub);
+    CHECK_EQ_I(code_of("GET /ntp.txt HTTP/1.1\r\nHost: evil.example\r\n\r\n"), 403);
+    CHECK(exchange("GET /ntp.txt HTTP/1.1\r\nHost: 10.0.0.7\r\n\r\n", resp, sizeof resp) > 0);
+    CHECK(strstr(resp, " 200 ") && strstr(resp, "Content-Type: text/plain") && strstr(resp, "DIAGTEST line two"));
+    httpd_on_ntp(&H, NULL);
     CHECK_EQ_I(code_of("GET / HTTP/1.1\r\nHost: evil.example\r\n\r\n"), 200);     /* the status page tells no secrets */
     CHECK_EQ_I(sv.calls, calls);
     /* the PPP pages: not there without their function; they name users */
@@ -2033,14 +2040,14 @@ static void test_two_ports(void)
     /* the Consoles tab shows for a dreamcast or a saturn port, and the page
      * carries both the dreamcast switches and the saturn one */
     C.port2.service = CFG_SERVICE_DREAMCAST;
-    len = exchange("GET /services HTTP/1.0\r\n\r\n", resp, sizeof resp);
+    len = exchange("GET /profiles HTTP/1.0\r\n\r\n", resp, sizeof resp);
     CHECK(strstr(resp, "<a href=\"/dreamcast\">Consoles</a>") != NULL);         /* down the side of the Services pages */
     len = exchange("GET /dreamcast2 HTTP/1.0\r\n\r\n", resp, sizeof resp);
     CHECK(parse_resp(resp, len, &r) && r.code == 200 && strstr(resp, "<select name=\"dreamcast_lan\">") != NULL
           && strstr(resp, "<select name=\"saturn_matchmaking\">") != NULL);
     C.port2.service = CFG_SERVICE_INTERNET;
     C.service = CFG_SERVICE_SATURN;
-    len = exchange("GET /services HTTP/1.0\r\n\r\n", resp, sizeof resp);
+    len = exchange("GET /profiles HTTP/1.0\r\n\r\n", resp, sizeof resp);
     CHECK(strstr(resp, "<a href=\"/dreamcast\">Consoles</a>") != NULL);         /* down the side of the Services pages */
     len = exchange("GET /bbs HTTP/1.0\r\n\r\n", resp, sizeof resp);
     CHECK(strstr(resp, "<a href=\"/l2tp\">L2TP</a><a href=\"/webtv\">WebTV</a><a class=\"sel\" aria-current=page href=\"/bbs\">BBS Directory</a><a href=\"/dreamcast\">Consoles</a>") != NULL);
@@ -3844,8 +3851,8 @@ static void test_bbs_page(void)
     CHECK_EQ_I(code_of("POST /bbs HTTP/1.0\r\nContent-Length: 0\r\n\r\n"), 405);
     /* the other pages lead to it (the Services section) */
     len = exchange("GET / HTTP/1.0\r\n\r\n", resp, sizeof resp);
-    CHECK(strstr(resp, "<a href=\"/services\">Services</a>") != NULL);
-    len = exchange("GET /services HTTP/1.0\r\n\r\n", resp, sizeof resp);
+    CHECK(strstr(resp, "<a href=\"/profiles\">Services</a>") != NULL);
+    len = exchange("GET /profiles HTTP/1.0\r\n\r\n", resp, sizeof resp);
     CHECK(strstr(resp, "<a href=\"/bbs\">BBS Directory</a>") != NULL);
     httpd_on_bbs(&H, NULL, NULL);
 }

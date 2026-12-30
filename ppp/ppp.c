@@ -855,6 +855,7 @@ size_t ppp_output_bytes(ppp_t *p, uint8_t *buf, size_t max)
 void ppp_tick(ppp_t *p, uint32_t ms)
 {
     ppp_bundle_t *b;
+    uint32_t b_ms;
 
     if (p->phase == PPP_PHASE_DEAD)
         return;
@@ -867,18 +868,19 @@ void ppp_tick(ppp_t *p, uint32_t ms)
     }
     ppp_fsm_tick(&p->lcp, ms);
     b = p->b;
-    if (b->link == p) {
+    b_ms = mp_time(p, ms);
+    if (b_ms) {
         if (b->ccp_wait_ms) {
-            if (ms >= b->ccp_wait_ms)
+            if (b_ms >= b->ccp_wait_ms)
                 ccp_start(b);       /* the caller sent no request: ours */
             else
-                b->ccp_wait_ms -= ms;
+                b->ccp_wait_ms -= b_ms;
         }
-        ppp_fsm_tick(&b->ipcp, ms);
-        ppp_fsm_tick(&b->ccp, ms);
-        ccp_tick(b, ms);
-        encrypt_tick(b, ms);
-        mp_tick(b, ms);
+        ppp_fsm_tick(&b->ipcp, b_ms);
+        ppp_fsm_tick(&b->ccp, b_ms);
+        ccp_tick(b, b_ms);
+        encrypt_tick(b, b_ms);
+        mp_tick(b, b_ms);
     }
     auth_tick(p, ms);
     keepalive_tick(p, ms);

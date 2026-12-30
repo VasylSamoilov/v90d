@@ -139,6 +139,7 @@ void protocol_reject(ppp_t *p, uint16_t proto,
 /* ppp_mp.c */
 void mp_input(ppp_t *p, const uint8_t *d, size_t n);
 void mp_tick(ppp_bundle_t *b, uint32_t ms);
+uint32_t mp_time(ppp_t *p, uint32_t ms);
 void mp_end(ppp_bundle_t *b);         /* the session is over: its memory goes back */
 int mp_room(const ppp_bundle_t *b, size_t n);
 int bundle_frame(ppp_bundle_t *b, uint16_t proto, const uint8_t *h, size_t hn,

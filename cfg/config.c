@@ -5,6 +5,7 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <strings.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include "config.h"
@@ -29,6 +30,7 @@ static const char *const n_law[]    = { "ulaw", "alaw" };
 const char *const cfg_n_tones[2] = { "us", "eu" };
 const char *const cfg_dc_servers[CFG_DC_COUNT] = { "live", "dcnet", "other" };
 const char *const cfg_n_service[CFG_SERVICE_COUNT] = { "internet", "archive", "dreamcast", "saturn", "webtv" };
+const char *const cfg_n_ntp[3] = { "dhcp", "servers", "off" };
 static const char *const n_listen[] = { "off", "lan" };
 const char *const cfg_exact_names[CFG_EXACT_COUNT] = {
     "auto", "v90", "v92", "x2", "k56", "v34", "vfc", "terbo", "v32bis", "v32", "v22bis", "v22", "bell212a", "v23", "v21", "bell103", "hst"
@@ -40,7 +42,7 @@ static const char *const n_mods[]   = { "v90", "v34", "v32bis", "v22bis", "v22",
 static const char l_onoff[]  = "on, off";
 static const char l_mods[]   = "v90, v34, v32bis, v22bis, v22, v21";
 /* the value names of the T_ENUM and T_LIST keys (cfg_key.h) */
-enum { E_ONOFF, E_LAN, E_AUTH, E_LAW, E_TONES, E_SERVICE, E_DC, E_LISTEN, E_LEVEL, E_EXACT, E_V34PRE, E_MPPE, E_LOGINS, E_MPPE_BITS };
+enum { E_ONOFF, E_LAN, E_AUTH, E_LAW, E_TONES, E_SERVICE, E_DC, E_LISTEN, E_LEVEL, E_EXACT, E_V34PRE, E_MPPE, E_LOGINS, E_MPPE_BITS, E_NTP };
 const cfg_names_t cfg_enums[] = {
     { cfg_n_onoff, 2, l_onoff }, { cfg_n_lan, 2, "dhcp, static" }, { cfg_n_auth, 2, "none, login" },
     { n_law, 2, "ulaw, alaw" }, { cfg_n_tones, 2, "us, eu" },
@@ -50,6 +52,7 @@ const cfg_names_t cfg_enums[] = {
     { cfg_exact_names, CFG_EXACT_COUNT, "auto or a supported answer mode" },
     { cfg_v34pre_names, CFG_V34PRE_COUNT, "on, off, 28800" },
     { cfg_n_mppe, 3, "request, off, required" }, { n_logins, 4, "mschapv2, mschapv1, chap, pap" }, { n_mppe_bits, 3, "128, 56, 40" },
+    { cfg_n_ntp, 3, "dhcp, servers, off" },
 };
 
 /* the rows of cfg_keys[]: KEY(section, name, type, field, lo, hi), or
@@ -122,6 +125,9 @@ const cfg_key_t cfg_keys[] = {
     ONOFF(S_LINE, "dreamcast_now", dc_now), ONOFF(S_LINE, "dreamcast_lan", dc_lan),
     ONOFF(S_LINE, "dreamcast_upnp", dc_upnp), ONOFF(S_LINE, "dreamcast_iwango", dc_iwango),
     ONOFF(S_LINE, "saturn_matchmaking", sat_match),
+    INT(S_LINE, "serial_port", serial_port, 0, 65535),
+    OWN(S_LINE, "serial_allow"),
+    OWN(S_LINE, "serial_numbers"),
 
     ENUM(S_STATUS, "listen", status_listen, E_LISTEN),
     INT(S_STATUS, "port", status_port, 1, 65535),
@@ -167,6 +173,11 @@ const cfg_key_t cfg_keys[] = {
     INT(S_FAX, "keep_hours", fax_keep, 0, 8760),
     INT(S_FAX, "max_pages", fax_pages, 1, CFG_FAX_PAGES_MAX),
 
+    OWN(S_SYSTEM, "time_zone"),
+    ENUM(S_SYSTEM, "ntp", ntp, E_NTP),
+    OWN(S_SYSTEM, "ntp_server1"), OWN(S_SYSTEM, "ntp_server2"),
+    ONOFF(S_SYSTEM, "ntp_serve", ntp_serve),
+
     ONOFF(S_SYSTEM, "update_check", update_check),
     OWN(S_NETWORK, "archive"),                  /* read and set aside: see cfg_parse */
     OWN(S_PPP, "encryption"),                   /* read and set aside, these two */
@@ -201,7 +212,9 @@ static void port_take(cfg_port_t *p, const cfg_t *c)
     p->line_tones = c->line_tones; p->busy_chance = c->busy_chance; p->drop_mean_min = c->drop_mean_min;
     p->session_limit_min = c->session_limit_min; p->idle_timeout_min = c->idle_timeout_min;
     p->dc = c->dc;
-    p->service = c->service; p->dc_now = c->dc_now; p->dc_lan = c->dc_lan; p->dc_upnp = c->dc_upnp; p->dc_iwango = c->dc_iwango; p->sat_match = c->sat_match;
+    p->service = c->service; p->dc_now = c->dc_now; p->dc_lan = c->dc_lan; p->dc_upnp = c->dc_upnp; p->dc_iwango = c->dc_iwango; p->sat_match = c->sat_match; p->serial_port = c->serial_port;
+    memcpy(p->serial_allow, c->serial_allow, sizeof p->serial_allow);
+    memcpy(p->serial_numbers, c->serial_numbers, sizeof p->serial_numbers);
 }
 
 static void port_give(const cfg_port_t *p, cfg_t *c)
@@ -216,7 +229,9 @@ static void port_give(const cfg_port_t *p, cfg_t *c)
     c->line_tones = p->line_tones; c->busy_chance = p->busy_chance; c->drop_mean_min = p->drop_mean_min;
     c->session_limit_min = p->session_limit_min; c->idle_timeout_min = p->idle_timeout_min;
     c->dc = p->dc;
-    c->service = p->service; c->dc_now = p->dc_now; c->dc_lan = p->dc_lan; c->dc_upnp = p->dc_upnp; c->dc_iwango = p->dc_iwango; c->sat_match = p->sat_match;
+    c->service = p->service; c->dc_now = p->dc_now; c->dc_lan = p->dc_lan; c->dc_upnp = p->dc_upnp; c->dc_iwango = p->dc_iwango; c->sat_match = p->sat_match; c->serial_port = p->serial_port;
+    memcpy(c->serial_allow, p->serial_allow, sizeof c->serial_allow);
+    memcpy(c->serial_numbers, p->serial_numbers, sizeof c->serial_numbers);
 }
 
 const char *cfg_opt_key(int i)
@@ -292,6 +307,7 @@ void cfg_default(cfg_t *c)
     c->fax_max       = 14400;
     strcpy(c->fax_id, CFG_FAX_ID_DEF);
     c->fax_pages     = CFG_FAX_PAGES_MAX;
+    strcpy(c->ntp_server[0], CFG_NTP_SERVER);
     c->dc.port = CFG_DC_PORT;
     port_take(&c->port2, c);            /* the same modem and line settings */
     c->port2.ppp_peer = 0x0A404003u;    /* 10.64.64.3 */
@@ -394,27 +410,72 @@ static int pattern(const char *p, const char *d, int *specificity)
     return *d ? 0 : result;
 }
 
-const cfg_service_t *cfg_route(const cfg_t *c, const char *number, int *progress)
+int cfg_pattern_begins(const char *p, const char *dialed)
 {
-    const cfg_service_t *best = NULL;
-    int i, rank = -1, more = 0, done = 0;
-    if (cfg_svc_number_taken(number)) {
-        if (progress) *progress = 0;
-        return NULL;
-    }
-    for (i = 0; i < c->n_services && i < CFG_MAX_SERVICES; i++) {
-        const cfg_service_t *e = &c->services[i];
+    int score;
+    return pattern(p, dialed, &score);
+}
+
+/* The entry that has the number dialled, or -1: one of n numbers and
+ * patterns, stride octets apart. One listed itself goes before a pattern, and
+ * of the patterns the most specific counts. *progress (may be NULL):
+ * 0 none can be it, 1 more digits may make one, 2 complete, 3 complete after
+ * a pause. */
+static int best_entry(const char *e, size_t stride, int n, const char *dialed, int *progress)
+{
+    int i, best = -1, rank = -1, more = 0, done = 0;
+    if (cfg_svc_number_taken(dialed)) n = 0;
+    for (i = 0; i < n; i++, e += stride) {
         int score = 0, m;
-        if (e->number[0] == '_') m = pattern(e->number, number, &score);
+        if (e[0] == '_') m = pattern(e, dialed, &score);
         else {
-            m = cfg_svc_number_begins(e->number, number);
-            if (m == 2) { best = e; done = 2; more = 0; break; }
+            m = cfg_svc_number_begins(e, dialed);
+            if (m == 2) { best = i; done = 2; more = 0; break; }
         }
         if (m == 1) more = 1;
-        if (m >= 2 && score > rank) { best = e; rank = score; done = m; }
+        if (m >= 2 && score > rank) { best = i; rank = score; done = m; }
     }
     if (progress) *progress = done && more ? 3 : done ? done : more;
     return best;
+}
+
+const cfg_service_t *cfg_route(const cfg_t *c, const char *number, int *progress)
+{
+    int n = c->n_services < CFG_MAX_SERVICES ? c->n_services : CFG_MAX_SERVICES;
+    int i = best_entry(c->services[0].number, sizeof c->services[0], n, number, progress);
+    return i < 0 ? NULL : &c->services[i];
+}
+
+int cfg_serial_listed(const cfg_t *c) { return c->serial_port && c->serial_numbers[0][0]; }
+
+int cfg_serial_count(const cfg_t *c)
+{
+    int n = 0;
+    while (c->serial_port && n < CFG_NUMS_MAX && c->serial_numbers[n][0]) n++;
+    return n;
+}
+
+int cfg_number_in(const char (*list)[CFG_SVC_NUMBER_MAX + 1], int n, const char *dialed, int *progress)
+{
+    return best_entry(list ? list[0] : NULL, sizeof *list, n, dialed, progress);
+}
+
+int cfg_serial_number(const cfg_t *c, const char *dialed, int *progress)
+{
+    const int i = cfg_number_in(c->serial_numbers, cfg_serial_count(c), dialed, progress);
+    return i < 0 ? CFG_SERNUM_NONE : c->serial_numbers[i][0] == '_' ? CFG_SERNUM_PATTERN : CFG_SERNUM_EXACT;
+}
+
+/* v[0..n) as a number of 3 to 15 digits or, where patterns may be, one of
+ * those, into out. NULL, or why not. */
+static const char *take_number(const char *v, size_t n, int patterns, char out[CFG_SVC_NUMBER_MAX + 1])
+{
+    int score, p = patterns && n && v[0] == '_' && n <= CFG_SVC_NUMBER_MAX;
+    if (!p && (n < CFG_SVC_NUMBER_MIN || n > CFG_SVC_NUMBER_MAX || !all_digits(v, n)))
+        return "the number is not 3 to 15 digits";
+    memset(out, 0, CFG_SVC_NUMBER_MAX + 1);
+    memcpy(out, v, n);
+    return p && pattern(out, "", &score) < 0 ? "invalid number pattern" : NULL;
 }
 
 static int parse_service(const char *v, size_t n, cfg_service_t *e, const char **why, int local)
@@ -426,14 +487,7 @@ static int parse_service(const char *v, size_t n, cfg_service_t *e, const char *
 #define WORD() do { while (i < n && (v[i] == ' ' || v[i] == '\t')) i++; b = i; while (i < n && v[i] != ' ' && v[i] != '\t') i++; } while (0)
     WORD();
     if (i == b) { *why = "missing number"; return -1; }
-    if (local && v[b] == '_' && i - b <= CFG_SVC_NUMBER_MAX) {
-        int score;
-        memcpy(e->number, v + b, i - b);
-        if (pattern(e->number, "", &score) < 0) { *why = "invalid number pattern"; return -1; }
-    } else if (i - b < CFG_SVC_NUMBER_MIN || i - b > CFG_SVC_NUMBER_MAX || !all_digits(v + b, i - b)) {
-        *why = "the number is not 3 to 15 digits"; return -1;
-    }
-    memcpy(e->number, v + b, i - b);
+    if ((*why = take_number(v + b, i - b, local, e->number)) != NULL) return -1;
     WORD();
     if (i == b) { *why = "missing HOST:PORT"; return -1; }
     if (!(local && i - b == 1 && v[b] == '-')) {
@@ -489,14 +543,20 @@ int cfg_svc_number_match(const char *listed, const char *dialed)
     return 0;
 }
 
+/* the digits against a number: 2 = the same, 1 = they begin it, 0 = neither */
+static int along(const char *number, const char *digits)
+{
+    while (*digits && *digits == *number) { digits++; number++; }
+    return *digits ? 0 : *number ? 1 : 2;
+}
+
 int cfg_svc_number_begins(const char *listed, const char *dialed)
 {
-    size_t a = strlen(listed), d = strlen(dialed);
-    if (cfg_svc_number_match(listed, dialed)) return 2;
-    if (d < a && memcmp(listed, dialed, d) == 0) return 1;
-    if (a == 11 && listed[0] == '1' && d < 10 && memcmp(listed + 1, dialed, d) == 0) return 1;
-    if (a == 10 && d < 11 && d > 0 && dialed[0] == '1' && memcmp(listed, dialed + 1, d - 1) == 0) return 1;
-    return 0;
+    int m, best = along(listed, dialed);
+    /* the 1 in front only in the list, or only dialled */
+    if (best < 2 && listed[0] == '1' && (m = along(listed + 1, dialed)) > best && strlen(listed) == 11) best = m;
+    if (best < 2 && dialed[0] == '1' && (m = along(listed, dialed + 1)) > best && strlen(listed) == 10) best = m;
+    return best;
 }
 
 int cfg_svc_number_taken(const char *z)
@@ -654,6 +714,20 @@ static int printable(const char *z, size_t n)
     return i < n;
 }
 
+/* a server's name or IPv4 address, or nothing */
+static int check_host(const char *h, int mk, char *msg)
+{
+    uint32_t ip;
+    if (!h[0]) return 0;
+    if (strspn(h, "0123456789.") == strlen(h) && (cfg_parse_ip(h, &ip) || !host_ok(ip)))
+        return kerr(msg, mk, "invalid IPv4 address");
+    if (h[strspn(h, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-")] ||
+        h[0] == '-' || h[0] == '.' || h[strlen(h)-1] == '-' || h[strlen(h)-1] == '.' ||
+        strstr(h, "..") || strstr(h, ".-") || strstr(h, "-."))
+        return kerr(msg, mk, "invalid server name");
+    return 0;
+}
+
 /* the checks of their own (C_OWN, and the keys of type T_OWN that have
  * any); arguments as for check_key */
 static int check_own(const cfg_t *c, int k, int o, char *msg)
@@ -689,6 +763,27 @@ static int check_own(const cfg_t *c, int k, int o, char *msg)
         if (c->line_number[0] && !number_ok(c->line_number))
             return kerr(msg, mk, "only 0-9 * # are allowed");
         return 0;
+    case K_SERALLOW:
+        for (i = 0, j = 1; i < CFG_NETS_MAX; i++) {
+            const cfg_net_t *n = &c->serial_allow[i];
+            if (!n->mask && !n->addr) { j = 0; continue; }
+            inv = ~n->mask;
+            if (!j || !n->mask || (inv & (inv + 1u)) || (n->addr & inv) || !host_ok(n->addr))
+                return kerr(msg, mk, "entry %d is not an IP address or subnet", i + 1);
+        }
+        return 0;
+    case K_SERNUMS:
+        for (i = 0, j = 1; i < CFG_NUMS_MAX; i++) {
+            const char *e = c->serial_numbers[i];
+            char t[CFG_SVC_NUMBER_MAX + 1];
+            int n;
+            if (!e[0]) { j = 0; continue; }
+            if (!j || !memchr(e, '\0', sizeof c->serial_numbers[i]) || take_number(e, strlen(e), 1, t))
+                return kerr(msg, mk, "entry %d is not 3 to 15 digits or a pattern", i + 1);
+            for (n = 0; n < i; n++)
+                if (cfg_svc_number_match(c->serial_numbers[n], e)) return kerr(msg, mk, "%s is listed twice", e);
+        }
+        return 0;
     case K_DCPREFIX:
         if (en(msg, mk, c->dc.prefixes, 2)) return -1;
         if (c->dc.prefixes && strlen(c->line_number) + 3 > CFG_NUMBER_MAX)
@@ -698,17 +793,7 @@ static int check_own(const cfg_t *c, int k, int o, char *msg)
         if (!memchr(c->dc.host, 0, sizeof c->dc.host) ||
             (c->dc.server == CFG_DC_OTHER && !c->dc.host[0]))
             return kerr(msg, mk, "enter a server name or IPv4 address");
-        if (c->dc.host[0]) {
-            const char *h = c->dc.host;
-            uint32_t ip;
-            if (strspn(h, "0123456789.") == strlen(h) && (cfg_parse_ip(h, &ip) || !host_ok(ip)))
-                return kerr(msg, mk, "invalid IPv4 address");
-            if (h[strspn(h, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-")] ||
-                h[0] == '-' || h[0] == '.' || h[strlen(h)-1] == '-' || h[strlen(h)-1] == '.' ||
-                strstr(h, "..") || strstr(h, ".-") || strstr(h, "-."))
-                return kerr(msg, mk, "invalid server name");
-        }
-        return 0;
+        return check_host(c->dc.host, mk, msg);
     case K_ADMINPW:
         if (!memchr(c->admin_password, '\0', sizeof c->admin_password))
             return kerr(msg, K_ADMINPW, "password is longer than %d octets", CFG_SECRET_MAX);
@@ -883,6 +968,14 @@ static int check_own(const cfg_t *c, int k, int o, char *msg)
     case K_FAX_SECRET:
         if (!printable(c->fax_post_secret, sizeof c->fax_post_secret)) return kerr(msg, k, "printable ASCII only");
         return 0;
+    case K_TIME_ZONE:
+        if (!memchr(c->time_zone, '\0', sizeof c->time_zone) || !zone_ok(c->time_zone))
+            return kerr(msg, k, "not a rule such as CET-1CEST,M3.5.0,M10.5.0/3");
+        return 0;
+    case K_NTP_SERVER1: case K_NTP_SERVER2: {
+        const char *h = c->ntp_server[k - K_NTP_SERVER1];
+        if (!memchr(h, '\0', sizeof c->ntp_server[0])) return kerr(msg, k, "server name too long");
+        return check_host(h, k, msg); }
     default:        /* ppp_peer2 (with port 2, in validate), realm and tunnel_secret (with lns) */
         return 0;
     }
@@ -915,6 +1008,33 @@ static int check_keys(const cfg_t *c, int a, int b, int o, char *msg, int *k1)
         *k1 = k + o;
         if (check_key(c, k, o, msg)) return -1;
     }
+    return 0;
+}
+
+/* A number listed for a port's serial port, in use, is nobody else's (o as
+ * for modem_rules; the other port's settings are in c->port2). A pattern may
+ * cover such numbers: they go before it. */
+static int serial_clash(const cfg_t *c, int o, char *msg, int *k1, int *k2)
+{
+    int i, j;
+    if (!cfg_serial_listed(c)) return 0;
+    *k1 = K_SERNUMS + o;
+    for (i = 0; i < CFG_NUMS_MAX && c->serial_numbers[i][0]; i++) {
+        const char *e = c->serial_numbers[i], *other = c->port2.line_number;
+        if (e[0] == '_') continue;
+        *k2 = -1;
+        if (cfg_svc_number_taken(e))
+            return kerr(msg, *k1, "%s is a number the box answers itself (the BBS numbers, the time service)", e);
+        *k2 = K_FAX_NUMBER;
+        if (c->fax_number[0] && cfg_svc_number_match(c->fax_number, e)) return kerr(msg, *k1, "%s is the number of [fax]", e);
+        *k2 = K_NUMBER + (o ? 0 : K2_OFF);
+        if (other[0] && cfg_svc_number_match(other, e) && !cfg_svc_number_match(c->line_number, e))
+            return kerr(msg, *k1, "%s is the number of port %d", e, o ? 1 : 2);
+        *k2 = K_SVC;
+        for (j = 0; j < c->n_services; j++)
+            if (cfg_svc_number_match(c->services[j].number, e)) return kerr(msg, *k1, "%s is listed under [services]", e);
+    }
+    *k2 = -1;
     return 0;
 }
 
@@ -1004,18 +1124,33 @@ static int validate(const cfg_t *c, char *msg, int *k1, int *k2)
     }
     *k2 = -1;
 
-    if (check_keys(c, K_DIAG_FULL, K_FAX_PAGES, 0, msg, k1)) return -1;
+    if (check_keys(c, K_DIAG_FULL, K_NTP_SERVE, 0, msg, k1)) return -1;
 
     /* port 2 */
     {
         cfg_t two;
+        int i, j;
         cfg_for_port(c, 1, &two);
         *k2 = -1;
-        if (check_keys(&two, K_MODS, K_SATMATCH, K2_OFF, msg, k1)) return -1;
+        if (check_keys(&two, K_MODS, K_SERNUMS, K2_OFF, msg, k1)) return -1;
         if (modem_rules(&two, K2_OFF, msg, k1, k2)) return -1;
         /* x2 and k56 may be on for both ports: the daemon serves only one heavy
          * call at a time (srv.c, the shared heavy slot), so no config rule
          * limits it. */
+        /* a phone port's TCP port is nobody else's */
+        for (i = 0; i < 2; i++) {
+            const struct { int port, key; } other[] = {
+                { c->status_port, K_PORT }, { c->do_raw_port, K_DO_RAW }, { c->do_rfc2217_port, K_DO_RFC2217 },
+                { i ? c->serial_port : 0, K_SERIAL }
+            };
+            int v = i ? two.serial_port : c->serial_port;
+            for (j = 0; v && j < (int)(sizeof other / sizeof other[0]); j++) {
+                if (v != other[j].port) continue;
+                *k1 = K_SERIAL + (i ? K2_OFF : 0); *k2 = other[j].key;
+                return kerr(msg, *k1, "%d is [%s] %s too", v, cfg_key_sec(*k2), cfg_keys[*k2].name);
+            }
+        }
+        if (serial_clash(c, 0, msg, k1, k2) || serial_clash(&two, K2_OFF, msg, k1, k2)) return -1;
         *k1 = K_PPP_PEER2; *k2 = -1;
         if (host(msg, K_PPP_PEER2, two.ppp_peer)) return -1;
         *k2 = K_PPP_LOCAL;
@@ -1337,6 +1472,96 @@ static int set_wtv(cfg_t *c, int k, const char *v, char *msg)
     return 0;
 }
 
+int cfg_parse_nets(const char *v, cfg_net_t out[CFG_NETS_MAX], char why[CFG_NETS_WHY])
+{
+    cfg_net_t list[CFG_NETS_MAX];
+    int n = 0;
+    memset(list, 0, sizeof list);
+    v += strspn(v, " \t");
+    if (!strncmp(v, "none", 4) && !v[4 + strspn(v + 4, " \t")]) v += strlen(v);
+    for (;;) {
+        char t[20], sv[41], e[41], *slash;
+        size_t len;
+        uint32_t a, m = 0xFFFFFFFFu;
+        v += strspn(v, ", \t");
+        if (!*v) break;
+        len = strcspn(v, ", \t");
+        snprintf(e, sizeof e, "%.*s", (int)(len > 40 ? 40 : len), v);
+        cfg_safe(e, sv);
+        if (n == CFG_NETS_MAX) { snprintf(why, CFG_NETS_WHY, "'%s' is one too many: %d entries at most", sv, CFG_NETS_MAX); return -1; }
+        snprintf(t, sizeof t, "%.*s", (int)(len < sizeof t ? len : sizeof t - 1), v);
+        if ((slash = strchr(t, '/')) != NULL) {
+            const char *p = slash + 1;
+            size_t d = strspn(p, "0123456789");
+            int bits = d && d <= 2 && !p[d] && p[0] != '0' ? atoi(p) : 0;
+            if (bits < 1 || bits > 32) { snprintf(why, CFG_NETS_WHY, "'%s' is not a subnet: the prefix is /1 to /32", sv); return -1; }
+            m <<= 32 - bits;
+            *slash = '\0';
+        }
+        if (len >= sizeof t || get_ip(t, &a) || !host_ok(a) || !host_ok(a & m)) {
+            snprintf(why, CFG_NETS_WHY, "'%s' is not an IP address or subnet", sv);
+            return -1;
+        }
+        list[n].addr = a & m; list[n++].mask = m;
+        v += len;
+    }
+    memcpy(out, list, sizeof list);
+    return 0;
+}
+
+int cfg_nets_have(const cfg_net_t nets[CFG_NETS_MAX], uint32_t a)
+{
+    int i;
+    for (i = 0; i < CFG_NETS_MAX && nets[i].mask; i++) if ((a & nets[i].mask) == nets[i].addr) return 1;
+    return 0;
+}
+
+void cfg_put_net(sbuf_t *s, const cfg_net_t *n)
+{
+    int bits = 0;
+    while (bits < 32 && n->mask << bits) bits++;
+    sb_ip(s, n->addr);
+    if (bits < 32) { sb_putc(s, '/'); sb_u64(s, (uint64_t)bits); }
+}
+
+void cfg_put_nets(sbuf_t *s, const cfg_net_t nets[CFG_NETS_MAX])
+{
+    int i;
+    for (i = 0; i < CFG_NETS_MAX && nets[i].mask; i++) { if (i) sb_puts(s, ", "); cfg_put_net(s, &nets[i]); }
+}
+
+int cfg_parse_numbers(const char *v, char out[CFG_NUMS_MAX][CFG_SVC_NUMBER_MAX + 1], char why[CFG_NUMS_WHY])
+{
+    char list[CFG_NUMS_MAX][CFG_SVC_NUMBER_MAX + 1];
+    int i, n = 0;
+    memset(list, 0, sizeof list);
+    v += strspn(v, " \t");
+    if (!strncmp(v, "none", 4) && !v[4 + strspn(v + 4, " \t")]) v += strlen(v);
+    for (;;) {
+        char e[41], sv[41];
+        size_t len, all;
+        v += strspn(v, ", \t");
+        if (!*v) break;
+        len = all = strcspn(v, ",");
+        while (cfg_is_blank(v[len - 1])) len--;     /* a blank inside is refused: "555 1234" is one number */
+        snprintf(e, sizeof e, "%.*s", (int)(len > 40 ? 40 : len), v);
+        cfg_safe(e, sv);
+        if (n == CFG_NUMS_MAX) { snprintf(why, CFG_NUMS_WHY, "'%s' is one too many: %d entries at most", sv, CFG_NUMS_MAX); return -1; }
+        if (take_number(v, len, 1, list[n])) { snprintf(why, CFG_NUMS_WHY, "'%s' is not 3 to 15 digits or a pattern", sv); return -1; }
+        for (i = 0; i < n; i++)
+            if (cfg_svc_number_match(list[i], list[n])) { snprintf(why, CFG_NUMS_WHY, "%s is listed twice", sv); return -1; }
+        n++; v += all;
+    }
+    memcpy(out, list, sizeof list);
+    return 0;
+}
+
+void cfg_put_numbers(sbuf_t *s, const char (*nums)[CFG_SVC_NUMBER_MAX + 1])
+{
+    int i;
+    for (i = 0; i < CFG_NUMS_MAX && nums[i][0]; i++) { if (i) sb_puts(s, ", "); sb_html(s, nums[i], sizeof nums[i], 0); }
+}
+
 int cfg_parse_ip(const char *v, uint32_t *out)
 {
     return get_ip(v, out) ? -1 : 0;
@@ -1393,6 +1618,14 @@ static int set_own(cfg_t *c, pctx_t *px, int k, int mk, int line, const char *v,
     case K_SVC_WTV:   return set_wtv(c, mk, v, msg);
     case K_MODS:      return set_list(&c->modulations, mk, v, n_mods, CFG_MOD_COUNT, l_mods, msg);
     case K_NUMBER:    return set_number(c, mk, v, msg);
+    case K_SERALLOW: {
+        char why[CFG_NETS_WHY];
+        return cfg_parse_nets(v, c->serial_allow, why) ? kerr(msg, mk, "%s", why) : 0;
+    }
+    case K_SERNUMS: {
+        char why[CFG_NUMS_WHY];
+        return cfg_parse_numbers(v, c->serial_numbers, why) ? kerr(msg, mk, "%s", why) : 0;
+    }
     case K_DCHOST:
         if (strlen(v) >= sizeof c->dc.host) return kerr(msg, mk, "server name too long");
         strcpy(c->dc.host, v);
@@ -1407,6 +1640,9 @@ static int set_own(cfg_t *c, pctx_t *px, int k, int mk, int line, const char *v,
     case K_FAX_URL:   return set_diag_word(c->fax_post_url, CFG_DIAG_URL_MAX, mk, "URL", v, msg);
     case K_FAX_USER:  return set_password(c->fax_post_user, mk, "name", v, msg);
     case K_FAX_SECRET: return set_password(c->fax_post_secret, mk, "password", v, msg);
+    case K_TIME_ZONE: return set_diag_word(c->time_zone, ZONE_MAX, mk, "rule", v, msg);
+    case K_NTP_SERVER1: case K_NTP_SERVER2:
+        return set_diag_word(c->ntp_server[k - K_NTP_SERVER1], CFG_SVC_HOST_MAX, mk, "name", v, msg);
     default:          return -1;
     }
 }
@@ -1671,6 +1907,11 @@ static void w_list(sbuf_t *s, unsigned mask, const char *const *names, int count
     sb_puts(s, n ? "\n" : "none\n");
 }
 
+static void w_text(sbuf_t *s, int k, const char *z, size_t max)
+{
+    w_key(s, k); w_quoted(s, z, max); sb_putc(s, '\n');
+}
+
 /* key k of *c by its row, o as for check_key (keys of type T_OWN are
  * written where they come) */
 static void w_value(sbuf_t *s, const cfg_t *c, int k, int o)
@@ -1727,6 +1968,9 @@ static void w_port(sbuf_t *s, const cfg_t *c, int o)
     if (c->dc.port != CFG_DC_PORT) w_value(s, c, K_DCPORT, o);
     if (c->dc.prefixes) w_str(s, K_DCPREFIX + o, "on");
     w_values(s, c, K_DCNOW, K_SATMATCH, o);
+    if (c->serial_port) w_value(s, c, K_SERIAL, o);
+    if (c->serial_allow[0].mask) { w_key(s, K_SERALLOW + o); cfg_put_nets(s, c->serial_allow); sb_putc(s, '\n'); }
+    if (c->serial_numbers[0][0]) { w_key(s, K_SERNUMS + o); cfg_put_numbers(s, c->serial_numbers); sb_putc(s, '\n'); }
 }
 
 int cfg_write(const cfg_t *c, int with_secrets, char *buf, size_t cap)
@@ -1777,6 +2021,11 @@ int cfg_write(const cfg_t *c, int with_secrets, char *buf, size_t cap)
 
     sb_puts(&s, "\n[system]\n");
     w_value(&s, c, K_UPDATE_CHECK, 0);
+    w_text(&s, K_TIME_ZONE, c->time_zone, sizeof c->time_zone);
+    w_value(&s, c, K_NTP, 0);
+    w_text(&s, K_NTP_SERVER1, c->ntp_server[0], sizeof c->ntp_server[0]);
+    w_text(&s, K_NTP_SERVER2, c->ntp_server[1], sizeof c->ntp_server[1]);
+    w_value(&s, c, K_NTP_SERVE, 0);
 
     sb_puts(&s, "\n[services]\n");
     w_values(&s, c, K_SVC_NETSTALGIA, K_SVC_MENU, 0);

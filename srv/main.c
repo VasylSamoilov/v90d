@@ -55,6 +55,7 @@
 #include <sched.h>
 #include <sys/mman.h>
 #include <sys/klog.h>
+#include <sys/timerfd.h>
 #include <sys/wait.h>
 #include <sys/stat.h>
 #include <netdb.h>
@@ -79,8 +80,10 @@
 #include "job.h"
 #include "satlink.h"
 #include "bbslink.h"
+#include "dialmark.h"
 #include "termsvc.h"
 #include "dialsvc.h"
+#include "sersvc.h"
 #include "ppplog.h"
 #include "ppppage.h"
 #include "actsvc.h"
@@ -93,6 +96,7 @@
 #include "netsvc.h"
 #include "vpn.h"
 #include "radsvc.h"
+#include "ntpsvc.h"
 #include "diagjson.h"
 #include "diagsvc.h"
 #include "capup.h"
@@ -684,7 +688,10 @@ static void adopt(const cfg_t *n)
     termsvc_want(menu_wanted(n));
     relay_want(n);
     dialsvc_apply(n);
+    sersvc_apply(n);
     radsvc_apply(n);
+    zone_set(n->time_zone);
+    ntpsvc_apply(n);
 }
 
 static int store(const cfg_t *n)
@@ -1024,6 +1031,8 @@ static void log_last_call(int port)
             snprintf(comp, sizeof comp, "V.44 %s/%s %d/%d codewords, string %d/%d, history %d/%d",
                      v.comp_tx ? "on" : "off", v.comp_rx ? "on" : "off", v.v44_n2_tx, v.v44_n2_rx,
                      v.v44_n7_tx, v.v44_n7_rx, v.v44_n8_tx, v.v44_n8_rx);
+        else if (v.comp_alg == V90M_EC_COMP_MNP5)
+            snprintf(comp, sizeof comp, "MNP 5 %s/%s", v.comp_tx ? "on" : "off", v.comp_rx ? "on" : "off");
         else
             snprintf(comp, sizeof comp, "V.42bis %s/%s %d codewords, string %d",
                      v.comp_tx ? "on" : "off", v.comp_rx ? "on" : "off", v.comp_n2, v.comp_n7);
@@ -1097,6 +1106,7 @@ static void raw_from_modem(void *ctx, const uint8_t *oct, size_t n)
     else if (kind == SRV_LINK_MENU) termsvc_from_modem(ctx, oct, n);
     else if (kind == SRV_LINK_ACTS) actsvc_from_modem(ctx, oct, n);
     else if (kind == SRV_LINK_L2TP) l2tp_from_modem(ctx, oct, n);
+    else if (kind == SRV_LINK_HOST) sersvc_from_modem(ctx, oct, n);
     else satlink_from_modem(ctx, oct, n);
 }
 
@@ -1241,12 +1251,16 @@ static void fw_poll(uint32_t now) { (void)now; if (!fw_busy()) loop_changed = 1;
 static void fw_wait(wake_t *w) { if (fw_job.pid > 0) wake_in(w, 500); }
 
 /* The box's address on the network (DHCP may change it): the status page's
- * listener, and NAS-IP-Address for RADIUS. The kernel tells of a change
- * (rtnetlink); without that, and while the listener cannot be had, it is
- * looked up every second. */
+ * listener, NAS-IP-Address for RADIUS, the subnet that may use the serial
+ * ports, and the network time, which starts when there is an address. The
+ * kernel tells of a change (rtnetlink); without that, and while the listener
+ * cannot be had, it is looked up every second. */
 static int addr_fd = -1, addr_run, listen_warned;
 static uint32_t listen_addr;
-static int addr_wanted(void) { return live.status_listen == CFG_LISTEN_LAN || live.radius_on; }
+static int addr_wanted(void)
+{
+    return live.status_listen == CFG_LISTEN_LAN || live.radius_on || live.serial_port || live.port2.serial_port || ntpsvc_on();
+}
 static void addr_poll(uint32_t now)
 {
     char b[16];
@@ -1267,6 +1281,8 @@ static void addr_poll(uint32_t now)
     }
     a = if_address(lan_if);
     radsvc_set_nas(a);
+    sersvc_address();
+    ntpsvc_address(a, lan_if);
     if (live.status_listen != CFG_LISTEN_LAN || (a == listen_addr && H.listen_fd >= 0)) return;
     httpd_close(&H); listen_addr = a; loop_changed = 1;
     /* on every address of the LAN interface where the system lets us
@@ -1291,6 +1307,33 @@ static void addr_wait(wake_t *w)
     wake_fd(w, addr_fd, POLLIN);
     if (addr_fd < 0 || (live.status_listen == CFG_LISTEN_LAN && H.listen_fd < 0)) wake_in(w, 1000);
 }
+
+/* The marks of the Dialplan page: worked out while the lines are on hook, when
+ * what they depend on has changed. The first setting of the clock, which the
+ * time service waits for, is told by a timer that a jump of the clock ends. */
+#ifndef TFD_TIMER_CANCEL_ON_SET
+#define TFD_TIMER_CANCEL_ON_SET 2       /* the kernel's value; uClibc's header has no name for it */
+#endif
+static int clock_ok, clock_fd = -1;
+static int clock_is_set(void) { return clock_ok; }
+static void clock_look(void)
+{
+    static const struct itimerspec far = { { 0, 0 }, { INT32_MAX, 0 } };
+    uint64_t v;
+    if (clock_ok) return;
+    if (clock_fd < 0 && (clock_fd = timerfd_create(CLOCK_REALTIME, TFD_NONBLOCK | TFD_CLOEXEC)) >= 0)
+        (void)timerfd_settime(clock_fd, TFD_TIMER_ABSTIME | TFD_TIMER_CANCEL_ON_SET, &far, NULL);
+    if (clock_fd >= 0 && read(clock_fd, &v, sizeof v) < 0) { }
+    clock_ok = time(NULL) > 1600000000;
+    if (clock_ok && clock_fd >= 0) { close(clock_fd); clock_fd = -1; }
+}
+static void marks_poll(uint32_t now) { (void)now; clock_look(); if (all_onhook()) (void)dialmark_step(&live); }
+static void marks_wait(wake_t *w)
+{
+    if (!clock_ok) wake_fd(w, clock_fd, POLLIN);
+    if (all_onhook() && dialmark_wanted(&live)) wake_in(w, 0);
+}
+static void marks_page(const cfg_t *c) { clock_look(); dialmark_page(c); }
 
 static void web_poll(uint32_t now)
 {
@@ -1326,8 +1369,8 @@ static void web_wait(wake_t *w) { httpd_wait(&H, w); }
  * loop_changed, since what it does depends on settings and lines that its
  * X_wait() does not compare. tells: another service whose answer a run may
  * change; 0, the first, none, since that one is asked after every run. */
-enum { SVC_APPLY, SVC_SAT, SVC_BBS, SVC_MENU, SVC_FXO, SVC_TIME, SVC_L2TP, SVC_DNS, SVC_RADIUS, SVC_RA, SVC_CLAT, SVC_UPDATE, SVC_NET,
-       SVC_TUN, SVC_MEMORY, SVC_ROWS, SVC_FAX, SVC_BAND, SVC_DIAG, SVC_FW, SVC_ADDR, SVC_WEB, SVC_REAP, SVC_COUNT };
+enum { SVC_APPLY, SVC_SAT, SVC_BBS, SVC_MENU, SVC_FXO, SVC_SERIAL, SVC_TIME, SVC_L2TP, SVC_DNS, SVC_RADIUS, SVC_RA, SVC_CLAT, SVC_UPDATE, SVC_NET,
+       SVC_TUN, SVC_MEMORY, SVC_ROWS, SVC_FAX, SVC_BAND, SVC_DIAG, SVC_FW, SVC_ADDR, SVC_NTP, SVC_WEB, SVC_MARKS, SVC_REAP, SVC_COUNT };
 static const struct {
     const char *name;
     void (*poll)(uint32_t now_ms);
@@ -1339,6 +1382,7 @@ static const struct {
     [SVC_BBS]    = { "bbs",     bbslink_poll,  bbslink_wait,     0, SVC_MENU },
     [SVC_MENU]   = { "menu",    termsvc_poll,  termsvc_wait,     0, SVC_BBS },
     [SVC_FXO]    = { "fxo",     dialsvc_poll,  dialsvc_wait,     0, 0 },
+    [SVC_SERIAL] = { "serial",  sersvc_poll,   sersvc_wait,      0, 0 },
     [SVC_TIME]   = { "time",    time_poll,     actsvc_wait,      0, 0 },
     [SVC_L2TP]   = { "l2tp",    l2tp_poll,     l2tp_wait,        0, 0 },
     [SVC_DNS]    = { "dns",     dnsrelay_poll, dnsrelay_wait,    0, 0 },
@@ -1354,8 +1398,10 @@ static const struct {
     [SVC_BAND]   = { "filter",  band_poll,     band_wait,        0, 0 },
     [SVC_DIAG]   = { "upload",  diag_poll,     diag_wait,        0, 0 },
     [SVC_FW]     = { "flash",   fw_poll,       fw_wait,          0, 0 },
-    [SVC_ADDR]   = { "address", addr_poll,     addr_wait,        0, 0 },
-    [SVC_WEB]    = { "web",     web_poll,      web_wait,         0, 0 },
+    [SVC_ADDR]   = { "address", addr_poll,     addr_wait,        0, SVC_NTP },
+    [SVC_NTP]    = { "ntp",     ntpsvc_poll,   ntpsvc_wait,      0, 0 },
+    [SVC_WEB]    = { "web",     web_poll,      web_wait,         0, SVC_MARKS },
+    [SVC_MARKS]  = { "marks",   marks_poll,    marks_wait,       0, 0 },
     [SVC_REAP]   = { "reap",    reap_poll,     reap_wait,        0, 0 },
 };
 static wake_t   wake[SVC_COUNT];
@@ -1405,6 +1451,8 @@ static void services(void)
     }
     ask(SVC_APPLY, 0);
     ask(SVC_REAP, 0);
+    ask(SVC_MARKS, 0);
+    ask(SVC_SERIAL, 0);     /* the address (SVC_ADDR) is news for it too */
     next_timed = 0;
     for (i = 0; i < SVC_COUNT; i++) {
         if (!wake[i].timed) continue;
@@ -1729,6 +1777,8 @@ int main(int argc, char **argv)
         uint8_t m[6];
         srv_set_pair(&S[0], &S[1], if_mac(lan_if, m) == 0 ? m : NULL, swap_ports);
     }
+    sersvc_init();
+    sersvc_apply(&live);
     netsvc_apply();
     httpd_init(&H, &live, &S[0].status);
     if (n_ports > 1) httpd_status2(&H, &S[1].status);
@@ -1759,6 +1809,8 @@ int main(int argc, char **argv)
     httpd_on_fax(&H, &faxsvc_http);
     settings_set_fax(faxsvc_list);
     status_faxes(faxsvc_kept);
+    status_time(ntpsvc_item);
+    httpd_on_ntp(&H, ntpsvc_text);
     {
         static const httpd_fw_t fw = { V90D_VERSION " (built " __DATE__ ")", fw_text, fw_take, fw_install, NULL };
         httpd_on_firmware(&H, &fw);
@@ -1768,8 +1820,17 @@ int main(int argc, char **argv)
     termsvc_want(menu_wanted(&live));
     relay_want(&live);
     settings_set_svc_rows(bbslink_svc_rows);
+    settings_set_numbers(bbslink_numbers);
+    {
+        static const dialmark_from_t marks_from = { bbslink_svc_number, bbslink_svc_gen, clock_is_set };
+        clock_look();
+        dialmark_init(S, n_ports, &marks_from);
+        settings_set_marks(dialmark_row, marks_page);
+    }
     radsvc_set_nas(if_address(lan_if));
     radsvc_apply(&live);
+    zone_set(live.time_zone);
+    ntpsvc_apply(&live);
     H.recording = rec_request;
     H.full_audio = full_audio;
 
@@ -1905,6 +1966,7 @@ int main(int argc, char **argv)
 
     httpd_close(&H);
     dialsvc_stop();
+    sersvc_stop();
     radsvc_stop();
     l2tp_stop();
     diagsvc_stop();
@@ -1912,6 +1974,7 @@ int main(int argc, char **argv)
     netsvc_stop();
     bbslink_stop();
     update_stop();
+    ntpsvc_stop();
     for (p = 0; p < n_ports; p++) {
         if (led_fd[p] >= 0) {
             if (led_on[p] == 1 && pwrite(led_fd[p], "0\n", 2, 0) < 0) { }

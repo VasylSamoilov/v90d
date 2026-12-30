@@ -997,6 +997,88 @@ static void test_random(void)
     }
 }
 
+/* the modem of one link retrains: dce.c does not tick its PPP then. The
+ * connection goes on over the other link, with its timers, at their speed */
+static void tick_one(int i, int ms) { while (ms--) ppp_tick(&S[i], 1); }
+static void test_retrain(void)
+{
+    static uint8_t t[1600];
+    uint32_t id, w;
+    size_t n;
+    int i, k, ms;
+
+    for (i = 0; i < 2; i++) {
+        /* a fragment that is on the silent link is given up after the wait */
+        defaults(); pair();
+        ONE(1); frag(i, 0, B | E, t, n);
+        ONE(2); frag(!i, 2, B | E, t, n);
+        CHECK_EQ_I(s_ip, 1);
+        tick_one(!i, PPP_MP_WAIT_MS - 100); CHECK_EQ_I(s_ip, 1);
+        tick_one(!i, 200); CHECK_EQ_I(s_ip, 2);
+        /* the compressor has its time: packets are taken all along */
+        for (k = 1; k < 4; k++) {
+            defaults(); with(k); cfg.comp_rate = 8; pair(); id = 1; down(&id, 40, 4, 4);
+            ppp_set_line(&S[0], 32000, 0); ppp_set_line(&S[1], 32000, 0);
+            for (w = 0, ms = 0; ms < 10000; ms++) {
+                while (ppp_send_ip(&S[0], t, mkp(id, t)) == 0) { id++; if (ms >= 8000) w++; }
+                pull(!i, 4); tick_one(!i, 1);
+            }
+            CHECK(w > 0);
+        }
+    }
+    /* both links tick, in blocks: the wait is no shorter for it */
+    defaults(); pair();
+    ONE(1); frag(0, 0, B | E, t, n);
+    ONE(2); frag(0, 2, B | E, t, n);
+    for (ms = 0; ms < (int)PPP_MP_WAIT_MS - 100; ms += 10) { tick_one(0, 10); tick_one(1, 10); }
+    CHECK_EQ_I(s_ip, 1);
+    for (ms = 0; ms < 200; ms += 10) { tick_one(0, 10); tick_one(1, 10); }
+    CHECK_EQ_I(s_ip, 2);
+}
+
+/* the caller starts LCP again on the first link and logs in as someone else:
+ * the connection has kept the address, so the new one has the other */
+static void test_relogin(void)
+{
+    static const uint8_t a[6] = { 3, 6, 10, 0, 0, 3 };
+    uint8_t o[10] = { 5, 6, 1, 2, 3, 9, 7, 2, 8, 2 };
+    frame_t *f;
+
+    defaults(); restart();
+    cfg.peer_ip = PPP_IP4(10,0,0,2); lcp(0); login(0); ipcp(0);
+    cfg.peer_ip = PPP_IP4(10,0,0,3); lcp(1); login(1);
+    CHECK_EQ_I(status(1)->links, 2); CHECK_EQ_I(status(1)->peer_ip, PPP_IP4(10,0,0,2));
+    n_out = 0;
+    push_cp(0, PPP_PROTO_LCP, PPP_CONF_REQ, 77, o, 10);
+    pull(0, 9999);
+    CHECK_EQ_I(took, 1);
+    CHECK((f = find(PPP_PROTO_LCP, PPP_CONF_REQ)) != NULL);
+    if (!f) return;
+    push_cp(0, PPP_PROTO_LCP, PPP_CONF_ACK, f->d[1], f->d + 4, f->n - 4);
+    peer.user = "bob"; login(0);
+    CHECK((f = find(PPP_PROTO_IPCP, PPP_CONF_REQ)) != NULL);
+    if (!f) return;
+    push_cp(0, PPP_PROTO_IPCP, PPP_CONF_ACK, f->d[1], f->d + 4, f->n - 4);
+    push_cp(0, PPP_PROTO_IPCP, PPP_CONF_REQ, 1, a, 6);
+    CHECK_EQ_I(status(0)->ip_up, 1); CHECK_EQ_I(status(0)->links, 1); CHECK_EQ_I(status(0)->peer_ip, PPP_IP4(10,0,0,3));
+    CHECK_EQ_I(status(1)->ip_up, 1); CHECK_EQ_I(status(1)->links, 1); CHECK_EQ_I(status(1)->peer_ip, PPP_IP4(10,0,0,2));
+}
+
+/* two users whose names the log shows alike */
+static void test_names(void)
+{
+    static const ppp_user_t two[] = { { "j\xc3\xa4n", "pw" }, { "j\xc3\xb6n", "pw" } };
+
+    defaults(); cfg.users = two; restart();
+    peer.user = two[0].name; lcp(0); login(0); ipcp(0);
+    peer.user = two[1].name; lcp(1); login(1);
+    CHECK_EQ_I(status(0)->links, 1); CHECK_EQ_I(status(1)->links, 1);
+    CHECK(!strcmp(S[0].peer_name, S[1].peer_name));
+    restart();
+    peer.user = two[0].name; lcp(0); login(0); ipcp(0); lcp(1); login(1);
+    CHECK_EQ_I(status(1)->links, 2);
+}
+
 int main(void)
 {
     int i;
@@ -1009,6 +1091,9 @@ int main(void)
     test_down();
     test_up();
     test_stuck();
+    test_retrain();
+    test_relogin();
+    test_names();
     test_inside();
     test_trace();
     test_drop();

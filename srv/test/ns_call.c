@@ -23,6 +23,7 @@
 #include <net/if.h>
 #include <linux/if_packet.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
@@ -1488,7 +1489,7 @@ int main(int argc, char **argv)
         CHECK(file_has(lanlog, "bbs: fetched list with 3 boards"));
         CHECK(file_has(live, "newboard"));
         CHECK(http("GET /bbs HTTP/1.0\r\n\r\n", resp, sizeof resp) > 0);
-        CHECK(strstr(resp, "<td><code>newboard</code></td><td>227 639 2627</td>") != NULL);
+        CHECK(strstr(resp, "<td><code>newboard</code></td><td><a href=/services#board>227 639 2627</a></td>") != NULL);
         CHECK(strstr(resp, "n.example") == NULL);
         CHECK(strstr(resp, "Boards 1 to 3 of 3") != NULL);
         /* the page's search, by name or by number; a page past the end */
@@ -1669,6 +1670,84 @@ int main(int argc, char **argv)
         CHECK_EQ_I(waitpid(pid, &st, 0), pid);
         CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 0);
     }
+    /* 13c. a phone port as a serial port ([line] serial_port): a computer's
+     * modem commands are answered while the line is on hook, a call rings
+     * there and is answered (S0), data go both ways, the computer hangs up,
+     * and with nobody connected the same number is PPP. */
+    {
+        static char lanlog[300], got[4096]; size_t got_n; int host, seen;
+        struct sockaddr_in sa;
+        cfg_default(&c);
+        strcpy(c.line_number, "5551234"); c.rings = 1; c.status_port = 8080; c.serial_port = 2217;
+        c.auth = CFG_AUTH_CHAP; c.n_users = 1; strcpy(c.users[0].name, "alice"); strcpy(c.users[0].secret, "wonderland");
+        CHECK_EQ_I(cfg_save(&c, conf, err, sizeof err), CFG_OK);
+        CHECK_EQ_I(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
+        snprintf(lanlog, sizeof lanlog, "%s/ns_ser.log", argv[2]);
+        unlink(lanlog);
+        pid = fork();
+        if (pid == 0) {
+            int a = fcntl(sv[1], F_DUPFD, 20), lfd = open(lanlog, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+            dup2(a, 3); if (lfd >= 0) dup2(lfd, 2);
+            for (i = 4; i < 64; i++) close(i);
+            execl(argv[1], "v90d", "-c", conf, "-l", "fd:3", "-i", "lo", "-t", "ppp0", "-A", "", "-B", "/dev/null", "-b", "", (char *)NULL);
+            _exit(127);
+        }
+        close(sv[1]);
+        line_fd = sv[0]; idle_fd = -1;
+        dead = quiet_exit = 0; hook = modem_on = 0; blk_n = 0; c_tx = 0; c_rx_pw = 0;
+        channel_init(&CH, &cc);
+        memset(prev_tx, 0xFF, sizeof prev_tx);
+        run_ms(1500);
+        host = socket(AF_INET, SOCK_STREAM, 0);
+        memset(&sa, 0, sizeof sa);
+        sa.sin_family = AF_INET; sa.sin_port = htons(2217); sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        CHECK_EQ_I(connect(host, (struct sockaddr *)&sa, sizeof sa), 0);
+        /* the call runs faster than the clock on the wall: no octet may wait for an acknowledgement */
+        i = 1; CHECK_EQ_I(setsockopt(host, IPPROTO_TCP, TCP_NODELAY, &i, sizeof i), 0);
+#define HOST_SAYS(s) CHECK_EQ_I(send(host, s, strlen(s), MSG_NOSIGNAL), (int)strlen(s))
+#define HOST_SEES(want, ms) do { \
+        for (i = 0, seen = 0; i < (ms) && !dead && !seen; i += 20) { \
+            ssize_t r = recv(host, got + got_n, sizeof got - got_n, MSG_DONTWAIT); \
+            if (r > 0) got_n += (size_t)r; \
+            seen = memmem(got, got_n, want, strlen(want)) != NULL; \
+            if (!seen) { run_ms(20); usleep(1000); } \
+        } \
+        CHECK(seen); } while (0)
+        got_n = 0; HOST_SAYS("ATS0=1\r"); HOST_SEES("OK", 1000);
+        got_n = 0;
+        hook = 1; run_ms(500);
+        dial("5551234"); HOST_SEES("RING", 10000);
+        {   /* it answers with the first ring */
+            caller_cfg_t t;
+            caller_cfg_default(&t);
+            t.raw_rx = bt_rx; t.raw_tx = bt_tx;
+            caller_init(&C, &t);
+            modem_on = 1; bt_got_n = bt_at = bt_n = 0;
+        }
+        HOST_SEES("CONNECT", 30000); run_ms(1000);
+        got_n = 0; bt_type("from the caller"); HOST_SEES("from the caller", 5000);
+        HOST_SAYS("from the computer"); CHECK(bt_wait("from the computer", 5000));
+        run_ms(1500); got_n = 0; HOST_SAYS("+++"); run_ms(1500); HOST_SEES("OK", 1000);
+        got_n = 0; HOST_SAYS("ATH\r"); HOST_SEES("OK", 15000);
+        hang_up();
+        close(host);
+        run_ms(500);
+        CHECK(file_has(lanlog, "the computer has gone (closed)"));
+        hook = 1; run_ms(500);
+        dial("5551234");
+        run_ms(3000 + 2000 + 300);
+        start_modem(0);
+        CHECK(wait_ip(60000) > 0);
+        hang_up();
+#undef HOST_SAYS
+#undef HOST_SEES
+        quiet_exit = 1;
+        kill(pid, SIGTERM);
+        for (i = 0; i < 400 && !dead; i++) step(0);
+        close(line_fd);
+        CHECK_EQ_I(waitpid(pid, &st, 0), pid);
+        CHECK(WIFEXITED(st) && WEXITSTATUS(st) == 0);
+    }
     /* 14. numbers that connect straight to a service ([services]): the
      * owner's, raw and telnet, on a port whose service is the internet, and
      * Netstalgia's list, the image's and then a fetched one (signed with the
@@ -1782,7 +1861,7 @@ int main(int argc, char **argv)
         /* (e) the page: the owner's rows and Netstalgia's list */
         CHECK(http("GET /services HTTP/1.0\r\n\r\n", resp, sizeof resp) > 0);
         CHECK(strstr(resp, "name=\"snum1\" size=\"13\" maxlength=\"15\" value=\"5550002\"") != NULL);
-        CHECK(strstr(resp, "<tr><td>13855961775</td><td>NWN</td><td>raw</td><td>nwn.example:5000</td></tr>") != NULL);
+        CHECK(strstr(resp, "<td><a href=#dialing>13855961775</a></td><td><a href=#dialing>NWN</a></td><td>raw</td><td>nwn.example:5000</td></tr>") != NULL);
         /* (f) the switch off: Netstalgia's numbers no longer answer, the owner's do */
         snprintf(post, sizeof post, "POST /services HTTP/1.0\r\nHost: 127.0.0.1:8080\r\nOrigin: http://127.0.0.1:8080\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: %d\r\n\r\n%s",
                  (int)strlen(body), body);
@@ -1791,9 +1870,20 @@ int main(int argc, char **argv)
         run_ms(500);
         CHECK_EQ_I(bt_call("13855961775"), 0);
         hang_up();
+        /* (g) the marks of the Dialplan page: settings saved in a call are gone through when the line is free */
+        CHECK(http("GET /services HTTP/1.0\r\n\r\n", resp, sizeof resp) > 0);
+        CHECK(!strstr(resp, "Being checked") && !strstr(resp, "Never reached"));
         CHECK_EQ_I(bt_call("5550002"), 1);
         CHECK(bt_wait("Calling Talker ...", 5000));
+        CHECK(http("POST /line HTTP/1.0\r\nHost: 127.0.0.1:8080\r\nOrigin: http://127.0.0.1:8080\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 10\r\n\r\nnumber=555",
+                   resp, sizeof resp) > 0);
+        CHECK(strstr(resp, " 303 ") != NULL || strstr(resp, "Settings saved") != NULL);
+        run_ms(500);
+        CHECK(http("GET /services HTTP/1.0\r\n\r\n", resp, sizeof resp) > 0);
+        CHECK(strstr(resp, "Being checked") && !strstr(resp, "Never reached"));
         hang_up();
+        CHECK(http("GET /services HTTP/1.0\r\n\r\n", resp, sizeof resp) > 0);
+        CHECK(!strstr(resp, "Being checked") && strstr(resp, "Never reached: <a href=#line1>555</a> (Line 1) connects first"));
         quiet_exit = 1;
         kill(pid, SIGTERM);
         for (i = 0; i < 400 && !dead; i++) step(0);

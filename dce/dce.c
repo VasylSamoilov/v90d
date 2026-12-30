@@ -681,6 +681,7 @@ static void close_step(dce_t *d)
  * acknowledgement back (both at our receive rate). */
 static void v42_start(dce_t *d, int odp_bypass)
 {
+    int mnp5 = d->cfg.mnp5 && d->cfg.v42.mnp.enable && !d->cfg.originate;
     v90m_ec_cfg vc = d->cfg.v42;
     long frame_bits = ((long)vc.lapm.n401_tx + 8) * 8;
     long txr = d->bitrate > 0 ? d->bitrate : 300, rxr = d->rx_bitrate > 0 ? d->rx_bitrate : 300;
@@ -701,6 +702,7 @@ static void v42_start(dce_t *d, int odp_bypass)
         /* octets as they are: straight to start-stop, as below */
         vc.detect = 1; vc.fallback = 1; vc.t400_ms = 1;
         vc.lapm.v42bis_tx = 0; vc.lapm.v42bis_rx = 0; vc.lapm.v44_tx = 0; vc.lapm.v44_rx = 0;
+        mnp5 = 0;
     } else if (d->modulation == V90M_CONN_V21 || d->modulation == V90M_CONN_BELL103 || d->modulation == V90M_CONN_V23) {
         /* No error control at 300 bit/s FSK: the modem delivers characters,
          * not the bit-transparent stream LAPM needs. v42ec has no "start in
@@ -715,6 +717,13 @@ static void v42_start(dce_t *d, int odp_bypass)
         vc.t400_ms = ODP_BYPASS_MS;
     }
     v90m_ec_reset(d->v42, &vc);
+#ifdef V90M_HAS_MNP5
+    /* a reset turns class 5 off; it has no effect on LAPM and HST, and is
+     * refused with comp_policy NEVER and on an HST link already agreed */
+    if (mnp5) (void)v90m_ec_set_mnp5(d->v42, 1);
+#else
+    (void)mnp5;
+#endif
     /* MNP times its frames from them; LAPM's flag count needs them (0.9.6) */
     v90m_ec_set_rates(d->v42, (int)txr, (int)rxr);
     d->v42_room = v90m_ec_write_space(d->v42);      /* nothing written yet */

@@ -265,6 +265,36 @@ static void test_apart(void)
 }
 
 /* an accept's Port-Limit, 0 none, and Framed-IP-Address */
+/* the client starts LCP again on line p, and logs in as user */
+static void again(int p, const char *user)
+{
+    static const uint8_t o[] = { 5, 6, 1, 2, 3, 9 };
+    K.user = user;
+    L[p].asked = L[p].acked = L[p].login = L[p].network = 0; L[p].ip = 0;
+    put_cp(p, PPP_PROTO_LCP, PPP_CONF_REQ, 90, o, 6);
+    go_ms(8000);
+}
+static void test_again(void)
+{
+    int i;
+    /* another user on the line that the connection began on: the
+     * connection keeps its address, the new one has the other */
+    setup(1); call(0, V90M_MOD_V34); call(1, V90M_MOD_V34);
+    CHECK_EQ_I(status(0)->links, 2); CHECK_EQ_I(status(0)->peer_ip, 0x0a404002);
+    again(0, "bob");
+    CHECK_EQ_I(swaps, 1);
+    CHECK_EQ_I(status(0)->links, 1); CHECK_EQ_I(srv_ip_up(&S[0]), 1);
+    CHECK_EQ_I(L[0].ip, 0x0a404003); CHECK_EQ_I(status(0)->peer_ip, 0x0a404003);
+    CHECK_EQ_I(S[0].cfg.ppp_peer, 0x0a404003); CHECK_EQ_I(dev[0], 1);
+    CHECK_EQ_I(status(1)->links, 1); CHECK_EQ_I(srv_ip_up(&S[1]), 1); CHECK_EQ_I(status(1)->peer_ip, 0x0a404002);
+    /* a name with other letters than ASCII's has its two lines too */
+    setup(1);
+    strcpy(C.users[0].name, "j\xc3\xa4n");
+    for (i = 0; i < 2; i++) { cfg_t v; cfg_for_port(&C, i, &v); srv_reconfigure(&S[i], &v); }
+    K.user = "j\xc3\xa4n"; call(0, V90M_MOD_V34); call(1, V90M_MOD_V34);
+    CHECK_EQ_I(status(0)->links, 2);
+}
+
 static void accept_says(int links, uint32_t ip)
 {
     static const uint8_t a[] = { 8, 6, 0, 0, 0, 0, 62, 6, 0, 0, 0, 0 };
@@ -313,6 +343,15 @@ static void test_radius(void)
     accept_says(2, 0x0a404002u);
     setup(0); call(0, V90M_MOD_V34); K.disc = 2; call(1, V90M_MOD_V34);
     CHECK(L[1].login != 2); CHECK_EQ_I(status(0)->links, 1);
+    /* the lines that an accept allowed are that login's: the next one in the
+     * call is a user of the table, who has one */
+    accept_says(2, 0xfffffffeu);
+    setup(0); K.user = "carol"; call(0, V90M_MOD_V34); K.user = "alice"; call(1, V90M_MOD_V34);
+    CHECK_EQ_I(srv_login_how(&S[0]), ST_LOGIN_REJECT_LOCAL_OK); CHECK_EQ_I(srv_login_how(&S[1]), ST_LOGIN_RADIUS_OK);
+    CHECK_EQ_I(status(1)->links, 1);
+    again(1, "carol");
+    CHECK_EQ_I(srv_login_how(&S[1]), ST_LOGIN_REJECT_LOCAL_OK);
+    CHECK_EQ_I(status(0)->links, 1); CHECK_EQ_I(S[1].ds.ppp_end, PPP_END_LINKS);
     radsvc_stop();
 }
 
@@ -323,6 +362,7 @@ int main(void)
     test_mtu();
     test_memory();
     test_apart();
+    test_again();
     test_radius();
     F.port = 0; setup(0);
     T_REPORT("test_multilink");

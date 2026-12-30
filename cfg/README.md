@@ -28,7 +28,7 @@ Plain ASCII, line oriented:
 - `key = value` sets a key of the open section. Blanks around names and
   values are ignored.
 - Every key may appear once, except `user` (up to 16 times).
-- Lines are at most 640 characters, the file at most 16384 bytes, line ends
+- Lines are at most 640 characters, the file at most 17408 bytes, line ends
   are LF or CR LF.
 
 The loader is strict: an unknown section or key, a repeated key, a malformed
@@ -79,14 +79,14 @@ daemon's decision.
 | modem | `tx_level` | dBm0, -30..-6; the V.90 and V.92 downstream has `v90_level` instead | `-12` |
 | modem | `v90_level` | dBm0, -16..-6: the most power a V.90 or V.92 caller may choose for what we send it (V.90's INFO0d, bits 33 to 37). More power lets the caller space the levels wider, for a higher rate; too much overloads its receiver or the line circuit | `-12` |
 | modem | `v42` | `on`, `off` | `on` |
-| modem | `v42bis` | `on`, `off` (on needs `v42 = on`) | `on` |
+| modem | `v42bis` | `on`, `off` (on needs `v42 = on`): modem compression as a whole, V.42bis, V.44 and, with `mnp = on`, MNP class 5 | `on` |
 | modem | `v92` | `on`, `off`: offer V.92 PCM upstream to callers whose modem asks for it (has an effect only with `v90` in `modulations` and `v42 = on`; the upstream goes above 33333 bit/s only with `max_upstream` raised, up to 48000; a caller that does not ask gets V.90) | `on` |
 | modem | `x2` | `on`, `off`: offer x2 (U.S. Robotics' 56k of 1997) to a caller whose modem does it; answering, needs `v34` in `modulations` | `off` |
 | modem | `k56` | `on`, `off`: offer K56flex (the 1996 56k) to a caller whose modem does it; answering, needs `v34` in `modulations`. Experimental | `off` |
 | modem | `bell103` | `on`, `off`: answer a Bell 103 caller (300 bit/s, no V.8) | `on` |
 | modem | `bell212a` | `on`, `off`: answer a Bell 212A caller (1200 bit/s); only with `v22` or `v22bis` in `modulations` | `on` |
 | modem | `v23` | `on`, `off`: V.23 (1200 bit/s one way, 75 the other; Minitel, Prestel). Untested against real modems | `off` |
-| modem | `mnp` | `on`, `off`: MNP error control for a caller that asks for it; needs `v42 = on` | `off` |
+| modem | `mnp` | `on`, `off`: MNP error control for a caller that asks for it, with class 5 compression if the caller offers it and `v42bis = on`; needs `v42 = on` | `off` |
 | modem | `hst` | `on`, `off`: U.S. Robotics HST (9600 and up one way, 450 or 300 back, MNP); answering, and calling when the port calls with `v22` on; needs `v42 = on`, turns MNP on for the call | `off` |
 | modem | `v8` | `on`, `off`: answer with V.8; off is a plain answer tone, and needs a modulation that answers without V.8 (`v32bis`, `v22bis`, `v22`, `v21`, `bell103`, `v23` or `hst`) | `on` |
 | modem | `vfc` | `on`, `off`: V.FC (Rockwell's V.Fast Class, 14400 to 28800 bit/s), both roles. Experimental | `off` |
@@ -134,6 +134,9 @@ daemon's decision.
 | line | `dreamcast_lan` | `on`, `off`: with `service = dreamcast`, the console is a host on the network with an address of its own (DHCP) | `off` |
 | line | `dreamcast_upnp` | `on`, `off`: with `service = dreamcast`, ask the network's router to pass the games' ports on (UPnP) | `off` |
 | line | `saturn_matchmaking` | `on`, `off`: with `service = saturn`, pair players through saturn.dreampipe.net (off = direct only) | `off` |
+| line | `serial_port` | 0..65535: TCP port on the LAN where a computer finds this phone port as a modem (telnet with RFC 2217, srv/sersvc.h); while one is connected, calls to the port's number ring there; 0 = off, and then not written; not the port of another service of the box | `0` |
+| line | `serial_allow` | allowed IPs: up to 16 IPv4 addresses and subnets (`192.168.1.20, 192.168.2.0/24`; /1 to /32, host bits are dropped; commas or blanks between them) that may connect to `serial_port`, and no others; `none`: the box's own network, the subnet of its LAN address at that moment; other IPs get no answer and are not logged; not written when it is `none` | `none` |
+| line | `serial_numbers` | the numbers, as the caller dials them, that the serial port answers: up to 16 with commas between them, each 3 to 15 digits or a pattern as in `service` (`5551234, _555[2-5]XXX, _77.`). `none`: calls to the port's number while a computer is connected. With a list, only its numbers are the serial port's, and always: a call to one rings until the caller gives up when no computer is connected or it does not answer, and every other number, the port's own too, is answered as without a serial port. Faxes, boards, services, the time service and the other port's number go before a pattern; such a number listed itself is refused. No effect while `serial_port` is 0, but kept; not written when it is `none` | `none` |
 | status | `listen` | `lan`, `off` | `lan` |
 | status | `port` | 1..65535 | `80` |
 | status | `admin_password` | 0..64 octets, written like a user secret; empty = settings page open | empty |
@@ -356,11 +359,9 @@ hardware address), `fw`, `call` ("port-number") and `ended` (UTC, ISO
 certificate must chain to ISRG Root X1 or X2 (Let's Encrypt's roots,
 compiled into the box) and be for the URL's host; nothing is sent
 otherwise, and there is no plain-HTTP fallback. The dates need the time of
-day: until NTP has set the clock (to the firmware's build time or later;
-`fw/ntpsync.sh` asks every 30 s until it has, and while a recording waits
-the daemon asks too, once a minute at most) the recording waits, and
-waiting is not a try. If the clock is still not set 2 minutes after a
-recording first waited for it, it is sent with the build time standing
+day: until NTP has set the clock (to the firmware's build time or later)
+the recording waits, and waiting is not a try. If the clock is still not
+set 2 minutes after a recording first waited for it, it is sent with the build time standing
 for the date: a certificate that expired before the build is refused, one
 issued after it is taken, and the chain to X1 or X2 and the host are
 checked as ever. The result says "certificate dates not checked: clock
@@ -460,7 +461,7 @@ busy draw or a drop is its business; this code stores and checks the values.
 
 ### Number routing and modem profiles
 
-**Services → Numbers** maps up to 16 numbers or patterns to a service and
+The **Dialplan** page maps up to 16 numbers or patterns to a service and
 modem profile. Choose **Edit** to change a mapping. **Done** closes the
 editor. **Save Settings** applies all changes, and **Cancel** reloads the
 saved table. Existing TCP and Telnet rows keep their targets and use the
@@ -1204,6 +1205,9 @@ event.
   V.FC remains a modulation. Services → WebTV (`/webtv`) selects the shared
   server, and each line chooses its own service. Administration → Firmware controls
   the daily GitHub check. Installation always requires a separate action.
+- `GET /ntp.txt` is what the row "Time" opens with Details: the state of the
+  network time and the figures of its servers, as ntpd and the kernel gave
+  them (`srv/ntpsvc.h`). It is worked out when it is asked for.
 - `GET /status.json` is one object: `uptime_s`, `service`, `v92`,
   `ppp_compression` and `ppp_encryption` (the settings `service` of the port,
   `v92`, `[ppp] deflate` or `mppc`, and whether a call may be encrypted,
@@ -1221,13 +1225,13 @@ event.
   answered too, which lasts some 0.12 s, so a page read once a second
   catches few of them) and `retrains` (begun in this call, 0 with no
   call), `v42` (`off`, `detect`, `async`, `lapm` or `mnp`),
-  `error_control` (agreed protocol), `modem_compression` (`none`, `v42bis`
-  or `v44`), `dictionary_tx` and `dictionary_rx` (codewords), `max_string`
+  `error_control` (agreed protocol), `modem_compression` (`none`, `v42bis`,
+  `v44` or `mnp5`), `dictionary_tx` and `dictionary_rx` (codewords), `max_string`
   (V.42bis bytes), `retransmits` (resent LAPM I or MNP LT frames), `rate_changes`
   (changes of connected rates). Detailed call logs keep these link fields
   after hangup. A zero dictionary or string size means unavailable.
   The existing fields include
-  `compression` (the modem's: V.42bis or V.44 in use), `ppp` (`phase`,
+  `compression` (the modem's: V.42bis, V.44 or MNP 5 in use), `ppp` (`phase`,
   `peer_name`, `peer_ip`, `local_ip`, and for PPP compression in this call
   `comp_tx` and `comp_rx`: `none`, `deflate`, `mppc`, `mppe` (encryption) or
   `mppc_mppe` (compressed, then encrypted) towards and from the
@@ -1399,7 +1403,7 @@ Refusals of a `POST /settings`, in the order they are checked:
 | `Content-Type` is not `application/x-www-form-urlencoded` (parameters allowed) | 415 |
 | no `Content-Length` | 411 |
 | `Content-Length` not a plain number | 400 |
-| `Content-Length` above 8192 | 413, at once, the body is not read |
+| `Content-Length` above 9216 | 413, at once, the body is not read |
 | malformed body, unacceptable value, failed save | 400, 400, 500 as in the table above |
 
 - HTTP/1.0 answers with `Content-Length` and `Connection: close`; one

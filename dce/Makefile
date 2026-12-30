@@ -29,8 +29,8 @@ LIB_SRC := dce.c $(PPP_SRC)
 # test side only: calling DCE and PPP client; the simulated line and
 # calling modem are in libv90modem's dev archive
 SUP_SRC := test/harness.c test/caller.c ../ppp/test/pppc.c
-HDRS    := dce.h test/harness.h test/caller.h ../test/test.h ../ppp/test/pppc.h $(wildcard ../ppp/*.h) $(LIBV90M)/include/v90modem.h
-TESTS   := test_call test_orig
+HDRS    := dce.h test/harness.h test/caller.h test/mnpcaller.h ../test/test.h ../ppp/test/pppc.h $(wildcard ../ppp/*.h) $(LIBV90M)/include/v90modem.h
+TESTS   := test_call test_orig test_mnp5
 
 .PHONY: all test test-arm test-findings clean
 all: test

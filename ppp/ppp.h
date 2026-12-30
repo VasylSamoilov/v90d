@@ -628,6 +628,8 @@ struct ppp {
     uint32_t mp_last;          /* the last number received on this link */
     uint8_t  mp_stalled;       /* it was waited for in vain */
     uint32_t mp_hold_ms;       /* it has just joined: nothing is sent on it yet */
+    uint32_t mp_ran_ms;        /* what the other link has run of the bundle's time
+                                  since this one was ticked */
     uint32_t older_ms;         /* how long its session was up when it joined, 0 = the first link */
     uint32_t line_rate;        /* ppp_set_line() */
     size_t   line_below;
@@ -660,7 +662,7 @@ struct ppp {
     uint8_t  login_id;         /* the identifier our answer will carry */
     uint32_t login_serial;     /* of the login last handed to check_cb */
     uint8_t  login_ulen, login_vlen;
-    uint8_t  login_user[PPP_NAME_MAX];
+    uint8_t  login_user[PPP_NAME_MAX];     /* as it came, and kept: peer_name is for the log */
     uint8_t  login_val[PPP_LOGIN_VAL_MAX];
 
     uint32_t vj_lost_seen;     /* frames lost on the way in, as last told to VJ */
@@ -725,6 +727,8 @@ unsigned ppp_session_mru(const ppp_t *p);
 /* 1 when both links agreed on multilink with the same endpoint discriminator:
  * as far as RFC 1990 can tell, one computer on two lines */
 int ppp_same_client(const ppp_t *p, const ppp_t *q);
+/* whether the login on p gave this name, octet for octet */
+int ppp_login_is(const ppp_t *p, const char *name);
 /* For multilink: how fast the line sends, and how many octets wait below
  * this library, so that each link is given its part of a packet. */
 void ppp_set_line(ppp_t *p, uint32_t bit_s, size_t below);

@@ -7,6 +7,7 @@
 #include <sys/stat.h>
 #include "test.h"
 #include "config.h"
+#include "cfg_util.h"
 
 #define IP(a, b, c, d) (((uint32_t)(a) << 24) | ((uint32_t)(b) << 16) | ((uint32_t)(c) << 8) | (uint32_t)(d))
 
@@ -808,6 +809,11 @@ static void worst(cfg_t *c)
     c->drop_mean_min = c->session_limit_min = c->idle_timeout_min = 10080;
     memset(c->admin_password, 0xff, CFG_SECRET_MAX);
     c->radius_on = 1; c->radius_addr = IP(223, 255, 255, 254); c->radius_port = 65535;
+    { int k; for (k = 0; k < CFG_NETS_MAX; k++) { c->serial_allow[k].addr = 0xC0A86480u + ((uint32_t)k << 8); c->serial_allow[k].mask = 0xFFFFFF80u; } }
+    memcpy(c->port2.serial_allow, c->serial_allow, sizeof c->serial_allow);
+    c->serial_port = 65533; c->port2.serial_port = 65534;
+    { int k; for (k = 0; k < CFG_NUMS_MAX; k++) snprintf(c->serial_numbers[k], sizeof c->serial_numbers[k], "_444444%c%c[0-9].", '0' + k / 10, '0' + k % 10); }
+    memcpy(c->port2.serial_numbers, c->serial_numbers, sizeof c->serial_numbers);
     memset(c->radius_secret, 0xfe, CFG_SECRET_MAX);
     c->radius_timeout = 10; c->radius_tries = 5; c->radius_require_ma = 0;
     c->radius_acct = 1; c->radius_acct_port = 65535; c->radius_acct_every = 1440;
@@ -819,6 +825,8 @@ static void worst(cfg_t *c)
     memset(c->fax_post_url, 'u', CFG_DIAG_URL_MAX); memcpy(c->fax_post_url, "ftp://", 6); c->fax_post_url[30] = '/';
     memset(c->fax_post_user, '"', CFG_SECRET_MAX); memset(c->fax_post_secret, '"', CFG_SECRET_MAX);
     c->fax_post_delete = 1; c->fax_keep = 8760; c->fax_pages = 99;
+    strcpy(c->time_zone, "<+0530>-05:30:00<+0630>-06:30:00,M10.5.0,M3.5.0");
+    c->ntp = CFG_NTP_SERVERS; c->ntp_serve = 1; memset(c->ntp_server[0], 'n', CFG_SVC_HOST_MAX); memset(c->ntp_server[1], 'm', CFG_SVC_HOST_MAX);
     for (i = 0; i < CFG_PROFILES; i++) {
         memset(c->profiles[i].name, 'a'+i, 20);
         c->profiles[i].mods = 60; c->profiles[i].rings = 10;
@@ -1002,7 +1010,7 @@ static void test_load(void)
     CHECK_EQ_I(c.mru, 1400);
     CHECK_EQ_I(put_file(tmp, big, CFG_FILE_MAX + 1), 0);
     CHECK_EQ_I(cfg_load(&c, tmp, err, sizeof err), CFG_ERR);
-    CHECK(strstr(err, "build/test_config.tmp: file is larger than 16384 bytes") != NULL);
+    CHECK(strstr(err, "build/test_config.tmp: file is larger than 17408 bytes") != NULL);
     CHECK(memcmp(&c, &d, sizeof c) == 0);
 
     /* something that exists but cannot be read as a file */
@@ -1421,6 +1429,186 @@ static void test_dialout(void)
     CHECK(memcmp(&c, &d, sizeof c) == 0);
 }
 
+/* a list of addresses and subnets */
+static void test_nets(void)
+{
+    static const struct { const char *text, *back; } good[] = {
+        { "", "" }, { "none", "" }, { "  none ", "" }, { " , ,", "" }, { "192.168.1.20", "192.168.1.20" }, { "192.168.1.20/32", "192.168.1.20" },
+        { "192.168.1.20, 192.168.2.0/24", "192.168.1.20, 192.168.2.0/24" }, { "10.0.0.1 10.0.0.2\t10.0.0.3,10.0.0.4", "10.0.0.1, 10.0.0.2, 10.0.0.3, 10.0.0.4" },
+        { "192.168.1.77/24", "192.168.1.0/24" }, { "128.0.0.0/1", "128.0.0.0/1" }, { "10.1.2.3/8,", "10.0.0.0/8" },
+    };
+    static const struct { const char *text, *why; } bad[] = {
+        { "192.168.1.300", "'192.168.1.300' is not an IP address or subnet" }, { "10.0.0.1, 10.0.0", "'10.0.0' is not" }, { "10.0.0.1.2", "'10.0.0.1.2' is not" },
+        { "10.0.0.0/33", "'10.0.0.0/33' is not a subnet" }, { "10.0.0.0/0", "the prefix" }, { "10.0.0.0/", "'10.0.0.0/' is not a subnet" },
+        { "10.0.0.0/8x", "the prefix" }, { "10.0.0.0/08", "the prefix" }, { "10.0.0.0/8/8", "the prefix" }, { "10.0.0.0/255.0.0.0", "the prefix" },
+        { "0.0.0.0", "'0.0.0.0' is not" }, { "127.0.0.1", "is not" }, { "224.0.0.0/4", "is not" }, { "10.0.0.1;10.0.0.2", "is not" },
+        { "none, 10.0.0.1", "'none' is not" }, { "fe80::1", "'fe80::1' is not" },
+        { "pc.example.invalid.with.a.name.that.is.very.long.indeed", "'pc.example.invalid.with.a.name.that.is.v' is not" },
+    };
+    cfg_net_t n[CFG_NETS_MAX], was[CFG_NETS_MAX];
+    char why[CFG_NETS_WHY], t[CFG_NETS_TEXT], many[400] = "";
+    sbuf_t b;
+    size_t i;
+    memset(was, 0x5A, sizeof was);
+    for (i = 0; i < sizeof good / sizeof *good; i++) {
+        memcpy(n, was, sizeof n);
+        CHECK_EQ_I(cfg_parse_nets(good[i].text, n, why), 0);
+        sb_init(&b, t, sizeof t); cfg_put_nets(&b, n); CHECK(sb_end(&b) >= 0);
+        CHECK(strcmp(t, good[i].back) == 0);
+    }
+    for (i = 0; i < sizeof bad / sizeof *bad; i++) {
+        memcpy(n, was, sizeof n);
+        CHECK_EQ_I(cfg_parse_nets(bad[i].text, n, why), -1);
+        CHECK(strstr(why, bad[i].why) != NULL);
+        if (!strstr(why, bad[i].why)) printf("    %s: %s\n", bad[i].text, why);
+        CHECK(memcmp(n, was, sizeof n) == 0);
+    }
+    /* the longest list has room everywhere; one entry more is named */
+    for (i = 0; i < CFG_NETS_MAX; i++) sprintf(many + strlen(many), "%s192.168.%d.128/25", i ? ", " : "", 100 + (int)i);
+    CHECK_EQ_I(cfg_parse_nets(many, n, why), 0);
+    sb_init(&b, t, sizeof t); cfg_put_nets(&b, n); CHECK(sb_end(&b) > 0); CHECK(strcmp(t, many) == 0);
+    strcat(many, " 10.9.9.9");
+    CHECK_EQ_I(cfg_parse_nets(many, n, why), -1);
+    CHECK(strcmp(why, "'10.9.9.9' is one too many: 16 entries at most") == 0);
+    /* who is let in */
+    CHECK_EQ_I(cfg_parse_nets("192.168.1.20 10.4.0.0/14", n, why), 0);
+    CHECK_EQ_I(cfg_nets_have(n, 0xC0A80114), 1); CHECK_EQ_I(cfg_nets_have(n, 0xC0A80115), 0);
+    CHECK_EQ_I(cfg_nets_have(n, 0x0A07FFFF), 1); CHECK_EQ_I(cfg_nets_have(n, 0x0A080000), 0); CHECK_EQ_I(cfg_nets_have(n, 0x0A03FFFF), 0);
+    CHECK_EQ_I(cfg_parse_nets("", n, why), 0);
+    CHECK_EQ_I(cfg_nets_have(n, 0x08080808), 0);
+}
+
+/* a phone port's serial_port: off by default and then not written, each
+ * port's own, no other service's TCP port */
+static void test_serial_port(void)
+{
+    static char text[CFG_TEXT_MAX];
+    static const struct { const char *text; const char *what; } wrong[] = {
+        { "[line]\nserial_port = 65536\n", "[line] serial_port: 65536 is out of range 0..65535" },
+        { "[line]\nserial_allow = 10.0.0\n", "[line] serial_allow: '10.0.0' is not an IP address or subnet" },
+        { "[line2]\nserial_allow = 10.0.0.1, 10.0.0.0/33\n", "[line2] serial_allow: '10.0.0.0/33' is not a subnet: the prefix is /1 to /32" },
+        { "[line]\nserial_port = 80\n", "[line] serial_port: 80 is [status] port too" },
+        { "[line2]\nserial_port = 80\n", "[line2] serial_port: 80 is [status] port too" },
+        { "[line]\nserial_port = 7\n[dialout]\nraw_port = 7\n", "[line] serial_port: 7 is [dialout] raw_port too" },
+        { "[dialout]\nrfc2217_port = 7\n[line2]\nserial_port = 7\n", "[line2] serial_port: 7 is [dialout] rfc2217_port too" },
+        { "[line]\nserial_port = 7\n[line2]\nserial_port = 7\n", "[line2] serial_port: 7 is [line] serial_port too" },
+    };
+    const char *older = "[line]\nnumber = 5551234\ntones = eu\n[line2]\nnumber = 5551235\n";
+    const char *src = "[line]\nserial_port = 2301\n[line2]\nserial_port = 2302\nserial_allow = 192.168.7.9\n";
+    cfg_t c, d;
+    char err[CFG_ERR_MAX];
+    size_t i;
+    cfg_default(&c);
+    CHECK_EQ_I(c.serial_port, 0); CHECK_EQ_I(c.port2.serial_port, 0);
+    CHECK_EQ_I(c.serial_allow[0].mask, 0); CHECK_EQ_I(c.port2.serial_allow[0].mask, 0);
+    /* a file from before the keys: off */
+    c.serial_port = c.port2.serial_port = 7;
+    CHECK_EQ_I(cfg_parse(&c, "t", older, strlen(older), err, sizeof err), CFG_OK);
+    CHECK_EQ_I(c.serial_port, 0); CHECK_EQ_I(c.port2.serial_port, 0); CHECK_EQ_I(c.serial_allow[0].mask, 0);
+    CHECK(cfg_write(&c, 1, text, sizeof text) > 0);
+    CHECK(strstr(text, "serial_") == NULL);
+    CHECK_EQ_I(cfg_parse(&c, "t", src, strlen(src), err, sizeof err), CFG_OK);
+    CHECK_EQ_I(c.serial_port, 2301); CHECK_EQ_I(c.port2.serial_port, 2302);
+    cfg_for_port(&c, 1, &d);
+    CHECK_EQ_I(d.serial_port, 2302); CHECK_EQ_I(d.serial_allow[0].addr, 0xC0A80709); CHECK(d.serial_allow[0].mask == 0xFFFFFFFFu); CHECK_EQ_I(c.serial_allow[0].mask, 0);
+    CHECK(cfg_write(&c, 1, text, sizeof text) > 0);
+    CHECK_EQ_I(cfg_parse(&d, "t", text, strlen(text), err, sizeof err), CFG_OK);
+    CHECK(memcmp(&c, &d, sizeof c) == 0);
+    for (i = 0; i < sizeof wrong / sizeof wrong[0]; i++) {
+        CHECK_EQ_I(cfg_parse(&d, "t", wrong[i].text, strlen(wrong[i].text), err, sizeof err), CFG_ERR);
+        CHECK(strstr(err, wrong[i].what) != NULL);
+        if (!strstr(err, wrong[i].what)) printf("    %s\n", err);
+    }
+}
+
+/* a phone port's serial_numbers: read, written, refused, and matched */
+static void test_serial_numbers(void)
+{
+    static char text[CFG_TEXT_MAX];
+#define ON1 "[line]\nserial_port = 7\nserial_numbers = "
+#define ADMIN "[status]\nadmin_password = \"x\"\n"
+    static const struct { const char *text; const char *what; } wrong[] = {
+        { "[line]\nserial_numbers = 12\n", "[line] serial_numbers: '12' is not 3 to 15 digits or a pattern" },
+        { "[line2]\nserial_numbers = 5551234, 555-1235\n", "[line2] serial_numbers: '555-1235' is not 3 to 15 digits or a pattern" },
+        { "[line]\nserial_numbers = 555 1234\n", "[line] serial_numbers: '555 1234' is not 3 to 15 digits or a pattern" },
+        { "[line]\nserial_numbers = _\n", "[line] serial_numbers: '_' is not 3 to 15 digits or a pattern" },
+        { "[line]\nserial_numbers = _55.5\n", "[line] serial_numbers: '_55.5' is not" },
+        { "[line]\nserial_numbers = _555[5-2]\n", "[line] serial_numbers: '_555[5-2]' is not" },
+        { "[line]\nserial_numbers = 5551234, 5551235, 5551234\n", "[line] serial_numbers: 5551234 is listed twice" },
+        { "[line]\nserial_numbers = _555X, _555X\n", "[line] serial_numbers: _555X is listed twice" },
+        { "[line]\nserial_numbers = 5550123456, 15550123456\n", "[line] serial_numbers: 15550123456 is listed twice" },
+        { "[line]\nserial_numbers = 201,202,203,204,205,206,207,208,209,210,211,212,213,214,215,216,217\n",
+          "[line] serial_numbers: '217' is one too many: 16 entries at most" },
+        /* a number that is somebody else's: refused with the place it is in */
+        { ON1 "5550001\n[services]\nservice = 5550001 - ppp Mine\n", "[line] serial_numbers: 5550001 is listed under [services]" },
+        { ON1 "5550003\n[line2]\nnumber = 5550003\n", "[line] serial_numbers: 5550003 is the number of port 2" },
+        { "[line]\nnumber = 5550004\n[line2]\nserial_port = 7\nserial_numbers = 5550004\n", "[line2] serial_numbers: 5550004 is the number of port 1" },
+        { ON1 "5550005\n" ADMIN "[fax]\nnumber = 5550005\n", "[line] serial_numbers: 5550005 is the number of [fax]" },
+        { ON1 "18002273425\n", "[line] serial_numbers: 18002273425 is a number the box answers itself" },
+    };
+    static const char *const fine[] = {
+        /* off: the list only has to be well formed */
+        "[line]\nserial_numbers = 5550001, 8002273425\n[line2]\nnumber = 5550001\n",
+        ON1 "none\n",
+        /* a pattern may cover anything, and the port's own number may be listed */
+        ON1 "_555XXXX, 5551234\nnumber = 5551234\n[line2]\nnumber = 5550001\n[services]\nservice = 5550002 - ppp Mine\nservice = _555XXXX - ppp Mine\n",
+        /* each port is a line of its own: both may have the same number listed */
+        ON1 "5550001\n[line2]\nserial_port = 8\nserial_numbers = 5550001\n",
+        /* and both ports may have the same number of their own */
+        ON1 "5550001\nnumber = 5550001\n[line2]\nnumber = 5550001\n",
+    };
+    static const struct { const char *dialed; int is, progress; } match[] = {
+        { "", CFG_SERNUM_NONE, 1 }, { "5", CFG_SERNUM_NONE, 1 }, { "5551", CFG_SERNUM_NONE, 1 },
+        { "5551234", CFG_SERNUM_EXACT, 2 }, { "55512345", CFG_SERNUM_NONE, 0 },
+        { "5552345", CFG_SERNUM_PATTERN, 2 }, { "5556345", CFG_SERNUM_NONE, 0 },
+        { "77", CFG_SERNUM_NONE, 1 }, { "771", CFG_SERNUM_PATTERN, 3 }, { "7712", CFG_SERNUM_PATTERN, 3 },
+        { "881", CFG_SERNUM_PATTERN, 3 }, { "8812", CFG_SERNUM_PATTERN, 2 }, { "88123", CFG_SERNUM_NONE, 0 },
+        { "15550123456", CFG_SERNUM_EXACT, 2 }, { "5550123456", CFG_SERNUM_EXACT, 2 },
+        { "8002273425", CFG_SERNUM_NONE, 0 }, { "9", CFG_SERNUM_NONE, 0 }, { "*5551234", CFG_SERNUM_NONE, 0 },
+    };
+    const char *src = "[line]\nserial_port = 7\nserial_numbers =  5551234 ,_555[2-5]XXX, _77.,, _88X,_88XX, 5550123456, _800XXXXXXX\n"
+                      "[line2]\nserial_numbers = _20.\n";
+    const char *back = "\nserial_numbers = 5551234, _555[2-5]XXX, _77., _88X, _88XX, 5550123456, _800XXXXXXX\n";
+    cfg_t c, d;
+    char err[CFG_ERR_MAX];
+    size_t i;
+    int m;
+    CHECK_EQ_I(cfg_parse(&c, "t", src, strlen(src), err, sizeof err), CFG_OK);
+    CHECK(cfg_write(&c, 1, text, sizeof text) > 0);
+    CHECK(strstr(text, back) != NULL);
+    CHECK_EQ_I(cfg_parse(&d, "t", text, strlen(text), err, sizeof err), CFG_OK);
+    CHECK(memcmp(&c, &d, sizeof c) == 0);
+    for (i = 0; i < sizeof match / sizeof *match; i++) {
+        m = -1;
+        CHECK_EQ_I(cfg_serial_number(&c, match[i].dialed, &m), match[i].is);
+        CHECK_EQ_I(m, match[i].progress);
+    }
+    /* port 2 has its list too, stored while its serial port is off, and without effect */
+    cfg_for_port(&c, 1, &d);
+    CHECK(strcmp(d.serial_numbers[0], "_20.") == 0 && !d.serial_numbers[1][0]);
+    CHECK_EQ_I(cfg_serial_listed(&c), 1); CHECK_EQ_I(cfg_serial_listed(&d), 0);
+    m = -1;
+    CHECK_EQ_I(cfg_serial_number(&d, "2012", &m), CFG_SERNUM_NONE); CHECK_EQ_I(m, 0);
+    d.serial_port = 8;
+    CHECK_EQ_I(cfg_serial_number(&d, "2012", &m), CFG_SERNUM_PATTERN); CHECK_EQ_I(m, 3);
+    /* an entry of the struct that no file could hold */
+    d = c; strcpy(d.serial_numbers[1], "12a"); CHECK_EQ_I(cfg_validate(&d, err, sizeof err), CFG_ERR);
+    d = c; d.serial_numbers[1][0] = 0; CHECK_EQ_I(cfg_validate(&d, err, sizeof err), CFG_ERR);
+    d = c; memset(d.serial_numbers[1], '5', sizeof d.serial_numbers[1]); CHECK_EQ_I(cfg_validate(&d, err, sizeof err), CFG_ERR);
+    CHECK_EQ_I(cfg_validate(&c, err, sizeof err), CFG_OK);
+    for (i = 0; i < sizeof wrong / sizeof wrong[0]; i++) {
+        CHECK_EQ_I(cfg_parse(&d, "t", wrong[i].text, strlen(wrong[i].text), err, sizeof err), CFG_ERR);
+        CHECK(strstr(err, wrong[i].what) != NULL);
+        if (!strstr(err, wrong[i].what)) printf("    %s\n", err);
+    }
+    for (i = 0; i < sizeof fine / sizeof *fine; i++) {
+        CHECK_EQ_I(cfg_parse(&d, "t", fine[i], strlen(fine[i]), err, sizeof err), CFG_OK);
+        if (err[0]) printf("    %s\n", err);
+    }
+#undef ON1
+#undef ADMIN
+}
+
 /* [radius]: the defaults, a whole section and its round trip, the secret
  * redacted, and each rule with its line */
 static void test_radius(void)
@@ -1824,14 +2012,63 @@ static void test_ppp_keys(void)
     }
 }
 
+/* [system] time_zone */
+static void test_time_zone(void)
+{
+    static char text[CFG_TEXT_MAX];
+    cfg_t c, d;
+    cfg_default(&c); CHECK_EQ_S(c.time_zone, "");
+    CHECK_EQ_I(parse(&c, "[system]\ntime_zone = \"CET-1CEST,M3.5.0,M10.5.0/3\"\n"), CFG_OK);
+    CHECK(cfg_write(&c, 1, text, sizeof text) > 0);
+    CHECK(strstr(text, "\ntime_zone = \"CET-1CEST,M3.5.0,M10.5.0/3\"\n") != NULL);
+    CHECK_EQ_I(parse(&d, text), CFG_OK); CHECK(memcmp(&c, &d, sizeof c) == 0);
+    CHECK_EQ_I(parse(&c, "[system]\ntime_zone = Europe/Berlin\n"), CFG_ERR);
+    CHECK_EQ_S(err, "t.conf:2: [system] time_zone: not a rule such as CET-1CEST,M3.5.0,M10.5.0/3");
+}
+
+/* [system] ntp and its servers */
+static void test_ntp(void)
+{
+    static const char all[] = "\nntp = servers\nntp_server1 = \"ntp.example.net\"\nntp_server2 = \"192.0.2.7\"\nntp_serve = on\n";
+    static char text[CFG_TEXT_MAX];
+    static const struct { const char *text, *what; } wrong[] = {
+        { "[system]\nntp = yes\n", "t.conf:2: [system] ntp: 'yes' is not one of: dhcp, servers, off" },
+        { "[system]\nntp_server1 = -p\n", "t.conf:2: [system] ntp_server1: invalid server name" },
+        { "[system]\nntp_server2 = \"a b\"\n", "t.conf:2: [system] ntp_server2: invalid server name" },
+        { "[system]\nntp_server2 = 192.0.2.300\n", "t.conf:2: [system] ntp_server2: invalid IPv4 address" },
+        { "[system]\nntp_server1 = a123456789012345678901234567890123456789012345678901234567890123\n", "t.conf:2: [system] ntp_server1: " },
+        { "[system]\nntp_serve = 2\n", "t.conf:2: [system] ntp_serve: " },
+    };
+    cfg_t c, d; size_t i;
+    cfg_default(&c); CHECK_EQ_I(c.ntp, CFG_NTP_DHCP); CHECK_EQ_S(c.ntp_server[0], "pool.ntp.org"); CHECK(!c.ntp_server[1][0] && !c.ntp_serve);
+    /* a file without the key has the preset server; one that the user emptied stays empty */
+    CHECK_EQ_I(parse(&c, "[system]\nupdate_check = off\n"), CFG_OK); CHECK_EQ_S(c.ntp_server[0], "pool.ntp.org");
+    c.ntp_server[0][0] = 0; CHECK(cfg_write(&c, 1, text, sizeof text) > 0);
+    CHECK_EQ_I(parse(&d, text), CFG_OK); CHECK(!d.ntp_server[0][0] && !d.ntp_server[1][0]);
+    for (i = 0; i < sizeof wrong / sizeof wrong[0]; i++) {
+        CHECK_EQ_I(parse(&c, wrong[i].text), CFG_ERR);
+        if (strncmp(err, wrong[i].what, strlen(wrong[i].what))) printf("    ntp %u: got \"%s\"\n", (unsigned)i, err);
+        CHECK(strncmp(err, wrong[i].what, strlen(wrong[i].what)) == 0);
+    }
+    snprintf(text, sizeof text, "[system]%s", all);
+    CHECK_EQ_I(parse(&c, text), CFG_OK); CHECK_EQ_I(c.ntp, CFG_NTP_SERVERS); CHECK_EQ_S(c.ntp_server[1], "192.0.2.7");
+    CHECK(cfg_write(&c, 1, text, sizeof text) > 0); CHECK(strstr(text, all) != NULL);
+    CHECK_EQ_I(parse(&d, text), CFG_OK); CHECK(memcmp(&c, &d, sizeof c) == 0);
+}
+
 int main(void)
 {
     test_ppp_keys(); test_links();
     test_defaults();
     test_diag();
     test_fax();
+    test_time_zone();
+    test_ntp();
     test_radius();
     test_dialout();
+    test_nets();
+    test_serial_port();
+    test_serial_numbers();
     test_exact_modes();
     test_v34_precoding();
     test_dc_servers();

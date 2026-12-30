@@ -124,6 +124,19 @@ service = internet
 # for service = saturn, off unless asked for: pair players through the
 # match server at saturn.dreampipe.net (makes the box a client of it)
 #saturn_matchmaking = off
+# a TCP port on the LAN where a computer has this phone port as its modem
+# (telnet with RFC 2217, no password, not encrypted), 0 = off; and the IPs
+# that may connect: up to 16 addresses or subnets such as
+# 192.168.1.20, 192.168.2.0/24, or none: any of the box's own network
+#serial_port = 0
+#serial_allow = none
+# the numbers, as the caller dials them, that the serial port answers: up to
+# 16 numbers or patterns such as 5551234, _555[2-5]XXX, _77. (X any digit, a
+# last dot one or more). Only these ring at the computer, and they ring
+# unanswered while none is connected; every other number is answered as
+# without a serial port. none: the port's number while a computer is
+# connected. No effect while serial_port is 0
+#serial_numbers = none
 
 [status]
 # lan (default) or off
@@ -142,6 +155,21 @@ level = info
 # if there is one, offer it on the Firmware page (one click to install). Off
 # means the box never contacts GitHub. Nothing is installed without a click.
 update_check = off
+# the time zone of the times on the pages, as a POSIX rule: the name, the
+# hours behind UTC (east of Greenwich is minus), and with summer time its
+# name and the days it begins and ends. Central Europe:
+#   time_zone = "CET-1CEST,M3.5.0,M10.5.0/3"
+# Empty (default): UTC
+time_zone = ""
+# Where the time comes from: dhcp (default) asks the time servers that DHCP
+# names, else the two below; servers asks the two below alone; off none.
+# With no server at all the clock is not set.
+ntp = dhcp
+# up to two time servers: names or IPv4 addresses, "" = none
+ntp_server1 = "pool.ntp.org"
+ntp_server2 = ""
+# on: also give the time to computers on the local network, once it is known
+ntp_serve = off
 
 [services]
 # Numbers that connect a caller straight to a service on the internet, on
