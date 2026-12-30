@@ -138,6 +138,21 @@ level = info
 # if there is one, offer it on the Firmware page (one click to install). Off
 # means the box never contacts GitHub. Nothing is installed without a click.
 update_check = off
+# the time zone of the times on the pages, as a POSIX rule: the name, the
+# hours behind UTC (east of Greenwich is minus), and with summer time its
+# name and the days it begins and ends. Central Europe:
+#   time_zone = "CET-1CEST,M3.5.0,M10.5.0/3"
+# Empty (default): UTC
+time_zone = ""
+# Where the time comes from: dhcp (default) asks the time servers that DHCP
+# names, else the two below; servers asks the two below alone; off none.
+# With no server at all the clock is not set.
+ntp = dhcp
+# up to two time servers: names or IPv4 addresses, "" = none
+ntp_server1 = "pool.ntp.org"
+ntp_server2 = ""
+# on: also give the time to computers on the local network, once it is known
+ntp_serve = off
 
 [services]
 # Numbers that connect a caller straight to a service on the internet, on

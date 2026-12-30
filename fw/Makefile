@@ -306,7 +306,7 @@ test-host: test-v90nv-host
 	tools/test_quiet.sh
 	tools/test_bbsfetch.sh
 	tools/test_fwupdate.sh
-	tools/test_ntpsync.sh
+	tools/test_udhcpc.sh
 	python3 tools/test_mkgsfw.py
 	python3 tools/test_release.py
 

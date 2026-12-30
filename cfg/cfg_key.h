@@ -37,6 +37,7 @@ enum {
     K_DIAG_FULL, K_DIAG_AUTO, K_DIAG_URL, K_DIAG_HDR, K_DIAG_TOKEN,     /* [diag] */
     K_FAX_NUMBER, K_FAX_ID, K_FAX_MAX, K_FAX_URL, K_FAX_USER, K_FAX_SECRET,
     K_FAX_DELETE, K_FAX_KEEP, K_FAX_PAGES,                      /* [fax] */
+    K_TIME_ZONE, K_NTP, K_NTP_SERVER1, K_NTP_SERVER2, K_NTP_SERVE,      /* [system] */
     /* never checked */
     K_UPDATE_CHECK, K_ARCHIVE, K_ENCRYPTION, K_ENCRYPTION2, K_COMPRESSION,
     K_ROWS,                                                     /* the rows of cfg_keys[] */

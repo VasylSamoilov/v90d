@@ -4,7 +4,7 @@
 #include "status.h"
 #include "report.h"
 #include "rating.h"
-#include "sbuf.h"
+#include "zone.h"
 #include "page.h"
 
 int page_fxo_tab;           /* page.h */
@@ -342,6 +342,8 @@ static int (*fax_kept)(uint32_t id);
 void status_faxes(int (*f)(uint32_t id)) { fax_kept = f; }
 static int (*ppp_kept)(int port, uint32_t number);
 void status_ppp_logs(int (*f)(int port, uint32_t number)) { ppp_kept = f; }
+static void (*time_item)(sbuf_t *b);
+void status_time(void (*f)(sbuf_t *b)) { time_item = f; }
 
 static int has_log(const st_call_t *c)
 {
@@ -382,7 +384,7 @@ static void rates_text(sbuf_t *b, const st_call_t *c)
 static void put_call(sbuf_t *b, const st_call_t *c, int port)
 {
     sb_puts(b, "<tr><td>");
-    if (c->start_time) sb_time(b, c->start_time, ' ', ""); else sb_putc(b, '-');
+    if (c->start_time) sb_local(b, c->start_time, ' ', 0); else sb_putc(b, '-');
     sb_puts(b, "</td><td>"); put_port(b, port);
     sb_puts(b, "</td><td title=\"Dialed: ");
     if (c->dialed[0]) sb_html(b, c->dialed, sizeof c->dialed, 0); else sb_putc(b, '-');
@@ -532,7 +534,9 @@ int status_render_calls(const status_t *const ports[STATUS_PORTS], char *buf, si
     page_top(&b, "calls", CALLS_HEAD, PAGE_TAB_CALLS, NULL);
     sb_puts(&b, "<div class=head><h1>Call Log</h1><a href=/diagnostics>Diagnostics settings</a></div>"
                 "<section id=\"calls\"><h2>Call History<small>Newest first</small></h2>\n<div class=x><table class=history>\n"
-                "<tr><th>Start (UTC)</th><th>Line</th><th>Mode</th><th>Length</th><th>Ended</th>"
+                "<tr><th>Start (");
+    sb_puts(&b, zone_word());
+    sb_puts(&b, ")</th><th>Line</th><th>Mode</th><th>Length</th><th>Ended</th>"
                 "<th>Start-up picture</th><th>Details</th></tr>\n");
     /* each port's calls are newest first already: take the newest head
      * (the lower port when two began in the same second) */
@@ -865,7 +869,7 @@ static void call_log_text(sbuf_t *b, const st_call_t *c, int port)
     if (port == STATUS_PORT_FXO) sb_puts(b, "Dial-out modem (FXO)");
     else { sb_puts(b, "Port "); sb_u64(b, (uint64_t)port); }
     sb_puts(b, ", call "); sb_u64(b, c->number);
-    if (c->start_time) { sb_puts(b, ", "); sb_time(b, c->start_time, ' ', " UTC"); }
+    if (c->start_time) { sb_puts(b, ", "); sb_local(b, c->start_time, ' ', 1); }
     sb_puts(b, "\nDialed: ");
     if (c->dialed[0]) {             /* digits from outside: printable ASCII only */
         for (i = 0; i < sizeof c->dialed && c->dialed[i]; i++)
@@ -1120,7 +1124,9 @@ static void recent(sbuf_t *b, const status_t *const *ports, const status_t *s)
     p[0] = ports ? ports[0] : s; p[1] = ports ? ports[1] : NULL;
     have[0] = kept(p[0]); have[1] = p[1] ? kept(p[1]) : 0;
     sb_puts(b, "<section><h2>Recent Calls<a href=\"/calls\">Full log</a></h2>\n<div class=x><table class=rates>\n"
-               "<tr><th>Time (UTC)</th><th>Line</th><th>Mode</th><th>Rx / Tx (bit/s)</th><th>Length</th><th>Ended</th></tr>\n");
+               "<tr><th>Time (");
+    sb_puts(b, zone_word());
+    sb_puts(b, ")</th><th>Line</th><th>Mode</th><th>Rx / Tx (bit/s)</th><th>Length</th><th>Ended</th></tr>\n");
     for (rows = 0; rows < RECENT_CALLS && (at[0] < have[0] || at[1] < have[1]); rows++) {
         const st_call_t *c;
         int k, log;
@@ -1325,6 +1331,7 @@ static int render(const status_t *s, const status_t *const *ports, int sel, char
     sb_u64(&b, s->uptime_s / 86400u); sb_puts(&b, (s->uptime_s / 86400u) == 1u ? " day, " : " days, ");
     put_hms(&b, s->uptime_s % 86400u, 1);
     h_close(&b);
+    if (time_item) { h_open(&b, "Time"); time_item(&b); h_close(&b); }
     /* the start-up recorder (srv/diagcap.h): on which lines, and what came
      * of sending the last recording */
     h_open(&b, page_full_recording ? "Full call recording" : "Start-up recording");

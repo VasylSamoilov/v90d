@@ -28,6 +28,7 @@ enum {
     F_DIAGURL, F_DIAGHDR, F_DIAGTOKEN, F_DIAGTOKCLR,   /* manual uploads */
     F_AUTO, F_FULL, F_DIAGFORM, F_REC2, F_DAILY, F_DAILYFORM, F_LNS, F_TUNNEL, F_TUNCLEAR, F_REALM,
     F_FAXNUM, F_FAXID, F_FAXMAX, F_FAXURL, F_FAXUSER, F_FAXSECRET, F_FAXDEL, F_FAXKEEP, F_FAXPAGES,    /* the Fax page */
+    F_ZONE, F_ZONERULE, F_NTP, F_NTPSRV1, F_NTPSRV2, F_NTPSERVE,       /* the System page: the time */
     F_OPT, F_OPT_LAST = F_OPT + CFG_OPT_COUNT - 1,     /* the Modem page: the further switches, CFG_OPT_* (names: cfg_opt_key) */
     F_COUNT,
     F_USER = 160, F_PASS = 200,     /* plus the row */
@@ -78,6 +79,8 @@ static const field_t fields[F_COUNT] = {
     FS("fax_number", "fax"), FS("fax_id", "fax"), FK("fax_speed", K_FAX_MAX),
     FS("fax_post_url", "fax"), FS("fax_post_user", "fax"), FS("fax_post_secret", "fax"),
     FK("fax_post_delete", K_FAX_DELETE), FK("fax_keep_hours", K_FAX_KEEP), FK("fax_max_pages", K_FAX_PAGES),
+    FS("time_zone", "system"), FS("time_rule", "system"),
+    FK("ntp", K_NTP), FS("ntp_server1", "system"), FS("ntp_server2", "system"), FK("ntp_serve", K_NTP_SERVE),
 };
 
 static const char *const t_tones[] = { "North America", "Europe" };
@@ -264,6 +267,77 @@ static void in_select(sbuf_t *b, const char *label, int f, int v, const char *co
                       const char *const *texts, int count)
 {
     in_select_note(b, label, f, v, names, texts, count, "");
+}
+
+/* the time zones offered: label, NUL, rule (zone.h), NUL; an empty label ends them */
+static const char zones[] =
+    "UTC\0" "\0"
+    "Hawaii\0" "HST10\0"
+    "Alaska\0" "AKST9AKDT,M3.2.0,M11.1.0\0"
+    "US Pacific (Los Angeles)\0" "PST8PDT,M3.2.0,M11.1.0\0"
+    "Arizona\0" "MST7\0"
+    "US Mountain (Denver)\0" "MST7MDT,M3.2.0,M11.1.0\0"
+    "Mexico City\0" "CST6\0"
+    "US Central (Chicago)\0" "CST6CDT,M3.2.0,M11.1.0\0"
+    "US Eastern (New York)\0" "EST5EDT,M3.2.0,M11.1.0\0"
+    "Atlantic (Halifax)\0" "AST4ADT,M3.2.0,M11.1.0\0"
+    "Newfoundland\0" "NST3:30NDT,M3.2.0,M11.1.0\0"
+    "Brazil (Sao Paulo)\0" "<-03>3\0"
+    "Azores\0" "<-01>1<+00>,M3.5.0/0,M10.5.0/1\0"
+    "United Kingdom (London)\0" "GMT0BST,M3.5.0/1,M10.5.0\0"
+    "Portugal (Lisbon)\0" "WET0WEST,M3.5.0/1,M10.5.0\0"
+    "Central Europe (Berlin, Paris, Warsaw)\0" "CET-1CEST,M3.5.0,M10.5.0/3\0"
+    "Eastern Europe (Kyiv, Athens, Helsinki)\0" "EET-2EEST,M3.5.0/3,M10.5.0/4\0"
+    "South Africa\0" "SAST-2\0"
+    "Turkey\0" "<+03>-3\0"
+    "East Africa (Nairobi)\0" "EAT-3\0"
+    "Gulf (Dubai)\0" "<+04>-4\0"
+    "Pakistan\0" "PKT-5\0"
+    "India\0" "IST-5:30\0"
+    "Bangladesh\0" "<+06>-6\0"
+    "Thailand, Vietnam\0" "<+07>-7\0"
+    "China\0" "CST-8\0"
+    "Singapore\0" "<+08>-8\0"
+    "Western Australia\0" "AWST-8\0"
+    "Japan\0" "JST-9\0"
+    "South Korea\0" "KST-9\0"
+    "South Australia\0" "ACST-9:30ACDT,M10.1.0,M4.1.0/3\0"
+    "Queensland\0" "AEST-10\0"
+    "Sydney, Melbourne\0" "AEST-10AEDT,M10.1.0,M4.1.0/3\0"
+    "New Zealand\0" "NZST-12NZDT,M9.5.0,M4.1.0/3\0";
+
+static void time_form(sbuf_t *b, const cfg_t *c)
+{
+    static const char *const t_ntp[] = { "From DHCP, else the servers below", "The servers below", "Off" };
+    const char *z, *rule;
+    int listed = 0, i;
+    sb_puts(b, "<section><h2>Time</h2>\n<table>\n");
+    row_open(b, "Time zone");
+    sb_puts(b, "<select name=\"time_zone\">");
+    for (z = zones; *z; z = rule + strlen(rule) + 1) {
+        int is;
+        rule = z + strlen(z) + 1;
+        is = !strcmp(rule, c->time_zone);
+        listed |= is;
+        sb_puts(b, "<option value=\""); sb_html(b, rule, ZONE_MAX, 0);
+        sb_puts(b, is ? "\" selected>" : "\">"); sb_puts(b, z); sb_puts(b, "</option>");
+    }
+    sb_puts(b, listed ? "<option value=\"other\">" : "<option value=\"other\" selected>");
+    sb_puts(b, "Other: the rule below</option></select>");
+    row_close(b, "");
+    row_open(b, "Rule");
+    in_open(b, "text", "time_rule", -1, 30, ZONE_MAX);
+    sb_puts(b, " value=\""); if (!listed) sb_html(b, c->time_zone, sizeof c->time_zone, 0); sb_puts(b, "\">");
+    row_close(b, "only for Other, such as CET-1CEST,M3.5.0,M10.5.0/3");
+    in_select(b, "Network time", F_NTP, c->ntp, cfg_n_ntp, t_ntp, 3);
+    for (i = 0; i < 2; i++) {
+        row_open(b, i ? "Second time server" : "Time server");
+        in_open(b, "text", fields[F_NTPSRV1 + i].name, -1, 28, CFG_SVC_HOST_MAX);
+        sb_puts(b, " value=\""); sb_html(b, c->ntp_server[i], sizeof c->ntp_server[i], 0); sb_puts(b, "\">");
+        row_close(b, "host name or IPv4 address");
+    }
+    in_select(b, "Give the time to the local network", F_NTPSERVE, c->ntp_serve, cfg_n_onoff, t_mnp, 2);
+    sb_puts(b, "</table></section>\n");
 }
 
 /* the further switches on the Modem page: on / off selects, a section of
@@ -648,7 +722,9 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
                    "<p><b>Service</b><br>Raw TCP and Telnet need a host and port. L2TP uses your LNS. RADIUS checks the number before answering.</p>"
                    "<p><b>Terminal menu</b><br>Leave this off for PPP clients that wait for a prompt.</p>";
             break;
-        case SETTINGS_SYSTEM: help = "<p><b>General</b><br>Manage the administrator login for this box.</p>"; break;
+        case SETTINGS_SYSTEM: help = "<p><b>Time zone</b><br>For the times on the pages. Summer time is part of it.</p>"
+                   "<p><b>Network time</b><br>If DHCP names no time server, those entered here are asked. With none at all the clock is not set.</p>"
+                   "<p><b>Login</b><br>The administrator's password.</p>"; break;
         case SETTINGS_CONSOLES: help = "<p><b>Consoles</b><br>Select the game console and configure its online service.</p>"; break;
         default: help = "<p>Connect a computer on your network to the dial-out modem.</p>"; break;
         }
@@ -950,6 +1026,7 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
     }
     if (ON(SETTINGS_SYSTEM)) {
     if (page) sb_puts(&b, "<div data-pane=general>");
+    time_form(&b, c);
     sb_puts(&b, "<section><h2>Login</h2>\n<table>\n");
     row_open(&b, "Admin password");
     in_password(&b, fields[F_ADMINPW].name, -1);
@@ -1146,6 +1223,7 @@ typedef struct {
     char        wtv_addr[VAL_MAX + 1];      /* the WebTV server's address as posted (F_WTVADDR) */
     int         invalid;
     int         port2;                      /* the line and modem fields are port 2's */
+    int         own_zone;                   /* the zone list says Other: the rule field counts */
     int         add;                        /* the Add button: a new empty row after saving */
     int         bad;                        /* not a form of ours after all */
     char        msg[SETTINGS_MSG_MAX];
@@ -1174,6 +1252,17 @@ static const char *key_of(const form_t *f, int fi)
     /* and the upload's, in [diag] */
     if (fi == F_DIAGURL || fi == F_DIAGHDR || fi == F_DIAGTOKEN) return fields[fi].name + 5;
     return fname(fi);
+}
+
+/* a value without the blanks at its ends, into out[VAL_MAX + 1] */
+static const char *trimmed(const char *v, char out[VAL_MAX + 1])
+{
+    size_t n;
+    while (*v == ' ') v++;
+    n = strlen(v);
+    while (n && v[n - 1] == ' ') n--;
+    memcpy(out, v, n); out[n] = '\0';
+    return out;
 }
 
 /* note the first thing that is wrong with a value */
@@ -1405,6 +1494,29 @@ static void set_field(form_t *f, int fi, const char *v, size_t len)
         memcpy(to, v, len);
         break;
     }
+    case F_NTPSRV1:
+    case F_NTPSRV2: {
+        char *to = c->ntp_server[fi - F_NTPSRV1];
+        while (len && *v == ' ') { v++; len--; }
+        while (len && v[len - 1] == ' ') len--;
+        if (len > CFG_SVC_HOST_MAX) { fail(f, "[system] %s: longer than %d characters", fields[fi].name, CFG_SVC_HOST_MAX); break; }
+        memset(to, 0, CFG_SVC_HOST_MAX + 1);
+        memcpy(to, v, len);
+        break;
+    }
+    case F_ZONE:
+        f->own_zone = !strcmp(v, "other");
+        if (f->own_zone) break;
+        /* fall through */
+    case F_ZONERULE: {
+        char t[VAL_MAX + 1];
+        const char *w = len <= VAL_MAX ? trimmed(v, t) : "-";
+        if (fi == F_ZONERULE && !f->own_zone) break;
+        if (!zone_ok(w)) { fail(f, "[system] time_zone: not a rule such as CET-1CEST,M3.5.0,M10.5.0/3"); break; }
+        memset(c->time_zone, 0, sizeof c->time_zone);
+        strcpy(c->time_zone, w);
+        break;
+    }
     case F_DCHOST:
         if (len >= sizeof c->dc.host) { fail(f, "[%s] dreamcast_host: server name too long", sec_of(f, fi)); break; }
         memset(c->dc.host, 0, sizeof c->dc.host);
@@ -1518,17 +1630,6 @@ static void build_users(form_t *f, const cfg_t *cur)
         else if (used[i]) c->users[n++] = row[i];
     }
     c->n_users = f->invalid ? last + 1 : n;
-}
-
-/* a value without the blanks at its ends, into out[VAL_MAX + 1] */
-static const char *trimmed(const char *v, char out[VAL_MAX + 1])
-{
-    size_t n;
-    while (*v == ' ') v++;
-    n = strlen(v);
-    while (n && v[n - 1] == ' ') n--;
-    memcpy(out, v, n); out[n] = '\0';
-    return out;
 }
 
 /* the service table of the candidate, when any service field was posted */

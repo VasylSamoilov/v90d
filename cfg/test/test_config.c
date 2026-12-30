@@ -817,6 +817,8 @@ static void worst(cfg_t *c)
     memset(c->fax_post_url, 'u', CFG_DIAG_URL_MAX); memcpy(c->fax_post_url, "ftp://", 6); c->fax_post_url[30] = '/';
     memset(c->fax_post_user, '"', CFG_SECRET_MAX); memset(c->fax_post_secret, '"', CFG_SECRET_MAX);
     c->fax_post_delete = 1; c->fax_keep = 8760; c->fax_pages = 99;
+    strcpy(c->time_zone, "<+0530>-05:30:00<+0630>-06:30:00,M10.5.0,M3.5.0");
+    c->ntp = CFG_NTP_SERVERS; c->ntp_serve = 1; memset(c->ntp_server[0], 'n', CFG_SVC_HOST_MAX); memset(c->ntp_server[1], 'm', CFG_SVC_HOST_MAX);
     for (i = 0; i < CFG_PROFILES; i++) {
         memset(c->profiles[i].name, 'a'+i, 20);
         c->profiles[i].mods = 60; c->profiles[i].rings = 10;
@@ -1795,12 +1797,58 @@ static void test_ppp_keys(void)
     }
 }
 
+/* [system] time_zone */
+static void test_time_zone(void)
+{
+    static char text[CFG_TEXT_MAX];
+    cfg_t c, d;
+    cfg_default(&c); CHECK_EQ_S(c.time_zone, "");
+    CHECK_EQ_I(parse(&c, "[system]\ntime_zone = \"CET-1CEST,M3.5.0,M10.5.0/3\"\n"), CFG_OK);
+    CHECK(cfg_write(&c, 1, text, sizeof text) > 0);
+    CHECK(strstr(text, "\ntime_zone = \"CET-1CEST,M3.5.0,M10.5.0/3\"\n") != NULL);
+    CHECK_EQ_I(parse(&d, text), CFG_OK); CHECK(memcmp(&c, &d, sizeof c) == 0);
+    CHECK_EQ_I(parse(&c, "[system]\ntime_zone = Europe/Berlin\n"), CFG_ERR);
+    CHECK_EQ_S(err, "t.conf:2: [system] time_zone: not a rule such as CET-1CEST,M3.5.0,M10.5.0/3");
+}
+
+/* [system] ntp and its servers */
+static void test_ntp(void)
+{
+    static const char all[] = "\nntp = servers\nntp_server1 = \"ntp.example.net\"\nntp_server2 = \"192.0.2.7\"\nntp_serve = on\n";
+    static char text[CFG_TEXT_MAX];
+    static const struct { const char *text, *what; } wrong[] = {
+        { "[system]\nntp = yes\n", "t.conf:2: [system] ntp: 'yes' is not one of: dhcp, servers, off" },
+        { "[system]\nntp_server1 = -p\n", "t.conf:2: [system] ntp_server1: invalid server name" },
+        { "[system]\nntp_server2 = \"a b\"\n", "t.conf:2: [system] ntp_server2: invalid server name" },
+        { "[system]\nntp_server2 = 192.0.2.300\n", "t.conf:2: [system] ntp_server2: invalid IPv4 address" },
+        { "[system]\nntp_server1 = a123456789012345678901234567890123456789012345678901234567890123\n", "t.conf:2: [system] ntp_server1: " },
+        { "[system]\nntp_serve = 2\n", "t.conf:2: [system] ntp_serve: " },
+    };
+    cfg_t c, d; size_t i;
+    cfg_default(&c); CHECK_EQ_I(c.ntp, CFG_NTP_DHCP); CHECK_EQ_S(c.ntp_server[0], "pool.ntp.org"); CHECK(!c.ntp_server[1][0] && !c.ntp_serve);
+    /* a file without the key has the preset server; one that the user emptied stays empty */
+    CHECK_EQ_I(parse(&c, "[system]\nupdate_check = off\n"), CFG_OK); CHECK_EQ_S(c.ntp_server[0], "pool.ntp.org");
+    c.ntp_server[0][0] = 0; CHECK(cfg_write(&c, 1, text, sizeof text) > 0);
+    CHECK_EQ_I(parse(&d, text), CFG_OK); CHECK(!d.ntp_server[0][0] && !d.ntp_server[1][0]);
+    for (i = 0; i < sizeof wrong / sizeof wrong[0]; i++) {
+        CHECK_EQ_I(parse(&c, wrong[i].text), CFG_ERR);
+        if (strncmp(err, wrong[i].what, strlen(wrong[i].what))) printf("    ntp %u: got \"%s\"\n", (unsigned)i, err);
+        CHECK(strncmp(err, wrong[i].what, strlen(wrong[i].what)) == 0);
+    }
+    snprintf(text, sizeof text, "[system]%s", all);
+    CHECK_EQ_I(parse(&c, text), CFG_OK); CHECK_EQ_I(c.ntp, CFG_NTP_SERVERS); CHECK_EQ_S(c.ntp_server[1], "192.0.2.7");
+    CHECK(cfg_write(&c, 1, text, sizeof text) > 0); CHECK(strstr(text, all) != NULL);
+    CHECK_EQ_I(parse(&d, text), CFG_OK); CHECK(memcmp(&c, &d, sizeof c) == 0);
+}
+
 int main(void)
 {
     test_ppp_keys();
     test_defaults();
     test_diag();
     test_fax();
+    test_time_zone();
+    test_ntp();
     test_radius();
     test_dialout();
     test_exact_modes();

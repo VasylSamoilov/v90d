@@ -451,6 +451,9 @@ void status_model(const char *model);
 void status_faxes(int (*kept)(uint32_t id));
 /* the same for the PPP log of call `number` of port 1 or 2 (/ppp/log) */
 void status_ppp_logs(int (*kept)(int port, uint32_t number));
+/* writes the value of the System table's row "Time" (HTML); NULL, the
+ * default: no such row */
+void status_time(void (*item)(sbuf_t *b));
 /* The page of the last calls: the newest STATUS_HISTORY finished calls of
  * both ports in one table, newest first (by the time they began; port 1
  * first when two began in the same second), each with the port it came in
