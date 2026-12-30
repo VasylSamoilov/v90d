@@ -333,19 +333,26 @@ static void attr_is(const char *dir, const char *name, const char *want)
 static void test_volts(void)
 {
     static const char *const name[] = { "ring", "ring2", "standby", "standby2" };
-    char dir[] = "/tmp/v90volts.XXXXXX", path[200]; const char *was = line_driver_dir; int i;
+    char dir[] = "/tmp/v90volts.XXXXXX", path[200]; const char *was = line_driver_dir; int i, fd[2]; line_t l;
+    memset(&l, 0, sizeof l);
     CHECK(mkdtemp(dir) != NULL); line_driver_dir = dir;
-    CHECK_EQ_I(line_set_ring(0, 20), ENOENT); /* no device */
+    CHECK_EQ_I(line_set_ring(&l, 0, 20), ENOENT); /* no device */
     snprintf(path, sizeof path, "%s/5f00000.line", dir); CHECK_EQ_I(mkdir(path, 0700), 0);
-    CHECK_EQ_I(line_set_ring(0, 25), ENOENT); /* a driver without the attribute */
+    CHECK_EQ_I(line_set_ring(&l, 0, 25), ENOENT); /* a driver without the attribute */
     for (i = 0; i < 4; i++) { FILE *f; snprintf(path, sizeof path, "%s/5f00000.line/%s", dir, name[i]); f = fopen(path, "w"); CHECK(f != NULL); if (f) fclose(f); }
-    CHECK_EQ_I(line_set_ring(0, 20), 0); CHECK_EQ_I(line_set_ring(1, 25), 0);
-    CHECK_EQ_I(line_set_standby_v(0, 48), 0); CHECK_EQ_I(line_set_standby_v(1, 30), 0);
+    CHECK_EQ_I(line_set_ring(&l, 0, 20), 0); CHECK_EQ_I(line_set_ring(&l, 1, 25), 0);
+    CHECK_EQ_I(line_set_standby_v(&l, 0, 48), 0); CHECK_EQ_I(line_set_standby_v(&l, 1, 30), 0);
     attr_is(dir, "ring", "20\n"); attr_is(dir, "ring2", "25\n"); attr_is(dir, "standby", "48\n"); attr_is(dir, "standby2", "30\n");
     for (i = 0; i < 4; i++) { snprintf(path, sizeof path, "%s/5f00000.line/%s", dir, name[i]); CHECK_EQ_I(unlink(path), 0); }
     snprintf(path, sizeof path, "%s/5f00000.line", dir); CHECK_EQ_I(rmdir(path), 0); CHECK_EQ_I(rmdir(dir), 0);
-    line_driver_dir = "/nonexistent"; CHECK_EQ_I(line_set_standby_v(0, 48), ENOENT);
+    line_driver_dir = "/nonexistent"; CHECK_EQ_I(line_set_standby_v(&l, 0, 48), ENOENT);
     line_driver_dir = was;
+    /* a line helper is told over its line, and answers with its blocks */
+    CHECK_EQ_I(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, fd), 0); l.fd = fd[0]; l.dev = l.helper = 1;
+    CHECK_EQ_I(line_set_ring(&l, 0, 25), EINPROGRESS); CHECK_EQ_I(line_set_standby_v(&l, 0, 40), 0);
+    CHECK_EQ_I(recv(fd[1], path, sizeof path, MSG_DONTWAIT), 2); CHECK(path[0] == 'M' && path[1] == 25);
+    CHECK_EQ_I(recv(fd[1], path, sizeof path, MSG_DONTWAIT), 2); CHECK(path[0] == 'V' && path[1] == 40);
+    close(fd[0]); close(fd[1]);
 }
 
 /* what the settings put into the caller ID */

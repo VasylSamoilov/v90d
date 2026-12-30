@@ -32,7 +32,7 @@ int line_open(line_t *l, const char *spec)
         if (fd < 0) return -1;
         memset(&sa, 0, sizeof sa); sa.sun_family = AF_UNIX; strcpy(sa.sun_path, path);
         if (connect(fd, (struct sockaddr *)&sa, sizeof sa) < 0) { err = errno; close(fd); errno = err; return -1; }
-        l->fd = fd; l->dev = seq;
+        l->fd = fd; l->dev = l->helper = seq;
         /* tests: a helper that plays the line driver whole */
         l->sleeps = seq && getenv("V90D_LINE_SLEEPS") != NULL;
         return 0;
@@ -163,8 +163,20 @@ static int set_attr(const char *name, int port, int v)
     if (fd >= 0) { r = write(fd, text, (size_t)n) == n ? 0 : errno; close(fd); }
     return r;
 }
-int line_set_ring(int port, int hz) { return set_attr("ring", port, hz); }
-int line_set_standby_v(int port, int volts) { return set_attr("standby", port, volts); }
+int line_set_ring(line_t *l, int port, int hz)
+{
+    const uint8_t c[2] = { 'M', (uint8_t)hz };
+    const int r = set_attr("ring", port, hz);
+    if (r != ENOENT || !l->helper) return r;
+    return write(l->fd, c, 2) == 2 ? EINPROGRESS : errno;
+}
+int line_set_standby_v(line_t *l, int port, int volts)
+{
+    const uint8_t c[2] = { 'V', (uint8_t)volts };
+    const int r = set_attr("standby", port, volts);
+    if (r != ENOENT || !l->helper) return r;
+    return write(l->fd, c, 2) == 2 ? 0 : errno;
+}
 
 int line_sleep(line_t *l)
 {

@@ -16,6 +16,10 @@
  *            line helper of boxes whose telephony driver is not ours
  *            serves it (fw/obi/obiline, the OBi200). With -L seq the
  *            daemon also sends '1' or '0' when the phone light changes.
+ *            'M' and an octet with 20 or 25 let the port ring at that many
+ *            Hz and forget a fault; 'V' and an octet with the volts are the
+ *            voltage on hook. (dev: has attributes for these two.) A helper
+ *            that does not ring ignores them.
  *
  *   dev:PATH   the same over a character device: the SLIC driver of the box
  *            (fw/drv). One read gives the 81 octets of the next block and
@@ -53,6 +57,7 @@ typedef struct {
     uint8_t on;                 /* what line_ring has turned on */
     int tail;
     int sleeps;                 /* knows line_sleep */
+    int helper;                 /* seq: takes 'M' and 'V' */
 } line_t;
 
 /* 0, or -1 with errno; spec as above */
@@ -88,10 +93,12 @@ int16_t line_lin_sample(int16_t codec);
 /* Told to the line driver of the box for port (0, 1): that the port may ring
  * at hz, 20 or 25 (attribute ring or ring2), which also forgets a fault, and
  * the voltage on hook (standby or standby2). Returns at once: the driver's
- * thread does the work. 0, or errno: of the first EOPNOTSUPP for a line chip
- * that this driver does not ring with at hz, ENOENT without such a driver. */
-int  line_set_ring(int port, int hz);
-int  line_set_standby_v(int port, int volts);
+ * thread does the work. Without such a driver a line helper is told over l.
+ * 0, or errno: of the first EOPNOTSUPP for a line chip that this driver does
+ * not ring with at hz, and EINPROGRESS when a helper was told, which answers
+ * with LINE_CAN_RING in its blocks; ENOENT without either. */
+int  line_set_ring(line_t *l, int port, int hz);
+int  line_set_standby_v(line_t *l, int port, int volts);
 extern const char *line_driver_dir;     /* for tests: the directory of the driver in /sys */
 /* Which G.711 law the codewords are in (0 mu-law, 1 A-law). The box's driver
  * has to know to set its codec; it is told in one octet, 'u' or 'a', a write

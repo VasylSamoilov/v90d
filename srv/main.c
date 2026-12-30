@@ -1577,7 +1577,7 @@ static void ring_pages(void)
     for (p = 0; p < n_ports; p++) {
         ring |= !ring_err[p] || (line[p].state & LINE_CAN_RING);
         standby |= !standby_err[p];
-        hz |= !ring_err[p];
+        hz |= !ring_err[p] || (ring_err[p] == EINPROGRESS && (line[p].state & LINE_CAN_RING));
     }
     settings_set_ringing(ring, standby, hz);
 }
@@ -1588,12 +1588,13 @@ static void line_volts(int p)
 {
     const int standby = S[p].cfg.standby_voltage, hz = S[p].cfg.ring_25hz ? 25 : 20;
     const int news = standby != standby_v[p] || hz != ring_hz[p];
-    const int r = line_set_ring(p, hz), s = line_set_standby_v(p, standby);
+    const int r = line_set_ring(&line[p], p, hz), s = line_set_standby_v(&line[p], p, standby);
     volts_told[p] = 1; standby_v[p] = standby; ring_hz[p] = hz;
     ring_err[p] = r; standby_err[p] = s; ring_pages();
     if (!news || (r == ENOENT && s == ENOENT)) return;
     if (s) logf_(CFG_LOG_WARN, "port %d: standby voltage: %s", p + 1, strerror(s));
     if (r == EOPNOTSUPP) logf_(CFG_LOG_INFO, "port %d: does not ring: its line chip is not one the driver rings with", p + 1);
+    else if (r == EINPROGRESS) logf_(CFG_LOG_INFO, "port %d: ring frequency %d Hz, standby voltage %d V", p + 1, hz, standby);
     else if (r) logf_(CFG_LOG_WARN, "port %d: ringing: %s", p + 1, strerror(r));
     else logf_(CFG_LOG_INFO, "port %d: can ring at %d Hz, standby voltage %d V", p + 1, hz, standby);
 }
