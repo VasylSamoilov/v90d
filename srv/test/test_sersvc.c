@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
+#include <sys/wait.h>
 
 /* a filter on a TCP socket takes CAP_NET_ADMIN on newer kernels. Without it
  * the filter is left out: comhost_allows alone decides then */
@@ -191,17 +192,32 @@ static int filter_works(void)
     close(fd);
     return r == 0;
 }
-/* where this user may set no filter, a user and network namespace of its own */
-static void private_net(void)
+/* a user and network namespace of its own, with its loopback up */
+static int own_net(void)
 {
     struct ifreq r;
-    int fd;
-    if ((may_filter = filter_works()) || unshare(CLONE_NEWUSER | CLONE_NEWNET) < 0) return;
+    int fd, ok;
+    if (unshare(CLONE_NEWUSER | CLONE_NEWNET) < 0) return 0;
     memset(&r, 0, sizeof r);
     strcpy(r.ifr_name, "lo"); r.ifr_flags = IFF_UP;
     fd = socket(AF_INET, SOCK_DGRAM, 0);
-    CHECK(ioctl(fd, SIOCSIFFLAGS, &r) == 0);
+    ok = ioctl(fd, SIOCSIFFLAGS, &r) == 0;
     close(fd);
+    return ok;
+}
+/* Where this user may set no filter: in a namespace of its own it may. Some
+ * systems (Ubuntu with AppArmor) let it make one and then give it no rights
+ * there, not even to a loopback, and there is no way back out: a child
+ * tries first. */
+static void private_net(void)
+{
+    int st = 1;
+    pid_t pid;
+    if ((may_filter = filter_works())) return;
+    fflush(stdout);
+    if ((pid = fork()) == 0) _exit(!own_net());
+    if (pid < 0 || waitpid(pid, &st, 0) != pid || st) { printf("  no filter on a socket here: without it\n"); return; }
+    CHECK(own_net());
     may_filter = filter_works();
 }
 /* a computer whose SYN gets neither an answer nor a reset */
