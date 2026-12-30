@@ -1168,28 +1168,30 @@ static void read_model(void)
 }
 
 /* One tick per 10 ms audio block on this port. Wait for error control
- * (or its fallback), independent of the service or PPP login. */
-static int phone_light(const srv_t *s, int offhook, unsigned *phase)
+ * (or its fallback), independent of the service or PPP login. What the light
+ * shows is also put in the port's status, for the panel on the pages. */
+static int phone_light(srv_t *s, int offhook, unsigned *phase)
 {
     if (!offhook || (s->tel.state != TEL_DIALTONE && s->tel.state != TEL_DIALING &&
                      s->tel.state != TEL_CONNECTING && s->tel.state != TEL_ANSWERED)) {
-        *phase = 0;
+        *phase = 0; s->status.lamp = ST_LAMP_OFF;
         return 0;
     }
     if (s->tel.state == TEL_ANSWERED && s->fax_call && s->fax && s->fax->st.bitrate) {
-        *phase = 0;
+        *phase = 0; s->status.lamp = ST_LAMP_ON;
         return 1;
     }
     if (s->tel.state == TEL_ANSWERED && s->in_call) {
         if (dce_now(&s->dce)->state == DCE_ONLINE && !dce_now(&s->dce)->retraining) {
-            *phase = 0;
+            *phase = 0; s->status.lamp = ST_LAMP_ON;
             return 1;
         }
         if (dce_now(&s->dce)->state == DCE_CLOSING || dce_now(&s->dce)->state == DCE_ENDED) {
-            *phase = 0;
+            *phase = 0; s->status.lamp = ST_LAMP_OFF;
             return 0;
         }
     }
+    s->status.lamp = ST_LAMP_BLINK;
     int on = *phase < 25;
     if (++*phase == 50) *phase = 0;
     return on;
@@ -1311,6 +1313,7 @@ static void addr_poll(uint32_t now)
         for (i = 0; i < 16 && recv(addr_fd, m, sizeof m, 0) > 0; i++) { }
     }
     a = if_address(lan_if);
+    status_network(a != 0);
     radsvc_set_nas(a);
     sersvc_address();
     ntpsvc_address(a, lan_if);
@@ -1952,6 +1955,7 @@ int main(int argc, char **argv)
                 woken(p);
             }
             if (callsvc_line(p, !!(line[p].state & LINE_CAN_RING), !!(line[p].state & LINE_FAULT))) { ring_pages(); loop_changed = 1; }
+            S[p].status.fault = !!(line[p].state & LINE_FAULT);
             if (is_lin != blk_lin[p]) {
                 blk_lin[p] = is_lin;
                 srv_set_rx_linear(&S[p], is_lin);      /* from the next call on */
@@ -1987,9 +1991,9 @@ int main(int argc, char **argv)
                 if (!offhook && cap_n && access(cap_path, F_OK) != 0) cap_n = 0;   /* file taken away: record the next call */
             }
             if (line_write(&line[p], tx) < 0) { logf_(CFG_LOG_ERROR, "line: %s", strerror(errno)); stop = 1; break; }
-            if (led_fd[p] >= 0 || led_socket[p]) {
+            {
                 int on = phone_light(&S[p], offhook, &led_phase[p]);
-                if (on != led_on[p]) {
+                if (on != led_on[p] && (led_fd[p] >= 0 || led_socket[p])) {
                     const char *value = on ? "1\n" : "0\n";
                     /* Audio goes first. Retry a busy socket on the next block. */
                     if (led_socket[p]) {

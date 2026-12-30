@@ -2016,7 +2016,61 @@ static void test_call_source(void)
     b.line = ST_LINE_TRAINING;
     CHECK(status_render_ports(two, 0, html, sizeof html) > 0);
     CHECK(has(html, "Training, 202 from serial port, line 1</td>"));
+    CHECK(has(html, "aria-label=\"PH 1: On hook\"><i></i>PH 1<"));
     status_side(NULL, NULL);
+}
+
+/* The front panel on every page: each port's lamp in every state of its
+ * line, on a box with one port and on one with two. */
+static void test_panel(void)
+{
+    static const struct { st_line_t line; int lamp; const char *cls, *words; } v[] = {
+        { ST_LINE_IDLE, ST_LAMP_OFF, "", "On hook" }, { ST_LINE_RUNG, ST_LAMP_OFF, " class=use", "Ringing" },
+        { ST_LINE_DIALTONE, ST_LAMP_BLINK, " class=\"on blink\"", "Dial tone" }, { ST_LINE_DIALLING, ST_LAMP_BLINK, " class=\"on blink\"", "Dialling" },
+        { ST_LINE_RINGING, ST_LAMP_BLINK, " class=\"on blink\"", "Calling" }, { ST_LINE_TRAINING, ST_LAMP_BLINK, " class=\"on blink\"", "Training" },
+        { ST_LINE_CONNECTED, ST_LAMP_ON, " class=on", "Connected" }, { ST_LINE_CONNECTED, ST_LAMP_BLINK, " class=\"on blink\"", "Connected" },
+        { ST_LINE_JOINED, ST_LAMP_BLINK, " class=\"on blink\"", "Joined to the other line" }, { ST_LINE_HANGUP, ST_LAMP_OFF, " class=use", "Hanging up" },
+        { ST_LINE_BUSY, ST_LAMP_OFF, " class=use", "Busy tone" }, { ST_LINE_WRONG, ST_LAMP_OFF, " class=use", "Wrong number" },
+        { ST_LINE_NO_NUMBER, ST_LAMP_OFF, " class=use", "No number dialled" }
+    };
+    status_t a, b;
+    const status_t *const two[2] = { &a, &b };
+    char want[200], row[64];
+    size_t i;
+    int port;
+    status_init(&a); status_init(&b);
+    for (i = 0; i < sizeof v / sizeof v[0]; i++) {
+        snprintf(row, sizeof row, "%s</td>", v[i].words);
+        for (port = 0; port < 3; port++) {      /* 2: the only port */
+            status_t *s = port == 1 ? &b : &a;
+            const char *name = port == 2 ? "PHONE" : port ? "PH 2" : "PH 1";
+            status_init(&a); status_init(&b); s->line = v[i].line; s->lamp = v[i].lamp;
+            status_side(&a, port == 2 ? NULL : &b);
+            CHECK((port == 2 ? status_render_html(&a, html, sizeof html) : status_render_ports(two, 0, html, sizeof html)) > 0);
+            snprintf(want, sizeof want, "<span role=img title=\"%s: %s\" aria-label=\"%s: %s\"><i%s></i>%s</span>",
+                     name, v[i].words, name, v[i].words, v[i].cls, name);
+            CHECK(has(html, want)); CHECK(has(html, row));
+            CHECK_EQ_I(count_of(html, ">PH 1<") + count_of(html, ">PH 2<"), port == 2 ? 0 : 2);
+            if (port < 2) CHECK(has(html, port ? "<i></i>PH 1<" : "<i></i>PH 2<"));
+        }
+    }
+    /* a fault, in the table and at a glance too, until the line is in use */
+    status_init(&a); status_init(&b); b.fault = 1; status_side(&a, &b);
+    CHECK(status_render_ports(two, 0, html, sizeof html) > 0);
+    CHECK(has(html, "aria-label=\"PH 2: Line fault\"><i class=bad></i>PH 2<") && has(html, "aria-label=\"PH 1: On hook\""));
+    CHECK(has(html, "<td>Line fault</td>") && has(html, "<span>Line 2</span><span>Line fault</span>"));
+    b.line = ST_LINE_DIALTONE; b.lamp = ST_LAMP_BLINK;
+    CHECK(status_render_ports(two, 0, html, sizeof html) > 0);
+    CHECK(has(html, "aria-label=\"PH 2: Dial tone\"") && !has(html, "Line fault"));
+    /* the WAN lamp: only on a model with two network ports */
+    status_model("HT802"); status_network(1);
+    CHECK(status_render_ports(two, 0, html, sizeof html) > 0 && has(html, ">LAN<") && !has(html, ">WAN<"));
+    status_model("HT812");
+    CHECK(status_render_ports(two, 0, html, sizeof html) > 0);
+    CHECK(has(html, "aria-label=\"LAN: On\"><i class=on></i>LAN<") && has(html, "aria-label=\"WAN: Has an IP address\"><i class=on></i>WAN<"));
+    status_network(0);
+    CHECK(status_render_ports(two, 0, html, sizeof html) > 0 && has(html, "aria-label=\"WAN: No IP address\"><i></i>WAN<"));
+    status_model(NULL); status_side(NULL, NULL);
 }
 
 /* Status > Lines: the Hang up button of a line whose call can be ended
@@ -2138,6 +2192,7 @@ int main(void)
 {
     test_multilink();
     test_call_source();
+    test_panel();
     test_hang_up();
     test_encryption_end();
     test_startup_rec();

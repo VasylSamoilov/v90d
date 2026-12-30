@@ -410,11 +410,16 @@ typedef struct {
     char      from[STATUS_DIALED_MAX + 1];      /* the number of the source, "" = none */
 } st_dial_t;
 
+/* the box's own light of a port; BLINK is twice a second */
+enum { ST_LAMP_OFF = 0, ST_LAMP_BLINK, ST_LAMP_ON };
+
 /* IPv4 addresses in host byte order, 0 = none. */
 struct status {
     uint32_t  uptime_s;
     /* line and modem */
     st_line_t line;
+    int       lamp;             /* ST_LAMP_* */
+    int       fault;            /* the line's driver reports a fault now */
     /* the call on the line can be ended from the web page now (srv.h,
      * srv_can_hangup): not yet answered, or answered with its modem
      * running and not already ending. It is the call status_add_call will
@@ -512,6 +517,9 @@ void status_side(const status_t *port1, const status_t *port2);
 /* the model the header and the lamps name ("HT802"), NULL = none; kept as
  * a pointer */
 void status_model(const char *model);
+/* the box has its address on the network: the WAN lamp of a model with two
+ * network ports. 0 until told. */
+void status_network(int address);
 /* says whether a received fax is still kept: its call then links to its log.
  * NULL, the default: no such links. */
 void status_faxes(int (*kept)(uint32_t id));

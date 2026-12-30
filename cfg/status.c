@@ -1171,10 +1171,13 @@ static const char *service_name(const status_t *s)
     return (unsigned)s->service < COUNT(svc) ? svc[s->service] : svc[0];
 }
 
+static const char *const states[] = { "On hook", "Calling", "Training", "Connected", "Hanging up", "Ringing", "Joined to the other line",
+                                     "Dial tone", "Dialling", "Busy tone", "Wrong number", "No number dialled" };
+static const char fault_word[] = "Line fault";
+static int has_fault(const status_t *s) { return s->fault && s->line == ST_LINE_IDLE; }
+
 static void line_state(sbuf_t *b, const status_t *s)
 {
-    static const char *const states[] = { "On hook", "Calling", "Training", "Connected", "Hanging up", "Ringing", "Joined to the other line",
-                                         "Dial tone", "Dialling", "Busy tone", "Wrong number", "No number dialled" };
     const st_dial_t *d = &s->dial;
     const int calls = d->role == ST_DIAL_CALLS;
     const st_line_t line = calls ? d->called->line : s->line;
@@ -1191,6 +1194,7 @@ static void line_state(sbuf_t *b, const status_t *s)
         status_call_words(b, d->number, d->source, d->source_line, 1);
         return;
     }
+    if (has_fault(s)) { sb_puts(b, fault_word); return; }
     if (line == ST_LINE_IDLE || line == ST_LINE_CONNECTED) sb_puts(b, "<i class=led></i>");
     sb_puts(b, name_of(states, COUNT(states), (long)line));
 }
@@ -1280,10 +1284,27 @@ static void recent(sbuf_t *b, const status_t *const *ports, const status_t *s)
 /* The top of every page's left column (page.h, page_side): the box's lamps
  * and its lines at a glance, from the lines status_side was given. */
 static const status_t *side_p[2];
-static void lamp(sbuf_t *b, const char *cls, const char *name)
+static int has_address;
+/* a lamp of the box: the class of its dot, its name, and its state in words */
+static void lamp(sbuf_t *b, const char *cls, const char *name, const char *state)
 {
-    sb_puts(b, "<span><i"); if (cls) { sb_puts(b, " class=\""); sb_puts(b, cls); sb_putc(b, '"'); }
+    int i;
+    sb_puts(b, "<span role=img");
+    for (i = 0; i < 2; i++) {
+        sb_puts(b, i ? " aria-label=\"" : " title=\"");
+        sb_puts(b, name); sb_puts(b, ": "); sb_puts(b, state); sb_putc(b, '"');
+    }
+    sb_puts(b, "><i"); if (cls) { sb_puts(b, " class="); sb_puts(b, cls); }
     sb_puts(b, "></i>"); sb_puts(b, name); sb_puts(b, "</span>");
+}
+/* A port's lamp is lit as the box's own. The box's stays dark while the port
+ * rings, hears a busy tone or has a fault: then the dot is marked, not lit. */
+static void port_lamp(sbuf_t *b, const status_t *s, const char *name)
+{
+    const int bad = has_fault(s);
+    lamp(b, bad ? "bad" : s->lamp == ST_LAMP_ON ? "on" : s->lamp == ST_LAMP_BLINK ? "\"on blink\""
+            : s->line != ST_LINE_IDLE ? "use" : NULL,
+         name, bad ? fault_word : name_of(states, COUNT(states), (long)s->line));
 }
 static void glance(sbuf_t *b, const status_t *s, const char *name)
 {
@@ -1298,19 +1319,22 @@ static void glance(sbuf_t *b, const status_t *s, const char *name)
     if (s->modulation && s->line == ST_LINE_CONNECTED) {
         sb_puts(b, "<strong>"); sb_fix1(b, (int32_t)((s->modulation == ST_MOD_FAX ? s->up_bps : s->down_bps) / 100u)); sb_puts(b, "k</strong> ");
         sb_puts(b, name_of(mod_html, COUNT(mod_html), (long)s->modulation));
-    } else sb_puts(b, state[(unsigned)line < COUNT(state) ? (unsigned)line : 0u]);
+    } else if (line == ST_LINE_IDLE && has_fault(s)) sb_puts(b, fault_word);
+    else sb_puts(b, state[(unsigned)line < COUNT(state) ? (unsigned)line : 0u]);
     sb_puts(b, "</span></div>");
 }
 static void side(sbuf_t *b)
 {
     const status_t *s = side_p[0];
     int i, n = side_p[1] ? 2 : 1;
-    sb_puts(b, "<div class=lampbox role=\"img\" aria-label=\"The box's lamps\"><div class=label>");
+    sb_puts(b, "<div class=lampbox role=\"group\" aria-label=\"The box's lamps\"><div class=label>");
     sb_puts(b, page_model ? page_model : "v90d");
     sb_puts(b, " FRONT PANEL</div><div class=lights>");
-    lamp(b, "on", "PWR"); lamp(b, "on", "LAN");
-    for (i = 0; i < n; i++)
-        lamp(b, side_p[i]->line == ST_LINE_IDLE ? NULL : "on", i ? "PH 2" : n == 2 ? "PH 1" : "PHONE");
+    lamp(b, "on", "PWR", "On"); lamp(b, "on", "LAN", "On");
+    /* these two have a LAN and a WAN port */
+    if (page_model && (strstr(page_model, "HT812") || strstr(page_model, "HT813")))
+        lamp(b, has_address ? "on" : NULL, "WAN", has_address ? "Has an IP address" : "No IP address");
+    for (i = 0; i < n; i++) port_lamp(b, side_p[i], i ? "PH 2" : n == 2 ? "PH 1" : "PHONE");
     sb_puts(b, "</div></div><div class=label>At a glance</div><div class=meter>");
     for (i = 0; i < n; i++) glance(b, side_p[i], n == 1 ? "Line" : i ? "Line 2" : "Line 1");
     sb_puts(b, "<div class=\"sl\"><span>Calls</span><span>");
@@ -1327,6 +1351,7 @@ void status_side(const status_t *port1, const status_t *port2)
     page_side = port1 ? side : NULL;
 }
 void status_model(const char *model) { page_model = model; }
+void status_network(int address) { has_address = address; }
 int page_auto_reports, page_full_recording;
 static const char *diag_ports, *diag_upload;
 void status_diag(const char *ports, const char *upload) { diag_ports = ports; diag_upload = upload; }

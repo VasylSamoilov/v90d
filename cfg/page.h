@@ -66,6 +66,13 @@
     ".lights i,.led{display:block;width:10px;height:10px;background:#28434f;border:1px solid #52717d;border-radius:50%;margin:0 auto 6px}" \
     "td .lights{display:inline-flex;gap:14px;padding:6px 10px}" \
     ".lights .on,.led{background:#65ec7e;border-color:#4ed36c;box-shadow:0 0 7px #52d87999}" \
+    /* a blinking lamp keeps its bright rim while it is dark, so that a still picture tells it from one that is off */ \
+    ".lights .blink{animation:blink .5s step-end infinite}" \
+    "@keyframes blink{50%{background:#28434f;box-shadow:none}}" \
+    "@media(prefers-reduced-motion:reduce){.lights .blink{animation:none;background:linear-gradient(90deg,#65ec7e 50%,#28434f 50%)}}" \
+    ".lights .use,.lights .bad{border:2px solid var(--gold)}" \
+    ".lights .bad{border-color:#ff9b88}" \
+    ".lights .bad:before{content:\"!\";display:block;font:bold 9px/6px Arial;color:white}" \
     ".led{display:inline-block;vertical-align:middle;margin:0 7px 1px 0;width:8px;height:8px;background:#35af5a;border-color:#238a41;box-shadow:none}" \
     ".meter{padding:0;font-size:12px}" \
     ".meter div{display:flex;justify-content:space-between;padding:7px 9px;border-bottom:1px solid #31667d}" \
@@ -146,7 +153,8 @@
     "}" \
     "@media(max-width:700px){body .frame .shell{display:block}" \
     "aside{min-height:0;padding:0}" \
-    ".lampbox,.meter,.label{display:none}" \
+    ".meter,.label{display:none}" \
+    ".lampbox{margin:0;padding:4px;border-width:0 0 1px}" \
     ".menu{display:flex;flex-wrap:wrap;margin:0}" \
     ".menu a{width:auto;padding:8px 10px}" \
     ".menu a:before{display:none}" \

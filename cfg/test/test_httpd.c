@@ -1975,6 +1975,32 @@ static void test_fuzz(void)
  * arrives, the answer is one well-formed response or none, the slot comes
  * back, and the config the server holds is valid and only ever changed
  * through the callback. */
+/* the box's lamps on the pages as they are served: the state of each port,
+ * on a Status page and on a settings page, for one and for two ports */
+static void test_panel(void)
+{
+    static const char *const words[] = { "On hook", "Calling", "Training", "Connected", "Hanging up", "Ringing", "Joined to the other line",
+                                         "Dial tone", "Dialling", "Busy tone", "Wrong number", "No number dialled" };
+    static const char *const uri[] = { "/", "/line" };
+    static status_t S2;
+    char want[80];
+    unsigned i, k;
+    fixture(); status_init(&S2);
+    for (i = 0; i < 2 * (sizeof words / sizeof words[0]); i++) {
+        const unsigned state = i / 2;
+        if (i & 1) httpd_status2(&H, &S2); else httpd_status2(&H, NULL);
+        S.line = (st_line_t)state; S2.line = (st_line_t)(ST_LINE_NO_NUMBER - state);
+        for (k = 0; k < 2; k++) {
+            const char *b = got(uri[k]);
+            snprintf(want, sizeof want, "aria-label=\"%s: %s\"", i & 1 ? "PH 1" : "PHONE", words[state]);
+            CHECK(strstr(b, want) != NULL);
+            snprintf(want, sizeof want, "aria-label=\"PH 2: %s\"", words[ST_LINE_NO_NUMBER - state]);
+            CHECK((strstr(b, want) != NULL) == (i & 1));
+        }
+    }
+    httpd_status2(&H, NULL);
+}
+
 /* the settings pages: each its own path, form and way back */
 /* two ports: a second dashboard and a second JSON view */
 static void test_two_ports(void)
@@ -4019,6 +4045,7 @@ int main(void)
     test_recording();
     test_call_spec();
     test_fax();
+    test_panel();
     test_two_ports();
     test_bbs_page();
     test_vpn_profile();
