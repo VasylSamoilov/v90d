@@ -660,10 +660,13 @@ static void test_numbers_page_fits(void)
         memset(e->host, 'h', sizeof e->host - 1);
     }
     strcpy(c.fax_number, "555555555555555");
+    c.call_on = 1; c.service = c.port2.service = CFG_SERVICE_INTERNET;
+    strcpy(c.call_number[0], "444444444444444"); strcpy(c.call_number[1], "333333333333333");
     settings_set_numbers(many_numbers); settings_set_marks(long_marks, count_begin); begun = 0;
     n = settings_render_page(&c, SETTINGS_SERVICES, 1, NULL, html, sizeof html);
     printf("  longest Dialplan page with marks %d of %d bytes\n", n, SETTINGS_HTML_MAX);
     CHECK(n > 0 && n < SETTINGS_HTML_MAX && begun == 1);
+    CHECK(has(html, "<tr id=call1>") && has(html, "<tr id=call2>"));
     CHECK(has(html, "Line 2: only without 1 in front: <a href=/line2>*#*#*#*#*#*#*#*#*#*#</a> (serial port, Line 2) and 15 more connect first</small>"));
     settings_set_numbers(NULL); settings_set_marks(NULL, NULL);
     page_side = NULL; page_model = NULL; page_theme = 0;
@@ -2252,6 +2255,20 @@ static void test_built_in_numbers(void)
     CHECK(has(html, "<tr class=muted id=time><td><a href=/network>303 494 4774</a></td>"));
     CHECK(has(html, "<tr id=bbs><td><a href=/bbs>800 227 3425</a></td><td><a href=/bbs>BBS directory</a></td><td>2</td></tr>"));
     CHECK(has(html, "<tr class=muted id=netstalgia>"));
+    CHECK(has(html, "<tr class=muted id=call1><td><a href=/calling>none</a></td><td><a href=/calling>Ring line 1</a></td><td>off under Calling</td></tr>"));
+    c.call_on = 1; strcpy(c.call_number[0], "201"); strcpy(c.call_number[1], "202");
+    CHECK(settings_render_page(&c, SETTINGS_SERVICES, 0, NULL, html, sizeof html) > 0);
+    CHECK(has(html, "<tr class=muted id=call1><td><a href=/calling>201</a></td><td><a href=/calling>Ring line 1</a></td><td>off: the other line's service cannot dial it</td></tr>"));
+    CHECK(has(html, "<tr id=call2><td><a href=/calling>202</a></td><td><a href=/calling>Ring line 2</a></td><td>1</td></tr>"));
+    c.port2.service = CFG_SERVICE_INTERNET;
+    CHECK(settings_render_page(&c, SETTINGS_SERVICES, 0, NULL, html, sizeof html) > 0);
+    CHECK(has(html, "<tr id=call1><td><a href=/calling>201</a></td><td><a href=/calling>Ring line 1</a></td><td>2</td></tr>"));
+    c.ring_voltage = 0; c.port2.service = CFG_SERVICE_SATURN;
+    CHECK(settings_render_page(&c, SETTINGS_SERVICES, 0, NULL, html, sizeof html) > 0);
+    CHECK(has(html, "Ring line 1</a></td><td>off: ringing voltage 0 V</td></tr>"));
+    CHECK(has(html, "Ring line 2</a></td><td>off: a Saturn line is not called</td></tr>"));
+    c.ring_voltage = 66;
+    c.port2.service = CFG_SERVICE_WEBTV;
     strcpy(c.fax_number, "5559999"); c.svc_netstalgia = 1;
     CHECK(settings_render_page(&c, SETTINGS_SERVICES, 0, NULL, html, sizeof html) > 0);
     CHECK(has(html, "<tr id=fax><td><a href=/fax>5559999</a></td><td><a href=/fax>Fax</a></td><td>1</td></tr>"));
@@ -2283,6 +2300,7 @@ static void test_marks(void)
         { { SETTINGS_MARK_WITH1, 0, SETTINGS_BY_FAX, 0, 1, 0, 0, "800" }, "<small class=mark>Only with 1 in front: <a href=#fax>800</a> (fax) connects first</small>" },
         { { SETTINGS_MARK_PREFIX, 0, SETTINGS_BY_OWN, 0, 1, 0, 0, "555" }, "<small class=mark>Only with *68 or *69: <a href=#n1>555</a> connects first</small>" },
         { { SETTINGS_MARK_CUT, 2, SETTINGS_BY_OWN, 0, 1, 1, 1, "555" }, "<small class=mark>Line 2: cut short at <a href=#n1>555</a> and 1 more</small>" },
+        { { SETTINGS_MARK_CUT, 1, SETTINGS_BY_FAR, 1, 1, 0, 0, "611" }, "<small class=mark>Line 1: cut short at <a href=#call2>611</a> (Ring line 2)</small>" },
         { { SETTINGS_MARK_SATURN, 2, 0, 0, 0, 0, 1, NULL }, "<small class=mark>Line 2: not on a Saturn line</small>" },
         { { SETTINGS_MARK_UNKNOWN, 0, 0, 0, 0, 0, 1, NULL }, "<small class=mark>Not checked</small>" },
         { { SETTINGS_MARK_SUM, 0, 0, 3, 0, 2, 0, NULL }, "<small class=\"mark never\">2 of 3 never reached</small>" },

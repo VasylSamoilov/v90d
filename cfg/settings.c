@@ -576,8 +576,8 @@ static void profiles(sbuf_t *b, const cfg_t *c)
 
 static void mark_link(sbuf_t *b, const settings_mark_t *m)
 {
-    static const char *const at[] = { "n", "line", "fax", "bbs", "board", "protoweb", "time", "s" };
-    static const char *const who[] = { NULL, NULL, "fax", "BBS directory", "BBS boards", "Protoweb", "time service", "Netstalgia" };
+    static const char *const at[] = { "n", "line", "fax", "bbs", "board", "protoweb", "time", "call", "s" };
+    static const char *const who[] = { NULL, NULL, "fax", "BBS directory", "BBS boards", "Protoweb", "time service", NULL, "Netstalgia" };
     if (m->by == SETTINGS_BY_SERIAL) {      /* on the Line page */
         const int two = m->index >= CFG_NUMS_MAX;
         sb_puts(b, two ? "<a href=/line2>" : "<a href=/line>"); sb_html(b, m->number, CFG_NUMBER_MAX, 0);
@@ -585,11 +585,12 @@ static void mark_link(sbuf_t *b, const settings_mark_t *m)
         return;
     }
     sb_puts(b, "<a href=#"); sb_puts(b, at[m->by]);
-    if (m->by == SETTINGS_BY_OWN || m->by == SETTINGS_BY_LINE || m->by == SETTINGS_BY_LIST) sb_u64(b, (unsigned)m->index + 1u);
+    if (m->by == SETTINGS_BY_OWN || m->by == SETTINGS_BY_LINE || m->by == SETTINGS_BY_LIST || m->by == SETTINGS_BY_FAR) sb_u64(b, (unsigned)m->index + 1u);
     sb_putc(b, '>');
     if (m->by == SETTINGS_BY_BOARD) { sb_puts(b, "BBS boards</a>"); return; }
     sb_html(b, m->number, CFG_NUMBER_MAX, 0); sb_puts(b, "</a>");
     if (m->by == SETTINGS_BY_LINE) { sb_puts(b, " (Line "); sb_u64(b, (unsigned)m->index + 1u); sb_putc(b, ')'); }
+    else if (m->by == SETTINGS_BY_FAR) { sb_puts(b, " (Ring line "); sb_u64(b, (unsigned)m->index + 1u); sb_putc(b, ')'); }
     else if (who[m->by]) { sb_puts(b, " ("); sb_puts(b, who[m->by]); sb_putc(b, ')'); }
 }
 
@@ -679,6 +680,16 @@ static void built_in(sbuf_t *b, const cfg_t *c)
         n.href = i ? "/line2" : "/line"; n.lines = 1 << i; n.off = NULL;
         number_row(b, c, &n, SETTINGS_ROW_LINE, i);
         if (s != CFG_SERVICE_SATURN && s != CFG_SERVICE_WEBTV) fax |= 1 << i;
+    }
+    /* the number of a line is dialled on the other one */
+    for (i = 0; two_ports && i < 2; i++) {
+        const int from = i ? c->service : c->port2.service, to = i ? c->port2.service : c->service;
+        n.id = i ? "call2" : "call1"; n.number = c->call_number[i]; n.name = i ? "Ring line 2" : "Ring line 1"; n.href = "/calling"; n.lines = i ? 1 : 2;
+        n.off = !c->call_on ? "off under Calling" : !c->call_number[i][0] ? "off: no number set"
+              : !(i ? c->port2.ring_voltage : c->ring_voltage) ? "off: ringing voltage 0 V"
+              : to == CFG_SERVICE_SATURN ? "off: a Saturn line is not called"
+              : from == CFG_SERVICE_SATURN || from == CFG_SERVICE_WEBTV ? "off: the other line's service cannot dial it" : NULL;
+        number_row(b, c, &n, SETTINGS_ROW_FAR, i);
     }
     n.id = "fax"; n.number = c->fax_number; n.name = "Fax"; n.href = "/fax"; n.lines = fax;
     n.off = !c->fax_number[0] ? "off: no fax number set" : !fax ? "off: no line takes faxes" : NULL;
@@ -930,7 +941,7 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
                    "<p><b>WebTV, consoles, L2TP</b><br>They keep their own PPP settings.</p>"
                    "<p><a href=/ppp/status>PPP status</a></p>"; break;
         case SETTINGS_SERVICES:
-            help = "<p><b>Order</b><br>A WebTV line takes every call. On the others: fax number, line number, BBS, your numbers, Netstalgia, Protoweb, time service.</p>"
+            help = "<p><b>Order</b><br>A WebTV line takes every call. On the others: the other line's number, fax number, line number, BBS, your numbers, Netstalgia, Protoweb, time service.</p>"
                    "<p><b>Local numbers</b><br>Enter 3 to 15 digits or a pattern. Local entries take priority over Netstalgia. Line and BBS numbers are reserved.</p>"
                    "<p><b>Patterns</b><br>Start with _. X matches any digit, Z matches 1 to 9, N matches 2 to 9. Use [1-5] for a range and a final dot for one or more digits. Exact numbers win. A pattern with a final dot gets what no other number ends first.</p>"
                    "<p><b>Marks</b><br>A call connects as soon as the digits are a complete number. A mark names the number that connects first or takes the call.</p>"
@@ -1236,8 +1247,8 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
         row_open(&b, i ? "Number of line 2" : "Number of line 1");
         in_open(&b, "text", fields[F_CALLNUM1 + i].name, -1, 16, CFG_SVC_NUMBER_MAX);
         sb_puts(&b, " value=\""); sb_html(&b, c->call_number[i], sizeof c->call_number[i], 0); sb_puts(&b, "\">");
-        row_close(&b, i ? "what line 1 dials to reach it, 2 to 15 digits; empty: it cannot be dialed"
-                        : "what line 2 dials to reach it, 2 to 15 digits; empty: it cannot be dialed");
+        row_close(&b, i ? "what line 1 dials to reach it, 2 to 15 digits; empty: it cannot be dialed &middot; <a href=/services#call2>Dialplan</a>"
+                        : "what line 2 dials to reach it, 2 to 15 digits; empty: it cannot be dialed &middot; <a href=/services#call1>Dialplan</a>");
     }
     in_int(&b, "Rings", F_CALLRINGS, c->call_rings, "1 to 10, then the call is not answered");
     sb_puts(&b, "</table></section>\n<section><h2>Caller ID</h2>\n<table>\n");

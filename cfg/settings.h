@@ -209,9 +209,10 @@ enum { SETTINGS_ROW_OWN,        /* c->services[i] */
        SETTINGS_ROW_FAX,
        SETTINGS_ROW_FIXED,      /* entry i of settings_numbers_fn */
        SETTINGS_ROW_LIST,       /* entry i of Netstalgia's list */
-       SETTINGS_ROW_LISTS };    /* that list as a whole */
+       SETTINGS_ROW_LISTS,      /* that list as a whole */
+       SETTINGS_ROW_FAR };      /* the number that rings line i + 1 */
 enum { SETTINGS_BY_OWN, SETTINGS_BY_LINE, SETTINGS_BY_FAX, SETTINGS_BY_BBS, SETTINGS_BY_BOARD, SETTINGS_BY_PROTOWEB,
-       SETTINGS_BY_TIME, SETTINGS_BY_LIST,
+       SETTINGS_BY_TIME, SETTINGS_BY_FAR, SETTINGS_BY_LIST,
        SETTINGS_BY_SERIAL };    /* entry index % CFG_NUMS_MAX of serial_numbers of line index / CFG_NUMS_MAX + 1 */
 enum { SETTINGS_MARK_NEVER,     /* no dialling reaches it */
        SETTINGS_MARK_WEBTV,     /* no line but WebTV ones, which take every call */
