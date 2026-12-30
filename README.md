@@ -262,9 +262,11 @@ When a modem answers, the box is the calling modem (V.34 at most) and serves
 it like a caller. A port with a **number** can also be dialed from
 the other port: the two are joined inside the box, and the caller hears
 ringback, busy tone, or congestion tone when nobody answers. Calling is
-off by default. It works on the boxes with one two-channel line chip: the
-HT802 V1.5, V1.6 and V3.0 and the HT812 V1.5. The HT801, the HT813, the HT802
-V2.x and the OBi200 do not ring yet, and have no page and no settings for it.
+off by default. The HT801, HT802, HT812 and the PHONE port of the HT813 ring,
+each with the voltage of its original firmware. It has been tried on an HT802
+with one two-channel line chip, and not yet on the HT801, the HT813 and the
+HT802 with two line chips. The OBi200 does not ring yet, and has no page and no
+settings for it.
 
 What a line rings with is its own, under Phone Lines > Line Settings: the
 standby voltage, the rhythm and the caller ID. The line's region, North America

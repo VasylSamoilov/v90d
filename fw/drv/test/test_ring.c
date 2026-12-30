@@ -73,7 +73,7 @@ static int step(line_t *l, int audio)
 static void steps(line_t *l, int ms, int audio) { for (; ms > 0; ms -= 10) step(l, audio); }
 static void burst(line_t *l, int ms)
 {
-    CHECK_EQ_I(slic_ring_setup(&l->b, SLIC_FAM_3226X), 0); CHECK_EQ_I(slic_ring(&l->b, 1), 0);
+    CHECK_EQ_I(slic_ring_setup(&l->b, slic_ring_board(SLIC_FAM_3226X, 2)), 0); CHECK_EQ_I(slic_ring(&l->b, 1), 0);
     for (; ms > 0; ms -= 10) { now += 10; part_runs(l); }
     CHECK_EQ_I(marked(l), 1);
     CHECK_EQ_I(slic_ring(&l->b, 0), 0); slic_feed_over(&l->f, now);
@@ -153,12 +153,45 @@ static void test_feed_fault(void)
     lines(60); l->c.dead = 1; both(5000, 0, &w); CHECK_EQ_I(told[2], 0);
 }
 
+/* each board's own values, and its limit of the converter */
+static void test_boards(void)
+{
+    static const struct { int family, lines; uint8_t id; uint32_t amp, bat, vcm, iring, trip, limit; int peak, volts; } of[] = {
+        { SLIC_FAM_3226X, 2, 0xC3, 0x0019EFF5, 0x05113219, 0x0288990C, 0x0045CD65, 0x0039F240, 0x00500000, 671, 791 },
+        { SLIC_FAM_3226X, 1, 0xC3, 0x001AD989, 0x0537E974, 0x029BF4BA, 0x004D8EE2, 0x00534C3C, 0x00500000, 695, 815 },
+        { SLIC_FAM_3217X, 2, 0xB2, 0x001AFD79, 0x053DDE47, 0x029EEF23, 0x004D8EE2, 0x00534C3C, 0x01300000, 699, 819 },
+        { SLIC_FAM_3217X, 1, 0xB2, 0x001C9ABA, 0x05825DC0, 0x02C12EE0, 0x004D8EE2, 0x00534C3C, 0x01300000, 740, 860 },
+    };
+    unsigned k; int f, n;
+    for (f = -1; f <= 2; f++) for (n = 0; n <= 3; n++)
+        CHECK_EQ_I(slic_ring_board(f, n) != NULL, (f == SLIC_FAM_3226X || f == SLIC_FAM_3217X) && (n == 1 || n == 2));
+    for (k = 0; k < sizeof of / sizeof of[0]; k++) {
+        const slic_ring_set *s = slic_ring_board(of[k].family, of[k].lines);
+        fresh(); C.reg[0] = of[k].id; C.ram[1547] = of[k].limit;
+        CHECK_EQ_I(slic_ring_setup(&B, s), 0);
+        CHECK_EQ_I((long)C.ram[845], (long)of[k].amp); CHECK_EQ_I((long)C.ram[768], (long)of[k].bat);
+        CHECK_EQ_I((long)C.ram[749], (long)of[k].vcm); CHECK_EQ_I((long)C.ram[482], (long)of[k].vcm);
+        CHECK_EQ_I((long)C.ram[860], (long)of[k].iring); CHECK_EQ_I((long)C.ram[848], (long)of[k].trip);
+        CHECK_EQ_I((long)C.ram[845] * 10 / 25301, of[k].peak); CHECK_EQ_I((long)(C.ram[768] / 107374), of[k].volts);
+        CHECK_EQ_I((long)C.ram[1547], (long)of[k].limit);
+        C.ram[1547] = of[k].limit + 0x00100000; CHECK_EQ_I(slic_ring_setup(&B, s), SLIC_E_RING); C.ram[1547] = of[k].limit;
+        /* a burst and its answer */
+        CHECK_EQ_I(slic_ring(&B, 1), 0); CHECK_EQ_I(C.reg[30], 4); CHECK_EQ_I(C.reg[24], 3);
+        CHECK_EQ_I(C.reg[80], of[k].family == SLIC_FAM_3226X ? 0x3F : 0x3E);
+        CHECK_EQ_I(slic_ring_poll(&B), 0); event(19, 1); CHECK_EQ_I(slic_ring_poll(&B), SLIC_RING_TRIP);
+        CHECK_EQ_I(slic_ring(&B, 0), 0); CHECK_EQ_I(C.reg[30], 1); CHECK_EQ_I(C.reg[80], 0x3E); CHECK_EQ_I(C.reg[24], 0);
+        /* an alarm that the part does not act on: the line is opened at the first look, and stays open */
+        CHECK_EQ_I(slic_ring(&B, 1), 0); event(20, 1); CHECK_EQ_I(slic_ring_poll(&B), SLIC_RING_FAULT); CHECK_EQ_I(C.reg[30], 0);
+        CHECK_EQ_I(slic_ring(&B, 0), 0); CHECK_EQ_I(C.reg[30], 0); CHECK_EQ_I(C.reg[80], 0x3E); CHECK_EQ_I(C.bad, 0);
+    }
+}
+
 int main(void)
 {
     fresh();
     /* the normal voltage: 67.2 V peak, 79.2 V of battery, 12 V between them */
     C.ram[1560] = 0x00200000;
-    CHECK_EQ_I(slic_ring_setup(&B, SLIC_FAM_3226X), 0);
+    CHECK_EQ_I(slic_ring_setup(&B, slic_ring_board(SLIC_FAM_3226X, 2)), 0);
     CHECK_EQ_I((long)C.ram[1560], 0);       /* a fixed ringing battery */
     CHECK_EQ_I((long)C.ram[845], 0x0019EFF5); CHECK_EQ_I((long)C.ram[768], 0x05113219);
     CHECK_EQ_I((long)C.ram[845] * 10 / 25301, 671); CHECK_EQ_I((long)(C.ram[768] / 107374), 791);
@@ -169,19 +202,16 @@ int main(void)
     CHECK_EQ_I(rings, 0);
     /* the converter's limit: above that of slic_init, or not above the battery */
     C.ram[768] = 0; C.ram[845] = 0;
-    C.ram[1547] = 0x00600000; CHECK_EQ_I(slic_ring_setup(&B, SLIC_FAM_3226X), SLIC_E_RING);
-    C.ram[1547] = 0x01300000; CHECK_EQ_I(slic_ring_setup(&B, SLIC_FAM_3226X), SLIC_E_RING);
-    C.ram[1547] = 0x00200000; CHECK_EQ_I(slic_ring_setup(&B, SLIC_FAM_3226X), SLIC_E_RING);
+    C.ram[1547] = 0x00600000; CHECK_EQ_I(slic_ring_setup(&B, slic_ring_board(SLIC_FAM_3226X, 2)), SLIC_E_RING);
+    C.ram[1547] = 0x01300000; CHECK_EQ_I(slic_ring_setup(&B, slic_ring_board(SLIC_FAM_3226X, 2)), SLIC_E_RING);
+    C.ram[1547] = 0x00200000; CHECK_EQ_I(slic_ring_setup(&B, slic_ring_board(SLIC_FAM_3226X, 2)), SLIC_E_RING);
     CHECK_EQ_I((long)C.ram[768], 0); CHECK_EQ_I((long)C.ram[845], 0);
     C.ram[1547] = 0x00500000;
-    /* refused: another part. Nothing is written */
-    {
-        const unsigned long before = C.frames;
-        CHECK_EQ_I(slic_ring_setup(&B, SLIC_FAM_3217X), SLIC_E_RING);
-        CHECK_EQ_I(slic_ring_setup(&B, -1), SLIC_E_RING);
-        CHECK(C.frames == before);
-    }
-    C.reg[34] = 2; CHECK_EQ_I(slic_ring_setup(&B, SLIC_FAM_3226X), SLIC_E_RING); CHECK_EQ_I(slic_ring(&B, 1), SLIC_E_RING); C.reg[34] = 0;
+    /* refused: no such board, another part. Nothing is written */
+    CHECK_EQ_I(slic_ring_setup(&B, NULL), SLIC_E_RING);
+    CHECK_EQ_I(slic_ring_setup(&B, slic_ring_board(SLIC_FAM_3217X, 2)), SLIC_E_RING);
+    CHECK_EQ_I((long)C.ram[768], 0); CHECK_EQ_I((long)C.ram[845], 0);
+    C.reg[34] = 2; CHECK_EQ_I(slic_ring_setup(&B, slic_ring_board(SLIC_FAM_3226X, 2)), SLIC_E_RING); CHECK_EQ_I(slic_ring(&B, 1), SLIC_E_RING); C.reg[34] = 0;
     C.reg[30] = 0; CHECK_EQ_I(slic_ring(&B, 1), SLIC_E_RING); CHECK_EQ_I(C.reg[30], 0);
     CHECK_EQ_I(slic_line_state(&B, 0), SLIC_E_RING); CHECK_EQ_I(C.reg[30], 0); C.reg[30] = 1;
     CHECK_EQ_I(rings, 0);
@@ -215,6 +245,6 @@ int main(void)
     CHECK_EQ_I(slic_line_state(&B, 1), 0); CHECK_EQ_I(C.reg[30], 2);
     CHECK_EQ_I(slic_ring(&B, 1), 0); CHECK_EQ_I(slic_ring(&B, 0), 0); CHECK_EQ_I(C.reg[30], 1);
     CHECK_EQ_I(C.bad, 0);
-    test_burst_end(); test_feed_fault();
+    test_boards(); test_burst_end(); test_feed_fault();
     T_REPORT("test_ring");
 }

@@ -1,10 +1,9 @@
 /* Ringing and on-hook transmission of one FXS port (slic.h), for the
- * dual-channel Si3226x rev C. The Si3217x has other ring values and is
- * refused.
+ * Si3226x and Si3217x rev C.
  *
- * Values: those of the original firmware for a board with this part (20 Hz
- * sine, 100 ohm source, up to 3 REN): 67.2 V peak, 47.5 V effective between
- * the wires with nothing connected.
+ * Values: those of the original firmware for each board (20 Hz sine, 100 ohm
+ * source). The part and the number of FXS ports tell the board. Between the
+ * wires with nothing connected they are 67.2 to 74.1 V peak.
  *
  * A port rings only when the driver is told that it may. */
 #ifndef V90D_FW_SLICRING_H
@@ -14,21 +13,32 @@
 #define SLIC_RING_MAX_MS 2500   /* the longest burst a driver lets through */
 
 enum { SLIC_RING_TRIP = 1, SLIC_RING_FAULT = 2 };   /* slic_ring_poll */
-enum { SLIC_E_RING = -6 };      /* not this part, or the line is not in a state to ring from */
+enum { SLIC_E_RING = -6 };      /* not a board that rings, or the line is not in a state to ring from */
 
-/* Load the values for ringing, on hook and not ringing: after slic_init, and
+/* What a board rings with. */
+typedef struct {
+    int8_t   family, lines;     /* SLIC_FAM_*, FXS ports */
+    uint32_t amp, bat;          /* RINGAMP, 25301 for a volt of peak at 20 Hz; VBATR_EXPECT, 12 V above the peak */
+    uint32_t iring, trip;       /* IRING_LIM; RTACTH, 118674 for a milliampere AC */
+    uint32_t limit;             /* DCDC_OVTHRESH as slic_init sets it */
+} slic_ring_set;
+/* NULL: no ringing on such a board */
+const slic_ring_set *slic_ring_board(int family, int lines);
+
+/* Load the values of set, on hook and not ringing: after slic_init, and
  * again before each burst. The converter's over-voltage limit is not
  * written; when it is above that of slic_init, or not above the battery
  * needed, nothing is loaded. 0, SLIC_E_RING or SLIC_E_BUS. */
-int  slic_ring_setup(const ps_bus *b, int family);
-/* on: ring, only from a line in service and on hook; until it is turned off
- * the part opens the line by itself on a power or thermal alarm. Off: back
- * to service, unless the part has opened the line.
+int  slic_ring_setup(const ps_bus *b, const slic_ring_set *set);
+/* on: ring, only from a line in service and on hook. Until it is turned off
+ * a power or thermal alarm opens the line: the Si3226x does it by itself, on
+ * the Si3217x slic_ring_poll does. Off: back to service, unless the line has
+ * been opened.
  * 0, SLIC_E_RING, or SLIC_E_BUS when the part does not take the state. */
 int  slic_ring(const ps_bus *b, int on);
 /* While ringing, every 10 ms: SLIC_RING_TRIP the phone has answered,
- * SLIC_RING_FAULT an alarm, or the part has left ringing by itself. Either
- * ends in slic_ring(b, 0) by the caller. */
+ * SLIC_RING_FAULT an alarm, after which the line is open, or the part has
+ * left ringing by itself. Either ends in slic_ring(b, 0) by the caller. */
 int  slic_ring_poll(const ps_bus *b);
 /* The line in service, its audio path open on hook or not. Does nothing
  * (SLIC_E_RING) while it rings or is open. */
@@ -71,8 +81,8 @@ int  slic_feed_audio(const slic_feed *f);
 /* The part is about to be started again, for whatever reason. */
 void slic_feed_start(slic_feed *f);
 
-/* A new start resets both channels and would cut a call or a ring on either:
- * 1 once a line has been bad and both free for SLIC_FEED_FREE_MS. */
+/* A new start resets the part and would cut a call or a ring on its lines:
+ * 1 once a line has been bad and all of them free for SLIC_FEED_FREE_MS. */
 typedef struct { uint32_t since; uint8_t waits; } slic_free;
 int  slic_free_poll(slic_free *w, int bad, int in_use, uint32_t now);
 

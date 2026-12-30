@@ -209,6 +209,7 @@ struct v90port {
 	unsigned long line_is;		/* RING_OHT as the part has it */
 	unsigned long ring_end, trip_end, fault_end;	/* jiffies */
 	slic_feed feed;			/* the line feed after ringing; the port's thread only, but for feed.bad */
+	slic_free feed_free;		/* a new start for a line feed fault waits for free lines */
 	u8 ring_bits;			/* for the first octet of a read (LINE_*) */
 	int may_ring;			/* 1: the port may ring (ring_store) */
 	int standby_v, standby_is;	/* the voltage on hook: asked for, and in the part */
@@ -234,7 +235,7 @@ struct v90line {
 	struct mutex spi_lock[PORTS];	/* per chip select: one register access at a time */
 	int redo;			/* dual: the second channel asks the owner to bring
 					   the whole part up again */
-	slic_free feed_free;		/* dual: a new start for a line feed fault waits for free lines */
+	int family;			/* SLIC_FAM_* of the first part, or -1 */
 	struct v90port port[PORTS];
 	s16 lin16[2][256];		/* codeword to linear, per law */
 
@@ -761,13 +762,20 @@ static void feed_step(struct v90port *p, int audio)
 		break;
 	case SLIC_FEED_BAD:
 		clear_bit(RING_ON, &p->ring_want);
-		dev_warn(p->l->dev, "port %d: line feed fault after ringing, the SLIC starts again when both lines are free\n",
+		dev_warn(p->l->dev, "port %d: line feed fault after ringing, the SLIC starts again when its lines are free\n",
 			 p->idx + 1);
 		break;
 	case SLIC_FEED_AGAIN:
 		ring_failed(p, "line feed fault again after a new start");
 		break;
 	}
+}
+
+/* What this board rings with, or NULL. The ports are those the board has, also
+ * when a part does not answer; the second place of the HT813 is its FXO. */
+static const slic_ring_set *ring_set(struct v90line *l)
+{
+	return slic_ring_board(l->family, of_machine_is_compatible("grandstream,ht813") ? 1 : l->ports);
 }
 
 /* every 10 ms, by the port's thread, with the part in service */
@@ -778,7 +786,7 @@ static void ring_step(struct v90port *p)
 	int may = READ_ONCE(p->may_ring), st;
 	u8 bits;
 
-	if (!p->l->dual || (!may && !p->ringing && !p->line_is && !p->fault_end && !p->feed.bad)) {
+	if (!may && !p->ringing && !p->line_is && !p->fault_end && !p->feed.bad) {
 		WRITE_ONCE(p->ring_bits, 0);
 		return;
 	}
@@ -805,7 +813,7 @@ static void ring_step(struct v90port *p)
 		}
 	} else if (test_bit(RING_ON, &want) && may && !p->hook && !p->ring_fault && !READ_ONCE(o->ringing) &&
 		   !p->feed.ending && !p->feed.bad) {
-		if (slic_ring_setup(&p->bus, slic_family(&p->bus)) || slic_ring(&p->bus, 1)) {
+		if (slic_ring_setup(&p->bus, ring_set(p->l)) || slic_ring(&p->bus, 1)) {
 			ring_failed(p, "the SLIC does not ring");
 		} else {
 			WRITE_ONCE(p->ringing, 1);
@@ -839,20 +847,23 @@ static void port_down(struct v90port *p)
 	p->up = 0;
 }
 
-/* On a dual board, by port 1's thread: whether a line feed fault on either
- * port wants a new start now. */
-static bool feed_restart(struct v90line *l)
+/* By the thread that starts the part: whether a line feed fault on one of
+ * the part's lines wants a new start now. */
+static bool feed_restart(struct v90port *own)
 {
+	struct v90line *l = own->l;
 	bool bad = false, in_use = false;
 	int i;
 
 	for (i = 0; i < PORTS; i++) {
 		struct v90port *p = &l->port[i];
 
+		if (p != own && !l->dual)
+			continue;
 		bad |= READ_ONCE(p->feed.bad) != 0;
 		in_use |= READ_ONCE(p->hook) || READ_ONCE(p->ringing) || READ_ONCE(p->ring_want);
 	}
-	return slic_free_poll(&l->feed_free, bad, in_use, jiffies_to_msecs(jiffies));
+	return slic_free_poll(&own->feed_free, bad, in_use, jiffies_to_msecs(jiffies));
 }
 
 static int line_thread(void *data)
@@ -923,8 +934,8 @@ static int line_thread(void *data)
 			port_down(p);
 			pump_restart(p, 0);
 			continue;
-		} else if (p->l->dual && feed_restart(p->l)) {
-			dev_info(p->l->dev, "starting the dual-channel SLIC again after a line feed fault\n");
+		} else if (feed_restart(p)) {
+			dev_info(p->l->dev, "port %d: starting the SLIC again after a line feed fault\n", p->idx + 1);
 			port_down(p);
 			pump_restart(p, 0);
 			continue;
@@ -1599,7 +1610,7 @@ static ssize_t ring_store_port(struct device *dev, const char *buf, size_t n, in
 		return -ERANGE;
 	if (!port_ours(p))
 		return -ENODEV;
-	if (v && !l->dual)
+	if (v && !ring_set(l))
 		return -EOPNOTSUPP;
 	WRITE_ONCE(p->may_ring, v);
 	WRITE_ONCE(p->ring_want, 0);
@@ -1803,31 +1814,28 @@ static int line_probe(struct platform_device *pdev)
 		return r;
 	tdm_start(l);
 
+	/* The family of the first part, the same read twice, up to three tries:
+	 * one spoiled read must not turn a dual board into a one-port one. */
+	l->family = -1;
+	for (i = 0; i < 3 && l->family < 0; i++) {
+		part_reset(l, 0);
+		l->family = slic_family(&l->port[0].bus);
+		if (slic_family(&l->port[0].bus) != l->family)
+			l->family = -1;
+	}
+	gpiod_set_raw_value(l->rst[0], 0);	/* back to reset; the port thread starts it */
+
 	/* Which board this is. The V1.x HT802 carries one dual-channel Si3226x:
 	 * port 1 is its channel 0 and port 2 its channel 1, both on chip select 0.
 	 * The other boards carry a single-channel part per port on its own chip
-	 * select. Bring the first part out of reset and read which it is; if it is
-	 * the dual part, point port 2 at its second channel on the same select. */
-	if (l->ports > 1) {
-		struct v90port *p0 = &l->port[0];
-		int k, f = -1;
-
-		/* the same family read twice, up to three tries: one spoiled read
-		 * must not turn a dual board into a one-port one */
-		for (k = 0; k < 3 && f < 0; k++) {
-			part_reset(l, 0);
-			f = slic_family(&p0->bus);
-			if (slic_family(&p0->bus) != f)
-				f = -1;
-		}
-		if (f == SLIC_FAM_3226X) {
-			l->dual = 1;
-			l->port[1].cs_idx = 0;
-			l->port[1].owner = p0;
-			l->port[1].bus.cid = 1;
-			dev_info(dev, "dual-channel SLIC on chip select 0: port 2 is its second channel\n");
-		}
-		gpiod_set_raw_value(l->rst[0], 0);	/* back to reset; the port thread starts it */
+	 * select. If it is the dual part, point port 2 at its second channel on
+	 * the same select. */
+	if (l->ports > 1 && l->family == SLIC_FAM_3226X) {
+		l->dual = 1;
+		l->port[1].cs_idx = 0;
+		l->port[1].owner = &l->port[0];
+		l->port[1].bus.cid = 1;
+		dev_info(dev, "dual-channel SLIC on chip select 0: port 2 is its second channel\n");
 	}
 
 	for (i = 0; i < PORTS; i++) {
