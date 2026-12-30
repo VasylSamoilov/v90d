@@ -530,6 +530,16 @@ static void acct_calls(void)
     for (i = 0; i < 3; i++) CHECK_EQ_I(caller_send_ip(&C, ip, sizeof ip), 0);
     put32(ip + 16, c.ppp_peer); put32(ip + 12, 0x0A000001u);
     CHECK_EQ_I(srv_send_ip(&S, ip, sizeof ip), 0);
+    {
+        /* a packet that is too big is an error, one without a client is not */
+        static uint8_t big[1600] = { 0x45 };
+        const uint64_t was = S.status.tx_errors;
+        const uint8_t phase = S.dce.ppp.phase;
+        CHECK_EQ_I(srv_send_ip(&S, big, sizeof big), PPP_ERR_SIZE); CHECK_EQ_I(S.status.tx_errors, was + 1);
+        S.dce.ppp.phase = PPP_PHASE_AUTHENTICATE;
+        CHECK_EQ_I(srv_send_ip(&S, ip, sizeof ip), PPP_ERR_DOWN); CHECK_EQ_I(S.status.tx_errors, was + 1);
+        S.dce.ppp.phase = phase;
+    }
     run_ms(2000);
     S.status.rx_octets += 2ull << 32;
     run_ms(54000); CHECK_EQ_I(G.seen, 1);
