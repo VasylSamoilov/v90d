@@ -479,7 +479,7 @@ int main(int argc, char **argv)
 
     cfg_default(&c);
     strcpy(c.line_number, "5551234"); c.rings = 1;
-    c.auth = CFG_AUTH_CHAP; c.n_users = 1; strcpy(c.users[0].name, "alice"); strcpy(c.users[0].secret, "wonderland");
+    c.auth = CFG_AUTH_LOGIN; c.n_users = 1; strcpy(c.users[0].name, "alice"); strcpy(c.users[0].secret, "wonderland");
     c.status_port = 8080;
     CHECK_EQ_I(cfg_save(&c, conf, err, sizeof err), CFG_OK);
 
@@ -550,7 +550,7 @@ int main(int argc, char **argv)
     CHECK(http("GET / HTTP/1.0\r\n\r\n", resp, sizeof resp) > 0);
     CHECK(strstr(resp, "<th>Compressed to caller</th><td>Deflate") != NULL);
     CHECK(http("GET /settings HTTP/1.0\r\n\r\n", resp, sizeof resp) > 0);
-    CHECK(strstr(resp, "<select name=\"compression\">") != NULL);
+    CHECK(strstr(resp, "<select name=\"mppe\">") != NULL);
 
     /* the page's live values, with the levels of the received signal, and on
      * request of the sent one; the log has the call's line at connect */
@@ -567,7 +567,7 @@ int main(int argc, char **argv)
     run_ms(4000);                                       /* the last seconds of a call are not in its figures */
 
     /* 3. the settings form during the call: accepted, written once the line is free */
-    body = "number=42&busy_chance=0&service=archive&compression=off";
+    body = "number=42&busy_chance=0&service=archive&deflate=0&mppc=0";
     snprintf(post, sizeof post, "POST /settings HTTP/1.0\r\nHost: 127.0.0.1:8080\r\nOrigin: http://127.0.0.1:8080\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: %d\r\n\r\n%s",
              (int)strlen(body), body);
     CHECK(http(post, resp, sizeof resp) > 0);
@@ -625,7 +625,7 @@ int main(int argc, char **argv)
      * our socket), and the answer goes back as if that server had given it */
     CHECK(file_has(conf, "service = archive"));
     CHECK(file_has(conf, "v92 = on"));
-    CHECK(file_has(conf, "compression = off"));
+    CHECK(file_has(conf, "deflate = off") && file_has(conf, "mppc = off"));
     CHECK(http("GET /status.json HTTP/1.0\r\n\r\n", resp, sizeof resp) > 0);
     CHECK(strstr(resp, "\"service\":\"archive\"") != NULL);
     CHECK(strstr(resp, "\"v92\":true") != NULL);
@@ -732,7 +732,7 @@ int main(int argc, char **argv)
         c.port2.service = CFG_SERVICE_DREAMCAST;   /* port 2 is a game console's */
         c.webtv_server = CFG_WTV_ZEFIE;            /* the WebTV server: WebTV for Dreamcast's too */
         c.port2.dc_now = 1;                         /* and reports to Dreamcast Now */
-        c.auth = CFG_AUTH_CHAP; c.n_users = 1; strcpy(c.users[0].name, "alice"); strcpy(c.users[0].secret, "wonderland");
+        c.auth = CFG_AUTH_LOGIN; c.n_users = 1; strcpy(c.users[0].name, "alice"); strcpy(c.users[0].secret, "wonderland");
         c.status_port = 8080;
         CHECK_EQ_I(cfg_save(&c, conf, err, sizeof err), CFG_OK);
         CHECK_EQ_I(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
@@ -1124,7 +1124,7 @@ int main(int argc, char **argv)
         { FILE *f = fopen(nowcmd, "w"); if (f) { fprintf(f, "#!/bin/sh\n: > %s\n", mark); fclose(f); chmod(nowcmd, 0755); } }
         cfg_default(&c);
         strcpy(c.line_number, "5551234"); c.rings = 1;
-        c.n_users = 1; strcpy(c.users[0].name, "alice"); strcpy(c.users[0].secret, "wonderland"); c.auth = CFG_AUTH_CHAP;
+        c.n_users = 1; strcpy(c.users[0].name, "alice"); strcpy(c.users[0].secret, "wonderland"); c.auth = CFG_AUTH_LOGIN;
         c.service = CFG_SERVICE_INTERNET; c.dc_now = 1; c.dc_lan = 1; c.dc_upnp = 1; c.dc_iwango = 1;
         { char pf[320]; FILE *f; snprintf(pf, sizeof pf, "%s/ns_inert.vpn", argv[2]); f = fopen(pf, "w"); if (f) { fputs("client\nremote a 1\n", f); fclose(f); } }
         c.status_port = 8080;
@@ -1416,7 +1416,7 @@ int main(int argc, char **argv)
         { char tried[320]; snprintf(tried, sizeof tried, "%s.tried", fetched); unlink(tried); }
         cfg_default(&c);
         strcpy(c.line_number, "5551234"); c.rings = 1; c.status_port = 8080;
-        c.auth = CFG_AUTH_CHAP; c.n_users = 1; strcpy(c.users[0].name, "alice"); strcpy(c.users[0].secret, "wonderland");
+        c.auth = CFG_AUTH_LOGIN; c.n_users = 1; strcpy(c.users[0].name, "alice"); strcpy(c.users[0].secret, "wonderland");
         CHECK_EQ_I(cfg_save(&c, conf, err, sizeof err), CFG_OK);
         CHECK_EQ_I(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
         snprintf(lanlog, sizeof lanlog, "%s/ns_bbs.log", argv[2]);
@@ -1489,7 +1489,7 @@ int main(int argc, char **argv)
         CHECK(file_has(lanlog, "bbs: fetched list with 3 boards"));
         CHECK(file_has(live, "newboard"));
         CHECK(http("GET /bbs HTTP/1.0\r\n\r\n", resp, sizeof resp) > 0);
-        CHECK(strstr(resp, "<td><code>newboard</code></td><td>227 639 2627</td>") != NULL);
+        CHECK(strstr(resp, "<td><code>newboard</code></td><td><a href=/services#board>227 639 2627</a></td>") != NULL);
         CHECK(strstr(resp, "n.example") == NULL);
         CHECK(strstr(resp, "Boards 1 to 3 of 3") != NULL);
         /* the page's search, by name or by number; a page past the end */
@@ -1578,7 +1578,7 @@ int main(int argc, char **argv)
         unlink(live); unlink(infolive);
         cfg_default(&c);
         strcpy(c.line_number, "5551234"); c.rings = 1; c.status_port = 8080; c.svc_menu = 1;
-        c.auth = CFG_AUTH_CHAP; c.n_users = 1; strcpy(c.users[0].name, "alice"); strcpy(c.users[0].secret, "wonderland");
+        c.auth = CFG_AUTH_LOGIN; c.n_users = 1; strcpy(c.users[0].name, "alice"); strcpy(c.users[0].secret, "wonderland");
         CHECK_EQ_I(cfg_save(&c, conf, err, sizeof err), CFG_OK);
         CHECK_EQ_I(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
         snprintf(lanlog, sizeof lanlog, "%s/ns_menu.log", argv[2]);
@@ -1861,7 +1861,7 @@ int main(int argc, char **argv)
         /* (e) the page: the owner's rows and Netstalgia's list */
         CHECK(http("GET /services HTTP/1.0\r\n\r\n", resp, sizeof resp) > 0);
         CHECK(strstr(resp, "name=\"snum1\" size=\"13\" maxlength=\"15\" value=\"5550002\"") != NULL);
-        CHECK(strstr(resp, "<tr><td>13855961775</td><td>NWN</td><td>raw</td><td>nwn.example:5000</td></tr>") != NULL);
+        CHECK(strstr(resp, "<td><a href=#dialing>13855961775</a></td><td><a href=#dialing>NWN</a></td><td>raw</td><td>nwn.example:5000</td></tr>") != NULL);
         /* (f) the switch off: Netstalgia's numbers no longer answer, the owner's do */
         snprintf(post, sizeof post, "POST /services HTTP/1.0\r\nHost: 127.0.0.1:8080\r\nOrigin: http://127.0.0.1:8080\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: %d\r\n\r\n%s",
                  (int)strlen(body), body);
@@ -1870,9 +1870,20 @@ int main(int argc, char **argv)
         run_ms(500);
         CHECK_EQ_I(bt_call("13855961775"), 0);
         hang_up();
+        /* (g) the marks of the Dialplan page: settings saved in a call are gone through when the line is free */
+        CHECK(http("GET /services HTTP/1.0\r\n\r\n", resp, sizeof resp) > 0);
+        CHECK(!strstr(resp, "Being checked") && !strstr(resp, "Never reached"));
         CHECK_EQ_I(bt_call("5550002"), 1);
         CHECK(bt_wait("Calling Talker ...", 5000));
+        CHECK(http("POST /line HTTP/1.0\r\nHost: 127.0.0.1:8080\r\nOrigin: http://127.0.0.1:8080\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 10\r\n\r\nnumber=555",
+                   resp, sizeof resp) > 0);
+        CHECK(strstr(resp, " 303 ") != NULL || strstr(resp, "Settings saved") != NULL);
+        run_ms(500);
+        CHECK(http("GET /services HTTP/1.0\r\n\r\n", resp, sizeof resp) > 0);
+        CHECK(strstr(resp, "Being checked") && !strstr(resp, "Never reached"));
         hang_up();
+        CHECK(http("GET /services HTTP/1.0\r\n\r\n", resp, sizeof resp) > 0);
+        CHECK(!strstr(resp, "Being checked") && strstr(resp, "Never reached: <a href=#line1>555</a> (Line 1) connects first"));
         quiet_exit = 1;
         kill(pid, SIGTERM);
         for (i = 0; i < 400 && !dead; i++) step(0);
@@ -2014,7 +2025,7 @@ int main(int argc, char **argv)
         static char lanlog[300], ruleset[300], cmd[700];
         cfg_default(&c);
         strcpy(c.line_number, "5551234"); c.rings = 1; c.status_port = 8080; c.service = CFG_SERVICE_WEBTV;
-        c.auth = CFG_AUTH_CHAP; c.n_users = 1; strcpy(c.users[0].name, "bob"); strcpy(c.users[0].secret, "builder");
+        c.auth = CFG_AUTH_LOGIN; c.n_users = 1; strcpy(c.users[0].name, "bob"); strcpy(c.users[0].secret, "builder");
         c.log_level = CFG_LOG_DEBUG;        /* for the PPP trace, (e) below */
         CHECK_EQ_I(cfg_save(&c, conf, err, sizeof err), CFG_OK);
         CHECK_EQ_I(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);

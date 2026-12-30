@@ -95,6 +95,7 @@ typedef struct srv {
     int        episode;         /* the line is off hook and not yet in the history */
     int        hangup_sent;
     int        operator_end;    /* this call was ended from the web page (srv_operator_hangup) */
+    int        operator_ended;  /* the same for the last call that was over, kept until the next one is */
     tel_state  last_tel;
     int        sub;             /* samples into the current second */
     int64_t    rx_pow, rx_pow_last;    /* received power: sum of squares this second, mean of the last */
@@ -135,6 +136,8 @@ typedef struct srv {
     /* srv_set_login_check: a login handed to the owner first (RADIUS) */
     int      (*login_fn)(void *ctx, struct srv *s, const ppp_login_t *l);
     void      *login_ctx;
+    void     (*mtu_fn)(void *ctx);          /* srv_set_mtu_fn */
+    void      *mtu_ctx;
     uint8_t    pkt[1500];
     /* octets cleared or initialised in the last srv_tick: the call object,
      * the start-up picture (the tests' measure of a sample's work) */
@@ -282,6 +285,29 @@ void    srv_host_hangup(srv_t *s);
 enum { SRV_SVC_OWN = 1, SRV_SVC_LIST = 2 };
 void    srv_set_svc_lookup(srv_t *s, srv_svc_fn known);
 int     srv_svc_number(const srv_t *s, const char *dialed);
+/* What decides where a dialled number goes on a port. srv_dial_of() fills it
+ * for port (0 or 1) of c from what the daemon knows now (s: the clock, the
+ * proxy, the lists, the fax). srv_dial_tel() gives the telephony layer's
+ * question with it (tel_dialed); d and t are used together. srv_dial_where()
+ * says where a complete number goes; *own is the owner's entry of
+ * SRV_TO_OWN, NULL otherwise. */
+typedef struct {
+    const cfg_t *cfg;           /* the owner's numbers and the fax number */
+    const char  *number;        /* the port's own number, "" = any */
+    const char  *other;         /* the other port's */
+    int          serial;        /* the entries of serial_num: the numbers of the port's serial port */
+    const char (*serial_num)[CFG_SVC_NUMBER_MAX + 1];
+    int          service;       /* CFG_SERVICE_* of the port */
+    int          prefixes;      /* *68 and *69 (Dreamcast) */
+    int          fax, protoweb, acts;   /* 1 = that number answers on the port */
+    srv_svc_fn   listed;        /* Netstalgia's numbers, NULL = none */
+} srv_dial_t;
+enum { SRV_TO_LINE, SRV_TO_WEBTV, SRV_TO_FAX, SRV_TO_BBS, SRV_TO_OWN, SRV_TO_LIST, SRV_TO_PROTOWEB, SRV_TO_ACTS, SRV_TO_SERIAL };
+void    srv_dial_of(const srv_t *s, const cfg_t *c, int port, srv_dial_t *d);
+void    srv_dial_tel(srv_dial_t *d, tel_cfg *t);
+int     srv_dial_where(const srv_dial_t *d, const char *dialed, const cfg_service_t **own);
+/* the entry of serial_num that has the number of SRV_TO_SERIAL */
+const char *srv_dial_serial(const srv_dial_t *d, const char *dialed);
 /* SRV_PROTOWEB, with or without a 1 in front, on a port whose service is
  * internet or archive, unless it is the port's own number: the dial-up
  * connection as on the port's own number (its PPP login), with the web,
@@ -347,8 +373,10 @@ void        srv_stop_mods(int modulation, int conn, const dce_stop_t *k, st_mod_
 int     srv_tun_mtu(const cfg_t *c);
 /* The MTU for the call there is: srv_tun_mtu's, or less when the client's
  * MRU is smaller, less MPPE's 4 octets in the same way. srv_tun_mtu's while
- * no call carries IP. */
+ * no call is that far. fn is called when it may have changed: LCP has agreed
+ * the MRU or is negotiated again, or the call has ended. */
 int     srv_call_mtu(const srv_t *s);
+void    srv_set_mtu_fn(srv_t *s, void (*fn)(void *ctx), void *ctx);
 /* the packet sizes of a call for its log: each side's MRU, the TCP SYNs
  * clamped to fit (ppp_mss_clamp) and the packets too big for the caller;
  * "" (0) when both took 1500 and nothing was clamped or dropped */

@@ -558,9 +558,9 @@ int main(int argc, char **argv)
 
     cfg_default(&c);
     strcpy(c.line_number, "5551234"); c.rings = 1;
-    c.auth = CFG_AUTH_CHAP; c.n_users = 1; strcpy(c.users[0].name, "alice"); strcpy(c.users[0].secret, "wonderland");
+    c.auth = CFG_AUTH_LOGIN; c.n_users = 1; strcpy(c.users[0].name, "alice"); strcpy(c.users[0].secret, "wonderland");
     c.status_port = 8080;
-    CHECK_EQ_I(c.compression, 1);
+    CHECK(c.deflate == 1 && c.mppc == 1);
     CHECK_EQ_I(cfg_save(&c, conf, err, sizeof err), CFG_OK);
 
     CHECK_EQ_I(socketpair(AF_UNIX, SOCK_STREAM, 0, sv), 0);
