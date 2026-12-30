@@ -317,6 +317,9 @@ int     srv_host(const srv_t *s);
 int     srv_host_ringing(const srv_t *s);
 int     srv_host_answer(srv_t *s, void (*narrow)(void *ctx, dce_cfg_t *c), void *ctx);
 void    srv_host_hangup(srv_t *s);
+/* The port is being rung (srv_ring) for a computer: the call that is answered
+ * is its, with the calling modem, as after srv_host_answer. */
+void    srv_host_called(srv_t *s, void (*narrow)(void *ctx, dce_cfg_t *c), void *ctx);
 /* The numbers of services ([services] in config.h) answer like the bulletin
  * board numbers, on a port of any service, unless the number is the port's
  * own: the call carries octets (srv_set_raw, srv_send_raw, srv_hangup) and

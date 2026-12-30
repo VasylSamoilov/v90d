@@ -356,12 +356,12 @@ $(BUILD)/arm_test_dialsvc: test/test_dialsvc.c dialsvc.c comhost.c $(CORE_OBJ_AR
 	@mkdir -p $(BUILD)
 	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_dialsvc.c dialsvc.c comhost.c $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(LDLIBS)
 # a phone port as a modem on a serial port, a whole call at each end
-$(BUILD)/test_sersvc: test/test_sersvc.c sersvc.c comhost.c $(CORE_OBJ) $(SIM_OBJ) $(HDRS)
+$(BUILD)/test_sersvc: test/test_sersvc.c sersvc.c comhost.c callsvc.c $(CORE_OBJ) $(SIM_OBJ) $(HDRS)
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) $(INC) -o $@ test/test_sersvc.c $(CORE_OBJ) $(SIM_OBJ) $(LDLIBS)
-$(BUILD)/arm_test_sersvc: test/test_sersvc.c sersvc.c comhost.c $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(HDRS)
+	$(CC) $(CFLAGS) $(INC) -o $@ test/test_sersvc.c callsvc.c $(CORE_OBJ) $(SIM_OBJ) $(LDLIBS)
+$(BUILD)/arm_test_sersvc: test/test_sersvc.c sersvc.c comhost.c callsvc.c $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(HDRS)
 	@mkdir -p $(BUILD)
-	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_sersvc.c $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(LDLIBS)
+	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_sersvc.c callsvc.c $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(LDLIBS)
 # the PPP log's store and text
 $(BUILD)/test_ppplog: test/test_ppplog.c ppplog.c ppptext.c ../cfg/sbuf.c $(HDRS)
 	@mkdir -p $(BUILD)

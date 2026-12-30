@@ -563,9 +563,15 @@ While a computer is connected, a call to the port's number rings there: `RING`
 and RI. The box does not answer it; the computer does, with `ATA`, or by itself
 after `ATS0=1`. Then come `CONNECT`, DCD and the call's data. `+++` and `ATH`
 or DTR off hang up, and so does closing the connection. The commands are those
-of the dial-out modem but for `ATD`, which is an error: the box cannot ring its
-phone ports. The port's settings are the most a call may have, and the
-commands can only take from them.
+of the dial-out modem. After `AT+VCID=1` the first `RING` is followed by the
+date, the time and the number of the calling port (`NMBR = 5550101`, from
+Calling); `AT+VCID=2` gives the same as one message in hexadecimal.
+`ATD` with the number of a phone port rings that port, its own or the other
+one, and the modem there that answers is connected to the computer; `BUSY` and
+`NO ANSWER` say why not. It is an error for any other number, and while Calling
+is off or the box cannot ring its ports. S7, 50 seconds, counts the ringing too.
+The port's settings are the most a call may have, and the commands can only take
+from them.
 **A computer that is connected and does not answer leaves the caller ringing.**
 
 To keep the port's number for the box and give the computer numbers of its

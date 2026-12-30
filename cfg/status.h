@@ -394,7 +394,7 @@ typedef struct {
     int       data_bits, parity, stop;      /* parity 1..5 = N O E M S; stop 1, 2, 3 = 1.5 */
     int       dtr, rts, dcd;
     int       ri;               /* from the first ring to the answer or the caller's end, pauses included */
-    int       mode;             /* 0 commands, 1 answering, 2 online: data, 3 online: commands, 4 hanging up */
+    int       mode;             /* 0 commands, 1 answering, 2 online: data, 3 online: commands, 4 hanging up, 5 calling */
     uint64_t  from_host, to_host;           /* octets of this connection */
 } st_serial_t;
 

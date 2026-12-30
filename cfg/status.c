@@ -183,7 +183,7 @@ static void ratings_json(sbuf_t *b, const status_t *s)
     sb_putc(b, '}');
 }
 
-static const char *const ser_modes[] = { "Commands", "Answering", "Online", "Online, commands", "Hanging up" };
+static const char *const ser_modes[] = { "Commands", "Answering", "Online", "Online, commands", "Hanging up", "Calling" };
 
 static void serial_json(sbuf_t *b, const st_serial_t *p)
 {

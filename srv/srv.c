@@ -1211,6 +1211,13 @@ int srv_host_answer(srv_t *s, void (*narrow)(void *ctx, dce_cfg_t *c), void *ctx
     return 0;
 }
 
+void srv_host_called(srv_t *s, void (*narrow)(void *ctx, dce_cfg_t *c), void *ctx)
+{
+    if (s->tel.state != TEL_RINGOUT) return;
+    s->host_narrow = narrow; s->host_ctx = ctx;
+    s->host = SRV_HOST_UP;
+}
+
 void srv_host_hangup(srv_t *s)
 {
     if (s->in_call) srv_hangup(s);
@@ -1874,7 +1881,7 @@ uint8_t srv_tick_lin(srv_t *s, int offhook, int16_t lin)
             s->episode = 0;
             if (s->have_next) adopt(s, &s->next);
         }
-        if (ts != TEL_CONNECTING && ts != TEL_ANSWERED) { s->host = SRV_HOST_NONE; s->host_only = 0; }
+        if (ts != TEL_CONNECTING && ts != TEL_ANSWERED && ts != TEL_RINGOUT) { s->host = SRV_HOST_NONE; s->host_only = 0; }
         if (s->peer && ts != TEL_ANSWERED && ts != TEL_CONNECTING) unjoin(s);
         s->last_tel = ts;
         refresh(s);

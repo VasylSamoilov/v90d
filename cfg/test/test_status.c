@@ -256,6 +256,9 @@ static void test_serial(void)
           && has(html, "title=\"DSR on\"") && has(html, "title=\"CTS on\"") && has(html, "title=\"DCD on\"") && has(html, "title=\"RI off\""));
     CHECK(status_render_json(&s, json, sizeof json) > 0 && json_ok(json));
     CHECK(has(json, "\"allowed\":[\"192.168.7.9\",\"192.168.8.0/24\"],\"host\":\"192.168.7.9\",\"connected_s\":725,\"modem\":\"Online\",\"baud\":115200,") && has(json, "\"octets_from\":1234,\"octets_to\":5678}"));
+    s.serial.mode = 5;
+    CHECK(status_render_html(&s, html, sizeof html) > 0 && has(html, "<td>Calling</td>"));
+    CHECK(status_render_json(&s, json, sizeof json) > 0 && has(json, "\"modem\":\"Calling\""));
     /* a list too long for the row: the first and how many more */
     s.serial.allow[2] = s.serial.allow[1];
     CHECK(status_render_html(&s, html, sizeof html) > 0);
