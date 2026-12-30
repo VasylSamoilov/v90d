@@ -45,12 +45,21 @@ give_dns = on
 vj = on
 # shorter protocol, address and control fields (RFC 1661)
 field_compression = on
+# on: users can be called back after their login (RFC 1570, and CBCP). Needs
+# [calling]. Default: off
+callback = off
+# seconds from the end of the first call to the callback, 3..255
+#callback_wait = 3
+# show: a number from the client or from RADIUS is only shown and logged. match:
+# it must be the one of the line called on, in [calling]
+#callback_number = show
 # on: a user with two modems can join both lines into one connection
 # (RFC 1990). Needs auth = login, and links=2 for the user. Default: off
 multilink = off
-# up to 16 users: name, then secret. links=2 after it lets the user join both
-# lines with multilink, 1 is the default. Quote anything with blanks; inside
-# quotes use \" \\ and \xHH.
+# up to 16 users: name, then secret, then what the user may have.
+# callback=optional: called back when the client asks for it; callback=required:
+# after every login. links=2, after callback: the user may join both lines with
+# multilink, 1 is the default. Quote anything with blanks; inside quotes use \" \\ and \xHH.
 user = alice wonderland
 user = "bob smith" "correct horse \"battery\" staple"
 

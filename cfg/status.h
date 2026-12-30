@@ -26,8 +26,8 @@
 #define STATUS_MAX_CALLS  20
 #define STATUS_HISTORY    20     /* calls on the page of both ports together */
 #define STATUS_DIALED_MAX 20
-#define STATUS_HTML_MAX   16384
-#define STATUS_JSON_MAX   18432
+#define STATUS_HTML_MAX   20480
+#define STATUS_JSON_MAX   24576
 
 typedef enum {
     ST_LINE_IDLE = 0,
@@ -342,8 +342,8 @@ int status_average(const st_range_t *v);
 typedef struct { uint8_t have_rx, have_tx, rx[ST_BANDS], tx[ST_BANDS]; } st_live_t;
 
 /* Who dialed a call to a line: a telephone or modem on a line, the computer
- * on a line's serial port, or the server itself */
-enum { ST_SRC_NONE = 0, ST_SRC_LINE, ST_SRC_SERIAL, ST_SRC_SERVER, ST_SRC_COUNT };
+ * on a line's serial port, the server itself, or the server for a callback */
+enum { ST_SRC_NONE = 0, ST_SRC_LINE, ST_SRC_SERIAL, ST_SRC_SERVER, ST_SRC_CALLBACK, ST_SRC_COUNT };
 
 typedef struct {
     uint32_t number;        /* set by status_add_call: 1, 2, ... since start-up */
@@ -363,7 +363,16 @@ typedef struct {
                                dial-out modem's (the FXO line): there we
                                called, so the CM was ours and the JM the far
                                end's, and down is what came from the far end */
+    int      link_port;     /* callback: the port (1, 2) and number of the other
+                               of the two calls, 0 = none */
+    uint32_t link_call;
     int      ml_line;       /* multilink: the other line of the connection (1, 2), 0 = none */
+    uint8_t  back_state;    /* it ended because of a callback: ST_BACK_AGREED, */
+    uint8_t  back_why;      /* _REFUSED or _FAILED, for ST_WHY_*; 0 = not so */
+    uint8_t  back_line;     /* and on line 1 or 2 */
+    char     back_user[STATUS_DIALED_MAX + 1];  /* the user called back, or
+                               refused that; "" = none */
+    int      back_try;      /* and which try it is, 1 to 3; 0 = not a callback */
     int      source;        /* ST_SRC_*: who dialed; ST_SRC_NONE is the
                                telephone or modem on the line itself */
     int      source_line;   /* ST_SRC_LINE, ST_SRC_SERIAL: its line, 1 or 2;
@@ -484,8 +493,59 @@ struct status {
 /* all zero: idle line, no history */
 void status_init(status_t *s);
 
+/* The callback of a client on line 1 or 2, always to that line. The states up
+ * to ST_BACK_UP are passed in this order. */
+enum { ST_BACK_NONE = 0,
+       ST_BACK_AGREED,          /* the first call has not ended yet */
+       ST_BACK_WAITING,         /* until in_s has passed and the line is free */
+       ST_BACK_CALLING,         /* the line rings */
+       ST_BACK_LOGIN,           /* picked up, the login is not through yet */
+       ST_BACK_UP,
+       ST_BACK_DONE,            /* it was up and has ended */
+       ST_BACK_UNUSED,          /* the client goes on without it */
+       ST_BACK_REFUSED, ST_BACK_GIVEN_UP, ST_BACK_FAILED,       /* for why; failed: after the pick-up */
+       ST_BACK_COUNT };
+enum { ST_WHY_NONE = 0,
+       ST_WHY_NOT_ASKED, ST_WHY_DECLINED,
+       ST_WHY_CALLING_OFF, ST_WHY_NO_RING, ST_WHY_FAULT, ST_WHY_SATURN,
+       ST_WHY_USER, ST_WHY_LINE,                /* one is under way for the user, on the line */
+       ST_WHY_MANY, ST_WHY_NUMBER, ST_WHY_CLIENT,
+       ST_WHY_BUSY, ST_WHY_NO_ANSWER, ST_WHY_STAYED, ST_WHY_TURNED_OFF, ST_WHY_CANCELLED, ST_WHY_ENDED_HERE,
+       ST_WHY_OTHER_USER, ST_WHY_LOGIN, ST_WHY_NO_MODEM, ST_WHY_NO_PPP, ST_WHY_COUNT };
+enum { ST_BACKSRC_LINE = 0, ST_BACKSRC_RADIUS, ST_BACKSRC_CLIENT };
+typedef struct {
+    int      state, why;        /* ST_BACK_*, ST_WHY_*: of the last try, or of the end */
+    int      line;              /* 1 or 2 */
+    int      source;            /* ST_BACKSRC_*: who gave number */
+    int      is_id;             /* number is a RADIUS Callback-Id */
+    int      required;          /* 0: optional, 1: for the user by the settings, 2: by RADIUS */
+    int      asked;             /* the callback operation the client asked for (RFC 1570) plus 1, 0 = none */
+    int      tries;             /* begun */
+    uint32_t in_s;              /* to the next try */
+    uint32_t for_s;             /* since the state began */
+    uint32_t at_utc;            /* when it began, 0 = clock not set */
+    uint32_t first, second;     /* the two calls in the line's history */
+    char     user[64], number[41];      /* any octets; number "": none was given */
+    char     line_number[16];   /* the line's own, "" none */
+} st_back_t;
+#define ST_BACK_TRIES 3
+/* "Calling back NAME at NUMBER on line 2": what v is at. how: a page escapes
+ * for HTML; brief leaves the reason out; ended begins with a small letter;
+ * a log does too, puts the name in quotes and is not escaped. */
+enum { ST_WORDS_PAGE = 0, ST_WORDS_BRIEF, ST_WORDS_ENDED, ST_WORDS_LOG };
+void status_back_words(sbuf_t *b, const st_back_t *v, int how);
+/* where the pages and status.json take the callback of the line s from; NULL
+ * for a line without one */
+void status_callbacks(const st_back_t *(*of)(const status_t *s));
+/* the line is on hook and waits to call back, which can be cancelled */
+int  status_back_waits(const status_t *s);
+/* call number of s, when it is still kept, ended because of callback v */
+void status_back(status_t *s, uint32_t number, const st_back_t *v);
+
 /* append a finished call, dropping the oldest when the ring is full */
 void status_add_call(status_t *s, const st_call_t *call);
+/* call number of s, when it is still kept, gets its link_port and link_call */
+void status_link(status_t *s, uint32_t number, int port, uint32_t call);
 
 /* i-th most recent call (0 = newest), NULL when i >= number kept */
 const st_call_t *status_call(const status_t *s, unsigned i);

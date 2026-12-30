@@ -87,6 +87,7 @@
 #include "ppplog.h"
 #include "ppppage.h"
 #include "callsvc.h"
+#include "callback.h"
 #include "actsvc.h"
 #include "l2tp.h"
 #include "dnsrelay.h"
@@ -694,6 +695,7 @@ static void adopt(const cfg_t *n)
     dialsvc_apply(n);
     sersvc_apply(n);
     callsvc_apply(n);
+    callback_apply();
     radsvc_apply(n);
     zone_set(n->time_zone);
     ntpsvc_apply(n);
@@ -728,7 +730,7 @@ static int on_save(void *ctx, const cfg_t *n)
     return 0;
 }
 
-/* The time of a line on hook: the caller ID of a call to it has it. */
+/* The time of a line on hook: a call to it shows it, a callback notes it. */
 static void line_clocks(void)
 {
     time_t t = time(NULL);
@@ -842,7 +844,8 @@ static void log_ppp_end(int port, const char *who, const dce_t *d)
         "the caller never logged in", "the caller stopped answering echo requests",
         "looped back (heard our own magic number)", "IPCP did not converge",
         "encryption is required and MPPE was not agreed",
-        "encryption fell out of step after a long outage", "the user has no more links", "no memory for a second line" };
+        "encryption fell out of step after a long outage", "the user is called back",
+        "callback was refused or not agreed", "the user has no more links", "no memory for a second line" };
     ppp_status_t ps;
     const ppp_counters_t *k = &ps.counters;
     char mppe[96] = "", note[200];
@@ -1220,6 +1223,13 @@ static void reap_wait(wake_t *w) { if (job_dying()) wake_in(w, WAKE_CHILD_MS); }
 
 static void time_poll(uint32_t now) { (void)now; actsvc_poll(); }
 
+static const st_back_t *back_of(const status_t *s)
+{
+    int i;
+    for (i = 0; i < n_ports; i++) if (s == &S[i].status) return callback_view(i);
+    return NULL;
+}
+static void back_poll(uint32_t now) { line_clocks(); callback_poll(now); }
 static void calls_poll(uint32_t now) { line_clocks(); callsvc_poll(now); }
 
 /* the packets the kernel has for a port without a call go nowhere */
@@ -1373,13 +1383,14 @@ static void web_poll(uint32_t now)
     httpd_poll(&H, now);
     loop_changed = 1;                    /* a request may have changed anything */
     /* a line's Hang up button (POST /hangup): that port's call, if it is
-     * still the one the page showed */
+     * still the one the page showed, or the callback that waits there */
     for (i = 0; i < n_ports; i++)
         if (H.hangup_call[i]) {
             uint32_t want = H.hangup_call[i];
             H.hangup_call[i] = 0;
-            if (want == S[i].status.calls_total + 1u && srv_operator_hangup(&S[i]))
-                logf_(CFG_LOG_INFO, "port %d: call hung up from the web page", i + 1);
+            if (want != S[i].status.calls_total + 1u) continue;
+            if (srv_operator_hangup(&S[i])) logf_(CFG_LOG_INFO, "port %d: call hung up from the web page", i + 1);
+            else callback_cancel(i);
         }
     /* the Restart button, once its answer has gone out */
     if (H.restart_asked && httpd_active(&H) == 0) {
@@ -1400,7 +1411,7 @@ static void web_wait(wake_t *w) { httpd_wait(&H, w); }
  * loop_changed, since what it does depends on settings and lines that its
  * X_wait() does not compare. tells: another service whose answer a run may
  * change; 0, the first, none, since that one is asked after every run. */
-enum { SVC_APPLY, SVC_SAT, SVC_BBS, SVC_MENU, SVC_FXO, SVC_SERIAL, SVC_CALLS, SVC_TIME, SVC_L2TP, SVC_DNS, SVC_RADIUS, SVC_RA, SVC_CLAT, SVC_UPDATE, SVC_NET,
+enum { SVC_APPLY, SVC_SAT, SVC_BBS, SVC_MENU, SVC_FXO, SVC_SERIAL, SVC_BACK, SVC_CALLS, SVC_TIME, SVC_L2TP, SVC_DNS, SVC_RADIUS, SVC_RA, SVC_CLAT, SVC_UPDATE, SVC_NET,
        SVC_TUN, SVC_MEMORY, SVC_ROWS, SVC_FAX, SVC_BAND, SVC_DIAG, SVC_FW, SVC_ADDR, SVC_NTP, SVC_WEB, SVC_MARKS, SVC_REAP, SVC_COUNT };
 static const struct {
     const char *name;
@@ -1414,7 +1425,8 @@ static const struct {
     [SVC_MENU]   = { "menu",    termsvc_poll,  termsvc_wait,     0, SVC_BBS },
     [SVC_FXO]    = { "fxo",     dialsvc_poll,  dialsvc_wait,     0, 0 },
     [SVC_SERIAL] = { "serial",  sersvc_poll,   sersvc_wait,      0, SVC_CALLS },
-    [SVC_CALLS]  = { "calls",   calls_poll,    callsvc_wait,     0, SVC_SERIAL },
+    [SVC_BACK]   = { "callback", back_poll,    callback_wait,    0, SVC_CALLS },
+    [SVC_CALLS]  = { "calls",   calls_poll,    callsvc_wait,     0, SVC_BACK },
     [SVC_TIME]   = { "time",    time_poll,     actsvc_wait,      0, 0 },
     [SVC_L2TP]   = { "l2tp",    l2tp_poll,     l2tp_wait,        0, 0 },
     [SVC_DNS]    = { "dns",     dnsrelay_poll, dnsrelay_wait,    0, 0 },
@@ -1530,13 +1542,16 @@ static void poll_found(int n, int end)
 static uint64_t port_state(const srv_t *s)
 {
     uint32_t addr;
+    char number[PPP_CB_NUMBER_MAX + 1];
+    unsigned delay_s;
     int online, kind = srv_link(s, &addr, &online);
     uint64_t v = (uint64_t)s->status.calls_total << 32;
     v |= (uint64_t)((unsigned)s->tel.state & 15u) | (uint64_t)((unsigned)kind & 31u) << 4 | (uint64_t)((unsigned)s->cfg.service & 15u) << 9;
     v |= (uint64_t)((unsigned)s->lent & 15u) << 13 | (uint64_t)!!online << 17 | (uint64_t)!!s->in_call << 18 | (uint64_t)!!s->have_next << 19;
     v |= (uint64_t)!!srv_ip_up(s) << 20 | (uint64_t)!!srv_protoweb(s) << 21 | (uint64_t)!!srv_webtv(s) << 22 | (uint64_t)!!s->tel.hold_answer << 23;
     v |= (uint64_t)(s->fax && s->fax->running) << 24 | (uint64_t)!!s->dc_remote << 25;
-    v |= (uint64_t)!!srv_wants_far(s) << 26;
+    v |= (uint64_t)!!srv_wants_far(s) << 26 | (uint64_t)(s->in_call && ppp_callback(&s->dce.ppp, number, &delay_s)) << 27;
+    v |= (uint64_t)(s->in_call && s->dce.ppp.phase == PPP_PHASE_NETWORK) << 28;
     return v;
 }
 
@@ -1848,6 +1863,9 @@ int main(int argc, char **argv)
         callsvc_init(port, n_ports);
         callsvc_on_log(call_log);
         callsvc_apply(&live);
+        callback_init(port, n_ports);
+        callback_on_log(call_log);
+        callback_apply();
     }
     netsvc_apply();
     httpd_init(&H, &live, &S[0].status);
@@ -1864,6 +1882,7 @@ int main(int argc, char **argv)
         ppppage_init(port, n_ports);
         httpd_on_ppp(&H, ppppage_render, NULL);
         status_ppp_logs(ppplog_kept);
+        status_callbacks(back_of);
     }
     { const char *sd = getenv("V90D_SPEC_DIR"); if (sd && sd[0]) spec_dir = sd; }
     callspec_clear(spec_dir);           /* the numbers begin again at 1 */

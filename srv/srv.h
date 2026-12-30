@@ -102,6 +102,15 @@ typedef struct srv {
     struct srv *peer;           /* and this is its other end, once both are answered */
     int16_t    voice[4 * SRV_VOICE];    /* what the other end said and we have not sent yet */
     unsigned   voice_n, voice_at;
+    /* callback (srv_set_callback) */
+    int      (*back_fn)(void *ctx, struct srv *s, const char *user, ppp_callback_t *cb);
+    int      (*back_to)(void *ctx, struct srv *s, const char *number);
+    void      *back_ctx;
+    int        rad_service;     /* what a RADIUS accept in this call said: Service-Type, */
+    char       rad_back[PPP_CB_NUMBER_MAX + 1];     /* Callback-Number, */
+    char       rad_back_id[PPP_CB_NUMBER_MAX + 1];  /* and Callback-Id */
+    int        link_port; uint32_t link_call;       /* st_call_t's, for this call */
+    uint8_t    back_state, back_why, back_line; int back_try; char back_user[STATUS_DIALED_MAX + 1];    /* so are these */
     char       called[TEL_NUMBER_MAX + 1], from[TEL_NUMBER_MAX + 1];    /* the call we placed, for the log */
     int        source, source_line;     /* and who called: st_call_t's */
     void     (*ppp_trace)(void *ctx, int out, uint32_t ms, uint16_t proto,
@@ -197,6 +206,10 @@ void    srv_swap_address(srv_t *a, srv_t *b);
  * srv_join. source, source_line: st_call_t's; another line (ST_SRC_LINE) is
  * joined. 1, or 0 when the port is in use. */
 int     srv_ring(srv_t *s, const ringout_cfg *r, const char *called, const char *from, int source, int source_line);
+/* After each login of a caller, with [ppp] callback, and of a modem we rang:
+ * fn as ppp_config_t.callback_cb, to as its callback_to. */
+void    srv_set_callback(srv_t *s, int (*fn)(void *ctx, srv_t *s, const char *user, ppp_callback_t *cb),
+                         int (*to)(void *ctx, srv_t *s, const char *number), void *ctx);
 /* RINGOUT_*: what the line has to do just now, 0 when the port is not rung */
 int     srv_line(const srv_t *s);
 /* The number that reaches the other port, "" for none. A caller who dials it

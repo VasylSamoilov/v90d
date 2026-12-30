@@ -79,6 +79,20 @@ void status_add_call(status_t *s, const st_call_t *call)
     s->calls_total++;
 }
 
+void status_link(status_t *s, uint32_t number, int port, uint32_t call)
+{
+    unsigned i;
+    for (i = 0; i < STATUS_MAX_CALLS && i < s->n_calls; i++)
+        if (number && s->calls[i].number == number) { s->calls[i].link_port = port; s->calls[i].link_call = call; }
+}
+
+void status_back(status_t *s, uint32_t number, const st_back_t *v)
+{
+    unsigned i;
+    for (i = 0; i < STATUS_MAX_CALLS && i < s->n_calls; i++)
+        if (number && s->calls[i].number == number) { s->calls[i].back_state = (uint8_t)v->state; s->calls[i].back_why = (uint8_t)v->why; s->calls[i].back_line = (uint8_t)v->line; }
+}
+
 static unsigned kept(const status_t *s)
 {
     return s->n_calls > STATUS_MAX_CALLS ? STATUS_MAX_CALLS : s->n_calls;
@@ -171,6 +185,7 @@ static const char *const comp_json[] = { "none", "deflate", "mppc", "unknown", "
 
 /* the ratings the call has, by the key of each value, and under "limit" the
  * value that holds the line's rating down */
+static int back_end(sbuf_t *b, const st_call_t *c, int how);
 static void ratings_json(sbuf_t *b, const status_t *s)
 {
     int i, n = 0, w = rating_worst(s->rating);
@@ -210,6 +225,39 @@ static void serial_json(sbuf_t *b, const st_serial_t *p)
         j_num(b, "octets_from", p->from_host, ","); j_num(b, "octets_to", p->to_host, "");
     }
     sb_puts(b, "},");
+}
+
+static const st_back_t *(*callbacks)(const status_t *s);
+void status_callbacks(const st_back_t *(*of)(const status_t *s)) { callbacks = of; }
+
+/* the callback that line s waits for or is in the call of; NULL while another
+ * call has the line */
+static const st_back_t *back_now(const status_t *s)
+{
+    const st_back_t *v = callbacks ? callbacks(s) : NULL;
+    if (!v || v->state < ST_BACK_AGREED || v->state > ST_BACK_UP) return NULL;
+    if (v->state == ST_BACK_WAITING) return s->line == ST_LINE_IDLE && s->dial.role != ST_DIAL_CALLS ? v : NULL;
+    if (s->line == ST_LINE_IDLE || s->line == ST_LINE_HANGUP) return NULL;
+    return (v->state == ST_BACK_AGREED ? v->first : v->second) == s->calls_total + 1u ? v : NULL;
+}
+int status_back_waits(const status_t *s) { const st_back_t *v = back_now(s); return v && v->state == ST_BACK_WAITING; }
+
+static void back_json(sbuf_t *b, const status_t *s)
+{
+    static const char *const state[] = { "", "agreed", "waiting", "calling", "login", "connected" }, *const src[] = { "line", "radius", "client" };
+    const st_back_t *v = back_now(s);
+    char t[600];
+    sbuf_t w;
+    j_key(b, "callback");
+    if (!v) { sb_puts(b, "null,"); return; }
+    sb_init(&w, t, sizeof t); status_back_words(&w, v, ST_WORDS_LOG); if (sb_end(&w) < 0) t[0] = 0;
+    sb_putc(b, '{');
+    j_str(b, "state", name_of(state, COUNT(state), v->state), ",");
+    j_key(b, "text"); json_text(b, t, sizeof t); sb_putc(b, ',');
+    j_str(b, "source", name_of(src, COUNT(src), v->source), ",");
+    j_key(b, "required"); sb_puts(b, v->required ? "true," : "false,");
+    j_num(b, "tries", (uint64_t)v->tries, ",");
+    j_num(b, "in_s", v->in_s, "},");
 }
 
 int status_render_json(const status_t *s, char *buf, size_t cap)
@@ -269,6 +317,8 @@ int status_render_json(const status_t *s, char *buf, size_t cap)
         j_num(&b, "up_bps", s->ml_up_bps, "},");
     } else sb_puts(&b, "null,");
 
+    back_json(&b, s);
+
     j_key(&b, "counters"); sb_putc(&b, '{');
     j_num(&b, "rx_octets", s->rx_octets, ",");
     j_num(&b, "tx_octets", s->tx_octets, ",");
@@ -305,9 +355,16 @@ int status_render_json(const status_t *s, char *buf, size_t cap)
         /* a call the box placed, and the caller's number it sent */
         if (c->outgoing) { sb_puts(&b, ",\"outgoing\":true,\"from\":"); json_text(&b, c->from, sizeof c->from); }
         if (c->source > 0 && c->source < ST_SRC_COUNT) {
-            static const char *const src[ST_SRC_COUNT] = { "", "line", "serial", "server" };
+            static const char *const src[ST_SRC_COUNT] = { "", "line", "serial", "server", "callback" };
             sb_puts(&b, ",\"source\":\""); sb_puts(&b, src[c->source]);
             sb_puts(&b, "\",\"source_line\":"); sb_i32(&b, c->source_line);
+        }
+        if (c->link_call) { sb_puts(&b, ",\"callback\":{\"port\":"); sb_u64(&b, (unsigned)c->link_port); sb_puts(&b, ",\"call\":"); sb_u64(&b, c->link_call); sb_putc(&b, '}'); }
+        if (c->back_state) {
+            char t[200];
+            sbuf_t w;
+            sb_init(&w, t, sizeof t);
+            if (back_end(&w, c, ST_WORDS_LOG) && sb_end(&w) > 0) { sb_puts(&b, ",\"callback_end\":"); json_text(&b, t, sizeof t); }
         }
         sb_putc(&b, '}');
     }
@@ -406,11 +463,100 @@ static void log_link(sbuf_t *b, const st_call_t *c, int port)
     sb_puts(b, "&amp;call="); sb_u64(b, c->number); sb_puts(b, "\" data-pop>");
 }
 
+/* z of any octets, those that cannot be printed as \xNN */
+static void put_octets(sbuf_t *b, const char *z, int html)
+{
+    if (html) { sb_html(b, z, (size_t)-1, 0); return; }
+    for (; *z; z++) {
+        if (*z >= 0x20 && *z <= 0x7e) sb_putc(b, *z);
+        else { sb_puts(b, "\\x"); sb_hex2(b, (unsigned char)*z); }
+    }
+}
+
+/* why there is no callback, or no more tries; %l: the line, %u: the user */
+static const char *const back_why[ST_WHY_COUNT] = {
+    [ST_WHY_NONE] = "", [ST_WHY_NOT_ASKED] = "the client did not ask", [ST_WHY_DECLINED] = "the client declined",
+    [ST_WHY_CALLING_OFF] = "Calling is off", [ST_WHY_NO_RING] = "line %l cannot ring", [ST_WHY_FAULT] = "line fault",
+    [ST_WHY_SATURN] = "line %l is a Saturn line", [ST_WHY_USER] = "already one for %u", [ST_WHY_LINE] = "already one on line %l",
+    [ST_WHY_MANY] = "5 in ten minutes reached", [ST_WHY_NUMBER] = "", [ST_WHY_CLIENT] = "the client did not agree to it",
+    [ST_WHY_BUSY] = "line in use", [ST_WHY_NO_ANSWER] = "no answer", [ST_WHY_STAYED] = "the client did not hang up",
+    [ST_WHY_TURNED_OFF] = "callback was turned off", [ST_WHY_CANCELLED] = "cancelled here", [ST_WHY_ENDED_HERE] = "call ended here",
+    [ST_WHY_OTHER_USER] = "another user logged in", [ST_WHY_LOGIN] = "login refused",
+    [ST_WHY_NO_MODEM] = "no connection with a modem", [ST_WHY_NO_PPP] = "PPP did not come up"
+};
+
+static void put_why(sbuf_t *b, const st_back_t *v, int html)
+{
+    const char *z = name_of(back_why, ST_WHY_COUNT, v->why);
+    if (v->why == ST_WHY_NUMBER) {
+        if (!v->number[0]) z = "not the number of line %l";
+        else if (!v->line_number[0]) z = "line %l has no number";
+        else {
+            if (v->is_id) sb_puts(b, "ID ");
+            put_octets(b, v->number, html);
+            sb_puts(b, " is not the number of line "); sb_i32(b, v->line);
+            sb_puts(b, " ("); put_octets(b, v->line_number, html); sb_putc(b, ')');
+            return;
+        }
+    }
+    for (; *z; z++) {
+        if (*z != '%') { sb_putc(b, *z); continue; }
+        if (*++z == 'l') sb_i32(b, v->line); else put_octets(b, v->user, html);
+    }
+}
+
+void status_back_words(sbuf_t *b, const st_back_t *v, int how)
+{
+    static const char *const text[ST_BACK_COUNT] = {
+        "", "Callback agreed, ", "Waiting to call back ", "Calling back ", "Called back ", "Connected, called back ", "Called back ",
+        "No callback: ", "Callback refused: ", "Callback given up: ", "Callback failed: "
+    };
+    const char *z = name_of(text, ST_BACK_COUNT, v->state);
+    const char *number = v->number[0] ? v->number : v->line_number;
+    const int html = how != ST_WORDS_LOG, st = v->state;
+    if (!st) return;
+    if (how >= ST_WORDS_ENDED) sb_putc(b, (char)(*z++ | 0x20));
+    sb_puts(b, z);
+    if (st >= ST_BACK_UNUSED) {
+        put_why(b, v, html);
+        if (st == ST_BACK_GIVEN_UP && v->why == ST_WHY_NO_ANSWER) { sb_puts(b, " after "); sb_i32(b, v->tries); sb_puts(b, " tries"); }
+        if (st == ST_BACK_GIVEN_UP && v->why == ST_WHY_BUSY) { sb_puts(b, ", "); sb_i32(b, v->tries); sb_puts(b, " tries"); }
+        return;
+    }
+    if (!html) sb_putc(b, '"');
+    put_octets(b, v->user, html);
+    if (!html) sb_putc(b, '"');
+    if (number[0]) { sb_puts(b, v->is_id && v->number[0] ? " at ID " : " at "); put_octets(b, number, html); }
+    sb_puts(b, " on line "); sb_i32(b, v->line);
+    if (st == ST_BACK_LOGIN) sb_puts(b, ", logging in");
+    if ((st == ST_BACK_WAITING && v->tries > 0) || (st == ST_BACK_CALLING && v->tries > 1)) {
+        sb_puts(b, ", try "); sb_i32(b, v->tries + (st == ST_BACK_WAITING)); sb_puts(b, " of "); sb_i32(b, ST_BACK_TRIES);
+    }
+    if (st == ST_BACK_WAITING) { sb_puts(b, v->tries > 0 ? " in " : ", in "); sb_u64(b, v->in_s); sb_puts(b, " s"); }
+    if (st == ST_BACK_WAITING && v->why && how != ST_WORDS_BRIEF) { sb_puts(b, " ("); put_why(b, v, html); sb_putc(b, ')'); }
+}
+
+/* what a callback had to do with the end of call c; 0 = nothing */
+static int back_end(sbuf_t *b, const st_call_t *c, int how)
+{
+    st_back_t v;
+    if (!c->back_state || c->tel_result != ST_TEL_ANSWERED) return 0;
+    if (c->back_state == ST_BACK_AGREED) { sb_puts(b, "callback agreed"); return 1; }
+    memset(&v, 0, sizeof v);
+    v.state = c->back_state; v.why = c->back_why; v.line = c->back_line;
+    memcpy(v.user, c->back_user, sizeof c->back_user); v.user[sizeof c->back_user - 1] = 0;
+    status_back_words(b, &v, how);
+    return 1;
+}
+
 void status_outcome(sbuf_t *b, const st_call_t *c)
 {
     if (!c) sb_puts(b, "&mdash;");
     else if (c->end == ST_END_LINE_FAULT && c->tel_result == ST_TEL_ABANDONED) sb_puts(b, end_text(c, 0));
-    else if ((c->tel_result != ST_TEL_ANSWERED && !c->outgoing) || c->tel_result >= ST_TEL_NO_ANSWER) sb_puts(b, name_of(tel_html, COUNT(tel_html), (long)c->tel_result));
+    else if ((c->tel_result != ST_TEL_ANSWERED && !c->outgoing) || c->tel_result >= ST_TEL_NO_ANSWER) {
+        sb_puts(b, name_of(tel_html, COUNT(tel_html), (long)c->tel_result));
+        if (c->tel_result == ST_TEL_NO_ANSWER && c->back_try > 0) { sb_puts(b, ", try "); sb_i32(b, c->back_try); sb_puts(b, " of 3"); }
+    } else if (back_end(b, c, ST_WORDS_ENDED)) return;
     else if (c->end == ST_END_TRAIN_FAILED) sb_puts(b, "<span class=fail>Negotiation failed</span>");
     else sb_puts(b, end_text(c, 0));
 }
@@ -443,7 +589,7 @@ static void put_word(sbuf_t *b, const char *z, int html)
     for (i = 0; i <= STATUS_DIALED_MAX && z[i]; i++) sb_putc(b, z[i] >= 0x20 && z[i] <= 0x7e ? z[i] : '?');
 }
 
-static const char *const src_text[] = { "", "line ", "serial port, line ", "server" };
+static const char *const src_text[] = { "", "line ", "serial port, line ", "server", "server, callback" };
 typedef char src_text_whole[COUNT(src_text) == ST_SRC_COUNT ? 1 : -1];
 
 void status_call_words(sbuf_t *b, const char *number, int source, int line, int html)
@@ -461,6 +607,7 @@ void status_call_who(sbuf_t *b, const st_call_t *c, int port, int html)
     if (!source && port != STATUS_PORT_FXO && !c->outgoing) { source = ST_SRC_LINE; line = port; }
     if (!source && !c->dialed[0]) sb_putc(b, '-');
     status_call_words(b, c->dialed, source, line, html);
+    if (source == ST_SRC_CALLBACK && c->back_user[0]) { sb_puts(b, " to "); put_word(b, c->back_user, html); }
     if (html && c->ml_line) { sb_puts(b, "<br><small>Multilink with line "); sb_u64(b, (unsigned)c->ml_line); sb_puts(b, "</small>"); }
 }
 
@@ -958,9 +1105,13 @@ static void call_log_text(sbuf_t *b, const st_call_t *c, int port)
         sb_puts(b, "\nCaller's number sent: ");
         for (i = 0; i < sizeof c->from && c->from[i]; i++) sb_putc(b, c->from[i] >= 0x20 && c->from[i] <= 0x7e ? c->from[i] : '?');
     }
+    if (c->link_call) {
+        sb_puts(b, c->outgoing ? "\nCallback of: port " : "\nCalled back: port "); sb_u64(b, (unsigned)c->link_port);
+        sb_puts(b, ", call "); sb_u64(b, c->link_call);
+    }
     if (c->ml_line) { sb_puts(b, "\nMultilink with line "); sb_u64(b, (unsigned)c->ml_line); }
     sb_puts(b, "\nResult: "); sb_puts(b, name_of(tel_html, COUNT(tel_html), (long)c->tel_result));
-    sb_puts(b, "\nEnded: "); sb_puts(b, end_text(c, 0));
+    sb_puts(b, "\nEnded: "); if (!back_end(b, c, ST_WORDS_LOG)) sb_puts(b, end_text(c, 0));
     sb_puts(b, " after "); put_hms(b, c->duration_s, 0);
     sb_puts(b, "\nLogin: "); sb_puts(b, status_login_text(c->login));
     sb_puts(b, "\n\nOffered: "); offered_list(b, g->offered, 0);
@@ -1171,13 +1322,19 @@ static const char *service_name(const status_t *s)
     return (unsigned)s->service < COUNT(svc) ? svc[s->service] : svc[0];
 }
 
-static void line_state(sbuf_t *b, const status_t *s)
+static void line_state(sbuf_t *b, const status_t *s, int how)
 {
     static const char *const states[] = { "On hook", "Calling", "Training", "Connected", "Hanging up", "Ringing", "Joined to the other line",
                                          "Dial tone", "Dialling", "Busy tone", "Wrong number", "No number dialled" };
     const st_dial_t *d = &s->dial;
     const int calls = d->role == ST_DIAL_CALLS;
     const st_line_t line = calls ? d->called->line : s->line;
+    const st_back_t *v = back_now(s);
+    if (v) {
+        if (line == ST_LINE_IDLE || line == ST_LINE_CONNECTED) sb_puts(b, "<i class=led></i>");
+        status_back_words(b, v, how);
+        return;
+    }
     if (calls || d->role == ST_DIAL_CALLED) {
         const int up = line == ST_LINE_CONNECTED || line == ST_LINE_JOINED;
         if (up) sb_puts(b, "<i class=led></i>");
@@ -1209,7 +1366,7 @@ static void multilink_text(sbuf_t *b, const status_t *s, int second)
     sb_puts(b, s->ml_lines == 3 ? " together</a></small>" : "</a></small>");
 }
 
-void status_line_words(sbuf_t *b, const status_t *s) { line_state(b, s); }
+void status_line_words(sbuf_t *b, const status_t *s) { line_state(b, s, ST_WORDS_BRIEF); }
 
 static void line_row(sbuf_t *b, const status_t *s, int second)
 {
@@ -1220,17 +1377,19 @@ static void line_row(sbuf_t *b, const status_t *s, int second)
     /* the call that a computer on this line's serial port makes is on the
      * line it calls, and is ended there */
     if (!s->can_hang_up && s->dial.role == ST_DIAL_CALLS && s->dial.called->can_hang_up) { at = s->dial.called; port = !second + 1; }
-    if (at->can_hang_up) {
+    if (at->can_hang_up || status_back_waits(s)) {
         /* floats right of the state, so it comes first; posts (httpd.c,
          * POST /hangup) once /ui.js has asked, or at once without it; the
-         * call's number, so that a later call on the line is not the one ended */
-        const char n = second ? '2' : '1';
+         * call's number, so that a later call on the line is not the one ended.
+         * A callback that waits is cancelled the same way, before it is a call */
+        const char n = second ? '2' : '1', *what = at->can_hang_up ? "Hang up" : "Cancel the callback on";
         sb_puts(b, "<form class=hup method=post action=/hangup><input type=hidden name=port value="); sb_putc(b, (char)('0' + port));
         sb_puts(b, "><input type=hidden name=call value="); sb_u64(b, (uint64_t)at->calls_total + 1u);
-        sb_puts(b, "><input type=submit value=\"Hang up\" title=\"Hang up Line "); sb_putc(b, n);
-        sb_puts(b, "\" aria-label=\"Hang up Line "); sb_putc(b, n); sb_puts(b, "\"></form>");
+        sb_puts(b, at->can_hang_up ? "><input type=submit value=\"Hang up\" title=\"" : "><input type=submit value=Cancel title=\"");
+        sb_puts(b, what); sb_puts(b, " Line "); sb_putc(b, n);
+        sb_puts(b, "\" aria-label=\""); sb_puts(b, what); sb_puts(b, " Line "); sb_putc(b, n); sb_puts(b, "\"></form>");
     }
-    line_state(b, s);
+    line_state(b, s, ST_WORDS_BRIEF);
     multilink_text(b, s, second);
     sb_puts(b, "</td><td>"); sb_puts(b, service_name(s));
     sb_puts(b, "</td><td>"); sb_u64(b, s->calls_total);
@@ -1298,7 +1457,8 @@ static void glance(sbuf_t *b, const status_t *s, const char *name)
     if (s->modulation && s->line == ST_LINE_CONNECTED) {
         sb_puts(b, "<strong>"); sb_fix1(b, (int32_t)((s->modulation == ST_MOD_FAX ? s->up_bps : s->down_bps) / 100u)); sb_puts(b, "k</strong> ");
         sb_puts(b, name_of(mod_html, COUNT(mod_html), (long)s->modulation));
-    } else sb_puts(b, state[(unsigned)line < COUNT(state) ? (unsigned)line : 0u]);
+    } else if (status_back_waits(s)) sb_puts(b, "Waiting");
+    else sb_puts(b, state[(unsigned)line < COUNT(state) ? (unsigned)line : 0u]);
     sb_puts(b, "</span></div>");
 }
 static void side(sbuf_t *b)
@@ -1539,7 +1699,7 @@ static int render(const status_t *s, const status_t *const *ports, int sel, char
     sb_puts(&b, "><div class=head><div class=tabs>");
     if (ports)
         sb_puts(&b, sel ? "<a href=/#statusDetails>Line 1</a><a class=sel>Line 2</a>" : "<a class=sel>Line 1</a><a href=/port2#statusDetails>Line 2</a>");
-    sb_puts(&b, "</div><span class=muted>"); line_state(&b, s);
+    sb_puts(&b, "</div><span class=muted>"); line_state(&b, s, ST_WORDS_PAGE);
     sb_puts(&b, " &middot; "); sb_puts(&b, service_name(s));
     sb_puts(&b, "</span></div><div class=\"two statusgrid\"><div><section><h2>");
     sb_puts(&b, sel ? "Line 2 &middot; Connection<span>" : "Line 1 &middot; Connection<span>");
@@ -1549,8 +1709,8 @@ static int render(const status_t *s, const status_t *const *ports, int sel, char
     sb_puts(&b, "</h2><table>");
     h_open(&b, "State");
     /* the rating's dot stands in the lamp's place */
-    if (s->line == ST_LINE_CONNECTED) { sb_puts(&b, "Connected"); dot(&b, s, RT_LINE); sb_puts(&b, "<span class=mm id=cause></span>"); }
-    else line_state(&b, s);
+    if (s->line == ST_LINE_CONNECTED) { if (back_now(s)) status_back_words(&b, back_now(s), ST_WORDS_PAGE); else sb_puts(&b, "Connected"); dot(&b, s, RT_LINE); sb_puts(&b, "<span class=mm id=cause></span>"); }
+    else line_state(&b, s, ST_WORDS_PAGE);
     h_close(&b);
     h_str(&b, "Modulation", name_of(mod_html, COUNT(mod_html), (long)s->modulation));
     h_open(&b, "Start-up step");

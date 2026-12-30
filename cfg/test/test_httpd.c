@@ -2608,6 +2608,8 @@ static void test_restart(void)
 /* a line's Hang up button: it posts port and call, which hands the call to
  * the daemon (hangup_call) with the checks of /restart and of a form, and
  * only the line's call of now; nothing else at /hangup does anything */
+static st_back_t waits;
+static const st_back_t *waits_of(const status_t *s) { return s == &S ? &waits : NULL; }
 static void test_hangup(void)
 {
     cfg_t before = C;
@@ -2652,6 +2654,12 @@ static void test_hangup(void)
     S.can_hang_up = 0;                  /* idle, or busy tone already */
     snprintf(body, sizeof body, "port=1&call=%u", (unsigned)call);
     CHECK_EQ_I(post_to("/hangup", here, body), 409);
+    /* nor a callback that has begun to ring, but one that still waits is */
+    status_callbacks(waits_of); waits.line = 1; waits.state = ST_BACK_CALLING;
+    CHECK_EQ_I(post_to("/hangup", here, body), 409); CHECK(H.hangup_call[0] == 0);
+    waits.state = ST_BACK_WAITING; S.line = ST_LINE_IDLE; S.dial.role = 0;
+    CHECK_EQ_I(post_to("/hangup", here, body), 303); CHECK(H.hangup_call[0] == call); H.hangup_call[0] = 0;
+    status_callbacks(NULL);
     CHECK_EQ_I(post_to("/hangup", here, "port=2&call=1"), 400);     /* one port */
     CHECK_EQ_I(post_to("/hangup", here, "port=3&call=1"), 400);     /* the dial-out modem has no button */
     CHECK_EQ_I(post_to("/hangup", here, "port=1"), 400);

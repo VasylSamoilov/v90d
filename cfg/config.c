@@ -23,6 +23,8 @@ const char *const cfg_n_lan[2]   = { "static", "dhcp" };
 const char *const cfg_n_onoff[2] = { "off", "on" };
 const char *const cfg_n_auth[2]  = { "none", "login" };
 const char *const cfg_n_mppe[3]  = { "request", "off", "required" };
+const char *const cfg_n_back[CFG_BACK_COUNT] = { "off", "optional", "required" };
+const char *const cfg_n_backnum[2] = { "show", "match" };
 static const char *const n_logins[] = { "mschapv2", "mschapv1", "chap", "pap" };    /* bit i: CFG_LOGIN_* */
 static const char *const n_mppe_bits[] = { "128", "56", "40" };                     /* bit i: CFG_MPPE_* */
 const int cfg_fax_speeds[CFG_FAX_SPEEDS] = { 2400, 4800, 9600, 14400 };
@@ -46,7 +48,7 @@ static const char *const n_mods[]   = { "v90", "v34", "v32bis", "v22bis", "v22",
 static const char l_onoff[]  = "on, off";
 static const char l_mods[]   = "v90, v34, v32bis, v22bis, v22, v21";
 /* the value names of the T_ENUM and T_LIST keys (cfg_key.h) */
-enum { E_ONOFF, E_LAN, E_AUTH, E_LAW, E_TONES, E_SERVICE, E_DC, E_LISTEN, E_LEVEL, E_EXACT, E_V34PRE, E_MPPE, E_LOGINS, E_MPPE_BITS, E_CADENCE, E_RINGHZ, E_CID, E_IDENTITY, E_NTP };
+enum { E_ONOFF, E_LAN, E_AUTH, E_LAW, E_TONES, E_SERVICE, E_DC, E_LISTEN, E_LEVEL, E_EXACT, E_V34PRE, E_MPPE, E_LOGINS, E_MPPE_BITS, E_CADENCE, E_RINGHZ, E_CID, E_IDENTITY, E_NTP, E_BACKNUM };
 const cfg_names_t cfg_enums[] = {
     { cfg_n_onoff, 2, l_onoff }, { cfg_n_lan, 2, "dhcp, static" }, { cfg_n_auth, 2, "none, login" },
     { n_law, 2, "ulaw, alaw" }, { cfg_n_tones, 2, "us, eu" },
@@ -59,7 +61,7 @@ const cfg_names_t cfg_enums[] = {
     { cfg_n_cadence, CFG_CADENCES, "region, us, eu" }, { cfg_n_ring_hz, 2, "20, 25" },
     { cfg_n_cid, CFG_CID_FORMATS + 1, "region, off, sdmf, mdmf, etsi" },
     { cfg_n_identity, 3, "shown, private, unavailable" },
-    { cfg_n_ntp, 3, "dhcp, servers, off" },
+    { cfg_n_ntp, 3, "dhcp, servers, off" }, { cfg_n_backnum, 2, "show, match" },
 };
 
 /* the rows of cfg_keys[]: KEY(section, name, type, field, lo, hi), or
@@ -102,6 +104,9 @@ const cfg_key_t cfg_keys[] = {
     ONOFF(S_PPP, "deflate", deflate), ONOFF(S_PPP, "mppc", mppc),
     ONOFF(S_PPP, "give_dns", give_dns), ONOFF(S_PPP, "vj", vj), ONOFF(S_PPP, "field_compression", field_compression),
     ONOFF(S_PPP, "mschap1_lm_ok", mschap1_lm_ok),
+    ONOFF(S_PPP, "callback", callback),
+    INT(S_PPP, "callback_wait", callback_wait, CFG_CALLBACK_WAIT_MIN, CFG_CALLBACK_WAIT_MAX),
+    ENUM(S_PPP, "callback_number", callback_number, E_BACKNUM),
     ONOFF(S_PPP, "multilink", multilink),
 
     OWN(S_MODEM, "modulations"),
@@ -312,6 +317,7 @@ void cfg_default(cfg_t *c)
     c->give_dns      = 1;
     c->vj            = 1;
     c->field_compression = 1;
+    c->callback_wait = CFG_CALLBACK_WAIT_MIN;
     c->modulations   = CFG_MOD_ALL;
     c->max_down      = 56000;
     c->max_up        = 33600;
@@ -1390,6 +1396,13 @@ static int set_user(cfg_t *c, pctx_t *px, int line, const char *v, char *msg)
     if (!quoted && strcmp(u.secret, "<redacted>") == 0)
         return kerr(msg, K_USER, "secret is <redacted>: this is a redacted dump, not a config file");
     while (cfg_is_blank(*p)) p++;
+    if (strncmp(p, "callback=", 9) == 0) {
+        size_t n = strcspn(p += 9, " \t");
+        for (i = 0; i < CFG_BACK_COUNT && (strlen(cfg_n_back[i]) != n || memcmp(p, cfg_n_back[i], n)); i++) { }
+        if (i == CFG_BACK_COUNT) return kerr(msg, K_USER, "callback: off, optional or required");
+        u.back = (uint8_t)i; p += n;
+        while (cfg_is_blank(*p)) p++;
+    }
     if (strncmp(p, "links=", 6) == 0) {
         if ((p[6] != '1' && p[6] != '2') || (p[7] && !cfg_is_blank(p[7]))) return kerr(msg, K_USER, "links: 1 or 2");
         u.two_links = p[6] == '2';
@@ -2067,6 +2080,9 @@ int cfg_write(const cfg_t *c, int with_secrets, char *buf, size_t cap)
 
     sb_puts(&s, "\n[ppp]\n");
     w_values(&s, c, K_AUTH, K_MSCHAP1LM, 0);
+    if (c->callback) w_value(&s, c, K_CALLBACK, 0);
+    if (c->callback_wait != CFG_CALLBACK_WAIT_MIN) w_value(&s, c, K_CALLBACK_WAIT, 0);
+    if (c->callback_number) w_value(&s, c, K_CALLBACK_NUMBER, 0);
     if (c->multilink) w_value(&s, c, K_MULTILINK, 0);
     n = c->n_users < 0 ? 0 : c->n_users > CFG_MAX_USERS ? CFG_MAX_USERS : c->n_users;
     for (i = 0; i < n; i++) {
@@ -2075,6 +2091,7 @@ int cfg_write(const cfg_t *c, int with_secrets, char *buf, size_t cap)
         sb_putc(&s, ' ');
         if (with_secrets) w_quoted(&s, c->users[i].secret, sizeof c->users[i].secret);
         else sb_puts(&s, "<redacted>");
+        if (c->users[i].back > 0 && c->users[i].back < CFG_BACK_COUNT) { sb_puts(&s, " callback="); sb_puts(&s, cfg_n_back[c->users[i].back]); }
         if (c->users[i].two_links) sb_puts(&s, " links=2");
         sb_putc(&s, '\n');
     }

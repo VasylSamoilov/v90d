@@ -794,13 +794,14 @@ static void worst(cfg_t *c)
     c->ppp_peer = IP(192, 168, 100, 102);
     c->dns[0] = IP(208, 167, 222, 222);
     c->dns[1] = IP(208, 167, 220, 220);
-    c->auth = CFG_AUTH_LOGIN; c->logins = CFG_LOGINS_DEFAULT | CFG_LOGIN_PAP; c->multilink = 1;
+    c->auth = CFG_AUTH_LOGIN; c->logins = CFG_LOGINS_DEFAULT | CFG_LOGIN_PAP; c->callback = 1; c->multilink = 1; c->callback_wait = 255; c->callback_number = CFG_BACKNUM_MATCH;
     c->status_port = 65535;
     c->log_level = CFG_LOG_DEBUG;
     c->n_users = CFG_MAX_USERS;
     for (i = 0; i < CFG_MAX_USERS; i++) {
         memset(c->users[i].name, 0x80 + i, CFG_NAME_MAX);
         memset(c->users[i].secret, 0x01 + i, CFG_SECRET_MAX);
+        c->users[i].back = CFG_BACK_OPTIONAL;
         c->users[i].two_links = 1;
     }
     memset(c->line_number, '8', CFG_NUMBER_MAX);
@@ -2141,9 +2142,35 @@ static void test_ntp(void)
     CHECK_EQ_I(parse(&d, text), CFG_OK); CHECK(memcmp(&c, &d, sizeof c) == 0);
 }
 
+static void test_callback(void)
+{
+    static const char *const bad[] = { "callback=", "callback=5550101", "callback=caller", "callback=option", "callback=requiredx", "callback=required x", "back=required", "callback=none" };
+    static char t[CFG_TEXT_MAX]; cfg_t c, d; char err[200], line[200]; size_t i; int n;
+    static const char ok[] = "[ppp]\nauth = chap\ncallback = on\nuser = alice wonderland callback=required\nuser = bob \"\" callback=optional\nuser = carol sample\nuser = dave sample callback=off\n";
+    CHECK_EQ_I(cfg_parse(&c, "t", ok, strlen(ok), err, sizeof err), CFG_OK);
+    CHECK(c.callback == 1 && c.users[0].back == CFG_BACK_REQUIRED && c.users[1].back == CFG_BACK_OPTIONAL && !c.users[2].back && !c.users[3].back); CHECK_EQ_I(c.callback_number, CFG_BACKNUM_SHOW);
+    n = cfg_write(&c, 1, t, sizeof t); CHECK(n > 0);
+    CHECK_EQ_I(cfg_parse(&d, "t", t, (size_t)n, err, sizeof err), CFG_OK); CHECK(memcmp(&c, &d, sizeof c) == 0);
+    CHECK(strstr(t, " callback=required\n") && strstr(t, " callback=optional\n") && !strstr(t, "callback=off") && !strstr(t, "callback_number"));
+    CHECK_EQ_I(cfg_parse(&c, "t", "[ppp]\ncallback_number = match\n", 30, err, sizeof err), CFG_OK); CHECK_EQ_I(c.callback_number, CFG_BACKNUM_MATCH);
+    CHECK(cfg_write(&c, 1, t, sizeof t) > 0 && strstr(t, "\ncallback_number = match\n"));
+    CHECK(cfg_parse(&c, "t", "[ppp]\ncallback_number = line\n", 29, err, sizeof err) != CFG_OK);
+    for (i = 0; i < sizeof bad / sizeof *bad; i++) {
+        snprintf(line, sizeof line, "[ppp]\nuser = alice wonderland %s\n", bad[i]);
+        CHECK(cfg_parse(&c, "t", line, strlen(line), err, sizeof err) != CFG_OK);
+    }
+    /* the wait: 3 unless set, and then not in the file */
+    CHECK_EQ_I(cfg_parse(&c, "t", "[ppp]\ncallback_wait = 255\n", 26, err, sizeof err), CFG_OK); CHECK_EQ_I(c.callback_wait, 255);
+    CHECK(cfg_write(&c, 1, t, sizeof t) > 0 && strstr(t, "\ncallback_wait = 255\n"));
+    CHECK(cfg_parse(&c, "t", "[ppp]\ncallback_wait = 2\n", 24, err, sizeof err) != CFG_OK && strstr(err, "callback_wait: 2 is out of range 3..255"));
+    CHECK(cfg_parse(&c, "t", "[ppp]\ncallback_wait = 256\n", 26, err, sizeof err) != CFG_OK);
+    cfg_default(&c); CHECK(c.callback == 0 && c.callback_wait == 3); CHECK(cfg_write(&c, 1, t, sizeof t) > 0 && !strstr(t, "callback"));
+}
+
 int main(void)
 {
-    test_ppp_keys(); test_links();
+    test_ppp_keys();
+    test_callback(); test_links();
     test_defaults();
     test_diag();
     test_fax();

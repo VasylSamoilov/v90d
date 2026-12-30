@@ -279,6 +279,30 @@ ring frequency is 20 Hz in both, and can be set to 25 Hz.
 and -3. The date and time go with it once the clock is set. The status page
 and the call log show the calls placed, with both numbers and the result.
 
+## Callback
+
+A user can be called back after logging in: the first call ends, the server
+calls the same line, and the same user has to log in again. It is off by default
+and needs Calling. Turn it on on Internet / PPP. On Users each user has a
+**Callback** field: with **Optional** the client is called back when it asks for
+it, with **Required** always, and the user cannot get in without it. When a
+callback is not possible (Calling is off, one is under way already), an optional
+one is not offered and the call goes on, and a required one ends the call. While
+the switch is off, all users log in without callback.
+
+The client asks with the LCP callback option (RFC 1570) or with CBCP, which also
+says how many seconds to wait before the call (0 to 255; the server waits at
+least the time set, 3 by default). A RADIUS server orders callback with
+Service-Type Callback-Framed, which is always required. A number from the client
+or from RADIUS (Callback-Number, Callback-Id) is not dialled: the call goes to
+the line of the first call, and the number is shown and logged. With **Callback
+number** set to **Must match the line** it has to be the number that the line
+has under Calling, else the callback is refused. A line in use or not answered
+is tried three times, 30 seconds apart, and a user is called back at most five
+times in ten minutes. The call log names the other call of the two. With RADIUS
+accounting on each of the two is a session of its own, and the first ends with
+Acct-Terminate-Cause 16 (Callback).
+
 ## Fax
 
 Set a **fax number** on Status > Fax and a fax machine that dials it, on
@@ -421,7 +445,8 @@ list may be empty. The line never waits for the server: other calls and
 the pages go on while it thinks.
 
 An accept may name the service it is for (Service-Type). Only PPP is given:
-Framed-User and no Service-Type at all are taken; an accept for anything
+Framed-User and no Service-Type at all are taken, and Callback-Framed-User
+while callback is on; an accept for anything
 else (Login-User, Administrative-User and so on) counts as a reject, as RFC
 2865 asks, and the log says so. A `radius` number's check before the answer
 may also be accepted with Call-Check.
@@ -459,7 +484,8 @@ has one line to a connection.
 
 **Accounting** (RFC 2866) is a switch of its own on the same page, off until
 you turn it on, with its own port (1813). Each client's call is then reported
-when its IP comes up and when it ends, with the user, the address, the length,
+when its IP comes up or callback is agreed, and when it ends, with the user,
+the address, the length,
 the octets and packets each way and the reason for the end; and in between as
 often as the RADIUS server asks for the user (Acct-Interim-Interval) or as the
 page says. Each line of a multilink connection has a report of its own, with

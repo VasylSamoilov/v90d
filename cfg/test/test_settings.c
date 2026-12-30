@@ -255,7 +255,7 @@ static void test_escaping(void)
 {
     cfg_t c;
     const char *p;
-    int i, zone;
+    int i, k, zone;
 
     /* markup in a user name and in a number that came from a bad post */
     base(&c);
@@ -321,17 +321,18 @@ static void test_escaping(void)
     /* fields outside their range do not index anything */
     base(&c);
     c.dc.server = c.dc.prefixes = 9;
-    c.line_tones = 7; c.auth = -3; c.lan_dhcp = 5; c.service = 9; c.dc_now = c.dc_lan = c.dc_upnp = c.dc_iwango = c.sat_match = 9; c.v92 = 9; c.x2 = 9; c.k56 = 9; c.v42 = 9; c.v42bis = 9; c.bell103 = 9; c.bell212a = 9; c.v23 = 9; c.mnp = 9; c.hst = 9; c.v8 = 9; c.mppe = 9; c.logins = c.mppe_bits = -1; c.deflate = c.mppc = c.give_dns = c.vj = c.field_compression = 9; c.mschap1_lm_ok = 9; c.multilink = 9; c.update_check = 9; c.dns_relay = 9; c.ipv6 = 9; c.ntp = c.ntp_serve = 9; c.n_users = 1000; c.modulations = 0xffffffffu;
+    c.line_tones = 7; c.auth = -3; c.lan_dhcp = 5; c.service = 9; c.dc_now = c.dc_lan = c.dc_upnp = c.dc_iwango = c.sat_match = 9; c.v92 = 9; c.x2 = 9; c.k56 = 9; c.v42 = 9; c.v42bis = 9; c.bell103 = 9; c.bell212a = 9; c.v23 = 9; c.mnp = 9; c.hst = 9; c.v8 = 9; c.mppe = 9; c.logins = c.mppe_bits = -1; c.deflate = c.mppc = c.give_dns = c.vj = c.field_compression = 9; c.mschap1_lm_ok = 9; c.callback = c.callback_number = 9; c.multilink = 9; c.update_check = 9; c.dns_relay = 9; c.ipv6 = 9; c.ntp = c.ntp_serve = 9; c.n_users = 1000; c.modulations = 0xffffffffu;
     c.rings = -2147483647 - 1; c.max_down = 2147483647;
     CHECK(settings_render_html(&c, 0, NULL, html, sizeof html) > 0);
     CHECK(has(html, "name=\"rings\" size=\"6\" maxlength=\"5\" value=\"-2147483648\">"));
-    /* the time zone, which is one of the list; each user's links has one of
-     * two values; nothing else has any */
-    for (p = html, i = 0, zone = 0; (p = strstr(p, " selected>")) != NULL; p++) {
+    /* the time zone, which is one of the list; each user's callback is off and
+     * links has one of two values; nothing else has any */
+    for (p = html, i = k = 0, zone = 0; (p = strstr(p, " selected>")) != NULL; p++) {
         if (!strncmp(p, " selected>UTC<", 14)) zone++;
+        else if (!strncmp(p, " selected>Off<", 14)) k++;
         else { i++; CHECK(p[-2] == '1' && p[10] == '1'); }
     }
-    CHECK_EQ_I(i, CFG_MAX_USERS + 1); CHECK_EQ_I(zone, 1);
+    CHECK_EQ_I(i, CFG_MAX_USERS + 1); CHECK_EQ_I(k, CFG_MAX_USERS + 1); CHECK_EQ_I(zone, 1);
     c.n_users = -5;
     CHECK(settings_render_html(&c, 0, NULL, html, sizeof html) > 0);
     CHECK(has(html, "name=\"user0\" size=\"24\" maxlength=\"63\" value=\"\">"));
@@ -346,6 +347,7 @@ static void worst(cfg_t *c)
         memset(c->users[i].name, '"', CFG_NAME_MAX);        /* 6 characters each */
         c->users[i].name[0] = (char)('a' + i);
         memset(c->users[i].secret, 's', CFG_SECRET_MAX);
+        c->users[i].back = CFG_BACK_REQUIRED;
     }
     memset(c->line_number, '"', CFG_NUMBER_MAX);
     c->rings = c->busy_chance = c->drop_mean_min = c->session_limit_min = -2147483647 - 1;
@@ -1735,6 +1737,43 @@ static void test_apply(void)
     CHECK(strcmp(out.admin_password, "old") == 0);
 }
 
+static void test_callback(void)
+{
+    cfg_t cur, out;
+    base(&cur);
+    cur.users[1].back = CFG_BACK_REQUIRED;
+    CHECK_EQ_I(apply(&cur, "callback=on&user0=alice&pass0=&back0=1&user1=bob&pass1=&back1=2", &out), SETTINGS_OK);
+    CHECK(out.callback == 1 && out.users[0].back == CFG_BACK_OPTIONAL && out.users[1].back == CFG_BACK_REQUIRED);
+    /* a form without the field keeps it, Off clears it */
+    CHECK_EQ_I(apply(&cur, "user0=alice&pass0=&user1=bob&pass1=", &out), SETTINGS_OK); CHECK_EQ_I(out.users[1].back, CFG_BACK_REQUIRED);
+    CHECK_EQ_I(apply(&cur, "user0=alice&pass0=&user1=bob&pass1=&back1=0", &out), SETTINGS_OK); CHECK_EQ_I(out.users[1].back, CFG_BACK_OFF);
+    {
+        static const char *const bad[] = { "3", "", "12", "-", "required" };
+        char t[80]; size_t i;
+        for (i = 0; i < sizeof bad / sizeof *bad; i++) {
+            snprintf(t, sizeof t, "user0=alice&pass0=&back0=%s", bad[i]);
+            CHECK_EQ_I(apply(&cur, t, &out), SETTINGS_INVALID); CHECK(strstr(err, "callback: 0 off, 1 optional or 2 required") != NULL);
+        }
+    }
+    CHECK_EQ_I(apply(&cur, "back0=1&back0=2", &out), SETTINGS_BAD);
+    CHECK_EQ_I(apply(&cur, "back16=1", &out), SETTINGS_BAD);
+    /* neither Calling nor a line's number stands in the way of saving; the page says what is missing */
+    cur.callback = 1; cur.call_on = 1; strcpy(cur.call_number[0], "5550101"); cur.call_number[1][0] = 0;
+    CHECK_EQ_I(apply(&cur, "calling=off", &out), SETTINGS_OK); CHECK_EQ_I(apply(&cur, "call_port1_number=5550103", &out), SETTINGS_OK);
+    CHECK_EQ_I(apply(&cur, "callback_number=match", &out), SETTINGS_OK); CHECK_EQ_I(out.callback_number, CFG_BACKNUM_MATCH);
+    CHECK_EQ_I(apply(&cur, "callback_number=1", &out), SETTINGS_INVALID);
+    settings_set_two_ports(1);
+    CHECK(settings_render_page(&cur, SETTINGS_PPP, 0, NULL, html, sizeof html) > 0);
+    CHECK(has(html, "<option value=\"show\" selected>Show only</option><option value=\"match\">Must match the line</option>") && !has(html, "has no number"));
+    cur.callback_number = CFG_BACKNUM_MATCH;
+    CHECK(settings_render_page(&cur, SETTINGS_PPP, 0, NULL, html, sizeof html) > 0); CHECK(has(html, "Line 2 has no number, so no number matches"));
+    strcpy(cur.call_number[1], "5550102");
+    CHECK(settings_render_page(&cur, SETTINGS_PPP, 0, NULL, html, sizeof html) > 0); CHECK(!has(html, "has no number"));
+    CHECK(settings_render_page(&cur, SETTINGS_USERS, 0, NULL, html, sizeof html) > 0);
+    CHECK(has(html, "<select name=\"back0\"><option value=\"0\" selected>Off</option><option value=\"1\">Optional</option><option value=\"2\">Required</option></select>"));
+    CHECK(has(html, "<select name=\"back1\"><option value=\"0\">Off</option><option value=\"1\">Optional</option><option value=\"2\" selected>Required</option></select>"));
+}
+
 static void test_users(void)
 {
     cfg_t cur, out;
@@ -1883,6 +1922,8 @@ static void test_invalid(void)
         { "auth=none&mppe=required", "[ppp] mppe: required needs auth = login" },
         { "mschap1_lm_ok=1&mppe=required", "[ppp] mppe: required cannot go with mschap1_lm_ok, which makes no keys" },
         { "mppe_128=0&mppe_56=0&mppe_40=0", "[ppp] mppe_bits: encryption needs at least one key length" },
+        { "auth=none&callback=on", "[ppp] callback: a user is called back after a login, so auth = login is needed" },
+        { "callback_wait=2", "[ppp] callback_wait: 2 is out of range 3..255" },
         { "mru=67", "[ppp] mru: 67 is out of range 68..1500" },
         { "echo_interval=3601", "[ppp] echo_interval: 3601 is out of range 0..3600" },
         { "mppe=on", "[ppp] mppe: 'on' is not one of: request, off, required" },
@@ -2087,7 +2128,7 @@ static void test_round_trip(void)
     cfg_default(&c);
     CHECK(settings_render_html(&c, 0, NULL, html, sizeof html) > 0);
     n = submit(html, body, sizeof body);
-    CHECK_EQ_I(n, 2 + 9 + 1 + 1 + 6 + 2 + 3 * 1 + 1 + 6 + 1 + 1 + 1 + 1 + 5 + 1 + 1 + 1 + 1 + 1 + 4 + 4 + 1 + 1 + 1 + 13 + 6);     /* + the System page's six of the time */    /* no user: the new row only; + the Modem page's v42, v42bis, bell103, bell212a, v23, mnp, hst, tx_level and v90_level */     /* service, v92, x2, k56, the Dreamcast server fields and switches, the Saturn one, dns_relay, ipv6, the Internet / PPP page's */
+    CHECK_EQ_I(n, 2 + 9 + 1 + 1 + 6 + 2 + 3 + 4 * 1 + 1 + 6 + 1 + 1 + 1 + 1 + 5 + 1 + 1 + 1 + 1 + 1 + 4 + 4 + 1 + 1 + 1 + 13 + 6);     /* + the System page's six of the time */    /* no user: the new row only; + the Modem page's v42, v42bis, bell103, bell212a, v23, mnp, hst, tx_level and v90_level */     /* service, v92, x2, k56, the Dreamcast server fields and switches, the Saturn one, dns_relay, ipv6, the Internet / PPP page's */
     CHECK_EQ_I(apply(&c, body, &out), SETTINGS_OK);
     CHECK(memcmp(&c, &out, sizeof c) == 0);
 
@@ -2109,7 +2150,7 @@ static void test_round_trip(void)
     strcpy(c.users[1].name, "caf\xe9\x01");
     CHECK(settings_render_html(&c, 0, NULL, html, sizeof html) > 0);
     n = submit(html, body, sizeof body);
-    CHECK_EQ_I(n, 2 + 9 + 1 + 1 + 1 + 2 + 3 * 3 - 1 + 1 + 6 + 1 + 1 + 1 + 1 + 5 + 1 + 1 + 1 + 1 + 1 + 4 + 4 + 1 + 1 + 1 + 13 + 6);     /* the three users; + the Modem page's seven, tx_level and v90_level */     /* + x2, k56, dns_relay, ipv6, the Internet / PPP page's */
+    CHECK_EQ_I(n, 2 + 9 + 1 + 1 + 1 + 2 + 3 + 4 * 3 - 1 + 1 + 6 + 1 + 1 + 1 + 1 + 5 + 1 + 1 + 1 + 1 + 1 + 4 + 4 + 1 + 1 + 1 + 13 + 6);     /* the three users; + the Modem page's seven, tx_level and v90_level */     /* + x2, k56, dns_relay, ipv6, the Internet / PPP page's */
     CHECK_EQ_I(apply(&c, body, &out), SETTINGS_OK);
     CHECK(memcmp(&c, &out, sizeof c) == 0);
 
@@ -2704,7 +2745,7 @@ static void test_ppp_page(void)
     CHECK(has(html, "name=\"login_mschapv2\" value=\"1\" checked> MS-CHAP v2") && has(html, "name=\"login_pap\" value=\"1\"> PAP"));
     CHECK(has(html, "<option value=\"request\" selected>On request</option><option value=\"off\">Off</option><option value=\"required\">Required"));
     CHECK(has(html, "name=\"deflate\" value=\"1\" checked>") && has(html, "name=\"mschap1_lm_ok\" value=\"1\"> Accept"));
-    CHECK(has(html, "id=login") && has(html, "id=encryption") && has(html, "id=advanced"));
+    CHECK(has(html, "id=callback") && has(html, "id=login") && has(html, "id=encryption") && has(html, "id=advanced"));
     CHECK(has(html, "until the client takes one") && has(html, "id=advanced><summary>"));
     CHECK(settings_render_page(&c, SETTINGS_PPP, 0, "[ppp] mru: x", html, sizeof html) > 0);
     CHECK(has(html, "id=advanced open><summary>"));
@@ -2718,16 +2759,19 @@ static void test_ppp_page(void)
     submit(html, body, sizeof body);
     CHECK_EQ_I(apply(&c, body, &out), SETTINGS_OK); CHECK(memcmp(&c, &out, sizeof c) == 0);
     /* the page posted: a box that is not in the post is off */
-    CHECK_EQ_I(apply(&c, "ppp_form=1&auth=login&login_mschapv1=1&login_pap=1&mppe=required&mppe_56=1&mppc=1&echo_interval=0&mru=1400", &out), SETTINGS_OK);
+    CHECK_EQ_I(apply(&c, "ppp_form=1&auth=login&login_mschapv1=1&login_pap=1&mppe=required&mppe_56=1&mppc=1&echo_interval=0&mru=1400"
+                         "&callback=off&callback_wait=20", &out), SETTINGS_OK);
     want = c; want.logins = CFG_LOGIN_MSCHAPV1 | CFG_LOGIN_PAP; want.mppe = CFG_MPPE_REQUIRED; want.mppe_bits = CFG_MPPE_56;
-    want.deflate = want.give_dns = want.vj = want.field_compression = 0; want.echo_interval = 0; want.mru = 1400;
+    want.deflate = want.give_dns = want.vj = want.field_compression = 0; want.echo_interval = 0; want.mru = 1400; want.callback_wait = 20;
     CHECK(memcmp(&out, &want, sizeof out) == 0);
     /* one box of its own */
     CHECK_EQ_I(apply(&c, "vj=0", &out), SETTINGS_OK); want = c; want.vj = 0; CHECK(memcmp(&out, &want, sizeof out) == 0);
-    c.auth = CFG_AUTH_NONE;
+    /* an older file's callback without a login does not keep other pages from being saved */
+    c.auth = CFG_AUTH_NONE; c.callback = 1;
+    CHECK_EQ_I(apply(&c, "rings=3", &out), SETTINGS_OK);
     /* the two pages they were on lead here */
     CHECK(settings_render_page(&c, SETTINGS_USERS, 0, NULL, html, sizeof html) > 0);
-    CHECK(has(html, "Login not needed, multilink off &middot; <a href=/ppp>") && !has(html, "name=\"auth\""));
+    CHECK(has(html, "Login not needed, callback on, multilink off &middot; <a href=/ppp>") && !has(html, "name=\"auth\""));
     CHECK(settings_render_page(&c, SETTINGS_MODEM, 0, NULL, html, sizeof html) > 0);
     CHECK(has(html, "<a href=/ppp#encryption>") && !has(html, "name=\"compression\""));
 }
@@ -2759,7 +2803,7 @@ int main(void)
     test_marks();
     test_services_page();
     test_apply();
-    test_users(); test_links();
+    test_users(); test_callback(); test_links();
     test_invalid();
     test_malformed();
     test_round_trip();

@@ -68,9 +68,12 @@ daemon's decision.
 | ppp | `vj` | `on`, `off`: TCP/IP header compression (RFC 1144) | `on` |
 | ppp | `field_compression` | `on`, `off`: the shorter protocol, address and control fields (PFC and ACFC, RFC 1661) | `on` |
 | ppp | `mschap1_lm_ok` | `on`, `off`: accept the MS-CHAP v1 login of Windows 95, which has the LM response only. Weak, and makes no encryption keys | `off` |
+| ppp | `callback` | `on`, `off`: users may be called back after their login | `off` |
+| ppp | `callback_wait` | seconds from the end of the first call to the callback, 3..255; the client may ask for longer | `3` |
+| ppp | `callback_number` | `show`: a number from the client or from RADIUS is only shown and logged; `match`: it has to be the one of the line, `port1_number` or `port2_number` in `[calling]` | `show` |
 | ppp | `multilink` | `on`, `off`: a user may join both lines into one connection (RFC 1990). Needs `auth = login`, and `links=2` for the user or a RADIUS server's Port-Limit | `off` |
 | ppp | `encryption`, `encryption2`, `compression` | keys of older files. `compression = off` turns `deflate` and `mppc` off, unless the file has these keys; the other two are read and set aside | |
-| ppp | `user` | `NAME SECRET`, then `links=2` if wanted; up to 16 lines | none |
+| ppp | `user` | `NAME SECRET`, then `callback=optional` or `callback=required` and `links=2` if wanted; up to 16 lines | none |
 | modem | `exact_mode` | `auto`, `v90`, `v92`, `x2`, `k56`, `v34`, `vfc`, `terbo`, `v32bis`, `v32`, `v22bis`, `v22`, `bell212a`, `v23`, `v21`, `bell103` or `hst`. See Answer mode below. | `auto` |
 | modem | `v34_precoding` | `on`, `off`, `28800`: what V.34 does, answering, for a caller whose modem asks us to precode what we send. `on` is what V.34 asks. `off` ignores the request, which V.34 does not allow; for a caller that fails with precoding. `28800` precodes, but sends such a caller at 3429 baud at most 28800 bit/s; for the Trust Communicator 28K8, which decodes nothing at a faster start. Needs a libv90modem with `v90m_set_v34_precoding` | `on` |
 | modem | `modulations` | comma list out of `v90`, `v34`, `v32bis`, `v22bis`, `v22`, `v21` | all six |
@@ -248,8 +251,9 @@ and v2) is put to the RADIUS server first, as an Access-Request over UDP
 (`srv/radius.h`). When the server accepts, the caller is in, with MS-CHAP's
 answer and MPPE keys from the server. When it rejects, or does not answer
 within `timeout` x `tries` seconds, the `user` list decides, so a user listed
-there can always log in. An accept with a Service-Type other than Framed (2)
-counts as a reject (RFC 2865 5.6); one without a Service-Type is taken.
+there can always log in. An accept with a Service-Type other than Framed (2),
+or Callback Framed (4) while `[ppp] callback` is on, counts as a reject
+(RFC 2865 5.6); one without a Service-Type is taken.
 An accept with MS-MPPE-Encryption-Policy 2 (RFC 2548 2.4.4) requires
 encryption for that user: the call gets MPPE, at the key lengths of
 MS-MPPE-Encryption-Types, or it ends.
@@ -516,7 +520,7 @@ V.32bis (4), V.22bis (8), V.22 (16) and V.21 (32). Profiles can specify
   Telnet destinations.
 - `raw` and `telnet` use a host and port. For `ppp`, `archive`, `webtv`,
   `l2tp` and `radius`, use a dash in the target column. **Internet / PPP**
-  controls the login methods, encryption and compression. **Users** manages PPP
+  controls the login methods, encryption, compression and callback. **Users** manages PPP
   accounts. **WebTV** selects the shared server.
 
 #### L2TP and RADIUS
@@ -1195,12 +1199,20 @@ event.
   selected line's connection, PPP and counters. The page refreshes every
   five seconds unless a call popup is open.
 - A call to a line's own number is named by its number and its source, on both
-  lines' State and in the Call column of the tables: "202 from line 1" (a
-  telephone or modem on line 1 dialed it), "202 from serial port, line 1"
-  (`ATD` of a computer) and "202 from server" (the Calling page). The number of
-  the source is the caller ID. In `status.json` such a call has `source`
-  (`line`, `serial`, `server`) and `source_line` (1, 2, or 0 for the server's
-  own number).
+  lines' State, in the Call column of the tables and in the system log: "202
+  from line 1" (a telephone or modem on line 1 dialed it), "202 from serial
+  port, line 1" (`ATD` of a computer), "202 from server" (the Calling page) and
+  "202 from server, callback". The number of the source is the caller ID. In
+  `status.json` such a call has `source` (`line`, `serial`, `server`,
+  `callback`) and `source_line` (1, 2, or 0 for the server's own number).
+- A callback is named the same way on the Lines page, the PPP page, in the Call
+  Log, the system log and `status.json` (`status_back_words`): "Waiting to call
+  back alice at 5551234 on line 2, try 2 of 3 in 30 s". While it waits, the line
+  has a **Cancel** button, a `POST /hangup` with the number of the call to come.
+  In `status.json` `callback` is `null` or has `state` (`agreed`, `waiting`,
+  `calling`, `login`, `connected`), `text`, `source` of the number (`line`,
+  `radius`, `client`), `required`, `tries` and `in_s`, the seconds to the next
+  try. A call that ended because of a callback has `callback_end`, the text.
 - A line in a call has a **Hang up** button in its State cell, from dial
   tone and ringing through training, the terminal menu, PPP, a board, a
   raw or telnet service, a game or an L2TP call, until the call is
@@ -1330,7 +1342,7 @@ of the dial-up era as well as in a current one. It covers
   and the V.92 switch (off, or on: PCM upstream for callers whose modem
   asks for it, for example `AT+PIG=0` on Conexant modems; a max upstream
   above 33600 lets it go faster);
-- PPP: login methods, encryption, compression, name servers and
+- PPP: login methods, encryption, compression, name servers, callback and
   the user table, 16 rows of name and password;
 - the admin password of the page itself, and a checkbox to remove it.
 
@@ -1363,9 +1375,9 @@ current value, so `curl -H 'Origin: http://box' -d busy_chance=50 http://box/set
 works (a post must say where it comes from, see below). The
 field names are the config keys (`number`, `tones`, `rings`, `busy_chance`,
 `drop_mean`, `session_limit`, `idle_timeout`, `auth`, `max_downstream`,
-`max_upstream`, `v92`, `mppe`, `echo_interval`, `mru`, `admin_password`), plus the
+`max_upstream`, `v92`, `mppe`, `callback`, `callback_wait`, `callback_number`, `echo_interval`, `mru`, `admin_password`), plus the
 checkboxes `login_mschapv2`, `login_mschapv1`, `login_chap`, `login_pap`, `mppe_128`, `mppe_56`, `mppe_40`, `deflate`,
-`mppc`, `give_dns`, `vj`, `field_compression` and `mschap1_lm_ok` (1 or 0; with `ppp_form` = 1 those absent are off), `multilink`, `user0`..`user15`, `pass0`..`pass15`, `link0`..`link15` (1 or 2),
+`mppc`, `give_dns`, `vj`, `field_compression` and `mschap1_lm_ok` (1 or 0; with `ppp_form` = 1 those absent are off), `multilink`, `user0`..`user15`, `pass0`..`pass15`, `link0`..`link15` (1 or 2), `back0`..`back15` (callback: 0 off, 1 optional, 2 required),
 `mod_v90`, `mod_v34`, `mod_v32bis`, `mod_v22bis`, `mod_v22`, `mod_v21` (1 or 0), `mods` (1: the
 `mod_` fields present are the whole set, as with the browser's checkboxes)
 and `admin_clear` (1: remove the admin password). The server decodes the

@@ -918,8 +918,8 @@ static void test_ports(void)
         for (k = 0; k < STATUS_MAX_CALLS; k++) {
             memset(&call, 0xff, sizeof call);
             call.modulation = ST_MOD_V32BIS; call.end = ST_END_CARRIER_LOST; call.tel_result = ST_TEL_WRONG_NUMBER;
-            call.source = ST_SRC_SERIAL; call.source_line = 2;
-            memset(call.dialed, '"', sizeof call.dialed);
+            call.source = ST_SRC_CALLBACK; call.ml_line = 1;
+            memset(call.dialed, '"', sizeof call.dialed); memset(call.back_user, '"', sizeof call.back_user);
             s->calls[k] = call;
         }
     }
@@ -1010,8 +1010,8 @@ static void test_history(void)
             memset(&c, 0xff, sizeof c);
             c.neg.valid = 1;                /* every row with its link */
             c.modulation = ST_MOD_V32BIS; c.end = ST_END_CARRIER_LOST; c.tel_result = ST_TEL_WRONG_NUMBER;
-            c.source = ST_SRC_SERIAL; c.source_line = 2;
-            memset(c.dialed, '"', sizeof c.dialed); memset(c.from, '"', sizeof c.from);
+            c.source = ST_SRC_CALLBACK; c.ml_line = 1;
+            memset(c.dialed, '"', sizeof c.dialed); memset(c.from, '"', sizeof c.from); memset(c.back_user, '"', sizeof c.back_user);
             s->calls[k] = c;
         }
     }
@@ -1974,13 +1974,14 @@ static void test_startup_rec(void)
 /* who called whom: the Call column, the state of both lines, the glance box */
 static void test_call_source(void)
 {
-    static const struct { int source, line; const char *words; } from[] = {
-        { ST_SRC_NONE, 0, "<td>202 from line 2</td>" },
-        { ST_SRC_LINE, 1, "<td>202 from line 1</td>" },
-        { ST_SRC_SERIAL, 1, "<td>202 from serial port, line 1</td>" },
-        { ST_SRC_SERVER, 0, "<td>202 from server</td>" },
-        { ST_SRC_SERVER, 1, "<td>202 from server, as line 1</td>" },
-        { 77, 0, "<td>202 from unknown</td>" },
+    static const struct { int source, line; const char *user, *words; } from[] = {
+        { ST_SRC_NONE, 0, "", "<td>202 from line 2</td>" },
+        { ST_SRC_LINE, 1, "", "<td>202 from line 1</td>" },
+        { ST_SRC_SERIAL, 1, "", "<td>202 from serial port, line 1</td>" },
+        { ST_SRC_SERVER, 0, "", "<td>202 from server</td>" },
+        { ST_SRC_SERVER, 1, "", "<td>202 from server, as line 1</td>" },
+        { ST_SRC_CALLBACK, 0, "a<b", "<td>202 from server, callback to a&lt;b</td>" },
+        { 77, 0, "", "<td>202 from unknown</td>" },
     };
     status_t a, b;
     const status_t *two[3] = { &a, &b, NULL };
@@ -1988,7 +1989,7 @@ static void test_call_source(void)
     size_t i;
     for (i = 0; i < sizeof from / sizeof from[0]; i++) {
         status_init(&a); status_init(&b); memset(&c, 0, sizeof c);
-        strcpy(c.dialed, "202"); c.source = from[i].source; c.source_line = from[i].line;
+        strcpy(c.dialed, "202"); c.source = from[i].source; c.source_line = from[i].line; strcpy(c.back_user, from[i].user);
         c.outgoing = from[i].source != ST_SRC_NONE;
         status_add_call(&b, &c);
         CHECK(status_render_calls(two, html, sizeof html) > 0); CHECK(has(html, from[i].words));
@@ -1997,6 +1998,23 @@ static void test_call_source(void)
         CHECK_EQ_I(has(json, "\"source\":"), from[i].source > 0 && from[i].source < ST_SRC_COUNT);
     }
     CHECK(!has(json, "source"));
+    b.calls[0].source = ST_SRC_NONE; b.calls[0].outgoing = 0; b.calls[0].ml_line = 1;
+    CHECK(status_render_ports(two, 0, html, sizeof html) > 0);
+    CHECK(has(html, "<td>202 from line 2<br><small>Multilink with line 1</small></td>"));
+    /* the end of a callback's first call, and of a try without an answer */
+    b.calls[0].ml_line = 0; b.calls[0].back_state = ST_BACK_AGREED; b.calls[0].end = ST_END_PPP_CLOSED;
+    CHECK(status_render_ports(two, 0, html, sizeof html) > 0); CHECK(has(html, "<td>callback agreed</td>") && !has(html, "closed by peer"));
+    CHECK(status_render_json(&b, json, sizeof json) > 0 && json_ok(json) && has(json, "\"callback_end\":\"callback agreed\""));
+    /* a refused one, and a callback that came to nothing, with the reason */
+    b.calls[0].back_state = ST_BACK_REFUSED; b.calls[0].back_why = ST_WHY_USER; b.calls[0].back_line = 2; strcpy(b.calls[0].back_user, "a<b");
+    CHECK(status_render_ports(two, 0, html, sizeof html) > 0); CHECK(has(html, "<td>callback refused: already one for a&lt;b</td>"));
+    b.calls[0].back_why = ST_WHY_NUMBER;
+    CHECK(status_render_ports(two, 0, html, sizeof html) > 0); CHECK(has(html, "<td>callback refused: not the number of line 2</td>"));
+    b.calls[0].back_state = ST_BACK_FAILED; b.calls[0].back_why = ST_WHY_NO_MODEM; b.calls[0].end = ST_END_TRAIN_FAILED;
+    CHECK(status_render_ports(two, 0, html, sizeof html) > 0); CHECK(has(html, "<td>callback failed: no connection with a modem</td>"));
+    CHECK(status_render_json(&b, json, sizeof json) > 0 && json_ok(json) && has(json, "\"callback_end\":\"callback failed: no connection with a modem\""));
+    b.calls[0].tel_result = ST_TEL_NO_ANSWER; b.calls[0].back_try = 2;
+    CHECK(status_render_ports(two, 0, html, sizeof html) > 0); CHECK(has(html, "<td>no answer, try 2 of 3</td>"));
 
     /* a computer on line 1's serial port calls line 2 */
     status_init(&a); status_init(&b); status_side(&a, &b);
@@ -2098,6 +2116,121 @@ static void test_encryption_end(void)
     }
 }
 
+/* every text of a callback, and those that anybody can put into it */
+static void back_says(const st_back_t *v, int how, const char *want)
+{
+    char t[600]; sbuf_t b;
+    sb_init(&b, t, sizeof t); status_back_words(&b, v, how); CHECK(sb_end(&b) >= 0);
+    CHECK(!strcmp(t, want)); if (strcmp(t, want)) printf("    \"%s\", want \"%s\"\n", t, want);
+}
+static void test_back_words(void)
+{
+    static const struct { int state, why, tries; const char *page, *brief; } T[] = {
+        { ST_BACK_AGREED, 0, 0, "Callback agreed, alice at 5551234 on line 2", NULL },
+        { ST_BACK_WAITING, 0, 0, "Waiting to call back alice at 5551234 on line 2, in 5 s", NULL },
+        { ST_BACK_WAITING, ST_WHY_BUSY, 1, "Waiting to call back alice at 5551234 on line 2, try 2 of 3 in 5 s (line in use)", "Waiting to call back alice at 5551234 on line 2, try 2 of 3 in 5 s" },
+        { ST_BACK_WAITING, ST_WHY_NO_ANSWER, 2, "Waiting to call back alice at 5551234 on line 2, try 3 of 3 in 5 s (no answer)", "Waiting to call back alice at 5551234 on line 2, try 3 of 3 in 5 s" },
+        { ST_BACK_WAITING, ST_WHY_FAULT, 1, "Waiting to call back alice at 5551234 on line 2, try 2 of 3 in 5 s (line fault)", "Waiting to call back alice at 5551234 on line 2, try 2 of 3 in 5 s" },
+        { ST_BACK_CALLING, 0, 1, "Calling back alice at 5551234 on line 2", NULL },
+        { ST_BACK_CALLING, 0, 2, "Calling back alice at 5551234 on line 2, try 2 of 3", NULL },
+        { ST_BACK_LOGIN, 0, 1, "Called back alice at 5551234 on line 2, logging in", NULL },
+        { ST_BACK_UP, 0, 1, "Connected, called back alice at 5551234 on line 2", NULL },
+        { ST_BACK_DONE, 0, 1, "Called back alice at 5551234 on line 2", NULL },
+        { ST_BACK_UNUSED, ST_WHY_NOT_ASKED, 0, "No callback: the client did not ask", NULL },
+        { ST_BACK_UNUSED, ST_WHY_DECLINED, 0, "No callback: the client declined", NULL },
+        { ST_BACK_REFUSED, ST_WHY_CALLING_OFF, 0, "Callback refused: Calling is off", NULL },
+        { ST_BACK_REFUSED, ST_WHY_NO_RING, 0, "Callback refused: line 2 cannot ring", NULL },
+        { ST_BACK_REFUSED, ST_WHY_FAULT, 0, "Callback refused: line fault", NULL },
+        { ST_BACK_REFUSED, ST_WHY_SATURN, 0, "Callback refused: line 2 is a Saturn line", NULL },
+        { ST_BACK_REFUSED, ST_WHY_USER, 0, "Callback refused: already one for alice", NULL },
+        { ST_BACK_REFUSED, ST_WHY_LINE, 0, "Callback refused: already one on line 2", NULL },
+        { ST_BACK_REFUSED, ST_WHY_MANY, 0, "Callback refused: 5 in ten minutes reached", NULL },
+        { ST_BACK_REFUSED, ST_WHY_NUMBER, 0, "Callback refused: 5551234 is not the number of line 2 (202)", NULL },
+        { ST_BACK_REFUSED, ST_WHY_CLIENT, 0, "Callback refused: the client did not agree to it", NULL },
+        { ST_BACK_GIVEN_UP, ST_WHY_NO_ANSWER, 3, "Callback given up: no answer after 3 tries", NULL },
+        { ST_BACK_GIVEN_UP, ST_WHY_BUSY, 3, "Callback given up: line in use, 3 tries", NULL },
+        { ST_BACK_GIVEN_UP, ST_WHY_STAYED, 0, "Callback given up: the client did not hang up", NULL },
+        { ST_BACK_GIVEN_UP, ST_WHY_TURNED_OFF, 0, "Callback given up: callback was turned off", NULL },
+        { ST_BACK_GIVEN_UP, ST_WHY_CANCELLED, 0, "Callback given up: cancelled here", NULL },
+        { ST_BACK_GIVEN_UP, ST_WHY_ENDED_HERE, 1, "Callback given up: call ended here", NULL },
+        { ST_BACK_GIVEN_UP, ST_WHY_FAULT, 3, "Callback given up: line fault", NULL },
+        { ST_BACK_FAILED, ST_WHY_OTHER_USER, 1, "Callback failed: another user logged in", NULL },
+        { ST_BACK_FAILED, ST_WHY_LOGIN, 1, "Callback failed: login refused", NULL },
+        { ST_BACK_FAILED, ST_WHY_NO_MODEM, 1, "Callback failed: no connection with a modem", NULL },
+        { ST_BACK_FAILED, ST_WHY_NO_PPP, 1, "Callback failed: PPP did not come up", NULL },
+        { ST_BACK_FAILED, ST_WHY_ENDED_HERE, 1, "Callback failed: call ended here", NULL } };
+    st_back_t v;
+    char seen[ST_BACK_COUNT] = { 0 }, why[ST_WHY_COUNT] = { 0 };
+    size_t i;
+    memset(&v, 0, sizeof v); v.line = 2; v.in_s = 5; strcpy(v.user, "alice"); strcpy(v.number, "5551234"); strcpy(v.line_number, "202"); v.source = ST_BACKSRC_CLIENT;
+    for (i = 0; i < sizeof T / sizeof *T; i++) {
+        v.state = T[i].state; v.why = T[i].why; v.tries = T[i].tries; seen[v.state] = why[v.why] = 1;
+        back_says(&v, ST_WORDS_PAGE, T[i].page); back_says(&v, ST_WORDS_BRIEF, T[i].brief ? T[i].brief : T[i].page);
+    }
+    for (i = 1; i < ST_BACK_COUNT; i++) CHECK(seen[i]);
+    for (i = 1; i < ST_WHY_COUNT; i++) CHECK(why[i]);
+    /* the number: an ID, the line's own, none; a line without a number */
+    v.state = ST_BACK_CALLING; v.why = 0; v.tries = 1; v.is_id = 1; back_says(&v, ST_WORDS_PAGE, "Calling back alice at ID 5551234 on line 2");
+    v.number[0] = 0; v.is_id = 0; back_says(&v, ST_WORDS_PAGE, "Calling back alice at 202 on line 2");
+    v.line_number[0] = 0; back_says(&v, ST_WORDS_PAGE, "Calling back alice on line 2"); back_says(&v, ST_WORDS_LOG, "calling back \"alice\" on line 2");
+    strcpy(v.number, "5551234"); v.state = ST_BACK_REFUSED; v.why = ST_WHY_NUMBER; back_says(&v, ST_WORDS_PAGE, "Callback refused: line 2 has no number");
+    /* any octets */
+    v.state = ST_BACK_CALLING; v.why = 0; strcpy(v.user, "<i>\"\x01"); strcpy(v.number, "&\xff" "\n%u%l");
+    back_says(&v, ST_WORDS_LOG, "calling back \"<i>\"\\x01\" at &\\xff\\x0a%u%l on line 2");
+    v.state = 99; back_says(&v, ST_WORDS_LOG, "unknown") ;
+}
+
+/* a callback on the page of the lines, in the front panel and in status.json */
+static st_back_t back[2];
+static const status_t *back_line[2];
+static const st_back_t *back_of(const status_t *s) { return s == back_line[0] ? &back[0] : s == back_line[1] ? &back[1] : NULL; }
+static void test_back_line(void)
+{
+    static status_t p1, p2;
+    const status_t *both[2] = { &p1, &p2 };
+    st_back_t *v = &back[1];
+    int n;
+    status_init(&p1); status_init(&p2); memset(back, 0, sizeof back); back_line[0] = &p1; back_line[1] = &p2; status_side(&p1, &p2);
+    status_callbacks(back_of);
+    CHECK(status_render_ports(both, 0, html, sizeof html) > 0 && !has(html, "allback") && !has(html, "value=Cancel"));
+    CHECK(status_render_json(&p2, json, sizeof json) > 0 && json_ok(json) && has(json, "\"callback\":null,"));
+    v->line = 2; v->first = 8; v->second = 9; strcpy(v->user, "alice"); strcpy(v->number, "5551234"); v->source = ST_BACKSRC_CLIENT;
+    /* the first call is still up */
+    p2.calls_total = 7; p2.line = ST_LINE_CONNECTED; p2.can_hang_up = 1; v->state = ST_BACK_AGREED;
+    CHECK(status_render_ports(both, 0, html, sizeof html) > 0); CHECK(has(html, "Hang up Line 2\"></form><i class=led></i>Callback agreed, alice at 5551234 on line 2</td>"));
+    /* it waits: a button cancels it, the reason of the last try is on the line's own part */
+    p2.calls_total = 8; p2.line = ST_LINE_IDLE; p2.can_hang_up = 0; v->state = ST_BACK_WAITING; v->in_s = 30; v->tries = 1; v->why = ST_WHY_BUSY;
+    CHECK_EQ_I(status_back_waits(&p2), 1); CHECK_EQ_I(status_back_waits(&p1), 0);
+    CHECK(status_render_ports(both, 0, html, sizeof html) > 0);
+    CHECK(has(html, "<input type=hidden name=port value=2><input type=hidden name=call value=9><input type=submit value=Cancel title=\"Cancel the callback on Line 2\" aria-label=\"Cancel the callback on Line 2\"></form>"
+                    "<i class=led></i>Waiting to call back alice at 5551234 on line 2, try 2 of 3 in 30 s</td>"));
+    CHECK(has(html, "<span>Line 2</span><span>Waiting</span>") && has(html, "<span>Line 1</span><span>On hook</span>"));
+    CHECK(status_render_ports(both, 1, html, sizeof html) > 0); CHECK(has(html, "try 2 of 3 in 30 s (line in use)</td>"));
+    CHECK(status_render_json(&p2, json, sizeof json) > 0 && json_ok(json));
+    CHECK(has(json, "\"callback\":{\"state\":\"waiting\",\"text\":\"waiting to call back \\\"alice\\\" at 5551234 on line 2, try 2 of 3 in 30 s (line in use)\",\"source\":\"client\",\"required\":false,\"tries\":1,\"in_s\":30},"));
+    /* another call has the line meanwhile */
+    p2.line = ST_LINE_RUNG; p2.can_hang_up = 1; CHECK_EQ_I(status_back_waits(&p2), 0);
+    CHECK(status_render_ports(both, 0, html, sizeof html) > 0); CHECK(!has(html, "alice") && !has(html, "value=Cancel") && !has(html, "<span>Waiting</span>"));
+    /* the callback itself */
+    v->state = ST_BACK_CALLING; v->why = 0; CHECK(status_render_ports(both, 0, html, sizeof html) > 0); CHECK(has(html, "</form>Calling back alice at 5551234 on line 2</td>"));
+    p2.line = ST_LINE_CONNECTED; p2.modulation = ST_MOD_V34; p2.down_bps = p2.up_bps = 33600; v->state = ST_BACK_UP;
+    CHECK(status_render_ports(both, 1, html, sizeof html) > 0);
+    CHECK(has(html, "</form><i class=led></i>Connected, called back alice at 5551234 on line 2</td>") && !has(html, "<td>Connected<"));
+    p2.calls_total = 9; CHECK(status_render_ports(both, 0, html, sizeof html) > 0); CHECK(!has(html, "alice"));       /* a later call */
+    /* everything at its longest */
+    worst(&p2); p2.line = ST_LINE_IDLE; p2.dial.role = 0; v->state = ST_BACK_WAITING; v->tries = 2; v->why = ST_WHY_NO_ANSWER; v->is_id = 1;
+    memset(v->user, 0xff, sizeof v->user - 1); memset(v->number, '"', sizeof v->number - 1);
+    for (n = 0; n < STATUS_MAX_CALLS; n++) {
+        st_call_t *c = &p2.calls[n];
+        memset(c->dialed, '<', sizeof c->dialed); c->tel_result = ST_TEL_ANSWERED;
+        c->back_state = ST_BACK_REFUSED; c->back_why = ST_WHY_USER; c->back_line = 2; memset(c->back_user, 0xff, sizeof c->back_user);
+    }
+    n = status_render_ports(both, 1, html, sizeof html); CHECK(n > 0);
+    n = status_render_json(&p2, json, sizeof json); CHECK(n > 0 && json_ok(json)); CHECK(!has(json, "\"text\":\"\""));
+    printf("  status.json with callbacks at their longest: %d of %d bytes\n", n, STATUS_JSON_MAX);
+    status_callbacks(NULL);
+}
+
 /* A connection over both lines is shown at each of them, with the speed of
  * both together, and at the one that is left when the other has ended. */
 static void test_multilink(void)
@@ -2136,6 +2269,7 @@ static void test_multilink(void)
 
 int main(void)
 {
+    test_back_words(); test_back_line();
     test_multilink();
     test_call_source();
     test_hang_up();

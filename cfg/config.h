@@ -64,13 +64,20 @@
  *   (An older file's compression = off turns deflate and mppc off, unless
  *   the file has these keys; its encryption and encryption2 lines are read
  *   and set aside.)
+ *   callback = off            on | off: users may be called back (srv/callback.h)
+ *   callback_wait = 3         seconds from the end of the first call to the
+ *                             callback, 3..255; the client may ask for longer
+ *   callback_number = show    show | match: a number from the client or from
+ *                             RADIUS is only shown and logged, or has to be
+ *                             the one of the line called on ([calling])
  *   multilink = off           on | off: a user may join both lines into one
  *                             connection (RFC 1990)
- *   user = NAME SECRET [links=N]
+ *   user = NAME SECRET [callback=HOW] [links=N]
  *                             one line per user. NAME is 1..63 octets,
- *                             SECRET 0..64 octets. N: how many lines the
- *                             user may join with multilink, 1 (as without
- *                             it) or 2
+ *                             SECRET 0..64 octets. HOW: optional, called back
+ *                             when the client asks for it; required, always.
+ *                             Without it: never. N: how many lines the user may join
+ *                             with multilink, 1 (as without it) or 2
  *
  *   NAME and SECRET are either bare words (printable ASCII without blanks,
  *   double quote or backslash) or double-quoted strings. Inside quotes the
@@ -561,6 +568,8 @@ enum { CFG_LOGIN_MSCHAPV2 = 1, CFG_LOGIN_MSCHAPV1 = 2, CFG_LOGIN_CHAP = 4, CFG_L
 #define CFG_LOGINS_DEFAULT (CFG_LOGIN_MSCHAPV2 | CFG_LOGIN_MSCHAPV1 | CFG_LOGIN_CHAP)
 enum { CFG_MPPE_REQUEST = 0, CFG_MPPE_OFF, CFG_MPPE_REQUIRED };     /* [ppp] mppe */
 enum { CFG_MPPE_128 = 1, CFG_MPPE_56 = 2, CFG_MPPE_40 = 4 };        /* [ppp] mppe_bits, bits */
+#define CFG_CALLBACK_WAIT_MIN 3     /* seconds */
+#define CFG_CALLBACK_WAIT_MAX 255
 enum { CFG_LAW_ULAW = 0, CFG_LAW_ALAW = 1 };
 enum { CFG_TONES_US = 0, CFG_TONES_EU = 1 };
 /* service: what a caller on the port gets.
@@ -608,8 +617,16 @@ typedef struct {
 typedef struct {
     char name[CFG_NAME_MAX + 1];      /* NUL terminated, never empty */
     char secret[CFG_SECRET_MAX + 1];  /* NUL terminated, may be empty */
+    uint8_t back;                     /* callback: CFG_BACK_* */
     uint8_t two_links;                /* 1 = may join both lines with multilink */
 } cfg_user_t;
+/* a user is not called back, is when the client asks for it, or has no login
+ * without it */
+enum { CFG_BACK_OFF = 0, CFG_BACK_OPTIONAL, CFG_BACK_REQUIRED, CFG_BACK_COUNT };
+extern const char *const cfg_n_back[CFG_BACK_COUNT];
+/* callback_number */
+enum { CFG_BACKNUM_SHOW = 0, CFG_BACKNUM_MATCH };
+extern const char *const cfg_n_backnum[2];
 
 enum { CFG_DC_LIVE, CFG_DC_NET, CFG_DC_OTHER, CFG_DC_COUNT };
 extern const char *const cfg_dc_servers[CFG_DC_COUNT];
@@ -701,6 +718,9 @@ typedef struct {
     int        give_dns;        /* 1 = the client gets the DNS and WINS servers */
     int        vj;              /* 1 = Van Jacobson's TCP/IP header compression is offered */
     int        field_compression;   /* 1 = shorter protocol, address and control fields are offered */
+    int        callback;        /* 1 = [ppp] callback */
+    int        callback_wait;   /* seconds from the end of the first call, at least */
+    int        callback_number; /* CFG_BACKNUM_* */
     int        multilink;       /* 1 = [ppp] multilink */
     int        mschap1_lm_ok;   /* 1 = accept an MS-CHAP v1 LM-only response (Windows 95
                                    Dial-Up Networking); off by default, no MPPE keys from it */

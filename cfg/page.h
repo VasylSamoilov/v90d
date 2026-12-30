@@ -708,8 +708,8 @@ void page_rail(sbuf_t *b, const char *help);
     " e.preventDefault();close();from=b;\n" \
     " pop=make('div','ov','',d.body);\n" \
     " var w=make('div','pop','',pop),p,y,n;w.style.cssText='width:auto;overflow:visible';w.setAttribute('role','alertdialog');w.setAttribute('aria-modal','true');\n" \
-    " w.setAttribute('aria-label',make('h2','','Are you sure you want to hang up?',w).textContent);\n" \
-    " var r=b.closest&&b.closest('tr');make('p','muted',b.title.slice(8)+(r?', '+r.cells[2].textContent:''),w);\n" \
+    " w.setAttribute('aria-label',make('h2','',b.value==='Cancel'?'Cancel the callback?':'Are you sure you want to hang up?',w).textContent);\n" \
+    " var r=b.closest&&b.closest('tr');make('p','muted',b.title.slice(-6)+(r?', '+r.cells[2].textContent:''),w);\n" \
     " p=make('p','bottom','',w);p.style.justifyContent='flex-end';y=button('Yes',p);y.className='hup';n=button('No',p);n.className='no secondary';\n" \
     " y.onclick=function(){y.disabled=true;b.form.submit();};n.onclick=close;\n" \
     " pop.onclick=function(e){if((e||window.event).target===pop)close();};\n" \

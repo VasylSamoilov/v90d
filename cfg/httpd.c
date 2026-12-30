@@ -1003,7 +1003,7 @@ static void vpn_done(httpd_t *h, httpd_conn_t *c, uint32_t now)
  * or say why not. */
 /* POST /hangup, its body port=N&call=M (the button's hidden fields): the
  * call goes to the owner (hangup_call) if it is still that line's call and
- * can be ended, and the browser back to the Lines; 409 when it is not, 400
+ * can be ended, or a callback waits there, and the browser back to the Lines; 409 when it is not, 400
  * for a port the box lacks or a body that is not that */
 #define HANGUP_BODY_MAX 32
 static void hangup_done(httpd_t *h, httpd_conn_t *c, uint32_t now)
@@ -1012,7 +1012,7 @@ static void hangup_done(httpd_t *h, httpd_conn_t *c, uint32_t now)
     int port = 0;
     uint32_t number = 0;
     if (call_query(c->tx, c->body_want, &port, &number)) st = port == 1 ? h->status : port == 2 ? h->status2 : NULL;
-    if (!st || !st->can_hang_up || number != st->calls_total + 1u) { respond_text(h, c, st ? 409 : 400, NULL, NULL, 0, now); return; }
+    if (!st || !(st->can_hang_up || status_back_waits(st)) || number != st->calls_total + 1u) { respond_text(h, c, st ? 409 : 400, NULL, NULL, 0, now); return; }
     h->hangup_call[port - 1] = number;
     respond_text(h, c, 303, "Location: /\r\n", NULL, 0, now);
 }

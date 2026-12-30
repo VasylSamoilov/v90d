@@ -852,6 +852,14 @@ void srv_set_login_check(srv_t *s, srv_login_fn fn, void *ctx)
     s->login_fn = fn; s->login_ctx = ctx;
 }
 
+void srv_set_callback(srv_t *s, int (*fn)(void *ctx, srv_t *s, const char *user, ppp_callback_t *cb),
+                      int (*to)(void *ctx, srv_t *s, const char *number), void *ctx)
+{
+    s->back_fn = fn; s->back_to = to; s->back_ctx = ctx;
+}
+static int back_check(void *ctx, const char *user, ppp_callback_t *cb) { srv_t *s = ctx; return s->back_fn(s->back_ctx, s, user, cb); }
+static int back_where(void *ctx, const char *number) { srv_t *s = ctx; return s->back_to(s->back_ctx, s, number); }
+
 void srv_set_pair(srv_t *a, srv_t *b, const uint8_t mac[6], void (*swap)(void))
 {
     a->mate = b; b->mate = a;
@@ -1464,6 +1472,11 @@ static void call_ppp_options(srv_t *s, dce_cfg_t *d, int bbs)
     /* the owner's check of each login first (RADIUS), but never of a WebTV
      * box's built-in one, which any name and password pass */
     if (!s->webtv) d->ppp.check_cb = login_check;
+    s->rad_service = 0; s->rad_back[0] = s->rad_back_id[0] = 0;
+    if (s->back_fn && !s->webtv && !for_console(c)) {
+        d->ppp.callback = c->callback && !s->originate;
+        d->ppp.callback_cb = back_check; d->ppp.callback_to = back_where;
+    }
     s->rad_links = 0; s->with_call = 0;
     if (c->multilink && enc && s->mate) {
         d->ppp.multilink = 1;
@@ -1832,6 +1845,10 @@ static void episode_end(srv_t *s)
         h.end = s->ended_here;
         s->ended_here = ST_END_NONE;
     }
+    h.link_port = s->link_port; h.link_call = s->link_call;
+    h.back_state = s->back_state; h.back_why = s->back_why; h.back_line = s->back_line; h.back_try = s->back_try;
+    memcpy(h.back_user, s->back_user, sizeof h.back_user);
+    s->link_port = 0; s->link_call = 0; s->back_state = s->back_why = s->back_line = 0; s->back_try = 0; s->back_user[0] = 0;
     h.ml_line = s->tel.answered_this && s->with_call ? 3 - s->line_bit : 0;
     status_add_call(&s->status, &h);
 }

@@ -53,7 +53,7 @@ static int caller_of(int p)
 static const char *shown_of(int p)
 {
     const call_req_t *q = &pt[p].q;
-    return q->source_line > 0 && q->source_line <= n_pt ? cf.call_number[q->source_line - 1] : cf.call_from;
+    return q->source != ST_SRC_CALLBACK && q->source_line > 0 && q->source_line <= n_pt ? cf.call_number[q->source_line - 1] : cf.call_from;
 }
 
 /* the state of both lines says who calls whom */
@@ -100,6 +100,8 @@ static void numbers(void)
         srv_far_number(pt[i].s, cf.call_on && pt[!i].can_ring ? cf.call_number[!i] : "");
 }
 
+const cfg_t *callsvc_cfg(void) { return &cf; }
+
 void callsvc_apply(const cfg_t *c) { cf = *c; numbers(); }
 
 int callsvc_line(int port, int can_ring, int fault)
@@ -115,14 +117,25 @@ int callsvc_line(int port, int can_ring, int fault)
     return 1;
 }
 
-static const char *cannot(int p, int busy_ok)
+int callsvc_bar(int p)
 {
     cfg_t view;
+    if (!pt[p].can_ring) return ST_WHY_NO_RING;
+    if (!cf.call_on) return ST_WHY_CALLING_OFF;
+    if (pt[p].fault) return ST_WHY_FAULT;
+    return line_cfg(p, &view)->service == CFG_SERVICE_SATURN ? ST_WHY_SATURN : ST_WHY_NONE;
+}
+
+static const char *cannot(int p, int busy_ok)
+{
     if (p < 0 || p >= n_pt) return "There is no such line.";
-    if (!pt[p].can_ring) return "This server does not ring its phone lines.";
-    if (!cf.call_on) return "Calling is off.";
-    if (pt[p].fault) return "The line has a fault.";
-    if (line_cfg(p, &view)->service == CFG_SERVICE_SATURN) return "The server does not call a Saturn line.";
+    switch (callsvc_bar(p)) {
+    case ST_WHY_NO_RING: return "This server does not ring its phone lines.";
+    case ST_WHY_CALLING_OFF: return "Calling is off.";
+    case ST_WHY_FAULT: return "The line has a fault.";
+    case ST_WHY_SATURN: return "The server does not call a Saturn line.";
+    default: break;
+    }
     if (pt[p].state) return "The line is being called already.";
     if (!busy_ok && (pt[p].s->tel.state != TEL_ONHOOK || pt[p].s->episode)) return "The line is in use.";
     return NULL;
@@ -164,7 +177,8 @@ uint32_t callsvc_place(const call_req_t *q, call_event_fn fn, void *ctx)
     }
     why = p < n_pt || q->port ? cannot(p, q->delay_ms > 0) : cf.call_on ? "No line has this number." : "Calling is off.";
     if (why) {
-        say_call(p < n_pt ? p : 0, q->port && p >= 0 && p < n_pt ? cf.call_number[p] : q->number, q, why);
+        /* a callback says itself why it did not go */
+        if (q->source != ST_SRC_CALLBACK) say_call(p < n_pt ? p : 0, q->port && p >= 0 && p < n_pt ? cf.call_number[p] : q->number, q, why);
         return 0;
     }
     why = "";
