@@ -47,7 +47,8 @@ static const char *const keys[][2] = {
     { "network", "dns1" }, { "network", "dns2" }, { "network", "nat" }, { "network", "archive" },
     { "network", "dns_relay" }, { "network", "ipv6" },
     { "ppp", "auth" }, { "ppp", "mru" }, { "ppp", "echo_interval" }, { "ppp", "user" },
-    { "ppp", "compression" }, { "ppp", "encryption" }, { "ppp", "encryption2" },
+    { "ppp", "logins" }, { "ppp", "mppe" }, { "ppp", "mppe_bits" }, { "ppp", "deflate" }, { "ppp", "mppc" }, { "ppp", "give_dns" },
+    { "ppp", "vj" }, { "ppp", "field_compression" }, { "ppp", "compression" }, { "ppp", "encryption" }, { "ppp", "encryption2" },
     { "modem", "modulations" }, { "modem", "max_downstream" }, { "modem", "max_upstream" },
     { "modem", "tx_level" }, { "modem", "v90_level" }, { "modem", "v42" }, { "modem", "v42bis" }, { "modem", "v92" }, { "modem", "x2" },
     { "modem", "k56" }, { "modem", "bell103" }, { "modem", "bell212a" }, { "modem", "v23" }, { "modem", "mnp" },
@@ -178,7 +179,7 @@ static const char *const lines[] = {
     "[network]\naddress = 10.64.64.1", "[network]\naddress = 10.64.64.3", "[network]\ngateway = 192.168.1.2",
     "[network]\ngateway = 10.0.0.1", "[network]\nnetmask = 255.255.0.0", "[network]\nppp_local = 10.64.64.2",
     "[network]\nppp_peer = 10.64.64.3", "[network]\nppp_peer2 = 10.64.64.1", "[network]\nppp_peer2 = 10.64.64.2",
-    "[network]\narchive = on", "[ppp]\nauth = pap", "[ppp]\nauth = chap", "[ppp]\nuser = a b", "[ppp]\nuser = a c",
+    "[network]\narchive = on", "[ppp]\nauth = pap", "[ppp]\nauth = login", "[ppp]\nlogins = chap", "[ppp]\nmppe = required", "[ppp]\nmppe_bits = none", "[ppp]\nuser = a b", "[ppp]\nuser = a c",
     "[ppp]\nuser = c d", "[modem]\nmodulations = v90", "[modem]\nmodulations = v34", "[modem]\nmodulations = v32bis",
     "[modem]\nv42 = off", "[modem]\nv42bis = off", "[modem]\nx2 = on", "[modem]\nk56 = on", "[modem]\nmnp = on",
     "[modem]\nhst = on", "[modem]\nv8 = off", "[modem]\nterbo = on", "[modem]\nk56_v1 = on", "[modem]\nk56_v2_only = on",
@@ -235,7 +236,7 @@ static void part_random_files(void)
 static const char rich_text[] =
     "[network]\nlan = static\naddress = 192.168.5.20\nnetmask = 255.255.255.0\ngateway = 192.168.5.1\n"
     "dns1 = 8.8.8.8\ndns2 = none\nnat = off\nipv6 = off\n"
-    "[ppp]\nauth = chap\nuser = alice \"pw a\"\nuser = \"bob\\x21\" b\necho_interval = 10\n"
+    "[ppp]\nauth = login\nlogins = mschapv2, pap\nuser = alice \"pw a\"\nuser = \"bob\\x21\" b\necho_interval = 10\n"
     "[modem]\nmodulations = v90, v34, v32bis, v22\nx2 = on\nterbo = on\nmnp = on\nhst = on\nrings = 3\nlaw = alaw\n"
     "[line]\nnumber = 5551234\ntones = eu\nbusy_chance = 5\nservice = dreamcast\ndreamcast_server = other\n"
     "dreamcast_host = dc.example.org\ndreamcast_port = 2000\ndreamcast_prefixes = on\ndreamcast_now = on\n"
@@ -259,7 +260,7 @@ static const uint32_t ivals[] = { 0, 1, 2, 3, 4, 5, 10, 11, 100, 101, 300, 2399,
 #define O(f) offsetof(cfg_t, f)
 static const size_t ioffs[] = {
     O(lan_dhcp), O(lan_addr), O(lan_netmask), O(lan_gateway), O(ppp_local), O(ppp_peer), O(dns[0]), O(dns[1]),
-    O(nat), O(ipv6), O(dns_relay), O(auth), O(mru), O(echo_interval), O(compression), O(old_encryption), O(n_users),
+    O(nat), O(ipv6), O(dns_relay), O(auth), O(mru), O(echo_interval), O(logins), O(mppe), O(mppe_bits), O(deflate), O(mppc), O(give_dns), O(vj), O(field_compression), O(old_encryption), O(n_users),
     O(modulations), O(max_down), O(max_up), O(tx_level), O(v42), O(v42bis), O(v92), O(x2), O(k56), O(bell103),
     O(bell212a), O(v23), O(mnp), O(hst), O(v8), O(opts), O(rings), O(law), O(line_tones), O(busy_chance),
     O(drop_mean_min), O(session_limit_min), O(idle_timeout_min), O(service), O(dc.server), O(dc.port), O(dc.prefixes),
@@ -308,7 +309,7 @@ static const char *const fields[] = {
     "number", "tones", "rings", "busy_chance", "drop_mean", "session_limit", "idle_timeout", "auth",
     "mods", "mod_v90", "mod_v34", "mod_v32bis", "mod_v22bis", "mod_v22", "mod_v21", "max_downstream", "max_upstream",
     "admin_password", "admin_clear", "lan", "address", "netmask", "gateway", "dns1", "dns2", "port", "service",
-    "mod_v92", "compression", "dreamcast_server", "dreamcast_host", "dreamcast_port", "dreamcast_prefixes",
+    "mod_v92", "ppp_form", "login_pap", "mppe", "mppe_56", "deflate", "vj", "mru", "dreamcast_server", "dreamcast_host", "dreamcast_port", "dreamcast_prefixes",
     "dreamcast_now", "dreamcast_lan", "dreamcast_upnp", "dreamcast_iwango", "saturn_matchmaking", "update_check",
     "mod_x2", "mod_k56", "netstalgia", "add", "menu", "dns_relay", "ipv6", "webtv_server", "webtv_addr",
     "fxo_raw_port", "fxo_rfc2217_port", "radius", "radius_server", "radius_port", "radius_secret", "radius_timeout",

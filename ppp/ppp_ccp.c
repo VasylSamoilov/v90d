@@ -43,14 +43,18 @@ int mppe_need(const ppp_t *p)
     return p->cfg.encrypt || p->login_mppe;
 }
 
-/* the key length bits this login may use */
-static uint32_t mppe_allowed(const ppp_t *p)
+/* the key length bits of a set of PPP_MPPE_LEN_*, 0 = all */
+static uint32_t len_bits(unsigned l)
 {
-    unsigned l = p->login_lens;
-
     return !l ? MPPE_KEYS : (l & PPP_MPPE_LEN_128 ? MPPE_BIT_S : 0) |
                             (l & PPP_MPPE_LEN_56 ? MPPE_BIT_M : 0) |
                             (l & PPP_MPPE_LEN_40 ? MPPE_BIT_L : 0);
+}
+
+/* the key length bits that the settings and this login both allow */
+uint32_t mppe_allowed(const ppp_t *p)
+{
+    return len_bits(p->cfg.mppe_lens) & len_bits(p->login_lens);
 }
 
 /* the length we ask for until the peer shows what it has. 56-bit keys are
@@ -120,10 +124,12 @@ int ccp_wanted(const ppp_t *p)
  * MPPE key length, and the keys are in hand. MPPC asked as well does not
  * change that: a client may ask for both at once and hang up when it is
  * Nak'd toward MPPC alone, and one that leaves encryption to us asks for
- * MPPC only. It gets both, or MPPE alone where MPPC is off. */
+ * MPPC only. It gets both, or MPPE alone where MPPC is off. A client that
+ * names only lengths the settings do not allow has not asked; where it is the
+ * login that does not allow them, nothing goes in the clear. */
 static int mppe_asks(const ppp_t *p, uint32_t v)
 {
-    return (v & MPPE_KEYS) && p->mppe_have;
+    return (v & len_bits(p->cfg.mppe_lens)) && p->mppe_have;
 }
 
 /* MPPE is what our request carries and what we take: encryption required,

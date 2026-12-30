@@ -55,13 +55,20 @@ daemon's decision.
 | network | `ppp_local` | our end of the PPP link | `10.64.64.1` |
 | network | `ppp_peer` | address handed to the dial-in peer | `10.64.64.2` |
 | network | `dns1`, `dns2` | DNS servers offered in IPCP, or `none` | `9.9.9.9`, `1.1.1.1` |
+| network | `wins1`, `wins2` | WINS servers offered in IPCP, or `none` | `none` |
 | network | `nat` | `on`, `off` | `on` |
-| ppp | `auth` | `none`, `pap`, `chap` | `none` |
+| ppp | `auth` | `none`, `login`. `pap` and `chap` of older files mean `login`; `pap` also adds `pap` to `logins`, unless the file has that key | `none` |
+| ppp | `logins` | the login methods, out of `mschapv2`, `mschapv1`, `chap`, `pap`: asked for in this order until the client takes one | `mschapv2, mschapv1, chap` |
 | ppp | `mru` | 68..1500 | `1500` |
 | ppp | `echo_interval` | seconds, 0..3600, 0 = off | `30` |
-| ppp | `compression` | `on`, `off`: PPP compression (CCP) with callers that ask for it, Deflate (RFC 1979, Linux pppd) or MPPC (RFC 2118, Windows); independent of `v42bis` and useful together with it | `on` |
-| ppp | `encryption` | `on`, `off`: require 128-bit MPPE (RFC 3078) on port 1. `on` forces MS-CHAPv2 (so a `user` is needed), drops plain compression, and refuses a caller that will not encrypt | `off` |
-| ppp | `encryption2` | the same for port 2. Encryption is set per port (unlike the rest of `[ppp]`); the `user` list is shared | `off` |
+| ppp | `mppe` | MPPE encryption (RFC 3078): `request`, for a client that asks for it; `off`; `required`: a client that does not encrypt is disconnected. `required` needs `mschapv2` or `mschapv1` in `logins`, and `mschap1_lm_ok = off` | `request` |
+| ppp | `mppe_bits` | the key lengths allowed, out of `128`, `56`, `40` | `128, 56, 40` |
+| ppp | `deflate`, `mppc` | `on`, `off`: PPP compression (CCP) with Deflate (RFC 1979, Linux pppd) and with MPPC (RFC 2118, Windows); independent of `v42bis` and useful together with it | `on`, `on` |
+| ppp | `give_dns` | `on`, `off`: the client gets the DNS and WINS servers | `on` |
+| ppp | `vj` | `on`, `off`: TCP/IP header compression (RFC 1144) | `on` |
+| ppp | `field_compression` | `on`, `off`: the shorter protocol, address and control fields (PFC and ACFC, RFC 1661) | `on` |
+| ppp | `mschap1_lm_ok` | `on`, `off`: accept the MS-CHAP v1 login of Windows 95, which has the LM response only. Weak, and makes no encryption keys | `off` |
+| ppp | `encryption`, `encryption2`, `compression` | keys of older files. `compression = off` turns `deflate` and `mppc` off, unless the file has these keys; the other two are read and set aside | |
 | ppp | `user` | `NAME SECRET`, up to 16 lines | none |
 | modem | `exact_mode` | `auto`, `v90`, `v92`, `x2`, `k56`, `v34`, `vfc`, `terbo`, `v32bis`, `v32`, `v22bis`, `v22`, `bell212a`, `v23`, `v21`, `bell103` or `hst`. See Answer mode below. | `auto` |
 | modem | `v34_precoding` | `on`, `off`, `28800`: what V.34 does, answering, for a caller whose modem asks us to precode what we send. `on` is what V.34 asks. `off` ignores the request, which V.34 does not allow; for a caller that fails with precoding. `28800` precodes, but sends such a caller at 3429 baud at most 28800 bit/s; for the Trust Communicator 28K8, which decodes nothing at a faster start. Needs a libv90modem with `v90m_set_v34_precoding` | `on` |
@@ -132,7 +139,7 @@ daemon's decision.
 | log | `level` | `error`, `warn`, `info`, `debug` | `info` |
 | dialout | `raw_port` | 0..65535: TCP port of the dial-out modem's raw service (HT813 FXO); 0 = off | `0` |
 | dialout | `rfc2217_port` | 0..65535: TCP port of its telnet / RFC 2217 service; 0 = off; neither may be the other's or the status port | `0` |
-| radius | `enabled` | `on`, `off`: each PPP login goes to the RADIUS server first (below); `on` needs `server` and `secret`, and lets `auth = pap` or `chap` stand with no `user` | `off` |
+| radius | `enabled` | `on`, `off`: each PPP login goes to the RADIUS server first (below); `on` needs `server` and `secret`, and lets `auth = login` stand with no `user` | `off` |
 | radius | `server` | the RADIUS server's IPv4 address, or `none` | `none` |
 | radius | `port` | 1..65535 | `1812` |
 | radius | `secret` | the shared secret, 0..64 octets written like a user secret; redacted in a dump | empty |
@@ -165,8 +172,8 @@ its netmask, and the three addresses must differ where that matters.
 User names (1 to 63 octets) and secrets (0 to 64 octets) are bare words
 (printable ASCII without blanks, `"` or `\`) or double-quoted strings. Inside
 quotes the escapes are `\"`, `\\` and `\xHH` (two hex digits, not `00`), so
-any octet except NUL can be written. Names must be unique. `auth = pap` or
-`chap` needs at least one user, unless `[radius]` is on.
+any octet except NUL can be written. Names must be unique. `auth = login`
+needs at least one user, unless `[radius]` is on.
 
 The modem switches from `vfc` to `hst_fwd_full` are libv90modem's own
 options (`v90m_cfg.options`, and `V90M_MOD_VFC` and `V90M_MOD_V32TERBO`
@@ -348,11 +355,9 @@ hardware address), `fw`, `call` ("port-number") and `ended` (UTC, ISO
 certificate must chain to ISRG Root X1 or X2 (Let's Encrypt's roots,
 compiled into the box) and be for the URL's host; nothing is sent
 otherwise, and there is no plain-HTTP fallback. The dates need the time of
-day: until NTP has set the clock (to the firmware's build time or later;
-`fw/ntpsync.sh` asks every 30 s until it has, and while a recording waits
-the daemon asks too, once a minute at most) the recording waits, and
-waiting is not a try. If the clock is still not set 2 minutes after a
-recording first waited for it, it is sent with the build time standing
+day: until NTP has set the clock (to the firmware's build time or later)
+the recording waits, and waiting is not a try. If the clock is still not
+set 2 minutes after a recording first waited for it, it is sent with the build time standing
 for the date: a certificate that expired before the build is refused, one
 issued after it is taken, and the chain to X1 or X2 and the host are
 checked as ever. The result says "certificate dates not checked: clock
@@ -497,7 +502,7 @@ V.32bis (4), V.22bis (8), V.22 (16) and V.21 (32). Profiles can specify
   Telnet destinations.
 - `raw` and `telnet` use a host and port. For `ppp`, `archive`, `webtv`,
   `l2tp` and `radius`, use a dash in the target column. **Internet / PPP**
-  controls local authentication and compression. **Users** manages PPP
+  controls the login methods, encryption and compression. **Users** manages PPP
   accounts. **WebTV** selects the shared server.
 
 #### L2TP and RADIUS
@@ -554,18 +559,30 @@ dns2 = 1.1.1.1
 nat = on
 
 [ppp]
-# none (default), pap or chap. pap and chap need at least one user.
-auth = chap
+# none (default) or login. login needs at least one user.
+auth = login
+# the login methods, asked for in this order until the client takes one:
+# mschapv2, mschapv1, chap (default) and pap, which sends the password as it is
+logins = mschapv2, mschapv1, chap
 mru = 1500
 # seconds between LCP echo requests, 0 = off
 echo_interval = 30
-# PPP compression (CCP) with callers that ask for it: Deflate (Linux pppd)
-# or MPPC (Windows). Works on top of v42bis; off = never negotiated.
-compression = on
-# require 128-bit MPPE encryption, set per port. on = force MS-CHAPv2 (a user
-# is needed), drop plain compression, refuse a caller that will not do MPPE.
-encryption = off
-encryption2 = off
+# encryption (MPPE, RFC 3078): request (default), for a client that asks for
+# it; off; or required: a client that does not encrypt is disconnected. It
+# needs mschapv2 or mschapv1 above.
+mppe = request
+# the key lengths allowed
+mppe_bits = 128, 56, 40
+# PPP compression (CCP): Deflate (Linux pppd) and MPPC (Windows). Works on
+# top of v42bis.
+deflate = on
+mppc = on
+# the client gets the name servers above
+give_dns = on
+# TCP/IP header compression (RFC 1144)
+vj = on
+# shorter protocol, address and control fields (RFC 1661)
+field_compression = on
 # up to 16 users: name, then secret. Quote anything with blanks; inside
 # quotes use \" \\ and \xHH.
 user = alice wonderland
@@ -773,9 +790,8 @@ The box has two telephone ports. Port 1 is configured by `[line]` and
 `[modem]`, port 2 by `[line2]` and `[modem2]`, with the same keys, value
 ranges and defaults (so each port has its own `number`, tones, rings, limits,
 modulations, rate ceilings and `v92` switch). `[network] ppp_peer2` (default `10.64.64.3`)
-is the address handed to the caller on port 2, and `[ppp] encryption2` is
-port 2's MPPE requirement. Network, the rest of PPP (auth, mru, the user
-list) status and log settings are shared. `modulations` takes, fastest
+is the address handed to the caller on port 2. Network, `[ppp]` with the user
+list, status and log settings are shared. `modulations` takes, fastest
 first: `v90, v34, v32bis, v22bis, v22, v21`.
 
 In C, `cfg_t` holds port 1 in its old fields and port 2 in `port2`;
@@ -1185,9 +1201,12 @@ event.
   V.FC remains a modulation. Services → WebTV (`/webtv`) selects the shared
   server, and each line chooses its own service. Administration → Firmware controls
   the daily GitHub check. Installation always requires a separate action.
+- `GET /ntp.txt` is what the row "Time" opens with Details: the state of the
+  network time and the figures of its servers, as ntpd and the kernel gave
+  them (`srv/ntpsvc.h`). It is worked out when it is asked for.
 - `GET /status.json` is one object: `uptime_s`, `service`, `v92`,
   `ppp_compression` and `ppp_encryption` (the settings `service` of the port,
-  `v92`, `[ppp] compression` and `[ppp] encryption`,
+  `v92`, `[ppp] deflate` or `mppc`, and whether a call may be encrypted,
   `true` or `false`), `line`, `can_hang_up` (`true` while the line's
   call can be ended from the page: the Hang up button), `modulation` (`none`,
   `v90`, `v34`, `v32bis`, `v22bis`, `v22`, `v21`, `v92`, `bell103`,
@@ -1224,6 +1243,13 @@ event.
   retrains the call began, as its log says; `null` when no modem ran).
   The status page's Line section has the same as "Retraining" and
   "Retrains", and a line's box a "Retraining" row while it retrains.
+- `GET /ppp/status` and `/ppp/status2` show the PPP of line 1 and 2: the
+  session, a table of what each side asked for and what came of it, and the
+  counters. After the call it shows the last call. `GET
+  /ppp/log?port=P&call=N` has that table for a listed call and its control
+  packets (`&group=G` one protocol's), and `/ppp/log.txt?port=P&call=N` is the
+  same as a file. The log is held in memory, without passwords, challenges or
+  keys; it has the name of a user whose login was accepted.
 - `GET /config` is the redacted canonical config as plain text.
 
 A call record (`st_call_t`) carries, next to what the modem and PPP made of
@@ -1277,11 +1303,11 @@ of the dial-up era as well as in a current one. It covers
   and the V.92 switch (off, or on: PCM upstream for callers whose modem
   asks for it, for example `AT+PIG=0` on Conexant modems; a max upstream
   above 33600 lets it go faster);
-- PPP login: authentication mode and the user table, 16 rows of name and
-  password;
+- PPP: login methods, encryption, compression, name servers and
+  the user table, 16 rows of name and password;
 - the admin password of the page itself, and a checkbox to remove it.
 
-Everything else in the config (addresses, MRU, V.42, the status port ...)
+Everything else in the config (the PPP addresses, the status port ...)
 is not on the form and is carried over unchanged.
 
 Passwords are never sent to the browser, not the users' and not the admin
@@ -1310,7 +1336,9 @@ current value, so `curl -H 'Origin: http://box' -d busy_chance=50 http://box/set
 works (a post must say where it comes from, see below). The
 field names are the config keys (`number`, `tones`, `rings`, `busy_chance`,
 `drop_mean`, `session_limit`, `idle_timeout`, `auth`, `max_downstream`,
-`max_upstream`, `v92`, `compression`, `encryption`, `admin_password`), plus `user0`..`user15`, `pass0`..`pass15`,
+`max_upstream`, `v92`, `mppe`, `echo_interval`, `mru`, `admin_password`), plus the
+checkboxes `login_mschapv2`, `login_mschapv1`, `login_chap`, `login_pap`, `mppe_128`, `mppe_56`, `mppe_40`, `deflate`,
+`mppc`, `give_dns`, `vj`, `field_compression` and `mschap1_lm_ok` (1 or 0; with `ppp_form` = 1 those absent are off), `user0`..`user15`, `pass0`..`pass15`,
 `mod_v90`, `mod_v34`, `mod_v32bis`, `mod_v22bis`, `mod_v22`, `mod_v21` (1 or 0), `mods` (1: the
 `mod_` fields present are the whole set, as with the browser's checkboxes)
 and `admin_clear` (1: remove the admin password). The server decodes the
@@ -1336,6 +1364,7 @@ included.
 |---|---|
 | `GET` or `HEAD` on `/`, `/calls`, `/status.json`, `/config` (query string ignored) | 200 |
 | `GET` or `HEAD` on `/calls/log`, `/calls/log.json` with `port=N&call=M` | 200, or 404 when there is no such log |
+| `GET` or `HEAD` on `/ppp/log`, `/ppp/log.txt` with `port=P&call=N` | 200, or 404 when there is no such log |
 | `GET` or `HEAD` on `/live.json`, `/live.txt` with `port=N` | 200, or 404 when there is no such line; `/live.txt` also 404 while no call has its values |
 | `GET` or `HEAD` on `/calls/spec` with `port=N&call=M` | 200 with the call's start-up picture, 404 when none is kept, 400 when the address names no call |
 | `GET` or `HEAD` on `/settings` | 200, or 401 (below) |

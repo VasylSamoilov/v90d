@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "srv.h"
+#include "ppptext.h"
 
 /* RMS of a tone of 0 dBm0 in 16-bit sample units (mu-law: a sine of
  * +3.17 dBm0 just reaches the top codeword, 32124) */
@@ -116,42 +117,24 @@ void srv_set_ppp_trace(srv_t *s, srv_ppp_trace_fn fn) { s->ppp_trace = fn; }
 void srv_ppp_trace_text(int out, uint32_t ms, uint16_t proto, const uint8_t *pkt,
                         size_t pn, size_t len, char *buf, size_t n)
 {
-    static const char *const cp[16] = { "", "Configure-Request", "Configure-Ack", "Configure-Nak",
-        "Configure-Reject", "Terminate-Request", "Terminate-Ack", "Code-Reject", "Protocol-Reject",
-        "Echo-Request", "Echo-Reply", "Discard-Request", "Identification", "Time-Remaining",
-        "Reset-Request", "Reset-Ack" };
-    static const char *const pap[4] = { "", "Authenticate-Request", "Authenticate-Ack", "Authenticate-Nak" };
-    static const char *const chap[5] = { "", "Challenge", "Response", "Success", "Failure" };
-    const char *pn_ = proto == PPP_PROTO_LCP ? "LCP" : proto == PPP_PROTO_PAP ? "PAP"
-                    : proto == PPP_PROTO_CHAP ? "CHAP" : proto == PPP_PROTO_IPCP ? "IPCP"
-                    : proto == PPP_PROTO_CCP ? "CCP" : NULL;
-    const char *cn = NULL;
-    char pbuf[8], cbuf[16];
-    size_t at, i;
-    int r;
+    char pbuf[8];
+    const char *name;
+    size_t i;
+    sbuf_t b;
 
     if (!buf || !n) return;
-    if (!pn_) { snprintf(pbuf, sizeof pbuf, "%04x", (unsigned)proto); pn_ = pbuf; }
-    r = snprintf(buf, n, "PPP +%lu.%03lu s %s %s", (unsigned long)(ms / 1000u), (unsigned long)(ms % 1000u),
-                 out ? "out" : "in ", pn_);
-    at = r < 0 ? 0 : (size_t)r < n ? (size_t)r : n - 1;
-    if (pn < 4) {
-        snprintf(buf + at, n - at, " %lu octet%s", (unsigned long)len, len == 1 ? "" : "s");
-        return;
+    sb_init(&b, buf, n);
+    ppp_put(&b, "PPP +%m s %s %s ", ms, out ? "out" : "in ", ppp_proto_name(proto, pbuf));
+    if (pn >= 4) {
+        name = ppp_code_name(proto, pkt[0]);
+        ppp_put(&b, name ? "%s" : "code ", name);
+        if (!name) sb_u64(&b, pkt[0]);
+        ppp_put(&b, " id %u, ", pkt[1]);
     }
-    if (proto == PPP_PROTO_PAP) cn = pkt[0] < 4 ? pap[pkt[0]] : NULL;
-    else if (proto == PPP_PROTO_CHAP) cn = pkt[0] < 5 ? chap[pkt[0]] : NULL;
-    else if (proto == PPP_PROTO_LCP || proto == PPP_PROTO_IPCP || proto == PPP_PROTO_CCP)
-        cn = pkt[0] < 16 && pkt[0] && (proto == PPP_PROTO_CCP || pkt[0] < 14) ? cp[pkt[0]] : NULL;
-    if (!cn || !*cn) { snprintf(cbuf, sizeof cbuf, "code %u", (unsigned)pkt[0]); cn = cbuf; }
-    r = snprintf(buf + at, n - at, " %s id %u, %lu octets", cn, (unsigned)pkt[1], (unsigned long)len);
-    at += r < 0 ? 0 : (size_t)r < n - at ? (size_t)r : n - at - 1;
-    for (i = 4; i < pn && at + 4 < n; i++) {
-        r = snprintf(buf + at, n - at, "%s%02x", i == 4 ? ": " : " ", (unsigned)pkt[i]);
-        at += r < 0 ? 0 : (size_t)r < n - at ? (size_t)r : n - at - 1;
-    }
-    if (pn < len && pn > 4 && at + 4 < n)
-        snprintf(buf + at, n - at, " ...");
+    ppp_put(&b, len == 1 ? "%u octet" : "%u octets", (uint32_t)len);
+    for (i = 4; i < pn; i++) { sb_puts(&b, i == 4 ? ": " : " "); sb_hex2(&b, pkt[i]); }
+    if (pn < len && pn > 4) sb_puts(&b, " ...");
+    sb_end(&b);
 }
 
 int srv_ppp_comp(const ppp_counters_t *k, unsigned alg, int rx)
@@ -217,11 +200,17 @@ static void tenths(char *b, size_t n, int v)
     snprintf(b, n, "%s%d.%d", v < 0 ? "-" : "", a / 10, a % 10);
 }
 
+/* a call may be encrypted: the keys come from an MS-CHAP login */
+static int may_encrypt(const cfg_t *c)
+{
+    return c->auth != CFG_AUTH_NONE && c->mppe != CFG_MPPE_OFF && (c->logins & (CFG_LOGIN_MSCHAPV2 | CFG_LOGIN_MSCHAPV1));
+}
+
 /* the IP packet that fits an MRU on this port; not under 68, the least an
  * IPv4 interface may have (RFC 791) */
 static int fit_mtu(const cfg_t *c, int mru)
 {
-    int m = mru - (c->auth != CFG_AUTH_NONE ? PPP_MPPE_OVERHEAD : 0);
+    int m = mru - (may_encrypt(c) ? PPP_MPPE_OVERHEAD : 0);
     return m < 68 ? 68 : m;
 }
 
@@ -229,8 +218,19 @@ int srv_tun_mtu(const cfg_t *c) { return fit_mtu(c, c->mru); }
 
 int srv_call_mtu(const srv_t *s)
 {
-    int peer = srv_ip_up(s) ? s->dce.ppp.peer_mru : PPP_MAX_MRU;
+    int peer = s->in_call && s->dce.ppp.phase == PPP_PHASE_NETWORK ? s->dce.ppp.peer_mru : PPP_MAX_MRU;
     return fit_mtu(&s->cfg, peer < s->cfg.mru ? peer : s->cfg.mru);
+}
+
+void srv_set_mtu_fn(srv_t *s, void (*fn)(void *ctx), void *ctx)
+{
+    s->mtu_fn = fn; s->mtu_ctx = ctx;
+}
+
+static void ppp_phase(void *ctx, ppp_phase_t ph)
+{
+    srv_t *s = ctx;
+    if (s->mtu_fn && (ph == PPP_PHASE_NETWORK || ph == PPP_PHASE_ESTABLISH)) s->mtu_fn(s->mtu_ctx);
 }
 
 const char *srv_retrain_whose(int cause)
@@ -542,10 +542,9 @@ static void adopt(srv_t *s, const cfg_t *cfg)
     s->status.service = cfg->service;
     s->status.v92 = (cfg->exact_mode ? cfg->exact_mode == CFG_EXACT_V92 : cfg->v92) && full_options(cfg, 0);
     s->status.startup_rec = CFG_ON(cfg, CFG_OPT_STARTUP_REC);
-    s->status.ppp_compression = cfg->compression && full_options(cfg, 0);
-    /* MPPE for a caller that asks: a login offers MS-CHAP first
-     * (call_start), never on a console or WebTV port */
-    s->status.ppp_encryption = cfg->auth != CFG_AUTH_NONE && full_options(cfg, 0) && cfg->service != CFG_SERVICE_WEBTV;
+    s->status.ppp_compression = (cfg->deflate || cfg->mppc) && full_options(cfg, 0);
+    /* never on a console or WebTV port */
+    s->status.ppp_encryption = may_encrypt(cfg) && full_options(cfg, 0) && cfg->service != CFG_SERVICE_WEBTV;
     for (i = 0; i < CFG_MAX_USERS; i++) {
         s->users[i].name = s->cfg.users[i].name;
         s->users[i].secret = s->cfg.users[i].secret;
@@ -1138,14 +1137,12 @@ static void call_ppp_options(srv_t *s, dce_cfg_t *d, int bbs)
 {
     const cfg_t *c = &s->cfg;
     int enc;
-    /* Encryption on request: with a login (CHAP or PAP), MS-CHAPv2 is
-     * offered first (MS-CHAP v1 first to Windows 98, recognised by its first
-     * LCP request: it logs in with v2 but makes MPPE keys from v1 only), then
-     * the other MS-CHAP, CHAP-MD5 and (a PAP port) PAP, each for a caller
-     * that Naks or Rejects the one before; so a caller that wants
-     * MPPE has the keys for it and gets it (ppp.h, encrypt 0), and one
-     * that does not ask is served in the clear. Never on a console port,
-     * which keeps the port's own login, nor for a WebTV box. */
+    /* The methods of [ppp] logins are asked for from the strongest down
+     * (MS-CHAP v1 first to Windows 98, recognised by its first LCP request:
+     * it logs in with v2 but makes MPPE keys from v1 only), each for a
+     * client that Naks or Rejects the one before. The MS-CHAP methods make
+     * the MPPE keys. A console port asks for one method and has no
+     * encryption, nor has a WebTV box. */
     enc = c->auth != CFG_AUTH_NONE && full_options(c, bbs) && !s->webtv;
     if (s->webtv) {
         /* the box's own PAP login, whoever it says it is; some boxes give
@@ -1156,19 +1153,25 @@ static void call_ppp_options(srv_t *s, dce_cfg_t *d, int bbs)
          * defaults, which WebTV boxes have used for years): on a page of
          * many small images it saves some 40 octets a packet each way */
     } else if (enc)
-        d->ppp.auth = PPP_AUTH_MSCHAPV1 | PPP_AUTH_MSCHAPV2 | PPP_AUTH_CHAP | (c->auth == CFG_AUTH_PAP ? PPP_AUTH_PAP : 0);
+        d->ppp.auth = (c->logins & CFG_LOGIN_MSCHAPV2 ? PPP_AUTH_MSCHAPV2 : 0) | (c->logins & CFG_LOGIN_MSCHAPV1 ? PPP_AUTH_MSCHAPV1 : 0) |
+                      (c->logins & CFG_LOGIN_CHAP ? PPP_AUTH_CHAP : 0) | (c->logins & CFG_LOGIN_PAP ? PPP_AUTH_PAP : 0);
     else
-        d->ppp.auth = c->auth == CFG_AUTH_CHAP ? PPP_AUTH_CHAP : c->auth == CFG_AUTH_PAP ? PPP_AUTH_PAP : PPP_AUTH_NONE;
-    d->ppp.encrypt = 0;              /* on request, never required */
+        d->ppp.auth = c->auth == CFG_AUTH_NONE ? PPP_AUTH_NONE : c->logins & CFG_LOGIN_PAP ? PPP_AUTH_PAP : PPP_AUTH_CHAP;
+    d->ppp.encrypt = enc && c->mppe == CFG_MPPE_REQUIRED;
+    d->ppp.mppe_off = c->mppe == CFG_MPPE_OFF;
+    d->ppp.mppe_lens = (uint8_t)((c->mppe_bits & CFG_MPPE_128 ? PPP_MPPE_LEN_128 : 0) | (c->mppe_bits & CFG_MPPE_56 ? PPP_MPPE_LEN_56 : 0) |
+                                 (c->mppe_bits & CFG_MPPE_40 ? PPP_MPPE_LEN_40 : 0));
     /* Windows 95 Dial-Up Networking sends an MS-CHAP v1 LM-only response;
-     * accept it only where MS-CHAP v1 is offered (the encryption-on-request
-     * path) and the operator asked for it. It makes no MPPE keys. */
-    d->ppp.mschap1_lm_ok = (uint8_t)(enc && c->mschap1_lm_ok);
+     * accept it only where MS-CHAP v1 is offered and the operator asked for it. It makes no MPPE keys. */
+    d->ppp.mschap1_lm_ok = (uint8_t)(enc && (c->logins & CFG_LOGIN_MSCHAPV1) && c->mschap1_lm_ok);
     d->ppp.users = s->users; d->ppp.n_users = (size_t)c->n_users;
     d->ppp.our_ip = c->ppp_local; d->ppp.peer_ip = c->ppp_peer;
     /* the callers' name server: the box (dnsrelay.h), or the servers themselves */
-    if (c->dns_relay) { d->ppp.dns1 = c->ppp_local; d->ppp.dns2 = 0; }
+    if (!c->give_dns) d->ppp.dns1 = d->ppp.dns2 = 0;
+    else if (c->dns_relay) { d->ppp.dns1 = c->ppp_local; d->ppp.dns2 = 0; }
     else { d->ppp.dns1 = c->dns[0]; d->ppp.dns2 = c->dns[1]; }
+    d->ppp.wins1 = c->give_dns ? c->wins[0] : 0;
+    d->ppp.wins2 = c->give_dns ? c->wins[1] : 0;
     d->ppp.mru = (uint16_t)c->mru;
     /* TCP held to what the tunnel takes (srv_tun_mtu): on a port that may
      * encrypt it is 4 octets short of the MRU even when this call does not */
@@ -1176,9 +1179,12 @@ static void call_ppp_options(srv_t *s, dce_cfg_t *d, int bbs)
     /* LCP echo keepalive; never for a WebTV box, which answers no
      * Echo-Request (a lost line still ends the call through the modem) */
     d->ppp.echo_interval_ms = s->webtv ? 0 : (uint32_t)c->echo_interval * 1000u;
-    /* [ppp] compression: CCP with Deflate and MPPC; off, CCP only for a
-     * caller that asks for MPPE */
-    d->ppp.comp = !c->compression ? PPP_COMP_NONE : (PPP_COMP_DEFLATE | PPP_COMP_MPPC);
+    /* with neither, CCP only for a client that asks for MPPE */
+    d->ppp.comp = (c->deflate ? PPP_COMP_DEFLATE : 0) | (c->mppc ? PPP_COMP_MPPC : 0);
+    if (!s->webtv && !for_console(c)) {
+        d->ppp.no_vj = !c->vj;
+        d->ppp.no_pfc = d->ppp.no_acfc = !c->field_compression;
+    }
     if (for_console(c) && !bbs && !s->dc_remote) {
         /* The number and the login are the port's, as for every service.
          * Whatever [ppp] and [network] say: no CCP (one game is known to
@@ -1194,7 +1200,7 @@ static void call_ppp_options(srv_t *s, dce_cfg_t *d, int bbs)
     s->seed = s->seed * 1664525u + 1013904223u;
     d->ppp.seed = s->seed ^ s->clock;
     if (s->entropy_n) { d->ppp.entropy = s->entropy; d->ppp.entropy_n = s->entropy_n; }
-    d->ppp.ctx = s; d->ppp.ip_rx = ip_from_caller;
+    d->ppp.ctx = s; d->ppp.ip_rx = ip_from_caller; d->ppp.phase_cb = ppp_phase;
     /* the owner's check of each login first (RADIUS), but never of a WebTV
      * box's built-in one, which any name and password pass */
     if (!s->webtv) d->ppp.check_cb = login_check;
@@ -1241,6 +1247,7 @@ static void call_over(srv_t *s)
     callspec_end(&s->spec);
     s->operator_ended = s->operator_end;
     s->in_call = 0;
+    if (s->mtu_fn) s->mtu_fn(s->mtu_ctx);
 }
 
 /* the fax number was dialled: the port's fax machine answers */

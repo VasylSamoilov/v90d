@@ -152,6 +152,8 @@ static ppp_status_t *status(void)
     return &st;
 }
 
+static int ends_at_login;      /* the server has to end the link after this login */
+
 /* LCP, PAP and IPCP by hand; the server's first CCP request is left in scr */
 static void up_mru(const ppp_config_t *c, unsigned mru)
 {
@@ -184,6 +186,7 @@ static void up_mru(const ppp_config_t *c, unsigned mru)
     push_cp(PPP_PROTO_LCP, PPP_CONF_REQ, 1, lcp, mru ? 10 : 6);
     push_cp(PPP_PROTO_PAP, 1, 1, pap, sizeof pap);
     pull();
+    if (ends_at_login) { CHECK_EQ_I(status()->end_reason, PPP_END_ENCRYPT_REQUIRED); CHECK(!status()->ip_up); return; }
     CHECK_EQ_I(status()->phase, PPP_PHASE_NETWORK);
     cr = find(PPP_PROTO_IPCP, PPP_CONF_REQ);
     CHECK(cr != NULL);
@@ -3953,8 +3956,75 @@ static void test_both_garbage(void)
     }
 }
 
+/* the settings of MPPE: off, the key lengths, required */
+static void test_mppe_settings(void)
+{
+    static const uint8_t w61[6] = { 18, 6, 0, 0, 0, 0x61 }, w40[6] = { 18, 6, 0, 0, 0, 0x20 };
+    static const uint8_t s56[6] = { 18, 6, 0, 0, 0, 0x80 }, all[6] = { 18, 6, 0, 0, 0, 0xe0 }, mppc[6] = { OMPPC };
+    ppp_config_t cfg;
+
+    base_cfg(&cfg); cfg.comp = BOTH;
+    inject_mppe = 1;
+    /* turned off: MPPC alone, though the keys are there */
+    cfg.mppe_off = 1;
+    up(&cfg); CHECK(scr_new); CHECK(scr.d[4] != 18);
+    push_cp(P_CCP, PPP_CONF_REQ, 5, w61, 6); pull();
+    CHECK(same(find(P_CCP, PPP_CONF_NAK), mppc, 6));
+    cfg.comp = 0;
+    up(&cfg); CHECK(!scr_new);
+    push_cp(P_CCP, PPP_CONF_REQ, 5, w61, 6); pull();
+    CHECK(find(PPP_PROTO_LCP, 8) != NULL);
+    cfg.mppe_off = 0; cfg.comp = BOTH;
+
+    /* only some key lengths: the longest allowed of those asked for */
+    cfg.mppe_lens = PPP_MPPE_LEN_56 | PPP_MPPE_LEN_40;
+    up(&cfg);
+    push_cp(P_CCP, PPP_CONF_REQ, 5, all, 6); pull();
+    CHECK(same(find(P_CCP, PPP_CONF_NAK), s56, 6)); CHECK(scr_new && same(&scr, s56, 6));
+    /* none of them: as if it had asked for compression alone */
+    cfg.mppe_lens = PPP_MPPE_LEN_128;
+    up(&cfg);
+    push_cp(P_CCP, PPP_CONF_REQ, 5, w40, 6); pull();
+    CHECK(same(find(P_CCP, PPP_CONF_NAK), mppc, 6));
+    CHECK_EQ_I(status()->end_reason, PPP_END_NONE);
+    /* required, and the first request is the longest allowed */
+    cfg.mppe_lens = PPP_MPPE_LEN_40; cfg.encrypt = 1;
+    up(&cfg); CHECK(scr_new); CHECK_EQ_I(scr.d[9], 0x20);
+    /* no length that the settings and the login both allow: as without keys */
+    inj_lens = PPP_MPPE_LEN_128; ends_at_login = 1;
+    up(&cfg);
+    cfg.encrypt = 0; inj_must = 1;
+    up(&cfg);
+    inj_must = ends_at_login = 0;
+    up(&cfg); CHECK_EQ_I(status()->end_reason, PPP_END_NONE); CHECK(scr_new); CHECK(scr.d[4] != 18);
+    /* off, and the login requires it: the link ends, nothing goes in the clear */
+    inj_lens = 0; inj_must = 1; cfg.mppe_lens = 0; cfg.mppe_off = ends_at_login = 1;
+    up(&cfg);
+    inj_must = ends_at_login = 0; cfg.mppe_off = 0; cfg.encrypt = 1;
+    inject_mppe = 0;
+
+    /* required: a peer that turns MS-CHAP v2 down is asked for v1, which
+     * makes keys too, and never for another login */
+    {
+        static const uint8_t md5[] = { 3, 5, 0xc2, 0x23, 5 };
+        static const struct { unsigned auth, next; } t[2] = {
+            { PPP_AUTH_MSCHAPV2 | PPP_AUTH_MSCHAPV1 | PPP_AUTH_CHAP, PPP_AUTH_MSCHAPV1 }, { PPP_AUTH_MSCHAPV2 | PPP_AUTH_CHAP, 0 } };
+        frame_t *f; int i;
+        for (i = 0; i < 2; i++) {
+            cfg.auth = t[i].auth;
+            ppp_init(&S, &cfg); ppp_hdlc_rx_init(&dec, PPP_HDLC_BUF); dec.rx_accm = 0;
+            ppp_lower_up(&S); ppp_tick(&S, 3100); pull();
+            f = find(PPP_PROTO_LCP, PPP_CONF_REQ); CHECK(f != NULL); if (!f) return;
+            push_cp(PPP_PROTO_LCP, PPP_CONF_NAK, f->d[1], md5, sizeof md5); pull();
+            if (t[i].next) { CHECK_EQ_I(S.w_auth, (int)t[i].next); CHECK_EQ_I(status()->end_reason, PPP_END_NONE); }
+            else CHECK_EQ_I(status()->end_reason, PPP_END_ENCRYPT_REQUIRED);
+        }
+    }
+}
+
 int main(void)
 {
+    test_mppe_settings();
     test_full_packets();
     test_negotiation();
     test_mppe_by_login();
