@@ -860,7 +860,7 @@ int srv_send_ip(srv_t *s, const uint8_t *pkt, size_t len)
     if (!s->in_call || (joined_links(s) && s->dce.ppp.b->link != &s->dce.ppp)) return PPP_ERR_DOWN;
     r = dce_send_ip(&s->dce, pkt, len);
     if (r == 0) { ip_activity(s); s->status.tx_packets++; s->status.tx_octets += len; }
-    else if (r != PPP_ERR_FULL) s->status.tx_errors++;
+    else if (r != PPP_ERR_FULL && r != PPP_ERR_DOWN) s->status.tx_errors++;
     return r;
 }
 
