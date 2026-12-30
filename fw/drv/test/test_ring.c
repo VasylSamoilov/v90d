@@ -22,7 +22,7 @@ static void was_read(chipsim *c, uint8_t reg) { if (reg >= 18 && reg <= 21) c->r
 static void fresh(void)
 {
     memset(&C, 0, sizeof C); chipsim_init(&C); chipsim_bus(&C, &B);
-    C.reg[0] = 0xC3; C.reg[30] = 1; C.reg[80] = 0x3E; C.reg[34] = 0; C.ram[1547] = 0x00500000; stuck = 0; rings = 0;
+    C.reg[0] = 0xC3; C.reg[30] = 1; C.reg[80] = 0x3F; C.reg[24] = 3; C.reg[34] = 0; C.ram[1547] = 0x00500000; stuck = 0; rings = 0;
     C.on_write = wrote; C.on_read = was_read;
     CHECK_EQ_I(ps_user_mode(&B, 1), 0);
 }
@@ -167,7 +167,9 @@ static void test_boards(void)
         CHECK_EQ_I(slic_ring_board(f, n) != NULL, (f == SLIC_FAM_3226X || f == SLIC_FAM_3217X) && (n == 1 || n == 2));
     for (k = 0; k < sizeof of / sizeof of[0]; k++) {
         const slic_ring_set *s = slic_ring_board(of[k].family, of[k].lines);
+        int own = of[k].family == SLIC_FAM_3226X;       /* it opens the line by itself */
         fresh(); C.reg[0] = of[k].id; C.ram[1547] = of[k].limit;
+        if (!own) { C.reg[80] = 0x3E; C.reg[24] = 0; }
         CHECK_EQ_I(slic_ring_setup(&B, s), 0);
         CHECK_EQ_I((long)C.ram[845], (long)of[k].amp); CHECK_EQ_I((long)C.ram[768], (long)of[k].bat);
         CHECK_EQ_I((long)C.ram[749], (long)of[k].vcm); CHECK_EQ_I((long)C.ram[482], (long)of[k].vcm);
@@ -177,13 +179,28 @@ static void test_boards(void)
         C.ram[1547] = of[k].limit + 0x00100000; CHECK_EQ_I(slic_ring_setup(&B, s), SLIC_E_RING); C.ram[1547] = of[k].limit;
         /* a burst and its answer */
         CHECK_EQ_I(slic_ring(&B, 1), 0); CHECK_EQ_I(C.reg[30], 4); CHECK_EQ_I(C.reg[24], 3);
-        CHECK_EQ_I(C.reg[80], of[k].family == SLIC_FAM_3226X ? 0x3F : 0x3E);
+        CHECK_EQ_I(C.reg[80], own ? 0x3F : 0x3E);
         CHECK_EQ_I(slic_ring_poll(&B), 0); event(19, 1); CHECK_EQ_I(slic_ring_poll(&B), SLIC_RING_TRIP);
-        CHECK_EQ_I(slic_ring(&B, 0), 0); CHECK_EQ_I(C.reg[30], 1); CHECK_EQ_I(C.reg[80], 0x3E); CHECK_EQ_I(C.reg[24], 0);
+        CHECK_EQ_I(slic_ring(&B, 0), 0); CHECK_EQ_I(C.reg[30], 1); CHECK_EQ_I(C.reg[80], own ? 0x3F : 0x3E); CHECK_EQ_I(C.reg[24], own ? 3 : 0);
         /* an alarm that the part does not act on: the line is opened at the first look, and stays open */
         CHECK_EQ_I(slic_ring(&B, 1), 0); event(20, 1); CHECK_EQ_I(slic_ring_poll(&B), SLIC_RING_FAULT); CHECK_EQ_I(C.reg[30], 0);
-        CHECK_EQ_I(slic_ring(&B, 0), 0); CHECK_EQ_I(C.reg[30], 0); CHECK_EQ_I(C.reg[80], 0x3E); CHECK_EQ_I(C.bad, 0);
+        CHECK_EQ_I(slic_ring(&B, 0), 0); CHECK_EQ_I(C.reg[30], 0); CHECK_EQ_I(C.reg[80], own ? 0x3F : 0x3E); CHECK_EQ_I(C.bad, 0);
     }
+}
+
+/* a line that does not ring: an alarm bit, or the line already open */
+static void test_alarm(void)
+{
+    fresh(); CHECK_EQ_I(slic_alarm(&B), 0); CHECK_EQ_I(C.reg[30], 1);
+    event(20, 0xFC); CHECK_EQ_I(slic_alarm(&B), 0);     /* the other events of register 20 */
+    event(20, 1); CHECK_EQ_I(slic_alarm(&B), 1); CHECK_EQ_I(C.reg[30], 0);
+    CHECK_EQ_I(slic_alarm(&B), 1); slic_service(&B); CHECK_EQ_I(slic_alarm(&B), 0); CHECK_EQ_I(C.reg[30], 1);
+    event(20, 2); CHECK_EQ_I(slic_alarm(&B), 1); slic_service(&B);
+    C.reg[30] = 0x10; CHECK_EQ_I(slic_alarm(&B), 1); slic_service(&B);
+    /* also after a burst */
+    CHECK_EQ_I(slic_ring_setup(&B, slic_ring_board(SLIC_FAM_3226X, 2)), 0);
+    CHECK_EQ_I(slic_ring(&B, 1), 0); CHECK_EQ_I(slic_ring(&B, 0), 0); CHECK_EQ_I(slic_alarm(&B), 0);
+    event(20, 1); CHECK_EQ_I(slic_alarm(&B), 1);
 }
 
 int main(void)
@@ -198,7 +215,7 @@ int main(void)
     CHECK_EQ_I((long)C.ram[749], 0x0288990C); CHECK_EQ_I((long)C.ram[482], 0x0288990C);
     CHECK_EQ_I((long)C.ram[860], 0x0045CD65); CHECK_EQ_I((long)C.ram[848], 0x0039F240);
     CHECK_EQ_I((long)C.ram[844], 0x07EFE000); CHECK_EQ_I((long)C.ram[1547], 0x00500000);
-    CHECK_EQ_I(C.reg[38], 0x80); CHECK_EQ_I(C.reg[80], 0x3E); CHECK_EQ_I(C.reg[30], 1);
+    CHECK_EQ_I(C.reg[38], 0x80); CHECK_EQ_I(C.reg[80], 0x3F); CHECK_EQ_I(C.reg[30], 1);
     CHECK_EQ_I(rings, 0);
     /* the converter's limit: above that of slic_init, or not above the battery */
     C.ram[768] = 0; C.ram[845] = 0;
@@ -219,7 +236,7 @@ int main(void)
     CHECK_EQ_I(slic_ring(&B, 1), 0); CHECK_EQ_I(C.reg[30], 4); CHECK_EQ_I(C.reg[80], 0x3F); CHECK_EQ_I(slic_ring_poll(&B), 0);
     CHECK_EQ_I(slic_ring(&B, 1), SLIC_E_RING); CHECK_EQ_I(slic_line_state(&B, 1), SLIC_E_RING); CHECK_EQ_I(C.reg[30], 4);
     event(19, 1); CHECK_EQ_I(slic_ring_poll(&B), SLIC_RING_TRIP);
-    CHECK_EQ_I(slic_ring(&B, 0), 0); CHECK_EQ_I(C.reg[30], 1); CHECK_EQ_I(C.reg[80], 0x3E);
+    CHECK_EQ_I(slic_ring(&B, 0), 0); CHECK_EQ_I(C.reg[30], 1); CHECK_EQ_I(C.reg[80], 0x3F);
     /* the state bit of register 34 stays set after an answer: the bursts
      * after it are not ended by it, and their own answer is still seen */
     C.reg[34] = 1;
@@ -233,18 +250,18 @@ int main(void)
     event(19, 0x12); CHECK_EQ_I(slic_ring_poll(&B), 0);
     CHECK_EQ_I(slic_ring(&B, 0), 0);
     /* the enables as they were when it does not ring */
-    CHECK_EQ_I(C.reg[23], 0); CHECK_EQ_I(C.reg[24], 0);
+    CHECK_EQ_I(C.reg[23], 0); CHECK_EQ_I(C.reg[24], 3);
     CHECK_EQ_I(slic_ring(&B, 1), 0); event(20, 2); CHECK(slic_ring_poll(&B) & SLIC_RING_FAULT);
     C.reg[30] = 0; CHECK_EQ_I(slic_ring_poll(&B), SLIC_RING_FAULT);      /* opened by itself */
     CHECK_EQ_I(slic_ring(&B, 0), 0); CHECK_EQ_I(C.reg[30], 0);          /* and is not closed again here */
     C.reg[30] = 1; stuck = 1; CHECK_EQ_I(slic_ring(&B, 1), SLIC_E_BUS); CHECK_EQ_I(C.reg[30], 1); stuck = 0;
-    CHECK_EQ_I(C.reg[23], 0); CHECK_EQ_I(C.reg[24], 0);
+    CHECK_EQ_I(C.reg[23], 0); CHECK_EQ_I(C.reg[24], 3);
     /* on-hook transmission */
     CHECK_EQ_I(slic_line_state(&B, 1), 0); CHECK_EQ_I(C.reg[30], 2);
     CHECK_EQ_I(slic_line_state(&B, 0), 0); CHECK_EQ_I(C.reg[30], 1);
     CHECK_EQ_I(slic_line_state(&B, 1), 0); CHECK_EQ_I(C.reg[30], 2);
     CHECK_EQ_I(slic_ring(&B, 1), 0); CHECK_EQ_I(slic_ring(&B, 0), 0); CHECK_EQ_I(C.reg[30], 1);
     CHECK_EQ_I(C.bad, 0);
-    test_boards(); test_burst_end(); test_feed_fault();
+    test_boards(); test_alarm(); test_burst_end(); test_feed_fault();
     T_REPORT("test_ring");
 }

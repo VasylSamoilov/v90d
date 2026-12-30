@@ -30,9 +30,9 @@ const slic_ring_set *slic_ring_board(int family, int lines);
  * written; when it is above that of slic_init, or not above the battery
  * needed, nothing is loaded. 0, SLIC_E_RING or SLIC_E_BUS. */
 int  slic_ring_setup(const ps_bus *b, const slic_ring_set *set);
-/* on: ring, only from a line in service and on hook. Until it is turned off
- * a power or thermal alarm opens the line: the Si3226x does it by itself, on
- * the Si3217x slic_ring_poll does. Off: back to service, unless the line has
+/* on: ring, only from a line in service and on hook. A power or thermal alarm
+ * opens the line: the Si3226x does it by itself, ringing or not, on the
+ * Si3217x slic_ring_poll does, only while it rings. Off: back to service, unless the line has
  * been opened.
  * 0, SLIC_E_RING, or SLIC_E_BUS when the part does not take the state. */
 int  slic_ring(const ps_bus *b, int on);

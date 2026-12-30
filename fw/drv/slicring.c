@@ -9,7 +9,6 @@ enum { LF_OPEN = 0, LF_ACTIVE = 1, LF_ONHOOK = 2, LF_RINGING = 4 };
 #define PS_IRQ2   19
 #define TRIP      0x01          /* ring trip: the phone has answered */
 #define PS_IRQ3   20
-#define ALARMS    0x03          /* power and thermal alarm */
 #define PS_IRQEN2 23
 #define PS_IRQEN3 24
 #define PS_USERSTAT 66
@@ -76,21 +75,22 @@ int slic_ring_setup(const ps_bus *b, const slic_ring_set *set)
     return ps_rd(b, PS_RINGCON) == 0x80 ? 0 : SLIC_E_BUS;
 }
 
+/* The Si3226x watches for alarms also when it does not ring (slic_alarm). */
 static void events(const ps_bus *b, int on)
 {
     ps_wr(b, PS_IRQEN2, on ? TRIP : 0);
-    ps_wr(b, PS_IRQEN3, on ? ALARMS : 0);
+    ps_wr(b, PS_IRQEN3, on || slic_family(b) == SLIC_FAM_3226X ? SLIC_ALARMS : 0);
     (void)ps_rd(b, PS_IRQ2);        /* those from before */
     (void)ps_rd(b, PS_IRQ3);
 }
 
-/* Whether the Si3226x opens the line by itself on an alarm; the Si3217x is
- * never told to. 0: the part has not taken it. */
-static int auto_open(const ps_bus *b, int on)
+/* The Si3226x opens the line by itself on an alarm; the Si3217x is never told
+ * to. 0: the part has not taken it. */
+static int auto_open(const ps_bus *b)
 {
     if (slic_family(b) != SLIC_FAM_3226X) return 1;
-    ps_wr(b, PS_AUTO, (uint8_t)((ps_rd(b, PS_AUTO) & ~AUTO_OPEN) | (on ? AUTO_OPEN : 0)));
-    return !on || (ps_rd(b, PS_AUTO) & AUTO_OPEN);
+    ps_wr(b, PS_AUTO, (uint8_t)(ps_rd(b, PS_AUTO) | AUTO_OPEN));
+    return ps_rd(b, PS_AUTO) & AUTO_OPEN;
 }
 
 int slic_ring(const ps_bus *b, int on)
@@ -98,15 +98,13 @@ int slic_ring(const ps_bus *b, int on)
     int s = state(b), r;
     if (!on) {
         r = s == LF_RINGING ? go(b, LF_ACTIVE) : 0;
-        auto_open(b, 0);
         events(b, 0);
         return r;
     }
     if (s == LF_OPEN || s == LF_RINGING || slic_offhook(b)) return SLIC_E_RING;
     events(b, 1);
-    if (auto_open(b, 1) && go(b, LF_RINGING) == 0) return 0;
+    if (auto_open(b) && go(b, LF_RINGING) == 0) return 0;
     ps_wr(b, PS_LINEFEED, LF_ACTIVE);
-    auto_open(b, 0);
     events(b, 0);
     return SLIC_E_BUS;
 }
@@ -116,7 +114,7 @@ int slic_ring_poll(const ps_bus *b)
     int r = 0;
     /* not the ring trip bit of PS_LCRRTP: it stays set after an answer */
     if (ps_rd(b, PS_IRQ2) & TRIP) r |= SLIC_RING_TRIP;
-    if (ps_rd(b, PS_IRQ3) & ALARMS) {
+    if (ps_rd(b, PS_IRQ3) & SLIC_ALARMS) {
         r |= SLIC_RING_FAULT;
         ps_wr(b, PS_LINEFEED, LF_OPEN);
     }

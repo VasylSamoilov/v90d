@@ -85,6 +85,10 @@ int  slic_finish(const ps_bus *b, const slic_cfg *cfg, slic_info *info);
 /* Put a line that was brought up with cfg->defer_service into service (forward
  * active). The converter and calibration are already done by slic_finish. */
 void slic_service(const ps_bus *b);
+/* A Si3226x on SLIC_BOARD_HT8XX opens its line on a power or thermal alarm.
+ * 1: the line is open. Not while it rings (slic_ring_poll). */
+#define SLIC_ALARMS 0x03        /* those two in register 20, enabled by 24; reading 20 clears them */
+int  slic_alarm(const ps_bus *b);
 /* Both channels of a dual part (Si3226x) on one chip select, b0 and b1 being
  * channel 0 and 1 (CID 0 and 1), in the order the hardware needs: the setup of
  * both, then both converters back to back (channel 0 first), then the rest of

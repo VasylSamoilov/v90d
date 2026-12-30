@@ -168,11 +168,13 @@ static void test_boards(void)
         CHECK_EQ_I((long)C.ram[want[k].addr], (long)want[k].ht8xx);
         differ += want[k].published != want[k].ht8xx;
     }
+    /* that board's Si3226x opens the line on a power or thermal alarm */
+    CHECK_EQ_I(was.reg[24], 0); CHECK_EQ_I(was.reg[80], 0x3E); CHECK_EQ_I(C.reg[24], 3); CHECK_EQ_I(C.reg[80], 0x3F); CHECK_EQ_I(C.reg[30], 1);
     for (a = 0; a < sizeof C.ram / sizeof C.ram[0]; a++) differ -= was.ram[a] != C.ram[a];
     CHECK_EQ_I(differ, 0);
     c.board = SLIC_BOARD_PUBLISHED; fresh(); C.reg[0] = 0xB2; CHECK_EQ_I(slic_init(&B, &c, &i), SLIC_OK); was = C;
     c.board = SLIC_BOARD_HT8XX; fresh(); C.reg[0] = 0xB2; CHECK_EQ_I(slic_init(&B, &c, &i), SLIC_OK);
-    CHECK(!memcmp(was.ram, C.ram, sizeof C.ram));
+    CHECK(!memcmp(was.ram, C.ram, sizeof C.ram)); CHECK_EQ_I(C.reg[24], 0); CHECK_EQ_I(C.reg[80], 0x3E);
 }
 
 /* With defer_service the line is left open at the end of slic_init (so both

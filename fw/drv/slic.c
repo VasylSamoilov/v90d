@@ -390,6 +390,10 @@ int slic_finish(const ps_bus *b, const slic_cfg *cfg, slic_info *info)
     info->stage = 7;
     ps_wr(b, PS_IRQEN1, 0); ps_wr(b, PS_IRQEN1 + 1, 0); ps_wr(b, PS_IRQEN1 + 2, 0); ps_wr(b, PS_IRQEN1 + 3, 0);
     (void)ps_rd(b, PS_IRQ1); (void)ps_rd(b, PS_IRQ1 + 1); (void)ps_rd(b, PS_IRQ1 + 2); (void)ps_rd(b, PS_IRQ1 + 3);
+    if (info->family == SLIC_FAM_3226X && cfg->board == SLIC_BOARD_HT8XX) {
+        ps_wr(b, PS_IRQEN1 + 2, SLIC_ALARMS);
+        ps_wr(b, PS_AUTO, 0x3F);        /* and go to "open" on an alarm */
+    }
     if (!cfg->defer_service) ps_wr(b, PS_LINEFEED, 1);
     info->vbat_mv = slic_vbat_mv(b);
     return SLIC_OK;
@@ -417,6 +421,12 @@ int slic_standby(const ps_bus *b, int volts)
     r = load(b, feed, N(feed));
     ps_wr(b, PS_LINEFEED, was);
     return r;
+}
+
+int slic_alarm(const ps_bus *b)
+{
+    if (ps_rd(b, PS_IRQ1 + 2) & SLIC_ALARMS) ps_wr(b, PS_LINEFEED, 0);
+    return !(ps_rd(b, PS_LINEFEED) & 0x07);
 }
 
 void slic_service(const ps_bus *b)
