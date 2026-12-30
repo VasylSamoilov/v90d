@@ -263,23 +263,24 @@ correction (ECM). Super G3 (V.34) is not offered. An empty number, the
 default, means no faxes, and the number is not taken without an
 administrator password of your own.
 
-**Fax on this number**, in a line's settings and off by default, lets the line's
-own number take faxes as well: while the box answers, it listens for the
+**Fax on this number**, in a line's settings, lets the line's own number take
+faxes as well. Its default is Automatic: on unless the line offers V.23. It has
+no effect until a fax number is set. While the box answers, it listens for the
 calling tone of a fax machine (one burst of 1100 Hz, even one that our answer
 tone cuts short) and reads the caller's V.8 menu. Either makes the call a fax,
 unless a data modem's signal is heard as well; every other call is a data call
 as before. An old or hand-dialed fax machine may send neither: a caller that
 has answered none of the box's modems after 24 seconds is taken for one. Two
 things follow: a V.21 modem has about 10 seconds to answer, not 20, and with
-V.23 on, it is tried early, 13 seconds after our answer tone began and for 3
-seconds, which leaves a V.21 modem about 8. A V.23 terminal that answers later
-than that is taken for a fax machine. V.23 half duplex or with the caller
-sending the 1200 bit/s, and V.23 and Bell 103 without V.21, cannot be tried
-early: a silent fax machine then has to dial the fax number. The setting needs
-the fax number to be set and room for a fax. A line set to WebTV or Saturn, and
-the calls that a computer on the serial port answers, are left alone; that
-computer can [receive faxes itself](#a-phone-port-as-a-modem-for-your-computer).
-The list of calls and the log say what made a call a fax.
+both this setting and V.23 on, V.23 is tried early, 13 seconds after our answer
+tone began and for 3 seconds, which leaves a V.21 modem about 8. A V.23 terminal
+that answers later than that is taken for a fax machine. V.23 half duplex or
+with the caller sending the 1200 bit/s, and V.23 and Bell 103 without V.21,
+cannot be tried early: a silent fax machine then has to dial the fax number. The
+setting also needs room for a fax. A line set to WebTV or Saturn, and the calls
+that a computer on the serial port answers, are left alone; that computer can
+[receive faxes itself](#a-phone-port-as-a-modem-for-your-computer). The list
+of calls and the log say what made a call a fax.
 
 The page shows a call as it goes and draws the page coming in, line by line,
 and lists what was received: view, PNG, PDF, TIFF, delete. The PNG and the PDF

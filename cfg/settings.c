@@ -105,7 +105,7 @@ static const char *const t_v34pre[CFG_V34PRE_COUNT] = { "On, as V.34 asks", "Off
 static const char *const t_v8[] = { "Off", "Automatic negotiation" };
 static const char *const t_v42[] = { "Off", "LAPM when supported" };
 static const char *const t_faxdel[] = { "Off: it stays until its room is needed", "On: once the server has it" };
-static const char *const t_faxdet[] = { "Off: only the fax number takes faxes", "On: a fax machine that dials the phone number is recognized" };
+static const char *const t_faxdet[] = { "Automatic: on unless V.23 is on", "On: a fax machine that dials the phone number is recognized", "Off: only the fax number takes faxes" };
 static const char *const t_onoff[] = { "Off", "On" };
 static const char *const t_v42bis[] = { "Off", "V.42bis, V.44 or MNP 5" };
 static const char *const t_mods[]  = { "V.90", "V.34", "V.32bis", "V.22bis", "V.22", "V.21" };     /* bit i */
@@ -275,6 +275,16 @@ static void in_select(sbuf_t *b, const char *label, int f, int v, const char *co
                       const char *const *texts, int count)
 {
     in_select_note(b, label, f, v, names, texts, count, "");
+}
+
+/* what a line's fax_detect comes to with its other settings; "" where the choice says it */
+static const char *faxdet_now(const cfg_t *c)
+{
+    if (c->fax_detect == CFG_FAXDET_OFF) return "";
+    if (!c->fax_number[0]) return "now off: no <a href=/fax>fax number</a> set";
+    if (c->service == CFG_SERVICE_WEBTV || c->service == CFG_SERVICE_SATURN) return "now off: not with this service";
+    if (!cfg_fax_detect(c)) return "now off: V.23 is on";
+    return c->fax_detect == CFG_FAXDET_AUTO ? "now on" : "";
 }
 
 /* the time zones offered: label, NUL, rule (zone.h), NUL; an empty label ends them */
@@ -856,7 +866,7 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
                    "<p data-pane=telephone><b>Fax on this number</b><br>A call that sends a fax machine's calling tone or V.8 menu is received as a fax, every other one is a data call."
                    " It needs a fax number on the <a href=/fax>Fax</a> page. A caller that is silent for 24 seconds is taken for a fax machine too:"
                    " an old 300 bit/s modem (V.21) then has about 10 seconds to answer instead of 20."
-                   " With V.23 on, V.23 is tried early, for 3 seconds: a terminal that answers later is taken for a fax machine."
+                   " With this setting and V.23 both on, V.23 is tried early, for 3 seconds: a terminal that answers later is taken for a fax machine."
                    " Not for WebTV, Saturn, or calls that a computer on the serial port answers.</p>"
                    "<p data-pane=limits><b>Call limits</b><br>End calls after a time, or drop or refuse some of them. 0 is off.</p>"
                    "<p data-pane=serial><b>Serial port</b><br>A computer that connects to this TCP port has this line as its modem, with AT commands. While it is"
@@ -939,7 +949,7 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
     in_select(&b, "Service", F_SERVICE, c->service, cfg_n_service, t_service, CFG_SERVICE_COUNT);
     in_select(&b, "Tones", F_TONES, c->line_tones, cfg_n_tones, t_tones, 2);
     in_int(&b, "Rings before answer", F_RINGS, c->rings, "1 to 10");
-    in_select(&b, "Fax on this number", F_FAXDET, c->fax_detect, cfg_n_onoff, t_faxdet, 2);
+    in_select_note(&b, "Fax on this number", F_FAXDET, c->fax_detect, cfg_n_faxdet, t_faxdet, 3, faxdet_now(c));
     if (page) {
         sb_puts(&b, "</table></section><div class=report id=serviceNote><b>WebTV / MSN TV</b>Any number and login are accepted. PPP encryption is off.<br>Server: ");
         sb_puts(&b, cfg_webtv_name(c->webtv_server));

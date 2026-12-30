@@ -31,6 +31,7 @@ const char *const cfg_n_tones[2] = { "us", "eu" };
 const char *const cfg_dc_servers[CFG_DC_COUNT] = { "live", "dcnet", "other" };
 const char *const cfg_n_service[CFG_SERVICE_COUNT] = { "internet", "archive", "dreamcast", "saturn", "webtv" };
 const char *const cfg_n_ntp[3] = { "dhcp", "servers", "off" };
+const char *const cfg_n_faxdet[3] = { "auto", "on", "off" };
 static const char *const n_listen[] = { "off", "lan" };
 const char *const cfg_exact_names[CFG_EXACT_COUNT] = {
     "auto", "v90", "v92", "x2", "k56", "v34", "vfc", "terbo", "v32bis", "v32", "v22bis", "v22", "bell212a", "v23", "v21", "bell103", "hst"
@@ -42,7 +43,7 @@ static const char *const n_mods[]   = { "v90", "v34", "v32bis", "v22bis", "v22",
 static const char l_onoff[]  = "on, off";
 static const char l_mods[]   = "v90, v34, v32bis, v22bis, v22, v21";
 /* the value names of the T_ENUM and T_LIST keys (cfg_key.h) */
-enum { E_ONOFF, E_LAN, E_AUTH, E_LAW, E_TONES, E_SERVICE, E_DC, E_LISTEN, E_LEVEL, E_EXACT, E_V34PRE, E_MPPE, E_LOGINS, E_MPPE_BITS, E_NTP };
+enum { E_ONOFF, E_LAN, E_AUTH, E_LAW, E_TONES, E_SERVICE, E_DC, E_LISTEN, E_LEVEL, E_EXACT, E_V34PRE, E_MPPE, E_LOGINS, E_MPPE_BITS, E_NTP, E_FAXDET };
 const cfg_names_t cfg_enums[] = {
     { cfg_n_onoff, 2, l_onoff }, { cfg_n_lan, 2, "dhcp, static" }, { cfg_n_auth, 2, "none, login" },
     { n_law, 2, "ulaw, alaw" }, { cfg_n_tones, 2, "us, eu" },
@@ -52,7 +53,7 @@ const cfg_names_t cfg_enums[] = {
     { cfg_exact_names, CFG_EXACT_COUNT, "auto or a supported answer mode" },
     { cfg_v34pre_names, CFG_V34PRE_COUNT, "on, off, 28800" },
     { cfg_n_mppe, 3, "request, off, required" }, { n_logins, 4, "mschapv2, mschapv1, chap, pap" }, { n_mppe_bits, 3, "128, 56, 40" },
-    { cfg_n_ntp, 3, "dhcp, servers, off" },
+    { cfg_n_ntp, 3, "dhcp, servers, off" }, { cfg_n_faxdet, 3, "auto, on, off" },
 };
 
 /* the rows of cfg_keys[]: KEY(section, name, type, field, lo, hi), or
@@ -125,7 +126,7 @@ const cfg_key_t cfg_keys[] = {
     ONOFF(S_LINE, "dreamcast_now", dc_now), ONOFF(S_LINE, "dreamcast_lan", dc_lan),
     ONOFF(S_LINE, "dreamcast_upnp", dc_upnp), ONOFF(S_LINE, "dreamcast_iwango", dc_iwango),
     ONOFF(S_LINE, "saturn_matchmaking", sat_match),
-    ONOFF(S_LINE, "fax_detect", fax_detect),
+    ENUM(S_LINE, "fax_detect", fax_detect, E_FAXDET),
     INT(S_LINE, "serial_port", serial_port, 0, 65535),
     OWN(S_LINE, "serial_allow"),
     OWN(S_LINE, "serial_numbers"),

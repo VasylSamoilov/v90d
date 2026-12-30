@@ -1981,16 +1981,36 @@ static void test_serial_port(void)
 /* fax_detect: on the page of each line, for that line */
 static void test_fax_detect(void)
 {
+    static const struct { int set, v23, service; const char *number, *now; } row[] = {
+        { CFG_FAXDET_AUTO, 0, CFG_SERVICE_INTERNET, "", "<small>now off: no <a href=/fax>fax number</a> set</small>" },
+        { CFG_FAXDET_AUTO, 0, CFG_SERVICE_INTERNET, "5550123", "<small>now on</small>" },
+        { CFG_FAXDET_AUTO, 1, CFG_SERVICE_INTERNET, "5550123", "<small>now off: V.23 is on</small>" },
+        { CFG_FAXDET_AUTO, 0, CFG_SERVICE_WEBTV, "5550123", "<small>now off: not with this service</small>" },
+        { CFG_FAXDET_ON, 1, CFG_SERVICE_INTERNET, "5550123", NULL },
+        { CFG_FAXDET_ON, 0, CFG_SERVICE_INTERNET, "", "<small>now off: no <a href=/fax>fax number</a> set</small>" },
+        { CFG_FAXDET_OFF, 0, CFG_SERVICE_INTERNET, "5550123", NULL },
+    };
     cfg_t c, out;
+    size_t i;
     cfg_default(&c);
     CHECK(settings_render_page(&c, SETTINGS_LINE, 0, NULL, html, sizeof html) > 0);
-    CHECK(has(html, "name=\"fax_detect\"") && has(html, "<option value=\"off\" selected>"));
+    CHECK(has(html, "name=\"fax_detect\"") && has(html, "<option value=\"auto\" selected>Automatic: on unless V.23 is on</option>"));
     CHECK_EQ_I(apply(&c, "port=2&fax_detect=on", &out), SETTINGS_OK);
-    CHECK_EQ_I(out.fax_detect, 0); CHECK_EQ_I(out.port2.fax_detect, 1);
-    CHECK_EQ_I(apply(&out, "fax_detect=on", &c), SETTINGS_OK);
-    CHECK_EQ_I(c.fax_detect, 1); CHECK_EQ_I(c.port2.fax_detect, 1);
+    CHECK_EQ_I(out.fax_detect, CFG_FAXDET_AUTO); CHECK_EQ_I(out.port2.fax_detect, CFG_FAXDET_ON);
+    CHECK_EQ_I(apply(&out, "fax_detect=off", &c), SETTINGS_OK);
+    CHECK_EQ_I(c.fax_detect, CFG_FAXDET_OFF); CHECK_EQ_I(c.port2.fax_detect, CFG_FAXDET_ON);
+    CHECK_EQ_I(apply(&c, "fax_detect=auto", &out), SETTINGS_OK);
+    CHECK_EQ_I(out.fax_detect, CFG_FAXDET_AUTO); CHECK_EQ_I(out.port2.fax_detect, CFG_FAXDET_ON);
     CHECK_EQ_I(apply(&c, "fax_detect=1", &out), SETTINGS_INVALID);
-    CHECK(strcmp(err, "[line] fax_detect: '1' is not one of: on, off") == 0);
+    CHECK(strcmp(err, "[line] fax_detect: '1' is not one of: auto, on, off") == 0);
+    /* what is in force is said next to the choice */
+    for (i = 0; i < sizeof row / sizeof row[0]; i++) {
+        cfg_default(&c);
+        c.fax_detect = row[i].set; c.v23 = row[i].v23; c.service = row[i].service;
+        snprintf(c.fax_number, sizeof c.fax_number, "%s", row[i].number);
+        CHECK(settings_render_page(&c, SETTINGS_LINE, 0, NULL, html, sizeof html) > 0);
+        CHECK(row[i].now ? has(html, row[i].now) : !has(html, "<small>now o"));
+    }
 }
 
 /* ---- page and decoder together --------------------------------------------- */

@@ -1160,7 +1160,7 @@ static int fax_may_come(const srv_t *s)
     const char *d = s->tel.dialed;
     const cfg_service_t *own;
     srv_dial_t dl;
-    if (!s->cfg.fax_detect || s->originate || s->host != SRV_HOST_NONE || s->tel.will_busy) return 0;
+    if (!cfg_fax_detect(&s->cfg) || s->originate || s->host != SRV_HOST_NONE || s->tel.will_busy) return 0;
     srv_dial_of(s, &s->cfg, 0, &dl);
     if (!dl.fax || fax_room(s->fax->store) < FAX_ROOM) return 0;
     return (!dl.number[0] || own_number(dl.number, d)) && dc_override(&dl, d, NULL) == DC_DEFAULT
