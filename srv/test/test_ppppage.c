@@ -353,7 +353,7 @@ static void version_client(uint32_t call)
 }
 static void test_version(void)
 {
-    ppp_config_t c; begin(&c); line[0].status.calls_total = 19; version_client(20);
+    ppp_config_t c; st_call_t e; begin(&c); line[0].status.calls_total = 19; version_client(20);
     CHECK(row(20, "MTU (MRU)", "-", "-", "Not asked, 1500 by default")); CHECK(row(20, "ACCM", "0", "0", "Granted, none escaped")); CHECK(row(20, "Magic", "yes", "yes", "Granted"));
     CHECK(row(20, "PFC, ACFC", "yes", "yes", "Granted, both ways")); CHECK(row(20, "Callback (CBCP)", "CBCP", "-", "Refused, by server: callback is off"));
     CHECK(row(20, "Client software", "MSRASV5.10", "-", "Info")); CHECK(row(20, "Method", "-", "MS-CHAP v2", "Granted, user guest accepted"));
@@ -361,6 +361,10 @@ static void test_version(void)
     CHECK(row(20, "DNS 2", "0.0.0.0", "-", "Refused, by server: none set")); CHECK(row(20, "VJ header compression", "16", "-", "Refused, by server: turned off"));
     CHECK(row(20, "MPPE", "128/56/40 stateful", "128 stateless", "Changed, 128 stateful")); CHECK(row(20, "MPPC", "yes", "yes", "Granted, both ways"));
     CHECK(!strstr(h, "HOMEPC")); savetext("version.txt");
+    /* the same on a call that the server placed, during the call and after it */
+    line[0].originate = 1; CHECK(row(20, "Callback (CBCP)", "CBCP", "-", "Refused, by server: the server called"));
+    memset(&e, 0, sizeof e); e.outgoing = 1; status_add_call(&line[0].status, &e); line[0].in_call = line[0].originate = 0;
+    CHECK(row(20, "Callback (CBCP)", "CBCP", "-", "Refused, by server: the server called"));
 }
 
 /* a past call keeps its table, its figures and its user; the status page shows it until the next call */

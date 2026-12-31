@@ -196,6 +196,13 @@ static int chose_none(int p, uint32_t call)
     return none;
 }
 
+/* 1: the server called on line p */
+static int placed(int p, uint32_t call)
+{
+    const st_call_t *c = call_of(p, call);
+    return c ? c->outgoing : under_way(p, call) && S[p]->originate;
+}
+
 /* the option as ppplog_option gives it, and of callback what came of it */
 static int next_option(int p, uint32_t call, unsigned *at, const char *user, int other, const back_t *k, ppplog_option_t *o)
 {
@@ -204,6 +211,7 @@ static int next_option(int p, uint32_t call, unsigned *at, const char *user, int
     if (!o->callback) return 1;
     if (!k->second && !k->state) {
         if (chose_none(p, call)) strcpy(o->note, "no callback");
+        else if (o->result == PPPLOG_REFUSED && placed(p, call)) strcpy(o->note, "by server: the server called");
         return 1;
     }
     sb_init(&b, o->note, sizeof o->note);
