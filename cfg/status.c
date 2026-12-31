@@ -489,11 +489,12 @@ static void put_why(sbuf_t *b, const st_back_t *v, int html)
 {
     const char *z = name_of(back_why, ST_WHY_COUNT, v->why);
     if (v->why == ST_WHY_NUMBER) {
-        if (!v->number[0]) z = "not the number of line %l";
-        else if (!v->line_number[0]) z = "line %l has no number";
+        if (!v->number[0]) z = v->line ? "not the number of line %l" : "not the number of a line";
+        else if (v->line && !v->line_number[0]) z = "line %l has no number";
         else {
             if (v->is_id) sb_puts(b, "ID ");
             put_octets(b, v->number, html);
+            if (!v->line) { sb_puts(b, " is not the number of a line"); return; }
             sb_puts(b, " is not the number of line "); sb_i32(b, v->line);
             sb_puts(b, " ("); put_octets(b, v->line_number, html); sb_putc(b, ')');
             return;
@@ -540,8 +541,8 @@ void status_back_words(sbuf_t *b, const st_back_t *v, int how)
 static int back_end(sbuf_t *b, const st_call_t *c, int how)
 {
     st_back_t v;
-    if (!c->back_state || c->tel_result != ST_TEL_ANSWERED) return 0;
-    if (c->back_state == ST_BACK_AGREED) { sb_puts(b, "callback agreed"); return 1; }
+    if (!c->back_state || c->back_state == ST_BACK_UNUSED || c->tel_result != ST_TEL_ANSWERED) return 0;
+    if (c->back_state == ST_BACK_AGREED || c->back_state == ST_BACK_GIVEN_UP) { sb_puts(b, "callback agreed"); return 1; }
     memset(&v, 0, sizeof v);
     v.state = c->back_state; v.why = c->back_why; v.line = c->back_line;
     memcpy(v.user, c->back_user, sizeof c->back_user); v.user[sizeof c->back_user - 1] = 0;

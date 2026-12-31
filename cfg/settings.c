@@ -30,7 +30,7 @@ enum {
     F_DIAGURL, F_DIAGHDR, F_DIAGTOKEN, F_DIAGTOKCLR,   /* manual uploads */
     F_AUTO, F_FULL, F_DIAGFORM, F_REC2, F_DAILY, F_DAILYFORM, F_LNS, F_TUNNEL, F_TUNCLEAR, F_REALM,
     F_FAXNUM, F_FAXID, F_FAXMAX, F_FAXURL, F_FAXUSER, F_FAXSECRET, F_FAXDEL, F_FAXKEEP, F_FAXPAGES,    /* the Fax page */
-    F_CALLON, F_CALLNUM1, F_CALLNUM2, F_CALLRINGS, F_CALLIDENT, F_CALLFROM, F_CALLNAME,   /* the Calling page */
+    F_CALLON, F_CALLNUM1, F_CALLNUM2, F_CALLALSO1, F_CALLALSO2, F_CALLRINGS, F_CALLIDENT, F_CALLFROM, F_CALLNAME,   /* the Calling page */
     F_ZONE, F_ZONERULE, F_NTP, F_NTPSRV1, F_NTPSRV2, F_NTPSERVE,       /* the System page: the time */
     F_OPT, F_OPT_LAST = F_OPT + CFG_OPT_COUNT - 1,     /* the Modem page: the further switches, CFG_OPT_* (names: cfg_opt_key) */
     F_COUNT,
@@ -88,6 +88,7 @@ static const field_t fields[F_COUNT] = {
     FS("fax_post_url", "fax"), FS("fax_post_user", "fax"), FS("fax_post_secret", "fax"),
     FK("fax_post_delete", K_FAX_DELETE), FK("fax_keep_hours", K_FAX_KEEP), FK("fax_max_pages", K_FAX_PAGES),
     FK("calling", K_CALL_ON), FS("call_port1_number", "calling"), FS("call_port2_number", "calling"),
+    FS("call_port1_also", "calling"), FS("call_port2_also", "calling"),
     FK("call_rings", K_CALL_RINGS), FK("call_identity", K_CALL_IDENT),
     FS("call_number", "calling"), FS("call_name", "calling"),
     FS("time_zone", "system"), FS("time_rule", "system"),
@@ -125,7 +126,7 @@ static const char *const t_faxdel[] = { "Off: it stays until its room is needed"
 static const char *const t_onoff[] = { "Off", "On" };
 static const char *const t_v42bis[] = { "Off", "V.42bis, V.44 or MNP 5" };
 static const char *const t_back[CFG_BACK_COUNT] = { "Off", "Optional", "Required" };
-static const char *const t_backnum[] = { "Show only", "Must match the line" };
+static const char *const t_backnum[] = { "Show only", "Must match the line", "Choose the line by number" };
 static const char *const t_mods[]  = { "V.90", "V.34", "V.32bis", "V.22bis", "V.22", "V.21" };     /* bit i */
 static const char *const service_labels[] = { "Raw TCP", "Telnet", "Local PPP", "WebTV", "L2TP", "Archive", "RADIUS" };        /* CFG_SVC_* */
 static const char *const t_svcnet[] = { "Off - Local only",
@@ -667,6 +668,7 @@ static void number_row(sbuf_t *b, const cfg_t *c, const settings_number_t *n, in
     if (!len) sb_puts(b, "none");
     sb_puts(b, "</a>");
     if (!n->off) marks(b, c, row, k);
+    if (row == SETTINGS_ROW_FAR && c->call_also[k][0][0]) { sb_puts(b, "<small class=mark>callback: "); cfg_put_also(b, c->call_also[k]); sb_puts(b, "</small>"); }
     sb_puts(b, "</td><td><a href="); sb_puts(b, n->href); sb_putc(b, '>'); sb_puts(b, n->name);
     sb_puts(b, "</a></td><td>");
     if (n->off) sb_puts(b, n->off);
@@ -822,6 +824,9 @@ static void in_checks(sbuf_t *b, const char *label, const check_t *item, int n, 
 static const check_t ck_login[] = { { F_MSCHAPV2, "MS-CHAP v2" }, { F_MSCHAPV1, "MS-CHAP v1" }, { F_CHAP, "CHAP" }, { F_PAP, "PAP" } };  /* CFG_LOGIN_* */
 static const check_t ck_bits[] = { { F_MPPE128, "128 bit" }, { F_MPPE56, "56 bit" }, { F_MPPE40, "40 bit" } };                         /* CFG_MPPE_* */
 
+/* line i has a number that a callback can name */
+static int known_as(const cfg_t *c, int i) { return c->call_number[i][0] || c->call_also[i][0][0]; }
+
 /* the Internet / PPP page; open: with the advanced settings in view */
 static void ppp_form(sbuf_t *b, const cfg_t *c, int open)
 {
@@ -840,10 +845,11 @@ static void ppp_form(sbuf_t *b, const cfg_t *c, int open)
     sb_puts(b, "</table></section>\n<section id=callback><h2>Callback<a href=/calling>Calling</a></h2><table>\n");
     in_select(b, "Callback", F_CALLBACK, c->callback, cfg_n_onoff, t_onoff, 2);
     in_int(b, "Wait before calling", F_BACKWAIT, c->callback_wait, "Seconds, 3 to 255. A client may ask for longer. Callback is set for each user under <a href=/users>Users</a>.");
-    in_select_note(b, "Callback number", F_BACKNUM, c->callback_number, cfg_n_backnum, t_backnum, 2,
-                   c->callback_number != CFG_BACKNUM_MATCH || (c->call_number[0][0] && (!two_ports || c->call_number[1][0]))
-                       ? "Given by the client or by RADIUS. The call always goes to the line of the first call."
-                       : !c->call_number[0][0] ? "Line 1 has no number, so no number matches: <a href=/calling>Calling</a>" : "Line 2 has no number, so no number matches: <a href=/calling>Calling</a>");
+    in_select_note(b, "Callback number", F_BACKNUM, c->callback_number, cfg_n_backnum, t_backnum, two_ports ? CFG_BACKNUMS : CFG_BACKNUM_LINE,
+                   c->callback_number == CFG_BACKNUM_SHOW || (known_as(c, 0) && (!two_ports || known_as(c, 1)))
+                       ? c->callback_number == CFG_BACKNUM_LINE ? "Given by the client or by RADIUS. Without one the call goes to the line of the first call."
+                                                                : "Given by the client or by RADIUS. The call goes to the line of the first call."
+                       : !known_as(c, 0) ? "Line 1 has no number, so none matches it: <a href=/calling>Calling</a>" : "Line 2 has no number, so none matches it: <a href=/calling>Calling</a>");
     sb_puts(b, "</table></section>\n<section id=multilink><h2>Multilink<a href=/users>Users</a></h2><table>\n");
     in_select_note(b, "Multilink<small>MP</small>", F_MULTILINK, c->multilink, cfg_n_onoff, t_onoff, 2,
                    "One user on both lines at once, with two modems. Links are set for each user.");
@@ -1187,7 +1193,7 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
     sb_puts(&b, "</tbody></table></div>\n");
     if (n < CFG_MAX_USERS) add_button(&b, "utpl", "urows", CFG_MAX_USERS, 0);
     else sb_puts(&b, "<p class=bottom><input type=submit class=secondary name=add value=\"Add User\" disabled data-tpl=utpl data-rows=urows data-max=16></p>");
-    sb_puts(&b, "<p class=muted>Callback to the line of the call. Optional: when the client asks for it. Required: after every login.</p>");
+    sb_puts(&b, "<p class=muted>Callback optional: when the client asks for it. Required: after every login. Which line is called: <a href=/ppp#callback>Internet / PPP</a>.</p>");
     sb_puts(&b, "<p class=muted>Links: how many lines the user may join into one connection.</p>");
     sb_puts(&b, "<noscript>To remove a user, empty its name and save.</noscript></section>\n");
     }
@@ -1274,6 +1280,10 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
         sb_puts(&b, " value=\""); sb_html(&b, c->call_number[i], sizeof c->call_number[i], 0); sb_puts(&b, "\">");
         row_close(&b, i ? "what line 1 dials to reach it, 2 to 15 digits; empty: it cannot be dialed &middot; <a href=/services#call2>Dialplan</a>"
                         : "what line 2 dials to reach it, 2 to 15 digits; empty: it cannot be dialed &middot; <a href=/services#call1>Dialplan</a>");
+        row_open(&b, "Also known as");
+        in_open(&b, "text", fields[F_CALLALSO1 + i].name, -1, 40, 80);
+        sb_puts(&b, " value=\""); cfg_put_also(&b, c->call_also[i]); sb_puts(&b, "\">");
+        row_close(&b, "up to 3 numbers from outside, with commas; only a <a href=/ppp#callback>callback</a> uses them");
     }
     in_int(&b, "Rings", F_CALLRINGS, c->call_rings, "1 to 10, then the call is not answered");
     sb_puts(&b, "</table></section>\n<section><h2>Caller ID</h2>\n<table>\n");
@@ -1810,6 +1820,12 @@ static void set_field(form_t *f, int fi, const char *v, size_t len)
         char why[CFG_NUMS_WHY];
         if (len > CFG_LINE_MAX) fail(f, "[%s] serial_numbers: longer than %d characters", sec_of(f, fi), CFG_LINE_MAX);
         else if (cfg_parse_numbers(v, c->serial_numbers, why)) fail(f, "[%s] serial_numbers: %s", sec_of(f, fi), why);
+        break;
+    }
+    case F_CALLALSO1:
+    case F_CALLALSO2: {
+        char why[CFG_NUMS_WHY];
+        if (cfg_parse_also(v, c->call_also[fi - F_CALLALSO1], why)) fail(f, "[calling] %s: %s", key_of(f, fi), why);
         break;
     }
     case F_CALLNUM1:

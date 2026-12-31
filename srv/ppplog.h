@@ -78,13 +78,15 @@ void ppplog_end(int port, uint32_t call, const ppplog_sum_t *sum, const char *us
 /* the figures of a call that has ended, NULL without; user gets the name, PPP_NAME_MAX + 1 octets */
 const ppplog_sum_t *ppplog_sum(int port, uint32_t call, char *user);
 /* What came of an option, from the packets of the call's log. The texts are
- * "" where there is nothing to say, and note may hold the user's name. */
-enum { PPPLOG_GRANTED, PPPLOG_CHANGED, PPPLOG_REFUSED, PPPLOG_NOT_ASKED, PPPLOG_NO_ANSWER, PPPLOG_INFO, PPPLOG_OUTCOMES };
+ * "" where there is nothing to say, and note may hold the user's name.
+ * NOT_USED: one was asked for and then left out, though nobody refused it. */
+enum { PPPLOG_GRANTED, PPPLOG_CHANGED, PPPLOG_REFUSED, PPPLOG_NOT_ASKED, PPPLOG_NOT_USED, PPPLOG_NO_ANSWER, PPPLOG_INFO, PPPLOG_OUTCOMES };
 typedef struct {
     int  group;                 /* 0 link, 1 login, 2 addresses, 3 compression and encryption, 4 other protocols */
     int  result;                /* PPPLOG_GRANTED and the others */
+    int  callback;              /* 1: LCP's callback option */
     char label[32], client[64], server[64];     /* its name, and what each side asked first */
-    char note[128];             /* the value, the direction, or who refused and why */
+    char note[160];             /* the value, the direction, or who refused and why */
 } ppplog_option_t;
 /* the next option of a call: 1, or 0 at the end; *at is 0 for the first;
  * other: the number of the line that was joined with this one, 0 = none */

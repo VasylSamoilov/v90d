@@ -529,6 +529,65 @@ static void test_callback_request(void)
     CHECK_EQ_I(ask(0, PPP_BAP_CALLBACK, 2, LINK "\x02\x08\x01\x03\x01\x02\x03" "3" AT, 25), PPP_BAP_ACK);
 }
 
+/* the client on line p asks to be called on its other line at number */
+static int ask_at(int p, int id, const char *number)
+{
+    char o[40] = LINK "\x02\x00\x01\x03\x07\x02";
+    const size_t n = strlen(number);
+    o[6] = (char)(7 + n); o[11] = (char)(2 + n); memcpy(o + 12, number, n);
+    return ask(p, PPP_BAP_CALLBACK, id, o, 12 + n);
+}
+static void bap_on(int p, const char *user)
+{
+    K.user = user; K.bap = 1; memset(&B, 0, sizeof B);
+    call(p, V90M_MOD_V34); go_ms(1000); CHECK(L[p].login == 2 && B.open);
+}
+static void more_numbers(int which)
+{
+    setup(1); two_numbers(); C.callback_number = which;
+    strcpy(C.call_also[0][0], "5550191"); strcpy(C.call_also[1][0], "18005550199"); strcpy(C.call_also[1][1], "5550198"); settings();
+}
+/* each line has further numbers, and the client's has to be one of its other line's */
+static void test_further_numbers(void)
+{
+    static const struct { const char *number; int fits[2]; } T[] = {
+        { "5550101", { 1, 0 } }, { "5550191", { 1, 0 } }, { "555-0191", { 1, 0 } }, { "191", { 1, 0 } }, { "5550102", { 0, 1 } }, { "50102", { 0, 1 } },
+        { "18005550199", { 0, 1 } }, { "0199", { 0, 1 } }, { "5550198", { 0, 1 } }, { "3", { 0, 0 } }, { "95550102", { 0, 0 } }, { "", { 0, 0 } } };
+    static const int which[] = { CFG_BACKNUM_MATCH, CFG_BACKNUM_LINE };
+    unsigned i, k;
+    int p;
+    for (k = 0; k < 2; k++) {
+        more_numbers(which[k]);
+        for (i = 0; i < sizeof T / sizeof *T; i++) for (p = 0; p < 2; p++) CHECK_EQ_I(callback_fits(p, T[i].number), T[i].fits[p]);
+        for (p = 0; p < 2; p++) {
+            more_numbers(which[k]); bap_on(p, "alice");
+            CHECK_EQ_I(ask_at(p, 1, p ? "5550102" : "5550191"), PPP_BAP_REJ); CHECK(strstr(said, "the number is not the line's"));
+            CHECK_EQ_I(ask_at(p, 2, p ? "5550191" : "5550199"), PPP_BAP_ACK); CHECK(rings(!p, 3000));
+        }
+    }
+    more_numbers(CFG_BACKNUM_SHOW);
+    for (i = 0; i < sizeof T / sizeof *T; i++) CHECK(callback_fits(0, T[i].number) && callback_fits(1, T[i].number));
+}
+
+/* a callback that was agreed on line p and calls the other one keeps that line, and not its own */
+static void test_line_awaited(void)
+{
+    int p, i;
+    for (p = 0; p < 2; p++) {
+        more_numbers(CFG_BACKNUM_LINE); C.callback = 1; C.callback_wait = 200; C.users[0].back = CFG_BACK_OPTIONAL; settings();
+        K.back = p ? "5550191" : "5550198"; client_dial(p, V90M_MOD_V34, "5550123");
+        for (i = 0; i < 6000 && !L[p].ended; i++) go();
+        CHECK(L[p].login == 2 && L[p].ended && !L[p].network); hang_up(p); K.back = NULL;
+        CHECK_EQ_I(callback_waits(!p), 1); CHECK_EQ_I(callback_waits(p), 0);
+        bap_on(p, "bob");
+        CHECK_EQ_I(ask(p, PPP_BAP_CALL, 1, LINK, 5), PPP_BAP_NAK); CHECK(strstr(said, "Nak, the line waits for a callback"));
+        CHECK_EQ_I(ask_at(p, 2, p ? "5550101" : "5550102"), PPP_BAP_NAK); CHECK(strstr(said, "Nak, the line waits for a callback"));
+        hang_up(p); bap_on(!p, "bob");
+        CHECK_EQ_I(ask(!p, PPP_BAP_CALL, 3, LINK, 5), PPP_BAP_ACK);
+        hang_up(!p); CHECK_EQ_I(callback_cancel(!p), 1); CHECK_EQ_I(callback_waits(!p), 0);
+    }
+}
+
 int main(void)
 {
     test_join(V90M_MOD_V34, V90M_MOD_V34);
@@ -539,6 +598,8 @@ int main(void)
     test_again();
     test_call_request();
     test_callback_request();
+    test_further_numbers();
+    test_line_awaited();
     test_radius();
     F.port = 0; setup(0);
     T_REPORT("test_multilink");

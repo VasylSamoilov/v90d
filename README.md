@@ -261,7 +261,8 @@ for the other line: the one that the first modem has dialled, if that line
 answers it with PPP too, else the line's own number. The line is then kept from
 calls of the box for a minute. When the client wants to be called, the box
 rings the other line; this needs Calling. The number that the client gives is
-only shown, or has to be the line's, as **Callback number** says for callbacks,
+only shown, or has to be one of the other line's when **Callback number** is
+**Must match the line** or **Choose the line by number** (see Callback below),
 and the limit of 5 calls in 10 minutes counts both. A user who must be called
 back cannot dial in on the second line this way. The Lines page, the call log
 and the PPP log show these requests and calls.
@@ -307,9 +308,13 @@ says how many seconds to wait before the call (0 to 255; the server waits at
 least the time set, 3 by default). A RADIUS server orders callback with
 Service-Type Callback-Framed, which is always required. A number from the client
 or from RADIUS (Callback-Number, Callback-Id) is not dialled: the call goes to
-the line of the first call, and the number is shown and logged. With **Callback
-number** set to **Must match the line** it has to be the number that the line
-has under Calling, else the callback is refused. A line in use or not answered
+the line of the first call, and the number is shown and logged. **Callback
+number** changes that. With **Must match the line** it has to be a number of
+that line, else the callback is refused. With **Choose the line by number** the
+line whose number it is is called, the other one too; a number of no line is
+refused, and without a number it is the line of the first call. The numbers of a
+line are on Calling: its own, and up to three under **Also known as** by which
+it is known outside. A line in use or not answered
 is tried three times, 30 seconds apart, and a user is called back at most five
 times in ten minutes. The call log names the other call of the two. With RADIUS
 accounting on each of the two is a session of its own, and the first ends with

@@ -367,8 +367,11 @@ typedef struct {
                                of the two calls, 0 = none */
     uint32_t link_call;
     int      ml_line;       /* multilink: the other line of the connection (1, 2), 0 = none */
-    uint8_t  back_state;    /* it ended because of a callback: ST_BACK_AGREED, */
-    uint8_t  back_why;      /* _REFUSED or _FAILED, for ST_WHY_*; 0 = not so */
+    uint8_t  back_state;    /* what callback had to do with it, 0 = nothing. It
+                               ended because of one: ST_BACK_AGREED, _GIVEN_UP
+                               (agreed, and it came to nothing), _REFUSED or
+                               _FAILED. It went on without: ST_BACK_UNUSED */
+    uint8_t  back_why;      /* and why: ST_WHY_* */
     uint8_t  back_line;     /* and on line 1 or 2 */
     char     back_user[STATUS_DIALED_MAX + 1];  /* the user called back, or
                                refused that; "" = none */
@@ -540,7 +543,7 @@ void status_back_words(sbuf_t *b, const st_back_t *v, int how);
 void status_callbacks(const st_back_t *(*of)(const status_t *s));
 /* the line is on hook and waits to call back, which can be cancelled */
 int  status_back_waits(const status_t *s);
-/* call number of s, when it is still kept, ended because of callback v */
+/* call number of s, when it is still kept, gets the state of callback v */
 void status_back(status_t *s, uint32_t number, const st_back_t *v);
 
 /* append a finished call, dropping the oldest when the ring is full */

@@ -8,7 +8,8 @@
 
 #define USERS 8         /* whose callbacks are counted at a time */
 
-/* a port's callback: nothing; a login where it may still be agreed; agreed, and
+/* the callback of a client on a port, which may call the other line (v.line):
+ * nothing; a login where it may still be agreed; agreed, and
  * the first call goes on; the wait; the call; the call is over and its record
  * says how it went */
 enum { NONE = 0, OFFERED, LEAVING, WAITING, CALLING, ENDED };
@@ -27,6 +28,10 @@ static void (*log_fn)(int port, const char *text);
 
 void callback_on_log(void (*fn)(int port, const char *text)) { log_fn = fn; }
 
+/* the port that callback v calls */
+static int to_port(const st_back_t *v) { return v->line - 1; }
+
+/* p: the port of the first call. What is about the callback itself is logged for the line that is called */
 static void say(int p, const st_back_t *v)
 {
     static const char *const src[] = { "line", "RADIUS", "client" };
@@ -36,6 +41,7 @@ static void say(int p, const st_back_t *v)
     status_back_words(&b, v, ST_WORDS_LOG);
     if (v->state >= ST_BACK_AGREED && v->state <= ST_BACK_CALLING) { sb_puts(&b, " (source: "); sb_puts(&b, src[v->source]); sb_putc(&b, ')'); }
     if (v->state == ST_BACK_UNUSED || v->state >= ST_BACK_REFUSED) { sb_puts(&b, ", user \""); sb_puts(&b, cfg_safe(v->user, (char[41]){ 0 })); sb_putc(&b, '"'); }
+    if (v->state != ST_BACK_AGREED && v->state != ST_BACK_UNUSED && v->state != ST_BACK_REFUSED) p = to_port(v);
     if (sb_end(&b) > 0 && log_fn) log_fn(p, t);
 }
 
@@ -48,6 +54,15 @@ const st_back_t *callback_view(int p)
     return v;
 }
 
+const st_back_t *callback_on(int port)
+{
+    int i, at = -1;
+    for (i = 0; i < n_line; i++) if (job[i].state >= CALLING && to_port(&job[i].v) == port) at = i;
+    if (at < 0 && job[port].state == LEAVING) at = port;
+    for (i = 0; i < n_line && at < 0; i++) if (job[i].state == WAITING && to_port(&job[i].v) == port) at = i;
+    return at < 0 ? NULL : callback_view(at);
+}
+
 /* port p's callback is at state now, and that is shown and logged */
 static void show(int p, int state, int why)
 {
@@ -57,18 +72,31 @@ static void show(int p, int state, int why)
     if (state != ST_BACK_DONE && why != ST_WHY_NOT_ASKED) say(p, callback_view(p));
 }
 
-/* the call on port p ends, or has ended, because of its callback v */
+/* the state of callback v goes to the record of its call on port p: the second
+ * call when it failed, else the first */
 static void ends(int p, const st_back_t *v)
 {
-    srv_t *s = line[p];
+    srv_t *s = line[v->state == ST_BACK_FAILED ? to_port(v) : p];
     const uint32_t call = v->state == ST_BACK_FAILED ? v->second : v->first;
-    if (s->in_call && call == s->status.calls_total + 1u) {
+    if (call == s->status.calls_total + 1u) {      /* its record comes when the line is free */
         s->back_state = (uint8_t)v->state; s->back_why = (uint8_t)v->why; s->back_line = (uint8_t)v->line;
         snprintf(s->back_user, sizeof s->back_user, "%.*s", (int)sizeof s->back_user - 1, v->user);
     } else status_back(&s->status, call, v);
 }
 
-static void over(int p, int state, int why) { job[p].state = NONE; show(p, state, why); }
+static void over(int p, int state, int why)
+{
+    job[p].state = NONE;
+    show(p, state, why);
+    if (state == ST_BACK_GIVEN_UP || (state == ST_BACK_UNUSED && why != ST_WHY_NOT_ASKED)) ends(p, &job[p].v);
+}
+/* callback v was asked for and is not possible, and its call goes on without */
+static void without(int p, const st_back_t *v)
+{
+    st_back_t n = *v;
+    n.state = ST_BACK_UNUSED;
+    ends(p, &n);
+}
 
 static int count_of(const char *user)
 {
@@ -100,15 +128,29 @@ int callback_many(const char *user)
 }
 void callback_count(const char *user) { count_one(user); }
 
-/* why user cannot be called back on port p now, or ST_WHY_NONE */
-static int busy_with(int p, const char *user)
+int callback_waits(int port)
 {
-    int i, bar = callsvc_bar(p);
+    int i;
+    for (i = 0; i < n_line; i++) if (job[i].state > OFFERED && to_port(&job[i].v) == port) return 1;
+    return 0;
+}
+
+/* why line t cannot be called now, for a client on port p, or ST_WHY_NONE */
+static int busy_line(int p, int t)
+{
+    int i, bar = callsvc_bar(t);
+    for (i = 0; i < n_line && !bar; i++) if (job[i].state > OFFERED && (i == p || to_port(&job[i].v) == t)) bar = ST_WHY_LINE;
+    return bar;
+}
+/* why user on port p cannot be called back on line t now, or ST_WHY_NONE */
+static int busy_with(int p, int t, const char *user)
+{
+    int i, bar = callsvc_bar(t);
     if (bar) return bar;
     if (callback_many(user)) return ST_WHY_MANY;
-    if (job[p].state > OFFERED) return ST_WHY_LINE;
-    for (i = 0; i < n_line; i++) if (job[i].state > OFFERED && !strcmp(job[i].v.user, user)) return ST_WHY_USER;
-    return ST_WHY_NONE;
+    bar = busy_line(p, t);
+    for (i = 0; i < n_line && !bar; i++) if (job[i].state > OFFERED && !strcmp(job[i].v.user, user)) return ST_WHY_USER;
+    return bar;
 }
 
 /* CFG_BACK_* of a local user, by the name with or without a domain */
@@ -133,18 +175,49 @@ static int same_number(const char *given, const char *number)
     return !*n && n > number;
 }
 
-static int fits(int p, const char *given, int is_id)
+/* given is a number of line t */
+static int known_as(int t, const char *given)
 {
-    return cf->callback_number != CFG_BACKNUM_MATCH || (!is_id && same_number(given, cf->call_number[p]));
+    int i, is = same_number(given, cf->call_number[t]);
+    for (i = 0; i < CFG_ALSO_MAX && !is; i++) is = same_number(given, cf->call_also[t][i]);
+    return is;
+}
+
+static int by_number(void) { return cf->callback_number == CFG_BACKNUM_LINE && n_line > 1; }
+
+/* the line to call for the number given by a client on port p or for it, -1 = none */
+static int line_for(int p, const char *given, int is_id)
+{
+    int t = p;
+    if (cf->callback_number == CFG_BACKNUM_MATCH) return !is_id && known_as(p, given) ? p : -1;
+    if (!by_number() || !given[0]) return p;
+    for (t = n_line - 1; t >= 0 && !known_as(t, given); t--) { }
+    return t;
+}
+
+/* v calls line t; -1: none, its number is no line's */
+static void to_line(st_back_t *v, int t)
+{
+    const char *own = t < 0 ? "" : cf->call_number[t][0] ? cf->call_number[t] : cf->call_also[t][0];
+    v->line = t + 1;
+    snprintf(v->line_number, sizeof v->line_number, "%s", own);
+}
+
+/* given has the last digits of number, or all of it */
+static int ends_as(const char *given, const char *number)
+{
+    const size_t k = strlen(number);
+    size_t n = 0;
+    const char *c;
+    for (c = given; *c; c++) n += *c >= '0' && *c <= '9';
+    return same_number(given, n && n < k ? number + k - n : number);
 }
 
 int callback_fits(int port, const char *number)
 {
-    const char *own = cf->call_number[port];
-    size_t n = 0, k = strlen(own);
-    const char *c;
-    for (c = number; *c; c++) n += *c >= '0' && *c <= '9';
-    return cf->callback_number != CFG_BACKNUM_MATCH || same_number(number, n && n < k ? own + k - n : own);
+    int i, is = cf->callback_number == CFG_BACKNUM_SHOW || ends_as(number, cf->call_number[port]);
+    for (i = 0; i < CFG_ALSO_MAX && !is; i++) is = ends_as(number, cf->call_also[port][i]);
+    return is;
 }
 
 static void given_by(st_back_t *v, int source, const char *number)
@@ -160,7 +233,6 @@ static int wanted(const srv_t *s, const char *user, int *radius)
     return *radius ? CFG_BACK_REQUIRED : local(user);
 }
 
-int callback_waits(int port) { return job[port].state > OFFERED; }
 int callback_required(int port)
 {
     int radius;
@@ -170,13 +242,14 @@ int callback_required(int port)
 /* a login was accepted on s (ppp_config_t.callback_cb) */
 static int decide(void *ctx, srv_t *s, const char *user, ppp_callback_t *cb)
 {
-    int p = s == line[0] ? 0 : 1, want, why, radius;
+    int p = s == line[0] ? 0 : 1, i, t, want, why, radius;
     struct job *j = &job[p];
     st_back_t v;
     (void)ctx;
-    if (j->state == CALLING && j->v.state == ST_BACK_LOGIN) {
-        if (!strcmp(j->v.user, user)) return 0;
-        show(p, ST_BACK_FAILED, ST_WHY_OTHER_USER); ends(p, &j->v);
+    for (i = 0; i < n_line; i++) {
+        if (job[i].state != CALLING || job[i].v.state != ST_BACK_LOGIN || to_port(&job[i].v) != p) continue;
+        if (!strcmp(job[i].v.user, user)) return 0;
+        show(i, ST_BACK_FAILED, ST_WHY_OTHER_USER); ends(i, &job[i].v);
         return -1;
     }
     if (j->state == OFFERED) j->state = NONE;
@@ -185,22 +258,24 @@ static int decide(void *ctx, srv_t *s, const char *user, ppp_callback_t *cb)
     if (want == CFG_BACK_OFF) return 0;
 
     memset(&v, 0, sizeof v);
-    v.line = p + 1; v.first = s->status.calls_total + 1u; v.asked = s->dce.ppp.pend_cb;
+    v.first = s->status.calls_total + 1u; v.asked = s->dce.ppp.pend_cb;
     v.required = want != CFG_BACK_REQUIRED ? 0 : radius ? 2 : 1;
     snprintf(v.user, sizeof v.user, "%s", user);
-    snprintf(v.line_number, sizeof v.line_number, "%s", cf->call_number[p]);
     if (radius && (s->rad_back[0] || s->rad_back_id[0])) {
         given_by(&v, ST_BACKSRC_RADIUS, s->rad_back[0] ? s->rad_back : s->rad_back_id);
         v.is_id = !s->rad_back[0];
     }
-    why = busy_with(p, user);
-    if (!why && v.number[0] && !fits(p, v.number, v.is_id)) why = ST_WHY_NUMBER;
+    t = v.number[0] ? line_for(p, v.number, v.is_id) : p;
+    why = busy_with(p, t < 0 ? p : t, user);
+    if (!why && t < 0) why = ST_WHY_NUMBER;
+    to_line(&v, t >= 0 ? t : why == ST_WHY_NUMBER && by_number() ? -1 : p);
     v.why = why;
     if (j->state) {
         /* the port's own callback goes on, so this one is only logged */
         v.state = ST_BACK_REFUSED;
+        if (why == ST_WHY_LINE) v.line = j->v.line;
         if (v.required || v.asked) say(p, &v);
-        if (v.required) ends(p, &v);
+        if (v.required) ends(p, &v); else if (v.asked) without(p, &v);
         return v.required ? -1 : 0;
     }
     j->v = v;
@@ -213,13 +288,17 @@ static int decide(void *ctx, srv_t *s, const char *user, ppp_callback_t *cb)
 /* the client gave number (ppp_config_t.callback_to) */
 static int takes(void *ctx, srv_t *s, const char *number)
 {
-    int p = s == line[0] ? 0 : 1;
+    int p = s == line[0] ? 0 : 1, t, why;
     st_back_t *v = &job[p].v;
     (void)ctx;
-    if (fits(p, number, 0)) return 1;
-    if (v->why != ST_WHY_NUMBER || strcmp(v->number, number)) {
+    if (by_number() && v->source == ST_BACKSRC_RADIUS) return 1;    /* RADIUS has picked the line */
+    t = line_for(p, number, 0);
+    why = t < 0 ? ST_WHY_NUMBER : t != p ? busy_line(p, t) : ST_WHY_NONE;
+    if (!why) return 1;
+    if (v->why != why || strcmp(v->number, number)) {
         given_by(v, ST_BACKSRC_CLIENT, number);
-        v->state = ST_BACK_REFUSED; v->why = ST_WHY_NUMBER;
+        to_line(v, t < 0 && !by_number() ? p : t);
+        v->state = ST_BACK_REFUSED; v->why = why;
         say(p, v);
     }
     return 0;
@@ -240,7 +319,12 @@ static int give_up(int p, int why)
     over(p, ST_BACK_GIVEN_UP, why);
     return 1;
 }
-int callback_cancel(int port) { return give_up(port, ST_WHY_CANCELLED); }
+int callback_cancel(int port)
+{
+    int i;
+    for (i = 0; i < n_line; i++) if (job[i].state == WAITING && to_port(&job[i].v) == port) return give_up(i, ST_WHY_CANCELLED);
+    return job[port].state == LEAVING && give_up(port, ST_WHY_CANCELLED);
+}
 
 void callback_apply(void)
 {
@@ -259,12 +343,12 @@ static void again(int p, int why)
 static void event(void *ctx, uint32_t id, int ev, uint32_t number)
 {
     struct job *j = ctx;
-    int p = (int)(j - job), bar;
-    srv_t *s = line[p];
+    int p = (int)(j - job), t = to_port(&j->v), bar;
+    srv_t *s = line[t];
     (void)id;
     switch (ev) {
     case CALL_RINGING:
-        status_link(&s->status, j->v.first, p + 1, number);
+        status_link(&line[p]->status, j->v.first, t + 1, number);
         s->link_port = p + 1; s->link_call = j->v.first; s->back_try = j->v.tries;
         snprintf(s->back_user, sizeof s->back_user, "%.*s", (int)sizeof s->back_user - 1, j->v.user);
         j->v.second = number;
@@ -272,7 +356,7 @@ static void event(void *ctx, uint32_t id, int ev, uint32_t number)
         break;
     case CALL_ANSWERED: show(p, ST_BACK_LOGIN, ST_WHY_NONE); break;
     case CALL_ENDED: j->state = j->v.state == ST_BACK_LOGIN ? ENDED : NONE; if (j->v.state == ST_BACK_UP) show(p, ST_BACK_DONE, ST_WHY_NONE); break;
-    case CALL_FAILED: bar = callsvc_bar(p); over(p, ST_BACK_GIVEN_UP, bar ? bar : ST_WHY_ENDED_HERE); break;
+    case CALL_FAILED: bar = callsvc_bar(t); over(p, ST_BACK_GIVEN_UP, bar ? bar : ST_WHY_ENDED_HERE); break;
     default: again(p, ev == CALL_BUSY ? ST_WHY_BUSY : ST_WHY_NO_ANSWER); break;
     }
 }
@@ -288,7 +372,7 @@ static int settled(int p)
 /* the record of the second call, once it is over */
 static const st_call_t *record(int p)
 {
-    const st_call_t *c = status_call(&line[p]->status, 0);
+    const st_call_t *c = status_call(&line[to_port(&job[p].v)]->status, 0);
     return c && c->number == job[p].v.second ? c : NULL;
 }
 
@@ -300,7 +384,7 @@ void callback_wait(wake_t *w)
     for (p = 0; p < n_line; p++) {
         const struct job *j = &job[p];
         if ((j->state == OFFERED && settled(p)) || (j->state == LEAVING && line_free(line[p])) || (j->state == ENDED && record(p)) ||
-            (j->state == CALLING && j->v.state == ST_BACK_LOGIN && srv_ip_up(line[p]))) wake_in(w, 0);
+            (j->state == CALLING && j->v.state == ST_BACK_LOGIN && srv_ip_up(line[to_port(&j->v)]))) wake_in(w, 0);
         else if (j->state == LEAVING || j->state == WAITING) wake_at(w, j->due);
     }
 }
@@ -319,6 +403,10 @@ static void agreed(int p)
         if (log_fn) log_fn(p, t);
     } else if (number[0]) given_by(&j->v, ST_BACKSRC_CLIENT, number);
     else if (j->v.source == ST_BACKSRC_CLIENT) given_by(&j->v, ST_BACKSRC_LINE, "");
+    if (j->v.source != ST_BACKSRC_RADIUS) {
+        const int t = number[0] ? line_for(p, number, 0) : p;
+        to_line(&j->v, t < 0 ? p : t);
+    }
     j->state = LEAVING; j->delay_ms = d * 1000u; j->due = loop_ms + 120000u;
     count_one(j->v.user);
     show(p, ST_BACK_AGREED, ST_WHY_NONE); ends(p, &j->v);
@@ -337,9 +425,10 @@ void callback_poll(uint32_t now_ms)
             else if (s->dce.ppp.cb.agreed) agreed(p);
             else if (s->dce.ppp.phase != PPP_PHASE_NETWORK) { over(p, ST_BACK_REFUSED, j->v.why ? j->v.why : ST_WHY_CLIENT); ends(p, &j->v); }
             else if (!j->v.asked) over(p, ST_BACK_UNUSED, ST_WHY_NOT_ASKED);
-            else over(p, j->v.why ? ST_BACK_REFUSED : ST_BACK_UNUSED, j->v.why ? j->v.why : ST_WHY_DECLINED);
+            else if (j->v.why) { over(p, ST_BACK_REFUSED, j->v.why); without(p, &j->v); }
+            else over(p, ST_BACK_UNUSED, ST_WHY_DECLINED);
         }
-        if (j->state == CALLING && j->v.state == ST_BACK_LOGIN && srv_ip_up(s)) show(p, ST_BACK_UP, ST_WHY_NONE);
+        if (j->state == CALLING && j->v.state == ST_BACK_LOGIN && srv_ip_up(line[to_port(&j->v)])) show(p, ST_BACK_UP, ST_WHY_NONE);
         if (j->state == ENDED && record(p)) {
             const st_call_t *c = record(p);
             const int in = c->login == ST_LOGIN_LOCAL_OK || c->login == ST_LOGIN_RADIUS_OK || c->login == ST_LOGIN_REJECT_LOCAL_OK || c->login == ST_LOGIN_SILENT_LOCAL_OK;
@@ -353,9 +442,9 @@ void callback_poll(uint32_t now_ms)
         if (j->state != WAITING || (int32_t)(loop_ms - j->due) < 0) continue;
         j->v.tries++;
         memset(&q, 0, sizeof q);
-        q.port = p + 1; q.source = ST_SRC_CALLBACK; q.delay_ms = 1;
+        q.port = j->v.line; q.source = ST_SRC_CALLBACK; q.delay_ms = 1;
         snprintf(q.user, sizeof q.user, "%s", j->v.user);
         j->state = CALLING;
-        if (!callsvc_place(&q, event, j)) again(p, callsvc_bar(p) ? callsvc_bar(p) : ST_WHY_BUSY);
+        if (!callsvc_place(&q, event, j)) { const int bar = callsvc_bar(q.port - 1); again(p, bar ? bar : ST_WHY_BUSY); }
     }
 }

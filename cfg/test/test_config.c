@@ -831,6 +831,7 @@ static void worst(cfg_t *c)
     c->fax_post_delete = 1; c->fax_keep = 8760; c->fax_pages = 99;
     c->call_on = 1; memset(c->call_number[0], '4', CFG_SVC_NUMBER_MAX); memset(c->call_number[1], '3', CFG_SVC_NUMBER_MAX);
     c->call_rings = 10; c->call_identity = 2;
+    for (i = 0; i < 2 * CFG_ALSO_MAX; i++) memset(c->call_also[i / CFG_ALSO_MAX][i % CFG_ALSO_MAX], i < 2 ? '1' + i : '3' + i, CFG_SVC_NUMBER_MAX);
     memset(c->call_from, '9', CFG_CALL_FROM_MAX); memset(c->call_name, '"', CFG_CALL_NAME_MAX);
     strcpy(c->time_zone, "<+0530>-05:30:00<+0630>-06:30:00,M10.5.0,M3.5.0");
     c->ntp = CFG_NTP_SERVERS; c->ntp_serve = 1; memset(c->ntp_server[0], 'n', CFG_SVC_HOST_MAX); memset(c->ntp_server[1], 'm', CFG_SVC_HOST_MAX);
@@ -1017,7 +1018,7 @@ static void test_load(void)
     CHECK_EQ_I(c.mru, 1400);
     CHECK_EQ_I(put_file(tmp, big, CFG_FILE_MAX + 1), 0);
     CHECK_EQ_I(cfg_load(&c, tmp, err, sizeof err), CFG_ERR);
-    CHECK(strstr(err, "build/test_config.tmp: file is larger than 17920 bytes") != NULL);
+    CHECK(strstr(err, "build/test_config.tmp: file is larger than 18432 bytes") != NULL);
     CHECK(memcmp(&c, &d, sizeof c) == 0);
 
     /* something that exists but cannot be read as a file */
@@ -2035,6 +2036,15 @@ static void test_calling(void)
         { "[services]\nservice = 5550100 a.example:23 raw A\n[calling]\nport2_number = 5550100\n", "t.conf:4: [calling] port2_number: 5550100 is listed under [services]" },
         { "[status]\nadmin_password = test\n[fax]\nnumber = 5550100\n[calling]\nport1_number = 5550\n", "t.conf:6: [calling] port1_number: 5550 is the fax number, or begins it" },
         { "[calling]\nport1_number = 11\nport2_number = 11\n", "t.conf:3: [calling] port2_number: 11 is port1_number too" },
+        { "[calling]\nport1_also = 5550101, 1\n", "t.conf:2: [calling] port1_also: 2 to 15 digits each" },
+        { "[calling]\nport1_also = 55x\n", "t.conf:2: [calling] port1_also: 2 to 15 digits each" },
+        { "[calling]\nport1_also = 5+5\n", "t.conf:2: [calling] port1_also: 2 to 15 digits each" },
+        { "[calling]\nport1_also = 1234567890123456\n", "t.conf:2: [calling] port1_also: 2 to 15 digits each" },
+        { "[calling]\nport1_also = 11, 12, 13, 14\n", "t.conf:2: [calling] port1_also: 3 numbers at most" },
+        { "[calling]\nport1_also = 11, 12, 11\n", "t.conf:2: [calling] port1_also: 11 is listed twice" },
+        { "[calling]\nport1_also = 11\nport2_also = 12, 1-1\n", "t.conf:3: [calling] port2_also: 11 is in port1_also too" },
+        { "[calling]\nport2_number = 12\nport1_also = 12\n", "t.conf:3: [calling] port1_also: 12 is port2_number" },
+        { "[calling]\nport1_number = 12\nport1_also = 12\n", "t.conf:3: [calling] port1_also: 12 is port1_number" },
         { "[calling]\nrings = 11\n", "t.conf:2: [calling] rings: 11 is out of range 1..10" },
         { "[calling]\ncaller_id = mdmf\n", "t.conf:2: unknown key 'caller_id' in [calling]" },
         { "[calling]\nidentity = hidden\n", "t.conf:2: [calling] identity: 'hidden' is not one of: shown, private, unavailable" },
@@ -2054,6 +2064,15 @@ static void test_calling(void)
     CHECK_EQ_S(c.call_name, "FRONT \"DESK\"");
     CHECK(cfg_write(&c, 0, text, sizeof text) > 0); CHECK(strstr(text, whole) != NULL);
     CHECK_EQ_I(parse(&d, text), CFG_OK); CHECK(memcmp(&c, &d, sizeof c) == 0);
+    /* the further numbers: written as digits, only when there are any */
+    CHECK(strstr(text, "_also") == NULL);
+    CHECK_EQ_I(parse(&c, "[calling]\nport2_also = +1 (800) 555-0199 , 555.0102,\n"), CFG_OK);
+    CHECK_EQ_S(c.call_also[1][0], "18005550199"); CHECK_EQ_S(c.call_also[1][1], "5550102"); CHECK(!c.call_also[1][2][0] && !c.call_also[0][0][0]);
+    CHECK(cfg_write(&c, 0, text, sizeof text) > 0); CHECK(strstr(text, "\nport2_also = 18005550199, 5550102\n") != NULL && strstr(text, "port1_also") == NULL);
+    CHECK_EQ_I(parse(&d, text), CFG_OK); CHECK(memcmp(&c, &d, sizeof c) == 0);
+    cfg_default(&c);
+    memset(c.call_also[0][0], '1', sizeof c.call_also[0][0]); CHECK_EQ_I(cfg_validate(&c, err, sizeof err), CFG_ERR);
+    memset(c.call_also[0][0], 0, sizeof c.call_also[0][0]); strcpy(c.call_also[0][1], "555"); CHECK_EQ_I(cfg_validate(&c, err, sizeof err), CFG_ERR);
 }
 
 /* [line], [line2]: what a line rings with; written only when it is not the
@@ -2154,7 +2173,9 @@ static void test_callback(void)
     CHECK(strstr(t, " callback=required\n") && strstr(t, " callback=optional\n") && !strstr(t, "callback=off") && !strstr(t, "callback_number"));
     CHECK_EQ_I(cfg_parse(&c, "t", "[ppp]\ncallback_number = match\n", 30, err, sizeof err), CFG_OK); CHECK_EQ_I(c.callback_number, CFG_BACKNUM_MATCH);
     CHECK(cfg_write(&c, 1, t, sizeof t) > 0 && strstr(t, "\ncallback_number = match\n"));
-    CHECK(cfg_parse(&c, "t", "[ppp]\ncallback_number = line\n", 29, err, sizeof err) != CFG_OK);
+    CHECK_EQ_I(cfg_parse(&c, "t", "[ppp]\ncallback_number = line\n", 29, err, sizeof err), CFG_OK); CHECK_EQ_I(c.callback_number, CFG_BACKNUM_LINE);
+    CHECK(cfg_write(&c, 1, t, sizeof t) > 0 && strstr(t, "\ncallback_number = line\n"));
+    CHECK(cfg_parse(&c, "t", "[ppp]\ncallback_number = first\n", 30, err, sizeof err) != CFG_OK);
     for (i = 0; i < sizeof bad / sizeof *bad; i++) {
         snprintf(line, sizeof line, "[ppp]\nuser = alice wonderland %s\n", bad[i]);
         CHECK(cfg_parse(&c, "t", line, strlen(line), err, sizeof err) != CFG_OK);

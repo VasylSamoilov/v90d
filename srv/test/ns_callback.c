@@ -88,6 +88,15 @@ static int http(const char *req, const char *text)
     return strstr(page, text) != NULL;
 }
 static int lines_say(const char *text) { return http("GET / HTTP/1.0\r\nHost: 127.0.0.1:8080\r\n\r\n", text); }
+/* The page says text within ms: the time, -1 = it did not. The daemon reads the
+ * state of a call's PPP once a second of line time, so the page can have it up
+ * to a second later. The requests themselves take line time too. */
+static int says_within(const char *text, int ms)
+{
+    int t;
+    for (t = 0; t <= ms && !dead; t += 50) { if (lines_say(text)) return t; go_ms(50); }
+    return -1;
+}
 static int cancel(int call)
 {
     char body[40], req[400];
@@ -107,7 +116,17 @@ static void call_in(void)
     P[1].off = 0; rung[0] = rung[1] = 0;
     go_ms(700);
 }
-static int rings(int ms) { int t; for (t = 0; t < ms && !dead; t += 10) { go(); if (rung[1]) return t; } return -1; }
+static int rings_on(int p, int ms) { int t; for (t = 0; t < ms && !dead; t += 10) { go(); if (rung[p]) return t; } return -1; }
+static int rings(int ms) { return rings_on(1, ms); }
+/* the client's modem on line p takes the call */
+static void picks_up(int p)
+{
+    int i;
+    if (P[p].m) { v90m_destroy(P[p].m); v90m_async_destroy(P[p].a); }
+    memset(&P[p], 0, sizeof P[p]); memset(&L[p], 0, sizeof L[p]);
+    ppp_hdlc_rx_init(&L[p].rx, PPP_HDLC_BUF); modem(&P[p], V90M_ROLE_ANSWER, V90M_MOD_V34); P[p].off = 1;
+    for (i = 0; i < 6000 && !L[p].ip && !dead; i++) go();
+}
 
 static int logged(const char *file, const char *text)
 {
@@ -131,6 +150,7 @@ int main(int argc, char **argv)
     c.auth = CFG_AUTH_LOGIN; c.logins = CFG_LOGIN_PAP; c.v42 = c.v42bis = 0; c.status_port = 8080;
     strcpy(c.line_number, "5550123"); c.rings = 1; c.svc_menu = 0;
     c.callback = 1; c.call_on = 1; strcpy(c.call_number[0], "201"); strcpy(c.call_number[1], "202");
+    c.callback_number = CFG_BACKNUM_LINE; strcpy(c.call_also[0][0], "5550191");
     c.n_users = 1; strcpy(c.users[0].name, "alice"); strcpy(c.users[0].secret, "pw"); c.users[0].back = CFG_BACK_REQUIRED;
     c.ppp_local = 0x0a404001u; c.ppp_peer = 0x0a404002u; c.port2.ppp_peer = PEER2;
     snprintf(conf, sizeof conf, "%s/ns_callback.conf", argv[2]);
@@ -173,13 +193,22 @@ int main(int argc, char **argv)
     i = rings(8000); printf("  line 2 rings %.1f s after it was hung up\n", (i + 700) / 1000.0);
     CHECK(i >= 2000 && i < 4000); CHECK_EQ_I(rung[0], 0);
     CHECK(lines_say("Calling back alice"));
-    v90m_destroy(P[1].m); v90m_async_destroy(P[1].a); memset(&P[1], 0, sizeof P[1]); memset(&L[1], 0, sizeof L[1]);
-    ppp_hdlc_rx_init(&L[1].rx, PPP_HDLC_BUF); modem(&P[1], V90M_ROLE_ANSWER, V90M_MOD_V34); P[1].off = 1;
-    for (i = 0; i < 6000 && !L[1].ip && !dead; i++) go();
+    picks_up(1);
     CHECK_EQ_I(L[1].login, 2); CHECK_EQ_I(L[1].ip, PEER2); CHECK_EQ_I(L[1].ended, 0);
-    go_ms(1000); CHECK(lines_say("Connected, called back alice"));
+    CHECK(says_within("Connected, called back alice", 5000) >= 0);
     P[1].off = 0; go_ms(1500); rung[1] = 0;
     CHECK(!lines_say("Connected, called back alice")); CHECK_EQ_I(rings(6000), -1);
+
+    /* the client on line 2 gives a number of line 1, which is called */
+    K.back = "555-0191"; call_in(); K.back = NULL;
+    CHECK(lines_say("Waiting to call back alice at 555-0191 on line 1"));
+    CHECK(rings_on(0, 8000) >= 0); CHECK_EQ_I(rung[1], 0);
+    picks_up(0);
+    CHECK_EQ_I(L[0].login, 2); CHECK_EQ_I(L[0].ip, c.ppp_peer); CHECK_EQ_I(L[0].ended, 0);
+    CHECK(says_within("Connected, called back alice at 555-0191 on line 1", 5000) >= 0);
+    CHECK(http("GET /ppp/log?port=1&call=1 HTTP/1.0\r\nHost: 127.0.0.1:8080\r\n\r\n", "callback agreed in <a href=\"/ppp/log?port=2&amp;call=4\">line 2, call 4</a>"));
+    CHECK(http("GET /ppp/log?port=2&call=4 HTTP/1.0\r\nHost: 127.0.0.1:8080\r\n\r\n", "calls 555-0191 on line 1, the client&#39;s number; called back in <a href=\"/ppp/log?port=1&amp;call=1\">line 1, call 1</a>"));
+    P[0].off = 0; go_ms(1500); rung[0] = rung[1] = 0; CHECK_EQ_I(rings_on(0, 6000), -1); CHECK_EQ_I(rung[1], 0);
 
     CHECK(!dead);
     kill(pid, SIGTERM);

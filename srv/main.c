@@ -1227,7 +1227,7 @@ static void time_poll(uint32_t now) { (void)now; actsvc_poll(); }
 static const st_back_t *back_of(const status_t *s)
 {
     int i;
-    for (i = 0; i < n_ports; i++) if (s == &S[i].status) return callback_view(i);
+    for (i = 0; i < n_ports; i++) if (s == &S[i].status) return callback_on(i);
     return NULL;
 }
 static void back_poll(uint32_t now) { line_clocks(); callback_poll(now); }

@@ -2005,6 +2005,11 @@ static void test_call_source(void)
     b.calls[0].ml_line = 0; b.calls[0].back_state = ST_BACK_AGREED; b.calls[0].end = ST_END_PPP_CLOSED;
     CHECK(status_render_ports(two, 0, html, sizeof html) > 0); CHECK(has(html, "<td>callback agreed</td>") && !has(html, "closed by peer"));
     CHECK(status_render_json(&b, json, sizeof json) > 0 && json_ok(json) && has(json, "\"callback_end\":\"callback agreed\""));
+    b.calls[0].back_state = ST_BACK_GIVEN_UP; b.calls[0].back_why = ST_WHY_CANCELLED;
+    CHECK(status_render_ports(two, 0, html, sizeof html) > 0); CHECK(has(html, "<td>callback agreed</td>"));
+    b.calls[0].back_state = ST_BACK_UNUSED; b.calls[0].back_why = ST_WHY_DECLINED;
+    CHECK(status_render_ports(two, 0, html, sizeof html) > 0); CHECK(has(html, "closed by peer") && !has(html, "callback agreed") && !has(html, "the client declined"));
+    CHECK(status_render_json(&b, json, sizeof json) > 0 && json_ok(json) && !has(json, "callback_end"));
     /* a refused one, and a callback that came to nothing, with the reason */
     b.calls[0].back_state = ST_BACK_REFUSED; b.calls[0].back_why = ST_WHY_USER; b.calls[0].back_line = 2; strcpy(b.calls[0].back_user, "a<b");
     CHECK(status_render_ports(two, 0, html, sizeof html) > 0); CHECK(has(html, "<td>callback refused: already one for a&lt;b</td>"));
@@ -2172,6 +2177,7 @@ static void test_back_words(void)
     /* the number: an ID, the line's own, none; a line without a number */
     v.state = ST_BACK_CALLING; v.why = 0; v.tries = 1; v.is_id = 1; back_says(&v, ST_WORDS_PAGE, "Calling back alice at ID 5551234 on line 2");
     v.number[0] = 0; v.is_id = 0; back_says(&v, ST_WORDS_PAGE, "Calling back alice at 202 on line 2");
+    { st_back_t w = v; w.state = ST_BACK_REFUSED; w.why = ST_WHY_NUMBER; w.line = 0; strcpy(w.number, "5551234"); back_says(&w, ST_WORDS_PAGE, "Callback refused: 5551234 is not the number of a line"); w.number[0] = 0; back_says(&w, ST_WORDS_ENDED, "callback refused: not the number of a line"); }
     v.line_number[0] = 0; back_says(&v, ST_WORDS_PAGE, "Calling back alice on line 2"); back_says(&v, ST_WORDS_LOG, "calling back \"alice\" on line 2");
     strcpy(v.number, "5551234"); v.state = ST_BACK_REFUSED; v.why = ST_WHY_NUMBER; back_says(&v, ST_WORDS_PAGE, "Callback refused: line 2 has no number");
     /* any octets */

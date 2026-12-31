@@ -28,7 +28,7 @@ Plain ASCII, line oriented:
 - `key = value` sets a key of the open section. Blanks around names and
   values are ignored.
 - Every key may appear once, except `user` (up to 16 times).
-- Lines are at most 640 characters, the file at most 17920 bytes, line ends
+- Lines are at most 640 characters, the file at most 18432 bytes, line ends
   are LF or CR LF.
 
 The loader is strict: an unknown section or key, a repeated key, a malformed
@@ -70,7 +70,7 @@ daemon's decision.
 | ppp | `mschap1_lm_ok` | `on`, `off`: accept the MS-CHAP v1 login of Windows 95, which has the LM response only. Weak, and makes no encryption keys | `off` |
 | ppp | `callback` | `on`, `off`: users may be called back after their login | `off` |
 | ppp | `callback_wait` | seconds from the end of the first call to the callback, 3..255; the client may ask for longer | `3` |
-| ppp | `callback_number` | `show`: a number from the client or from RADIUS is only shown and logged; `match`: it has to be the one of the line, `port1_number` or `port2_number` in `[calling]` | `show` |
+| ppp | `callback_number` | `show`: a number from the client or from RADIUS is only shown and logged; `match`: it has to be one of the line, `port1_number` or `port1_also` in `[calling]`; `line`: the line whose number it is is called, without a number the one of the first call | `show` |
 | ppp | `multilink` | `on`, `off`: a user may join both lines into one connection (RFC 1990), and the client may ask for the second one (RFC 2125). Needs `auth = login`, and `links=2` for the user or a RADIUS server's Port-Limit | `off` |
 | ppp | `encryption`, `encryption2`, `compression` | keys of older files. `compression = off` turns `deflate` and `mppc` off, unless the file has these keys; the other two are read and set aside | |
 | ppp | `user` | `NAME SECRET`, then `callback=optional` or `callback=required` and `links=2` if wanted; up to 16 lines | none |
@@ -172,6 +172,7 @@ daemon's decision.
 | fax | `max_pages` | 1..100: the most pages of one fax; the page after them is not confirmed and ends the call | `100` |
 | calling | `enabled` | `on`, `off`: the server can ring its own lines, where the line driver can (srv/callsvc.h). The section is written only when one of its keys is not the default | `off` |
 | calling | `port1_number`, `port2_number` | 2..15 digits, what the other line dials to reach this one, and the caller ID of its calls; empty: it cannot be dialed. Not a number the box answers, nor the beginning of one | empty |
+| calling | `port1_also`, `port2_also` | up to 3 further numbers of the line, with commas, 2..15 digits each, for `callback_number` only: nothing dials them. No number may stand at both lines. Written only when there are any | empty |
 | calling | `rings` | 1..10 rings, then the call is not answered | `6` |
 | calling | `identity` | `shown`, `private`, `unavailable`: whether the number and name go out, or the reason why not | `shown` |
 | calling | `number`, `name` | up to 20 digits and up to 50 printable ASCII characters: the caller ID of the server's own calls | empty |

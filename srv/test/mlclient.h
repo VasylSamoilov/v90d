@@ -48,7 +48,8 @@ static struct {
     uint8_t out[8192]; size_t n;    /* what waits for the modem */
     int disc_seen;                  /* the server's last LCP request had option 23 */
 } L[2];
-static struct { const char *user; uint8_t disc; int multilink; unsigned mru, mrru; int bap, pap; } K;      /* pap: it takes no other login */
+/* back: asks for a callback at this number; pap: it takes no other login */
+static struct { const char *user, *back; uint8_t disc; int multilink; unsigned mru, mrru; int bap, pap; } K;
 /* bandwidth allocation, with K.bap: BACP is open; the last BAP packet that came
  * and how many; the server's Call-Status-Indications are answered */
 static struct { int open, n, status; uint8_t p[60]; } B;
@@ -96,7 +97,7 @@ static void log_in(int i)
 static void frame(int i)
 {
     static const uint8_t none[4];
-    uint16_t proto; size_t off, n; const uint8_t *d; uint8_t o[40];
+    uint16_t proto; size_t off, n; const uint8_t *d; uint8_t o[60];
     if (ppp_hdlc_parse(L[i].rx.buf, L[i].rx.len, 1, 1, &proto, &off) != 0) return;
     d = L[i].rx.buf + off; n = L[i].rx.len - off;
     if (proto == PPP_PROTO_MP && n > 4) {
@@ -134,6 +135,7 @@ static void frame(int i)
                 memcpy(o + k, "\x13\x09\x03\x02\0\0\0\0", 8); o[k + 8] = K.disc; k += 9;
             }
             if (K.bap) { o[k++] = 23; o[k++] = 4; o[k++] = 0; o[k++] = (uint8_t)(i + 7); }
+            if (K.back) { const size_t m = strlen(K.back); o[k++] = 13; o[k++] = (uint8_t)(3 + m); o[k++] = PPP_CB_E164; memcpy(o + k, K.back, m); k += m; }
             put_cp(i, proto, PPP_CONF_REQ, 1, o, k);
         }
     } else if (proto == PPP_PROTO_LCP && d[0] == PPP_CONF_ACK) {
@@ -197,7 +199,7 @@ static void client_reset(void)
     for (i = 0; i < 2; i++) if (P[i].m) { v90m_destroy(P[i].m); v90m_async_destroy(P[i].a); }
     memset(P, 0, sizeof P); memset(L, 0, sizeof L); memset(keep, 0, sizeof keep);
     c_next = c_seq = 0;
-    K.user = "alice"; K.disc = 1; K.multilink = 1; K.mru = 0; K.mrru = 1500; K.bap = K.pap = 0; memset(&B, 0, sizeof B);
+    K.user = "alice"; K.back = NULL; K.disc = 1; K.multilink = 1; K.mru = 0; K.mrru = 1500; K.bap = K.pap = 0; memset(&B, 0, sizeof B);
 }
 /* the modem on line p, a new one */
 static void client_modem(int p, int role, unsigned mods)
