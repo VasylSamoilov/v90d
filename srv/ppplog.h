@@ -3,8 +3,8 @@
  *
  * Kept of a packet: the time, the direction, the protocol, the length and
  * the 4-octet header, and the rest only where it is known to hold no name,
- * password, challenge or text: the options of LCP, IPCP and CCP, CBCP's
- * callback fields, the error number that some Terminate-Requests carry,
+ * password, challenge or text: the options of LCP, IPCP, CCP and BACP, CBCP's
+ * callback fields, BAP's but the text of a Reason, the error number that some Terminate-Requests carry,
  * and an Identification that is a version ("MSRASV5.10") and nothing else. When
  * the call has ended, the name of a user whose login was accepted is added.
  * ppplog_add looks at each packet itself, whatever its source left out.
@@ -25,12 +25,12 @@
 #define PPPLOG_BLOCK   1024                     /* octets */
 #define PPPLOG_BLOCKS  4
 #define PPPLOG_TEXT    512                      /* the options of a line fit, with the NUL */
-#define PPPLOG_MESSAGE 20                       /* a message's name fits, with the NUL */
+#define PPPLOG_MESSAGE 26                       /* a message's name fits, with the NUL */
 /* the most memory it ever takes */
 #define PPPLOG_MAX     ((size_t)PPPLOG_PORTS * PPPLOG_CALLS * PPPLOG_BLOCKS * PPPLOG_BLOCK)
 
 /* Which lines: a group of protocols */
-enum { PPPLOG_ALL = 0, PPPLOG_LCP, PPPLOG_LOGIN, PPPLOG_CCP, PPPLOG_IPCP, PPPLOG_CBCP, PPPLOG_GROUPS };
+enum { PPPLOG_ALL = 0, PPPLOG_LCP, PPPLOG_LOGIN, PPPLOG_CCP, PPPLOG_IPCP, PPPLOG_CBCP, PPPLOG_BAP, PPPLOG_GROUPS };
 
 typedef struct {
     int      out;               /* 1 to the client */

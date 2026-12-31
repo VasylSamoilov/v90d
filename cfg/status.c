@@ -1350,6 +1350,7 @@ static void line_state(sbuf_t *b, const status_t *s, int how)
     }
     if (line == ST_LINE_IDLE || line == ST_LINE_CONNECTED) sb_puts(b, "<i class=led></i>");
     sb_puts(b, name_of(states, COUNT(states), (long)line));
+    if (line == ST_LINE_IDLE && s->ml_wait) sb_puts(b, ", kept for multilink");
 }
 
 /* the part of a line in a connection that has or had both lines */

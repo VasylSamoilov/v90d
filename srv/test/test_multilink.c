@@ -408,12 +408,12 @@ static void test_call_request(void)
     CHECK_EQ_I(ask(0, PPP_BAP_CALL, 1, LINK, 5), PPP_BAP_ACK); CHECK(!memcmp(B.p + 4, same, sizeof same));
     CHECK(!strcmp(said, "1:Call-Request of \"alice\" for line 2: Ack, the number dialled on line 1"));
     /* our own calls stay away until it has come */
-    CHECK(callsvc_cannot(1) && strstr(callsvc_cannot(1), "waits"));
+    CHECK(callsvc_cannot(1) && strstr(callsvc_cannot(1), "waits")); CHECK_EQ_I(S[1].status.ml_wait, 1);
     CHECK_EQ_I(ask(0, PPP_BAP_CALL, 1, LINK, 5), PPP_BAP_ACK);
     call(1, V90M_MOD_V34); CHECK_EQ_I(status(0)->links, 2); traffic(0, 0, 20);
     CHECK_EQ_I(ask(0, PPP_BAP_CALL, 2, LINK, 5), PPP_BAP_FULL_NAK);
     CHECK_EQ_I(ask(0, PPP_BAP_LINK_DROP, 3, "\x05\x04\x00\x02", 4), PPP_BAP_ACK);
-    hang_up(1); CHECK_EQ_I(status(0)->links, 1); CHECK(callsvc_cannot(1) == NULL);
+    hang_up(1); CHECK_EQ_I(status(0)->links, 1); CHECK(callsvc_cannot(1) == NULL); CHECK_EQ_I(S[1].status.ml_wait, 0);
     /* nobody comes: the line is free again after a minute, and with the call */
     CHECK_EQ_I(ask(0, PPP_BAP_CALL, 4, LINK "\x03\x02", 7), PPP_BAP_ACK); CHECK_EQ_I(B.p[3], 5);
     CHECK(callsvc_cannot(1) != NULL); go_ms(58000); CHECK(callsvc_cannot(1) != NULL); go_ms(3000); CHECK(callsvc_cannot(1) == NULL);

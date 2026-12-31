@@ -71,7 +71,7 @@ daemon's decision.
 | ppp | `callback` | `on`, `off`: users may be called back after their login | `off` |
 | ppp | `callback_wait` | seconds from the end of the first call to the callback, 3..255; the client may ask for longer | `3` |
 | ppp | `callback_number` | `show`: a number from the client or from RADIUS is only shown and logged; `match`: it has to be the one of the line, `port1_number` or `port2_number` in `[calling]` | `show` |
-| ppp | `multilink` | `on`, `off`: a user may join both lines into one connection (RFC 1990). Needs `auth = login`, and `links=2` for the user or a RADIUS server's Port-Limit | `off` |
+| ppp | `multilink` | `on`, `off`: a user may join both lines into one connection (RFC 1990), and the client may ask for the second one (RFC 2125). Needs `auth = login`, and `links=2` for the user or a RADIUS server's Port-Limit | `off` |
 | ppp | `encryption`, `encryption2`, `compression` | keys of older files. `compression = off` turns `deflate` and `mppc` off, unless the file has these keys; the other two are read and set aside | |
 | ppp | `user` | `NAME SECRET`, then `callback=optional` or `callback=required` and `links=2` if wanted; up to 16 lines | none |
 | modem | `exact_mode` | `auto`, `v90`, `v92`, `x2`, `k56`, `v34`, `vfc`, `terbo`, `v32bis`, `v32`, `v22bis`, `v22`, `bell212a`, `v23`, `v21`, `bell103` or `hst`. See Answer mode below. | `auto` |
@@ -1201,10 +1201,11 @@ event.
 - A call to a line's own number is named by its number and its source, on both
   lines' State, in the Call column of the tables and in the system log: "202
   from line 1" (a telephone or modem on line 1 dialed it), "202 from serial
-  port, line 1" (`ATD` of a computer), "202 from server" (the Calling page) and
-  "202 from server, callback". The number of the source is the caller ID. In
+  port, line 1" (`ATD` of a computer), "202 from server" (the Calling page),
+  "202 from server, callback" and "202 from server, multilink" (a second line
+  that the client has asked for). The number of the source is the caller ID. In
   `status.json` such a call has `source` (`line`, `serial`, `server`,
-  `callback`) and `source_line` (1, 2, or 0 for the server's own number).
+  `callback`, `multilink`) and `source_line` (1, 2, or 0 for the server's own number).
 - A callback is named the same way on the Lines page, the PPP page, in the Call
   Log, the system log and `status.json` (`status_back_words`): "Waiting to call
   back alice at 5551234 on line 2, try 2 of 3 in 30 s". While it waits, the line

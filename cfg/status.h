@@ -478,6 +478,7 @@ struct status {
      * has or had both, and their speed together; 0 lines: no such connection */
     int       ml_lines;
     uint32_t  ml_down_bps, ml_up_bps;
+    int       ml_wait;          /* the line waits for the second modem of the other line's client */
     st_dial_t dial;
     /* counters, since start-up */
     uint64_t  rx_octets, tx_octets;

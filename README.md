@@ -254,6 +254,18 @@ With Links at 1 a second line of the same computer is hung up, and also when
 there is no memory left for it; the first one goes on. Another computer that
 logs in with the same name gets a connection of its own.
 
+A client that adds and drops its second line by the traffic can ask first
+(BAP, RFC 2125; in Windows 2000 and XP "Dial devices only as needed"). This is
+on with Multilink. When the client wants to dial, the box gives it the number
+for the other line: the one that the first modem has dialled, if that line
+answers it with PPP too, else the line's own number. The line is then kept from
+calls of the box for a minute. When the client wants to be called, the box
+rings the other line; this needs Calling. The number that the client gives is
+only shown, or has to be the line's, as **Callback number** says for callbacks,
+and the limit of 5 calls in 10 minutes counts both. A user who must be called
+back cannot dial in on the second line this way. The Lines page, the call log
+and the PPP log show these requests and calls.
+
 ## Calling
 
 Under Phone Lines > Calling the box can call the modem or telephone on one of

@@ -35,6 +35,7 @@ static void keep(int p, int on)
 {
     port[p].kept = on; port[p].until = loop_ms + BAP_KEEP_MS;
     callsvc_keep(p, on);
+    line[p]->status.ml_wait = on;
     loop_changed = 1;
 }
 

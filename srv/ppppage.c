@@ -409,7 +409,7 @@ enum { COL_CLIENT = 10, COL_SERVER = 46 };      /* where the file's columns begi
 /* the heading over the lines of a protocol */
 static void heading(sbuf_t *b, uint16_t proto, int text)
 {
-    static const char *const what[PPPLOG_GROUPS] = { "", ", link", ", login", ", compression", ", addresses", ", callback" };
+    static const char *const what[PPPLOG_GROUPS] = { "", ", link", ", login", ", compression", ", addresses", ", callback", ", second line" };
     char pr[8];
     put(b, text ? "\n%s%s\n" : "<tr class=g><td colspan=3>%s%s~", ppp_proto_name(proto, pr), what[ppplog_group(proto)]);
 }
@@ -430,12 +430,12 @@ static void default_mtu(sbuf_t *b, int p, uint32_t call, int text)
 
 #define HELP_LOG \
     "<details class=adv><summary>What the words mean</summary><section><div class=\"help cols\">" \
-    "<p><b>LCP</b> sets up the link<br><b>PAP, CHAP, MS-CHAP</b> login<br><b>CBCP</b> callback<br><b>IPCP</b> addresses, DNS, WINS<br><b>CCP</b> compression and encryption</p>" \
+    "<p><b>LCP</b> sets up the link<br><b>PAP, CHAP, MS-CHAP</b> login<br><b>CBCP</b> callback<br><b>IPCP</b> addresses, DNS, WINS<br><b>BACP, BAP</b> the client adds or drops a line<br><b>CCP</b> compression and encryption</p>" \
     "<p><b>Request</b> wants these settings<br><b>Ack</b> agrees to all<br><b>Nak</b> knows the option, wants this value instead<br><b>Reject</b> leave the option out</p>" \
     "<p><b>MTU</b> (MRU) largest packet its sender takes, 1500 unless asked otherwise<br><b>ACCM</b> control characters that are escaped, 0 = none<br>" \
     "<b>Auth</b> login method<br><b>Magic</b> random number that shows a looped line<br><b>PFC</b> protocol field 1 octet instead of 2<br>" \
     "<b>ACFC</b> address and control fields left out</p>" \
-    "<p><b>VJ</b> TCP/IP header compression, number of connections<br><b>MRRU</b> largest packet over multilink<br><b>Endpoint</b> which device it is, for multilink<br>" \
+    "<p><b>VJ</b> TCP/IP header compression, number of connections<br><b>MRRU</b> largest packet over multilink<br><b>Endpoint</b> which device it is, for multilink<br><b>Link number</b> names the line for BAP<br>" \
     "<b>Deflate, MPPC</b> data compression<br><b>MPPE</b> encryption, key in bits</p>" \
     "<p><b>Short sequence</b> shorter numbers of the multilink packets<br><b>LQR</b> reports of the link's quality</p>" \
     "<p>Passwords, challenges and keys are never kept. The Call Log keeps the last calls and their messages in memory: a restart empties it.</p></div></section></details>\n"
@@ -443,7 +443,7 @@ static void default_mtu(sbuf_t *b, int p, uint32_t call, int text)
 /* the log as a page, or with text set as the file */
 static int log_page(int p, uint32_t call, int group, int text, char *buf, size_t cap)
 {
-    static const char *const tab[PPPLOG_GROUPS] = { "All", "LCP", "Login", "CCP", "IPCP", "CBCP" };
+    static const char *const tab[PPPLOG_GROUPS] = { "All", "LCP", "Login", "CCP", "IPCP", "CBCP", "BAP" };
     static const char *const kind[] = { "", " class=ack", " class=nak", " class=rej" };     /* by PPPLOG_PLAIN and the others */
     /* room for the longest line with its tags, a heading, and the page's end */
     const size_t room = text ? PPPLOG_TEXT + 400u : 2u * PPPLOG_TEXT + 1000u + sizeof HELP_LOG + sizeof PAGE_END;
