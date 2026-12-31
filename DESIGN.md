@@ -169,7 +169,9 @@ shown as "Bell 212A". Bell 103 has no error control, as V.21.
   user table, IPCP with address and DNS assignment, and Van Jacobson TCP/IP
   header compression (RFC 1144, `ppp_vj.c`), on by default (`cfg.no_vj`
   turns it off). Multilink (RFC 1990, `ppp_mp.c`) joins two calls of one
-  client, off by default. IPv6CP is rejected.
+  client, off by default. IPv6CP is rejected. Taken where the caller asks,
+  and never asked for: Self-Describing-Padding and Compound-Frames (RFC
+  1570), and IPCP's older IP-Addresses option (RFC 1172).
 - PPP compression (CCP, RFC 1962) is in `ppp/` too, on by default
   (`[ppp] deflate`, `mppc` and `bsd`). Three algorithms written from the RFCs:
   Deflate (RFC 1979 over RFC 1951, `ppp_deflate.c`), which is what Linux

@@ -13,6 +13,8 @@
 #define LCP_OPT_MAGIC    5
 #define LCP_OPT_PFC      7
 #define LCP_OPT_ACFC     8
+#define LCP_OPT_PAD      10  /* Self-Describing-Padding (RFC 1570 2.2) */
+#define LCP_OPT_COMPOUND 15  /* Compound-Frames (RFC 1570 2.4) */
 #define LCP_OPT_MRRU     17  /* Multilink's MRU (RFC 1990 5.1.1) */
 #define LCP_OPT_SHORT    18  /* 12-bit sequence numbers (RFC 1990 5.1.2) */
 #define LCP_OPT_DISC     19  /* Endpoint Discriminator (RFC 1990 5.1.3) */
@@ -24,6 +26,7 @@
 #define LCP_IDENT        12  /* Identification (RFC 1570 1.1) */
 #define LCP_TIME_LEFT    13  /* Time-Remaining (RFC 1570 1.2) */
 /* IPCP options (RFC 1332 section 3, RFC 1877 section 1) */
+#define IPCP_OPT_ADDRS   1   /* IP-Addresses, both in one (RFC 1172 5.1) */
 #define IPCP_OPT_COMP    2   /* IP-Compression-Protocol (RFC 1332 3.2) */
 #define IPCP_OPT_ADDR    3
 #define IPCP_OPT_DNS1    129

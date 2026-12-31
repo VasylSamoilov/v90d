@@ -316,6 +316,22 @@ RFC 1977 (BSD Compress):
 - The number of codes in one list of the dictionary is at most 256 whatever
   the data, which bounds the time for a packet made to be slow.
 
+RFC 1570 (LCP extensions) and RFC 1172 (the older IPCP option):
+
+- Self-Describing-Padding (LCP option 10) is Acked with a Maximum of 1 to
+  255 and never asked for. The caller then takes pads off compressed packets
+  (0x00FD) and multilink fragments (0x003D), the protocols whose documents
+  speak of padding. Such a frame whose last octet is 1 to the Maximum gets
+  one more octet, a 1. The MRU counts it, so on such a link we send packets
+  one octet shorter than the caller's MRU. No other frame is padded.
+- Compound-Frames (15) is Acked only together with option 10. It allows
+  several packets in a frame; we send one in each.
+- Time-Remaining (code 13) is taken and not answered, as Identification is.
+- IP-Addresses (IPCP option 1) holds the caller's address and then ours. A
+  request with the wrong ones, or 0, gets a Nak with both. It is Rejected
+  when IP-Address (3) is in the same request, and where there is no address
+  to give. We never send it (RFC 1332 3.1).
+
 RFC 2759 / 3078 / 3079 (MS-CHAPv2 and MPPE):
 
 27. MS-CHAPv2 (`ppp_crypto.c`) is offered through LCP as CHAP with algorithm

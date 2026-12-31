@@ -394,7 +394,8 @@ static void default_mtu(sbuf_t *b, int p, uint32_t call, int text)
     "<b>ACFC</b> address and control fields left out</p>" \
     "<p><b>VJ</b> TCP/IP header compression, number of connections<br><b>MRRU</b> largest packet over multilink<br><b>Endpoint</b> which device it is, for multilink<br>" \
     "<b>Deflate, MPPC, BSD</b> data compression<br><b>MPPE</b> encryption, key in bits</p>" \
-    "<p><b>Short sequence</b> shorter numbers of the multilink packets<br><b>LQR</b> reports of the link's quality</p>" \
+    "<p><b>Short sequence</b> shorter numbers of the multilink packets<br><b>LQR</b> reports of the link's quality<br>" \
+    "<b>Padding</b> octets at the end of a frame that count themselves, how many at most<br><b>Compound frames</b> several packets in one frame</p>" \
     "<p>Passwords, challenges and keys are never kept. The Call Log keeps the last calls and their messages in memory: a restart empties it.</p></div></section></details>\n"
 
 /* the log as a page, or with text set as the file */

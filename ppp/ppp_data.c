@@ -220,9 +220,9 @@ static int comp_held(const ppp_bundle_t *b, size_t len)
  * before the compressor sees the packet. */
 static int send_compressed(ppp_bundle_t *b, uint16_t proto, const uint8_t *pkt, size_t len)
 {
-    /* every octet escaped, header, FCS, flags; and the uncompressed MPPC
-     * form has four octets in front of the packet */
-    size_t need = 2 * (len + 10) + 2 + PPP_TX_RESERVE;
+    /* every octet escaped, header, FCS, a pad octet, flags; and the
+     * uncompressed MPPC form has four octets in front of the packet */
+    size_t need = 2 * (len + 11) + 2 + PPP_TX_RESERVE;
     uint8_t h[4];
     size_t cn, sent;
     int r;

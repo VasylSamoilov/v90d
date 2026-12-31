@@ -180,8 +180,9 @@ int tx_frame(ppp_t *p, uint16_t proto,
                     const uint8_t *a, size_t an,
                     const uint8_t *b, size_t bn, size_t reserve)
 {
+    static const uint8_t one = 1;
     uint8_t hdr[4];
-    size_t hl = 0, n, held;
+    size_t hl = 0, n, held, pad = 0;
     uint32_t accm;
 
     if (proto == PPP_PROTO_LCP) {
@@ -201,6 +202,14 @@ int tx_frame(ppp_t *p, uint16_t proto,
         if (!(p->tx_pfc && proto < 0x100))
             hdr[hl++] = (uint8_t)(proto >> 8);
         hdr[hl++] = (uint8_t)proto;
+        /* RFC 1570 2.2: the peer takes self-describing pads off compressed
+         * packets and fragments. An information field that ends like one
+         * gets one pad octet, the 1, so that only that is taken off. */
+        if (p->tx_pad && (proto == PPP_PROTO_COMP || proto == PPP_PROTO_MP)) {
+            uint8_t last = bn ? b[bn - 1] : an ? a[an - 1] : hn ? h[hn - 1] : 0;
+
+            pad = last >= 1 && last <= p->tx_pad;
+        }
     }
 
     if (p->tx_head == p->tx_tail)
@@ -209,7 +218,7 @@ int tx_frame(ppp_t *p, uint16_t proto,
     /* no room even without a single escape (FCS and flag: 3 more): the
      * owner offers a packet that has to wait again every 10 ms, and it is
      * not framed each time only to find that out */
-    if (held + reserve + hl + hn + an + bn + 3 > PPP_TX_BUF)
+    if (held + reserve + hl + hn + an + bn + pad + 3 > PPP_TX_BUF)
         return -1;
     for (;;) {
         ppp_hdlc_tx_t tx;
@@ -222,6 +231,7 @@ int tx_frame(ppp_t *p, uint16_t proto,
         ppp_hdlc_tx_add(&tx, h, hn);
         ppp_hdlc_tx_add(&tx, a, an);
         ppp_hdlc_tx_add(&tx, b, bn);
+        ppp_hdlc_tx_add(&tx, &one, pad);
         n = ppp_hdlc_tx_end(&tx);
         if (n > 0)
             break;

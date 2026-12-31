@@ -58,6 +58,21 @@ static size_t wire_n;
 static frame_t scr;                 /* the server's latest CCP Configure-Request */
 static int scr_new;
 
+static uint8_t peer_pad;            /* the peer asks for Self-Describing-Padding with this maximum */
+static unsigned pads, plain_ends;   /* compressed frames with one pad octet, and with none */
+
+/* As RFC 1570 2.2 has a receiver do it: the last octet says how many are
+ * padding, 1, 2, 3 and so on. We never need more than one. */
+static void unpad(frame_t *f)
+{
+    uint8_t v = f->n ? f->d[f->n - 1] : 0;
+    CHECK(f->n <= S.pend_mru);
+    if (v < 1 || v > peer_pad) { plain_ends++; return; }
+    CHECK_EQ_I(v, 1);
+    pads++;
+    f->n--;
+}
+
 static void pull(void)
 {
     n_out = 0;
@@ -69,6 +84,7 @@ static void pull(void)
             if (ppp_hdlc_parse(dec.buf, dec.len, 1, 1, &f->proto, &off) == 0) {
                 f->n = dec.len - off;
                 memcpy(f->d, dec.buf + off, f->n);
+                if (peer_pad && f->proto == P_COMP) unpad(f);
                 if (f->proto == P_CCP && f->d[0] == PPP_CONF_REQ) {
                     scr = *f;
                     scr_new = 1;
@@ -159,7 +175,8 @@ static void up_mru(const ppp_config_t *c, unsigned mru)
 {
     static const uint8_t pap[] = { 5, 'a','l','i','c','e', 10, 'w','o','n','d','e','r','l','a','n','d' };
     static const uint8_t ip[] = { 3, 6, 10, 0, 0, 2, 2, 6, 0x00, 0x2d, 0x0f, 0x01 };
-    uint8_t lcp[10] = { 5, 6, 0x11, 0x22, 0x33, 0x44, 1, 4, 0, 0 };
+    uint8_t lcp[13] = { 5, 6, 0x11, 0x22, 0x33, 0x44 };
+    size_t n = 6;
     frame_t *cr;
 
     ppp_init(&S, c);
@@ -182,8 +199,9 @@ static void up_mru(const ppp_config_t *c, unsigned mru)
     CHECK(cr != NULL);
     if (!cr) return;
     push_cp(PPP_PROTO_LCP, PPP_CONF_ACK, cr->d[1], cr->d + 4, cr->n - 4);
-    lcp[8] = (uint8_t)(mru >> 8); lcp[9] = (uint8_t)mru;
-    push_cp(PPP_PROTO_LCP, PPP_CONF_REQ, 1, lcp, mru ? 10 : 6);
+    if (mru) { lcp[n++] = 1; lcp[n++] = 4; lcp[n++] = (uint8_t)(mru >> 8); lcp[n++] = (uint8_t)mru; }
+    if (peer_pad) { lcp[n++] = 10; lcp[n++] = 3; lcp[n++] = peer_pad; }
+    push_cp(PPP_PROTO_LCP, PPP_CONF_REQ, 1, lcp, n);
     push_cp(PPP_PROTO_PAP, 1, 1, pap, sizeof pap);
     pull();
     if (ends_at_login) { CHECK_EQ_I(status()->end_reason, PPP_END_ENCRYPT_REQUIRED); CHECK(!status()->ip_up); return; }
@@ -1694,15 +1712,21 @@ static void test_mru(void)
     static uint8_t pkt[1500];
     gen_t g;
     frame_t *f;
+    static const uint8_t pad[] = { 0, 1, 8, 255 };
     int alg, i, r, native = 0;
+    unsigned k;
 
-    for (alg = PPP_COMP_DEFLATE; alg <= (int)PPP_COMP_MPPC; alg++) {
+    for (k = 0; k < 2 * sizeof pad; k++) {
+        size_t most = k < 2 ? 296 : 295;    /* room for the pad octet */
+        alg = k & 1 ? PPP_COMP_MPPC : PPP_COMP_DEFLATE;
+        peer_pad = pad[k / 2];
+        pads = plain_ends = 0;
         ccp_open((unsigned)alg, 15, 296);
         mppc_wait = 0;
-        gen_init(&g, 600 + (uint32_t)alg);
-        CHECK_EQ_I(ppp_send_ip(&S, pkt, 297), PPP_ERR_SIZE);
+        gen_init(&g, 600 + k);
+        CHECK_EQ_I(ppp_send_ip(&S, pkt, most + 1), PPP_ERR_SIZE);
         for (i = 0; i < 400; i++) {
-            size_t n = i % 3 ? 296 : 280 + (size_t)(gen_next(&g) % 17);
+            size_t n = i % 3 ? most : most - (size_t)(gen_next(&g) % 17);
             mk(&g, i % 4 == 3 ? GEN_RANDOM : i % 4 == 2 ? GEN_BINARY : GEN_HTML, pkt, n);
             f = server_send(pkt, n);
             if (!f) break;
@@ -1713,7 +1737,9 @@ static void test_mru(void)
             CHECK(r == (int)n && memcmp(dbuf, pkt, n) == 0);
         }
         CHECK(native > 50);
+        if (peer_pad > 1) CHECK(pads > 0 && plain_ends > 0);
     }
+    peer_pad = 0;
 }
 
 /* ---- the bound on the work per unit of time ---- */

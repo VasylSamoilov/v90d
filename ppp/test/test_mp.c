@@ -38,6 +38,8 @@ static int rx_short[2], tx_short[2];
 static uint32_t rx_any[2], rx_last[2];      /* fragments seen on the link, the last number */
 static uint32_t rx_octets[2];
 static uint32_t c_seq;          /* the client's next number */
+static uint8_t pad;             /* it asks for Self-Describing-Padding with this maximum */
+static unsigned pads;           /* frames that came with one */
 
 /* fragments kept by number until their packet is whole */
 #define KEEP 4096
@@ -156,6 +158,11 @@ static void pull(int i, size_t max)
             continue;
         f.n = dec[i].len - off;
         memcpy(f.d, dec[i].buf + off, f.n);
+        if (pad && (f.proto == PPP_PROTO_MP || f.proto == PPP_PROTO_COMP)) {
+            uint8_t v = f.d[f.n - 1];
+            CHECK(f.n <= S[i].pend_mru);
+            if (v && v <= pad) { CHECK_EQ_I(v, 1); f.n--; pads++; }
+        }
         if (f.proto == PPP_PROTO_MP) c_fragment(i, f.d, f.n);
         else if (f.proto < 0x4000) { size_t l = f.n; memmove(f.d + 2, f.d, l); f.d[0] = (uint8_t)(f.proto >> 8); f.d[1] = (uint8_t)f.proto; c_packet(f.d, l + 2); }
         else if (n_out < MAXF) out[n_out++] = f;
@@ -242,7 +249,7 @@ static void defaults(void)
     cfg.other_link = other;
     cfg.took_over = on_over;
     cfg.mp_get = mem_get; cfg.mp_put = mem_put; mem_none = 0;
-    max_links = 2; inject = crypt = 0;
+    max_links = 2; inject = crypt = 0; pad = 0;
     peer = (peer_t){ 1500, 0, 0, { 3, 2, 0, 0, 0, 0, 1 }, 7, "alice", 0 };
 }
 
@@ -284,6 +291,7 @@ static void lcp(int i)
     if (peer.mru) { o[n++] = 1; o[n++] = 4; o[n++] = (uint8_t)(peer.mru >> 8); o[n++] = (uint8_t)peer.mru; }
     if (peer.mrru) { o[n++] = 17; o[n++] = 4; o[n++] = (uint8_t)(peer.mrru >> 8); o[n++] = (uint8_t)peer.mrru; }
     if (peer.shortseq) { o[n++] = 18; o[n++] = 2; }
+    if (pad) { o[n++] = 10; o[n++] = 3; o[n++] = pad; }
     rx_short[i] = peer.shortseq;
     if (peer.disc_n) { o[n++] = 19; o[n++] = (uint8_t)(peer.disc_n + 2); memcpy(o + n, peer.disc, peer.disc_n); n += peer.disc_n; }
     push_cp(i, P_LCP, PPP_CONF_REQ, 1, o, n);
@@ -579,6 +587,36 @@ static void test_down(void)
         printf("  down %d+%d octets/ms%s%s mru %u: %lu ms, %lu at the best, shares %lu:%lu\n", t[k].r0, t[k].r1,
                how[t[k].enc], t[k].sh ? " short" : "", t[k].mru, (unsigned long)a, (unsigned long)b,
                (unsigned long)rx_octets[0], (unsigned long)rx_octets[1]);
+    }
+}
+
+/* the client takes pads off fragments and compressed packets */
+static void test_pad(void)
+{
+    static const struct { uint8_t pad; int enc, sh; unsigned mru; } t[] = {
+        { 1, 0, 0, 0 }, { 8, 0, 1, 300 }, { 255, 1, 0, 0 }, { 8, 2, 1, 128 }, { 255, 3, 0, 300 }, { 255, 0, 1, 576 } };
+    static uint8_t p[1600];
+    unsigned k;
+
+    for (k = 0; k < sizeof t / sizeof t[0]; k++) {
+        uint32_t id = 1;
+        int sent = 0;
+        defaults();
+        with(t[k].enc); peer.shortseq = t[k].sh; peer.mru = t[k].mru; pad = t[k].pad; pads = 0;
+        pair();
+        down(&id, 400, 6, 4);
+        CHECK_EQ_I(c_ip, 400); CHECK_EQ_I(c_ip_bad, 0); CHECK_EQ_I(c_bad, 0); CHECK(pads > 0);
+        /* one link without fragments: a packet goes whole or is refused */
+        restart(); peer.mrru = 0; pads = 0;
+        lcp(0); login(0); ipcp(0);
+        for (id = 1; id < 1200; id++) {
+            int r = ppp_send_ip(&S[0], p, mkp(id, p));
+            CHECK(r == 0 || r == PPP_ERR_SIZE);
+            sent += r == 0;
+            pull(0, 9999); tick(1000);
+        }
+        CHECK(sent > 50); CHECK_EQ_I(c_ip, sent); CHECK_EQ_I(c_ip_bad, 0); CHECK_EQ_I(c_bad, 0);
+        CHECK(t[k].enc ? pads > 0 : pads == 0);
     }
 }
 
@@ -1089,6 +1127,7 @@ int main(void)
     test_memory();
     test_first();
     test_down();
+    test_pad();
     test_up();
     test_stuck();
     test_retrain();

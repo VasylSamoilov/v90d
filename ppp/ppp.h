@@ -523,6 +523,7 @@ typedef struct {
     uint8_t  w_addr, ipcp_closing, addr_naks;
     uint8_t  w_vj;             /* VJ asked for in our next IPCP request */
     uint8_t  pend_vj_slots, pend_vj_cid;   /* the peer's VJ option we Acked (0 slots: none) */
+    uint8_t  pend_addr;        /* the peer's request has the IP-Address option */
     ppp_vj_t vj;               /* the header compression state, both ways */
     uint8_t  vjbuf[PPP_MAX_MRU];
     uint8_t  mssbuf[PPP_MAX_MRU];   /* a SYN being clamped (ppp_mss_clamp) */
@@ -619,14 +620,16 @@ struct ppp {
     uint16_t pend_mru;
     uint32_t pend_accm, pend_magic;
     uint8_t  pend_pfc, pend_acfc;
+    uint8_t  pend_pad;         /* its Maximum of Self-Describing-Padding, 0 = not asked for */
     uint8_t  loop_count;
     uint32_t lcp_wait_ms;      /* both MS-CHAP versions allowed: our first LCP
                                   request waits this much longer for the
                                   caller's, which says whether it is Windows 98 */
     /* LCP: in force while Opened */
-    uint16_t peer_mru;
+    uint16_t peer_mru;         /* one less than it asked for where a pad may be added */
     uint32_t tx_accm, peer_magic;
     uint8_t  tx_pfc, tx_acfc, rx_pfc, rx_acfc;
+    uint8_t  tx_pad;           /* pend_pad in force */
     /* multilink: asked for in our request; in the peer's; in force */
     uint16_t w_mrru;           /* our MRRU, 0 = multilink not asked for */
     uint8_t  w_short, w_disc, mrru_naks;

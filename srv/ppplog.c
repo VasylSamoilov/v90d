@@ -102,9 +102,9 @@ static int make_room(log_t *g)
 
 /* ---- the options that are known ------------------------------------------- */
 
-/* PLAIN to ADDRESS take a value of exactly `keep` octets (0: of any length, and
+/* PLAIN to ADDRESSES take a value of exactly `keep` octets (0: of any length, and
  * it is not looked at); the others are longer or shorter as they need. */
-enum { PLAIN, ACCM, VJ, DEFLATE, BSD, ADDRESS, MPPE, LOGIN, CALLBACK, ENDPOINT };
+enum { PLAIN, ACCM, VJ, DEFLATE, BSD, ADDRESS, ADDRESSES, MPPE, LOGIN, CALLBACK, ENDPOINT };
 typedef struct {
     uint16_t proto;
     uint8_t  type, keep, kind;  /* keep: octets of the value that may be kept: they hold no text */
@@ -113,9 +113,10 @@ typedef struct {
 static const option_t options[] = {
     { PPP_PROTO_LCP, 1, 2, PLAIN, "MTU" }, { PPP_PROTO_LCP, 2, 4, ACCM, "ACCM" }, { PPP_PROTO_LCP, 3, 3, LOGIN, "Auth" },
     { PPP_PROTO_LCP, 4, 0, PLAIN, "LQR" }, { PPP_PROTO_LCP, 5, 0, PLAIN, "Magic" }, { PPP_PROTO_LCP, 7, 0, PLAIN, "PFC" }, { PPP_PROTO_LCP, 8, 0, PLAIN, "ACFC" },
+    { PPP_PROTO_LCP, 10, 1, PLAIN, "Padding" }, { PPP_PROTO_LCP, 15, 0, PLAIN, "Compound frames" },
     { PPP_PROTO_LCP, 13, 1, CALLBACK, "Callback" }, { PPP_PROTO_LCP, 17, 2, PLAIN, "MRRU" }, { PPP_PROTO_LCP, 18, 0, PLAIN, "Short sequence" },
     { PPP_PROTO_LCP, 19, 1, ENDPOINT, "Endpoint" },
-    { PPP_PROTO_IPCP, 2, 4, VJ, "VJ" }, { PPP_PROTO_IPCP, 3, 4, ADDRESS, "IP" }, { PPP_PROTO_IPCP, 129, 4, ADDRESS, "DNS 1" },
+    { PPP_PROTO_IPCP, 1, 8, ADDRESSES, "IP addresses" }, { PPP_PROTO_IPCP, 2, 4, VJ, "VJ" }, { PPP_PROTO_IPCP, 3, 4, ADDRESS, "IP" }, { PPP_PROTO_IPCP, 129, 4, ADDRESS, "DNS 1" },
     { PPP_PROTO_IPCP, 130, 4, ADDRESS, "WINS 1" }, { PPP_PROTO_IPCP, 131, 4, ADDRESS, "DNS 2" }, { PPP_PROTO_IPCP, 132, 4, ADDRESS, "WINS 2" },
     { PPP_PROTO_CCP, 18, 4, MPPE, "MPPE" }, { PPP_PROTO_CCP, 21, 1, BSD, "BSD" }, { PPP_PROTO_CCP, 24, 2, DEFLATE, "Deflate draft" },
     { PPP_PROTO_CCP, 26, 2, DEFLATE, "Deflate" },
@@ -144,6 +145,7 @@ static size_t value_kept(uint16_t proto, uint8_t type, const uint8_t *val, size_
     size_t k = o ? o->keep : 0;
     /* two kinds of callback have a telephone number */
     if (o && o->kind == CALLBACK && n && (val[0] == 1 || val[0] == 3)) return n;
+    if (o && o->kind == ADDRESSES && n != k) return 0;
     return k < n ? k : n;
 }
 
@@ -315,7 +317,7 @@ static void put_option(sbuf_t *b, const ppplog_line_t *l, uint8_t type, const ui
 {
     const uint16_t proto = l->proto;
     const option_t *o = option_of(proto, type);
-    uint32_t x = n == 2 ? be16(v) : n == 4 ? be32(v) : 0;
+    uint32_t x = n == 1 ? v[0] : n == 2 ? be16(v) : n == 4 ? be32(v) : 0;
     char pr[8];
 
     /* RFC 1144's own form of VJ, before RFC 1332: without the number of slots */
@@ -357,6 +359,7 @@ static void put_option(sbuf_t *b, const ppplog_line_t *l, uint8_t type, const ui
         if (l->pkt[0] == PPP_CONF_REQ && (!x || x == 0xffffffffu)) sb_puts(b, x ? " (all escaped)" : " (none escaped)");
         break;
     case VJ: sb_u64(b, v[2] + 1u); break;
+    case ADDRESSES: ppp_put(b, "%i, ", be32(v)); ppp_put(b, "%i", be32(v + 4)); break;
     case DEFLATE: sb_u64(b, 256u << (v[0] >> 4)); break;
     case BSD: ppp_put(b, "%u bits", v[0] & 31u); break;
     case ENDPOINT: ppp_put(b, "%u octets", (unsigned)n - 1u); break;
@@ -509,10 +512,11 @@ static const row_t rows[] = {
     { G_LINK, R_OPTION, 8, 0, BOTH | WAYS, "ACFC", 0 }, { G_LINK, R_OPTION, 13, 0, BOTH, "Callback (CBCP)", 0 },
     { G_LINK, R_OPTION, 17, 0, BOTH | WAYS, "Multilink (MRRU)", 0 }, { G_LINK, R_OPTION, 18, 0, BOTH | WAYS, "Short sequence", 0 },
     { G_LINK, R_OPTION, 19, 0, BOTH, "Endpoint", 0 }, { G_LINK, R_OPTION, 4, 0, BOTH, "Link quality (LQR)", 0 },
+    { G_LINK, R_OPTION, 10, 0, CLIENT | SEEN, "Padding (at most)", 0 }, { G_LINK, R_OPTION, 15, 0, CLIENT | SEEN, "Compound frames", 0 },
     { G_LINK, R_UNKNOWN, 0, 0, BOTH | SEEN, 0, 0 }, { G_LINK, R_SOFTWARE, 0, 0, SEEN, "Client software", 0 },
     { G_LOGIN, R_LOGIN, 3, 0, 0, "Method", 0 }, { G_LOGIN, R_OPTION, 3, 0, CLIENT | SEEN, "Login of the server", 0 },
     { G_ADDRESS, R_OPTION, 3, 0, CLIENT, "Client IP", 0 }, { G_ADDRESS, R_OPTION, 3, 0, SERVER, "Server IP", 0 },
-    { G_ADDRESS, R_OPTION, 129, 0, CLIENT, "DNS 1", 0 }, { G_ADDRESS, R_OPTION, 131, 0, CLIENT, "DNS 2", 0 },
+    { G_ADDRESS, R_OPTION, 1, 0, CLIENT | SEEN | VALUE, "IP addresses (RFC 1172)", 0 }, { G_ADDRESS, R_OPTION, 129, 0, CLIENT, "DNS 1", 0 }, { G_ADDRESS, R_OPTION, 131, 0, CLIENT, "DNS 2", 0 },
     { G_ADDRESS, R_OPTION, 130, 0, CLIENT | PAIR, "WINS 1", "WINS 1, 2" }, { G_ADDRESS, R_OPTION, 132, 0, CLIENT, "WINS 2", 0 },
     { G_ADDRESS, R_OPTION, 2, 0, BOTH | WAYS, "VJ header compression", 0 }, { G_ADDRESS, R_UNKNOWN, 0, 0, BOTH | SEEN, 0, 0 },
     { G_COMPRESSION, R_OPTION, 18, OPT18_KEYS, BOTH | WAYS | VALUE, "MPPE", 0 }, { G_COMPRESSION, R_OPTION, 18, OPT18_MPPC, BOTH | WAYS, "MPPC", 0 },
@@ -530,11 +534,13 @@ static const char *why(int port, uint32_t call, const row_t *r, const found_t *c
     if (proto == PPP_PROTO_LCP) {
         if (type >= 17 && type <= 19) return "multilink is off";
         if (type == 7 || type == 8) return "turned off";
+        if (type == 15) return "only with padding";
         return type == 1 || type == 2 || type == 5 ? NULL : "not supported";
     }
     if (proto == PPP_PROTO_IPCP) {
         if (type >= 129 && type <= 132) return "none set";
         if (type == 3) return "none to give";
+        if (type == 1) return NULL;
         return type == 2 && c->n >= 2 && be16(c->v) == 0x002d ? "turned off" : "not supported";
     }
     if (r->mask == OPT18_KEYS) {

@@ -431,6 +431,23 @@ static void test_peer_request(void)
         CHECK(f && f->d[1] == 0x22 && f->n == 4 + sizeof want &&
               memcmp(f->d + 4, want, sizeof want) == 0);
     }
+    /* Self-Describing-Padding (10) and Compound-Frames (15), which needs the
+     * other one, in either order */
+    {
+        static const struct { uint8_t o[6], n, code, want[3], wn; } t[] = {
+            { { 10, 3, 8 }, 3, PPP_CONF_ACK, { 10, 3, 8 }, 3 }, { { 10, 3, 255 }, 3, PPP_CONF_ACK, { 10, 3, 255 }, 3 },
+            { { 10, 3, 0 }, 3, PPP_CONF_NAK, { 10, 3, 1 }, 3 }, { { 10, 2 }, 2, PPP_CONF_REJ, { 10, 2 }, 2 },
+            { { 15, 2 }, 2, PPP_CONF_REJ, { 15, 2 }, 2 }, { { 15, 3, 1 }, 3, PPP_CONF_REJ, { 15, 3, 1 }, 3 },
+            { { 15, 2, 10, 3, 4 }, 5, PPP_CONF_ACK, { 15, 2, 10 }, 3 }, { { 10, 3, 4, 15, 2 }, 5, PPP_CONF_ACK, { 10, 3, 4 }, 3 } };
+        size_t i;
+        for (i = 0; i < sizeof t / sizeof t[0]; i++) {
+            push_cp(PPP_PROTO_LCP, PPP_CONF_REQ, (uint8_t)(0x60 + i), t[i].o, t[i].n);
+            pull();
+            f = find(PPP_PROTO_LCP, t[i].code);
+            CHECK(f && f->d[1] == 0x60 + i && memcmp(f->d + 4, t[i].want, t[i].wn) == 0);
+            if (t[i].code == PPP_CONF_ACK) CHECK(f && f->n == 4u + t[i].n);
+        }
+    }
     /* unacceptable values: Nak carrying only those options, with values
      * we would take. MRU below the minimum, Magic-Number zero. */
     {
@@ -1655,6 +1672,7 @@ static void test_encrypt_needs_keys(void)
 static void test_ipcp(void)
 {
     ppp_config_t c;
+    static frame_t cr0;
     frame_t *f, *cr;
     uint8_t srv_id;
 
@@ -1755,6 +1773,10 @@ static void test_ipcp(void)
     /* request without any address option: Nak appending the option */
     start(&c);
     to_network(peer_lcp, sizeof peer_lcp);
+    f = find(PPP_PROTO_IPCP, PPP_CONF_REQ);
+    CHECK(f != NULL);
+    if (!f) return;
+    cr0 = *f;
     {
         const uint8_t want[] = { 3, 6, 10, 0, 0, 2 };
         push_cp(PPP_PROTO_IPCP, PPP_CONF_REQ, 1, NULL, 0);
@@ -1762,7 +1784,40 @@ static void test_ipcp(void)
         f = find(PPP_PROTO_IPCP, PPP_CONF_NAK);
         CHECK(f && f->n == 10 && memcmp(f->d + 4, want, 6) == 0);
     }
-    /* deprecated IP-Addresses option (type 1): Reject */
+    /* IP-Addresses (type 1), the caller's address and ours */
+    {
+        const uint8_t none[] = { 1, 10, 0, 0, 0, 0, 0, 0, 0, 0 }, half[] = { 1, 10, 10, 0, 0, 2, 10, 0, 0, 9 };
+        const uint8_t right[] = { 1, 10, 10, 0, 0, 2, 10, 0, 0, 1 }, cut[] = { 1, 6, 10, 0, 0, 2 };
+        const uint8_t two[] = { 1, 10, 10, 0, 0, 2, 10, 0, 0, 1, 3, 6, 10, 0, 0, 2 };
+        push_cp(PPP_PROTO_IPCP, PPP_CONF_REQ, 2, none, sizeof none);
+        pull();
+        f = find(PPP_PROTO_IPCP, PPP_CONF_NAK);
+        CHECK(f && f->n == 14 && memcmp(f->d + 4, right, 10) == 0);
+        push_cp(PPP_PROTO_IPCP, PPP_CONF_REQ, 3, half, sizeof half);
+        pull();
+        f = find(PPP_PROTO_IPCP, PPP_CONF_NAK);
+        CHECK(f && f->n == 14 && memcmp(f->d + 4, right, 10) == 0);
+        push_cp(PPP_PROTO_IPCP, PPP_CONF_REQ, 4, cut, sizeof cut);
+        pull();
+        f = find(PPP_PROTO_IPCP, PPP_CONF_REJ);
+        CHECK(f && f->n == 10 && memcmp(f->d + 4, cut, 6) == 0);
+        /* with IP-Address in the same request that one counts */
+        push_cp(PPP_PROTO_IPCP, PPP_CONF_REQ, 5, two, sizeof two);
+        pull();
+        f = find(PPP_PROTO_IPCP, PPP_CONF_REJ);
+        CHECK(f && f->n == 14 && memcmp(f->d + 4, right, 10) == 0);
+        push_cp(PPP_PROTO_IPCP, PPP_CONF_REQ, 6, right, sizeof right);
+        pull();
+        f = find(PPP_PROTO_IPCP, PPP_CONF_ACK);
+        CHECK(f && f->n == 14 && memcmp(f->d + 4, right, 10) == 0);
+        push_cp(PPP_PROTO_IPCP, PPP_CONF_ACK, S.b->ipcp.req_id, cr0.d + 4, cr0.n - 4);
+        CHECK_EQ_I(status()->ip_up, 1);
+        CHECK(status()->peer_ip == PPP_IP4(10, 0, 0, 2));
+    }
+    /* and not where there is no address to give */
+    c.peer_ip = 0;
+    start(&c);
+    to_network(peer_lcp, sizeof peer_lcp);
     {
         const uint8_t o[] = { 1, 10, 0, 0, 0, 0, 0, 0, 0, 0 };
         push_cp(PPP_PROTO_IPCP, PPP_CONF_REQ, 2, o, sizeof o);
@@ -1854,6 +1909,15 @@ static void test_data_and_lcp_codes(void)
         push_cp(PPP_PROTO_LCP, 12, 0x33, d, sizeof d);
         pull();
         CHECK_EQ_I(n_out, 0);
+    }
+    /* Time-Remaining (RFC 1570 1.2): nothing comes back, and the link stays */
+    {
+        const uint8_t d[] = { 0x11, 0x22, 0x33, 0x44, 0, 0, 1, 44, 'b', 'y', 'e' };
+        push_cp(PPP_PROTO_LCP, 13, 0x34, d, sizeof d);
+        push_cp(PPP_PROTO_LCP, 13, 0x35, d, 2);
+        pull();
+        CHECK_EQ_I(n_out, 0);
+        CHECK_EQ_I(status()->ip_up, 1);
     }
     /* a code that nobody has: Code-Reject with a copy */
     {
