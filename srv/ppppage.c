@@ -118,9 +118,12 @@ static void option_table(sbuf_t *b, int p, uint32_t call, const char *user, int 
     unsigned count[PPPLOG_OUTCOMES] = { 0 }, at = 0;
     ppplog_option_t o;
     const char *sep = "";
+    const st_call_t *c = call_of(p, call);
+    /* the line that is or was joined with this one */
+    const int other = c ? c->ml_line : S[p]->with_call && call == S[p]->status.calls_total + 1u ? 2 - p : 0;
     int i, last = -1;
 
-    while (ppplog_option(p, call, &at, user, &o)) count[o.result]++;
+    while (ppplog_option(p, call, &at, user, other, &o)) count[o.result]++;
     if (!text) sb_puts(b, "<div class=plbar>");
     for (i = 0; i < PPPLOG_INFO; i++) {
         if (!count[i]) continue;
@@ -130,7 +133,7 @@ static void option_table(sbuf_t *b, int p, uint32_t call, const char *user, int 
     }
     sb_puts(b, text ? "\n\nOption                  Client asked            Server asked            Result\n"
                     : "</div><table class=po><tr class=h><th>Option</th><th>Client asked</th><th>Server asked</th><th>Result</th></tr>\n");
-    for (at = 0; ppplog_option(p, call, &at, user, &o); ) {
+    for (at = 0; ppplog_option(p, call, &at, user, other, &o); ) {
         const size_t from = b->len + (o.group != last && text ? strlen(group[o.group]) + 2u : 0u);
         if (o.group != last) put(b, text ? "\n%s\n" : "<tr class=g><td colspan=4>%s~", group[o.group]);
         last = o.group;

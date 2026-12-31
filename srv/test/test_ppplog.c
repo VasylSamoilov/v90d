@@ -185,7 +185,7 @@ static void test_broken(void)
         if (i % 97 == 0) for (t = last(3); *t; t++) if (*t < 32 || *t > 126) { CHECK(0); return; }
         if (i % 97 == 0) {
             ppplog_option_t o; unsigned at = 0, n = 0;
-            while (ppplog_option(0, 3, &at, "alice", &o) && ++n < 2000) {
+            while (ppplog_option(0, 3, &at, "alice", 2, &o) && ++n < 2000) {
                 CHECK(o.group >= 0 && o.group < 5 && o.result >= 0 && o.result < PPPLOG_OUTCOMES && o.label[0]);
                 for (t = o.client; *t; t++) if (*t < 32 || *t > 126) { CHECK(0); return; }
             }

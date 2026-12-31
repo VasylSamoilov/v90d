@@ -86,8 +86,9 @@ typedef struct {
     char label[32], client[64], server[64];     /* its name, and what each side asked first */
     char note[128];             /* the value, the direction, or who refused and why */
 } ppplog_option_t;
-/* the next option of a call: 1, or 0 at the end; *at is 0 for the first */
-int  ppplog_option(int port, uint32_t call, unsigned *at, const char *user, ppplog_option_t *o);
+/* the next option of a call: 1, or 0 at the end; *at is 0 for the first;
+ * other: the number of the line that was joined with this one, 0 = none */
+int  ppplog_option(int port, uint32_t call, unsigned *at, const char *user, int other, ppplog_option_t *o);
 /* what the client, or the server, said of the MTU it takes (LCP's MRU):
  * 0 one is agreed, 1 it sent none, 2 the one it sent was not agreed */
 int  ppplog_mtu(int port, uint32_t call, int by_client);

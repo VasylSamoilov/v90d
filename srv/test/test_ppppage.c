@@ -288,6 +288,28 @@ static void test_result(void)
     CHECK(row(14, "MPPE", "128/56/40 stateful", "128 stateless", "Changed, 128 stateful to client only; from client refused by client: CCP not supported"));
     CHECK(row(14, "MPPC", "yes", "yes", "Granted, to client only; from client refused by client: CCP not supported"));
 }
+/* the link numbers of BAP, and the line that came by a request */
+static void test_bandwidth(void)
+{
+    static const char *const both = "Bandwidth (BAP)", *const four = "link number 4", *const one = "link number 1";
+    ppp_config_t c;
+    status_t *t = &line[0].status;
+    st_call_t e;
+
+    begin(&c); t->calls_total = 13; line[0].in_call = 1;
+    add(14, 0, 1, 0xc021, 1, 1, "17040004"); CHECK(row(14, both, four, "-", "No answer"));
+    add(14, 1, 2, 0xc021, 2, 1, "17040004"); add(14, 1, 3, 0xc021, 1, 1, "17040001"); add(14, 0, 4, 0xc021, 2, 1, "17040001");
+    CHECK(row(14, both, four, one, "Granted"));
+    /* a second line that the client did not ask for, a request that is refused, and one that is granted */
+    line[0].with_call = 3; CHECK(row(14, both, four, one, "Granted"));
+    add(14, 0, 5, 0xc02d, 3, 1, "0105003804"); add(14, 1, 6, 0xc02d, 4, 1, "01"); CHECK(row(14, both, four, one, "Granted"));
+    add(14, 0, 7, 0xc02d, 3, 2, "0105003804"); add(14, 1, 8, 0xc02d, 4, 2, "00"); CHECK(row(14, both, four, one, "Granted, line 2 added"));
+    line[0].with_call = 0; CHECK(row(14, both, four, one, "Granted"));
+    /* the same from the call log */
+    memset(&e, 0, sizeof e); e.ml_line = 2; line[0].in_call = 0; status_add_call(t, &e); CHECK_EQ_I(t->calls_total, 14);
+    CHECK(row(14, both, four, one, "Granted, line 2 added"));
+    add(14, 0, 9, 0xc02d, 5, 3, "05040002"); add(14, 1, 9, 0xc02d, 6, 3, "00"); CHECK(row(14, both, four, one, "Granted, line 2 added"));
+}
 
 /* a negotiation as it was recorded: the client asks for encryption and compression at once and tells its version */
 static void version_client(uint32_t call)
@@ -426,6 +448,6 @@ int main(int argc, char **argv)
     const srv_t *both[2] = { &line[0], &line[1] };
     if (argc > 1) dir = argv[1];
     ppppage_init(both, 2); ppplog_init(NULL);
-    test_words(); test_counters(); test_links(); test_result(); test_version(); test_past(); test_log(); pages();
+    test_words(); test_counters(); test_links(); test_result(); test_bandwidth(); test_version(); test_past(); test_log(); pages();
     T_REPORT("test_ppppage");
 }

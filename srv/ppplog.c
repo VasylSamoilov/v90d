@@ -535,6 +535,7 @@ static void put_value(sbuf_t *b, uint16_t proto, uint8_t type, uint8_t mask, con
 
     /* the older form of VJ does not name the slots: 16 */
     if (proto == PPP_PROTO_IPCP && type == 2 && n == 2) { sb_puts(b, "16"); return; }
+    if (proto == PPP_PROTO_LCP && type == 23 && n == 2) { ppp_put(b, "link number %u", be16(v)); return; }
     if (mask && n == 4) { memcpy(w, v, 4); w[3] &= mask; v = w; }
     memset(&l, 0, sizeof l);
     l.proto = proto;
@@ -602,8 +603,18 @@ static const char *why(int port, uint32_t call, const row_t *r, const found_t *c
     return "turned off";
 }
 
+/* whether the client was allowed a further line: an Ack to its Call-Request or Callback-Request */
+static int line_allowed(int port, uint32_t call)
+{
+    ppplog_line_t l;
+    size_t at = 0;
+    while (ppplog_next(port, call, &at, &l))
+        if (l.out && l.proto == PPP_PROTO_BAP && l.n >= 5 && (l.pkt[0] == PPP_BAP_CALL + 1 || l.pkt[0] == PPP_BAP_CALLBACK + 1) && l.pkt[4] == PPP_BAP_ACK) return 1;
+    return 0;
+}
+
 /* the row of one option, 0 when it is not to be shown */
-static int option_row(int port, uint32_t call, const row_t *r, uint8_t type, ppplog_option_t *o)
+static int option_row(int port, uint32_t call, const row_t *r, uint8_t type, int other, ppplog_option_t *o)
 {
     const uint16_t proto = row_proto[r->group];
     const int mtu = proto == PPP_PROTO_LCP && type == 1, accm = proto == PPP_PROTO_LCP && type == 2;
@@ -652,6 +663,7 @@ static int option_row(int port, uint32_t call, const row_t *r, uint8_t type, ppp
         if (on) ppp_put(&b, "%s client refused ", k ? "to" : "from");
         ppp_put(&b, k ? "by server%s%s" : "by client%s%s", reason ? ": " : "", reason ? reason : "");
     }
+    if (on && proto == PPP_PROTO_LCP && type == 23 && other && line_allowed(port, call)) ppp_put(&b, "%sline %u added", b.len ? "; " : "", (unsigned)other);
     if (mtu && !on) sb_puts(&b, b.len ? "; 1500 by default" : "1500 by default");
     sb_end(&b);
     return 1;
@@ -769,7 +781,7 @@ static int protocol_row(int port, uint32_t call, unsigned *proto, ppplog_option_
 }
 
 /* the row that *at stands for, 0 when it is not to be shown; *at then stands for the next */
-static int make_row(int port, uint32_t call, unsigned *at, const char *user, ppplog_option_t *o)
+static int make_row(int port, uint32_t call, unsigned *at, const char *user, int other, ppplog_option_t *o)
 {
     const row_t *r = &rows[*at >> 16];
     unsigned sub = *at & 0xffffu;
@@ -781,12 +793,12 @@ static int make_row(int port, uint32_t call, unsigned *at, const char *user, ppp
     if (r->label) strcpy(o->label, r->label);
     *at = ((*at >> 16) + 1u) << 16;
     switch (r->kind) {
-    case R_OPTION: return option_row(port, call, r, r->type, o);
+    case R_OPTION: return option_row(port, call, r, r->type, other, o);
     case R_LOGIN: return login_row(port, call, user, o);
     case R_SOFTWARE: return software_row(port, call, o);
     case R_PROTOCOL: have = protocol_row(port, call, &sub, o); break;
     default:
-        have = unknown_option(port, call, row_proto[r->group], &sub) && option_row(port, call, r, (uint8_t)sub, o);
+        have = unknown_option(port, call, row_proto[r->group], &sub) && option_row(port, call, r, (uint8_t)sub, other, o);
         sb_init(&b, o->label, sizeof o->label); ppp_put(&b, "Option %u", sub); sb_end(&b);
         break;
     }
@@ -794,15 +806,15 @@ static int make_row(int port, uint32_t call, unsigned *at, const char *user, ppp
     return have;
 }
 
-int ppplog_option(int port, uint32_t call, unsigned *at, const char *user, ppplog_option_t *o)
+int ppplog_option(int port, uint32_t call, unsigned *at, const char *user, int other, ppplog_option_t *o)
 {
     while (*at >> 16 < ROWS) {
         const row_t *r = &rows[*at >> 16];
         ppplog_option_t two;
         unsigned next;
-        if (!make_row(port, call, at, user, o)) continue;
+        if (!make_row(port, call, at, user, other, o)) continue;
         next = *at;
-        if ((r->flags & PAIR) && make_row(port, call, &next, user, &two) && o->result == two.result &&
+        if ((r->flags & PAIR) && make_row(port, call, &next, user, other, &two) && o->result == two.result &&
             !strcmp(o->client, two.client) && !strcmp(o->server, two.server) && !strcmp(o->note, two.note)) {
             strcpy(o->label, r->pair);
             *at = next;

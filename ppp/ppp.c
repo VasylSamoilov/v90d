@@ -167,7 +167,9 @@ static size_t trace_shown(unsigned proto, const uint8_t *d, size_t n)
     return keep < n ? keep : n;
 }
 
-/* cfg.trace: a control packet in or out, in up to three pieces */
+/* cfg.trace: a control packet in or out, in up to three pieces. BACP and BAP
+ * are the bundle's (RFC 2125): a request may come on one link and its answer
+ * go out on the other, so every link has them in its trace. */
 static void trace(ppp_t *p, int out, uint16_t proto, const uint8_t *h, size_t hn,
                   const uint8_t *a, size_t an, const uint8_t *b, size_t bn)
 {
@@ -180,6 +182,13 @@ static void trace(ppp_t *p, int out, uint16_t proto, const uint8_t *h, size_t hn
     k = an < cap - n ? an : cap - n; if (k) memcpy(buf + n, a, k); n += k;
     k = bn < cap - n ? bn : cap - n; if (k) memcpy(buf + n, b, k); n += k;
     n = trace_shown(proto, buf, n);
+    if ((proto == PPP_PROTO_BACP || proto == PPP_PROTO_BAP) && p->b->n_links > 1) {
+        for (k = 0; k < p->b->n_links; k++) {
+            const ppp_t *l = p->b->links[k];
+            if (l->cfg.trace) l->cfg.trace(l->cfg.ctx, out, l->uptime_ms, proto, buf, n, len);
+        }
+        return;
+    }
     p->cfg.trace(p->cfg.ctx, out, p->uptime_ms, proto, buf, n, len);
 }
 

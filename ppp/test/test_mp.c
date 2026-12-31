@@ -1409,9 +1409,11 @@ static void test_bap_two(void)
 
 /* the trace has the numbers and not the text of a Reason */
 static uint8_t seen[64]; static size_t seen_n;
+static int bap_seen[2][2];              /* BAP packets in a link's trace, in and out */
 static void on_bap_trace(void *ctx, int o, uint32_t ms, uint16_t proto, const uint8_t *p, size_t n, size_t len)
 {
-    (void)ctx; (void)ms; (void)len;
+    (void)ms; (void)len;
+    if (proto == PPP_PROTO_BAP) bap_seen[ctx == &S[1]][o]++;
     if (proto == PPP_PROTO_BAP && !o) { memcpy(seen, p, n); seen_n = n; }
 }
 static void test_bap_trace(void)
@@ -1424,6 +1426,11 @@ static void test_bap_trace(void)
     push_cp(0, PPP_PROTO_BAP, 2, 1, r, sizeof r); CHECK_EQ_I(seen_n, 5);
     push_cp(0, PPP_PROTO_BAP, 2, 1, NULL, 0); CHECK_EQ_I(seen_n, 4);
     push_cp(0, PPP_PROTO_BAP, 3, 1, modem, 5); CHECK_EQ_I(seen_n, 9);
+    /* one link has it once. With two, both have the request and its answer, whichever it came on. */
+    memset(bap_seen, 0, sizeof bap_seen); (void)bap_ask(0, 1, 2, modem, 5, &f); CHECK(bap_seen[0][0] == 1 && bap_seen[0][1] == 1 && !bap_seen[1][0] && !bap_seen[1][1]);
+    pair(); (void)bacp_up(0);
+    memset(bap_seen, 0, sizeof bap_seen); push_cp(1, PPP_PROTO_BAP, 5, 3, (const uint8_t[]){ 5, 4, 0, 2 }, 4); tick(10); take(0); take(1);
+    CHECK(bap_seen[0][0] == 1 && bap_seen[0][1] == 1 && bap_seen[1][0] == 1 && bap_seen[1][1] == 1);
     cfg.trace = NULL;
 }
 
