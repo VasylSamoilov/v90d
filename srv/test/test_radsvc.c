@@ -173,7 +173,7 @@ static void test_calls(void)
     cfg_t c;
     long ms;
     int seen;
-    size_t vl;
+    size_t vl, at;
     const uint8_t *v;
 
     memset(&F, 0, sizeof F);
@@ -275,6 +275,41 @@ static void test_calls(void)
     CHECK(ms > 0);
     CHECK(logged("login \"zed\" (CHAP): RADIUS accepted\n"));
     v = radsrv_attr(F.last, F.last_n, 60, 0, &vl); CHECK(v && vl == 16);
+    hang_up();
+    CHECK_EQ_I(last_login(), ST_LOGIN_RADIUS_OK);
+
+    /* 5a. SPAP: the password goes to the server as PAP's does */
+    c.logins |= CFG_LOGIN_SPAP;
+    srv_reconfigure(&S, &c);
+    radsvc_apply(&c);
+    ms = call(PPPC_AUTH_SPAP, "zed", "elsewhere");
+    CHECK(ms > 0);
+    CHECK(logged("login \"zed\" (SPAP): RADIUS accepted\n"));
+    v = radsrv_attr(F.last, F.last_n, 2, 0, &vl); CHECK(v && vl == 16);
+    hang_up();
+    CHECK_EQ_I(last_login(), ST_LOGIN_RADIUS_OK);
+    ms = call(PPPC_AUTH_SPAP, "alice", "wonderland");
+    CHECK(ms > 0);
+    CHECK(logged("login \"alice\" (SPAP): RADIUS rejected, local list accepted\n"));
+    hang_up();
+    CHECK_EQ_I(last_login(), ST_LOGIN_REJECT_LOCAL_OK);
+    /* refused by both; the caller, still on the line, hangs up */
+    ms = call(PPPC_AUTH_SPAP, "zed", "nothing");
+    CHECK_EQ_I(ms, -1);
+    CHECK(logged("(SPAP): RADIUS rejected, local list rejected\n"));
+    CHECK_EQ_I(S.tel.state, TEL_ANSWERED);
+    hang_up();
+    CHECK_EQ_I(last_login(), ST_LOGIN_REJECT_LOCAL_BAD);
+    /* refused, then the right password in the same call */
+    ms = call(PPPC_AUTH_SPAP, "zed", "nothing");
+    CHECK_EQ_I(ms, -1);
+    CHECK_EQ_I(C.ppp.auth_failed, 1);
+    at = log_n;
+    C.ppp.cfg.pass = "elsewhere"; C.ppp.auth_failed = 0;
+    run_ms(8000);
+    CHECK_EQ_I(srv_ip_up(&S), 1);
+    CHECK_EQ_I(C.ppp.ip_up, 1);
+    CHECK(strstr(logbuf + at, "login \"zed\" (SPAP): RADIUS accepted\n") != NULL);
     hang_up();
     CHECK_EQ_I(last_login(), ST_LOGIN_RADIUS_OK);
 

@@ -2591,6 +2591,7 @@ static void test_ppp_page(void)
     base(&c);
     CHECK(settings_render_page(&c, SETTINGS_PPP, 0, NULL, html, sizeof html) > 0);
     CHECK(has(html, "name=\"login_mschapv2\" value=\"1\" checked> MS-CHAP v2") && has(html, "name=\"login_pap\" value=\"1\"> PAP"));
+    CHECK(has(html, "name=\"login_spap\" value=\"1\"> SPAP") && has(html, "SPAP protects the password no better than PAP."));
     CHECK(has(html, "<option value=\"request\" selected>On request</option><option value=\"off\">Off</option><option value=\"required\">Required"));
     CHECK(has(html, "name=\"deflate\" value=\"1\" checked>") && has(html, "name=\"mschap1_lm_ok\" value=\"1\"> Accept"));
     CHECK(has(html, "id=login") && has(html, "id=encryption") && has(html, "id=advanced"));
@@ -2611,6 +2612,8 @@ static void test_ppp_page(void)
     want = c; want.logins = CFG_LOGIN_MSCHAPV1 | CFG_LOGIN_PAP; want.mppe = CFG_MPPE_REQUIRED; want.mppe_bits = CFG_MPPE_56;
     want.deflate = want.give_dns = want.vj = want.field_compression = 0; want.echo_interval = 0; want.mru = 1400;
     CHECK(memcmp(&out, &want, sizeof out) == 0);
+    CHECK_EQ_I(apply(&c, "login_spap=1", &out), SETTINGS_OK); want = c; want.logins |= CFG_LOGIN_SPAP; CHECK(memcmp(&out, &want, sizeof out) == 0);
+    CHECK(settings_render_page(&out, SETTINGS_PPP, 0, NULL, html, sizeof html) > 0); CHECK(has(html, "name=\"login_spap\" value=\"1\" checked> SPAP"));
     /* one box of its own */
     CHECK_EQ_I(apply(&c, "vj=0", &out), SETTINGS_OK); want = c; want.vj = 0; CHECK(memcmp(&out, &want, sizeof out) == 0);
     c.auth = CFG_AUTH_NONE;

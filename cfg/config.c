@@ -23,7 +23,7 @@ const char *const cfg_n_lan[2]   = { "static", "dhcp" };
 const char *const cfg_n_onoff[2] = { "off", "on" };
 const char *const cfg_n_auth[2]  = { "none", "login" };
 const char *const cfg_n_mppe[3]  = { "request", "off", "required" };
-static const char *const n_logins[] = { "mschapv2", "mschapv1", "chap", "pap" };    /* bit i: CFG_LOGIN_* */
+static const char *const n_logins[] = { "mschapv2", "mschapv1", "chap", "spap", "pap" };    /* bit i: CFG_LOGIN_* */
 static const char *const n_mppe_bits[] = { "128", "56", "40" };                     /* bit i: CFG_MPPE_* */
 const int cfg_fax_speeds[CFG_FAX_SPEEDS] = { 2400, 4800, 9600, 14400 };
 static const char *const n_law[]    = { "ulaw", "alaw" };
@@ -51,7 +51,7 @@ const cfg_names_t cfg_enums[] = {
     { n_level, 4, "error, warn, info, debug" },
     { cfg_exact_names, CFG_EXACT_COUNT, "auto or a supported answer mode" },
     { cfg_v34pre_names, CFG_V34PRE_COUNT, "on, off, 28800" },
-    { cfg_n_mppe, 3, "request, off, required" }, { n_logins, 4, "mschapv2, mschapv1, chap, pap" }, { n_mppe_bits, 3, "128, 56, 40" },
+    { cfg_n_mppe, 3, "request, off, required" }, { n_logins, 5, "mschapv2, mschapv1, chap, spap, pap" }, { n_mppe_bits, 3, "128, 56, 40" },
     { cfg_n_ntp, 3, "dhcp, servers, off" },
 };
 
@@ -738,7 +738,7 @@ static int check_own(const cfg_t *c, int k, int o, char *msg)
 
     switch (k) {
     case K_LOGINS:
-        if (c->logins & ~(CFG_LOGINS_DEFAULT | CFG_LOGIN_PAP)) return kerr(msg, k, "unknown method bits");
+        if (c->logins & ~(CFG_LOGINS_DEFAULT | CFG_LOGIN_SPAP | CFG_LOGIN_PAP)) return kerr(msg, k, "unknown method bits");
         if (c->auth != CFG_AUTH_NONE && !c->logins) return kerr(msg, k, "a login needs at least one method");
         return 0;
     case K_MPPE_BITS:

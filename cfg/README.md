@@ -58,7 +58,7 @@ daemon's decision.
 | network | `wins1`, `wins2` | WINS servers offered in IPCP, or `none` | `none` |
 | network | `nat` | `on`, `off` | `on` |
 | ppp | `auth` | `none`, `login`. `pap` and `chap` of older files mean `login`; `pap` also adds `pap` to `logins`, unless the file has that key | `none` |
-| ppp | `logins` | the login methods, out of `mschapv2`, `mschapv1`, `chap`, `pap`: asked for in this order until the client takes one | `mschapv2, mschapv1, chap` |
+| ppp | `logins` | the login methods, out of `mschapv2`, `mschapv1`, `chap`, `spap`, `pap`: asked for in this order until the client takes one. `spap` hides the password with fixed tables, which protects it no better than `pap` | `mschapv2, mschapv1, chap` |
 | ppp | `mru` | 68..1500 | `1500` |
 | ppp | `echo_interval` | seconds, 0..3600, 0 = off | `30` |
 | ppp | `mppe` | MPPE encryption (RFC 3078): `request`, for a client that asks for it; `off`; `required`: a client that does not encrypt is disconnected. `required` needs `mschapv2` or `mschapv1` in `logins`, and `mschap1_lm_ok = off` | `request` |
@@ -233,8 +233,8 @@ to" in it is the rate asked for, to receive or to send; "B1 48% wrong" is
 how much of the caller's first data after a start or rate change came wrong
 (V.34 and V.90's upload).
 
-`[radius]`: with `enabled = on` every PPP login (PAP, CHAP-MD5, MS-CHAP v1
-and v2) is put to the RADIUS server first, as an Access-Request over UDP
+`[radius]`: with `enabled = on` every PPP login (PAP, SPAP, CHAP-MD5, MS-CHAP
+v1 and v2) is put to the RADIUS server first, as an Access-Request over UDP
 (`srv/radius.h`). When the server accepts, the caller is in, with MS-CHAP's
 answer and MPPE keys from the server. When it rejects, or does not answer
 within `timeout` x `tries` seconds, the `user` list decides, so a user listed
@@ -566,7 +566,8 @@ nat = on
 # none (default) or login. login needs at least one user.
 auth = login
 # the login methods, asked for in this order until the client takes one:
-# mschapv2, mschapv1, chap (default) and pap, which sends the password as it is
+# mschapv2, mschapv1, chap (default), spap, which hides the password so that
+# anyone can recover it, and pap, which sends the password as it is
 logins = mschapv2, mschapv1, chap
 mru = 1500
 # seconds between LCP echo requests, 0 = off
@@ -1344,7 +1345,7 @@ works (a post must say where it comes from, see below). The
 field names are the config keys (`number`, `tones`, `rings`, `busy_chance`,
 `drop_mean`, `session_limit`, `idle_timeout`, `auth`, `max_downstream`,
 `max_upstream`, `v92`, `mppe`, `echo_interval`, `mru`, `admin_password`), plus the
-checkboxes `login_mschapv2`, `login_mschapv1`, `login_chap`, `login_pap`, `mppe_128`, `mppe_56`, `mppe_40`, `deflate`,
+checkboxes `login_mschapv2`, `login_mschapv1`, `login_chap`, `login_spap`, `login_pap`, `mppe_128`, `mppe_56`, `mppe_40`, `deflate`,
 `mppc`, `give_dns`, `vj`, `field_compression` and `mschap1_lm_ok` (1 or 0; with `ppp_form` = 1 those absent are off), `multilink`, `user0`..`user15`, `pass0`..`pass15`, `link0`..`link15` (1 or 2),
 `mod_v90`, `mod_v34`, `mod_v32bis`, `mod_v22bis`, `mod_v22`, `mod_v21` (1 or 0), `mods` (1: the
 `mod_` fields present are the whole set, as with the browser's checkboxes)

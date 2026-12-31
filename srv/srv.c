@@ -1341,7 +1341,8 @@ static void call_ppp_options(srv_t *s, dce_cfg_t *d, int bbs)
          * many small images it saves some 40 octets a packet each way */
     } else if (enc)
         d->ppp.auth = (c->logins & CFG_LOGIN_MSCHAPV2 ? PPP_AUTH_MSCHAPV2 : 0) | (c->logins & CFG_LOGIN_MSCHAPV1 ? PPP_AUTH_MSCHAPV1 : 0) |
-                      (c->logins & CFG_LOGIN_CHAP ? PPP_AUTH_CHAP : 0) | (c->logins & CFG_LOGIN_PAP ? PPP_AUTH_PAP : 0);
+                      (c->logins & CFG_LOGIN_CHAP ? PPP_AUTH_CHAP : 0) | (c->logins & CFG_LOGIN_SPAP ? PPP_AUTH_SPAP : 0) |
+                      (c->logins & CFG_LOGIN_PAP ? PPP_AUTH_PAP : 0);
     else
         d->ppp.auth = c->auth == CFG_AUTH_NONE ? PPP_AUTH_NONE : c->logins & CFG_LOGIN_PAP ? PPP_AUTH_PAP : PPP_AUTH_CHAP;
     d->ppp.encrypt = enc && c->mppe == CFG_MPPE_REQUIRED;

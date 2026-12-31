@@ -40,7 +40,9 @@
  *                             to logins, unless the file has that key.)
  *   logins = mschapv2, mschapv1, chap
  *                             the login methods, asked for in this order
- *                             until the client takes one; pap may be added
+ *                             until the client takes one; spap and pap may
+ *                             be added: they show the password to whoever
+ *                             sees the login
  *   mru = 1500                68..1500
  *   echo_interval = 30        seconds between LCP echo requests, 0 = off,
  *                             at most 3600; any frame from the caller
@@ -295,7 +297,7 @@
  *
  *   [radius]
  *   The PPP logins checked by a RADIUS server (RFC 2865; srv/radius.h)
- *   before the user list: PAP, CHAP-MD5, MS-CHAP v1 and v2, MPPE keys from
+ *   before the user list: PAP, SPAP, CHAP-MD5, MS-CHAP v1 and v2, MPPE keys from
  *   the server. The server is asked first; when it accepts, the caller is
  *   in. When it rejects, or does not answer within timeout x tries
  *   seconds, the users of [ppp] decide, so a user listed there can always
@@ -517,7 +519,7 @@ const char *cfg_opt_key(int i);
 
 enum { CFG_AUTH_NONE = 0, CFG_AUTH_LOGIN = 1 };
 /* [ppp] logins, bits: the login methods, in the order they are asked for */
-enum { CFG_LOGIN_MSCHAPV2 = 1, CFG_LOGIN_MSCHAPV1 = 2, CFG_LOGIN_CHAP = 4, CFG_LOGIN_PAP = 8 };
+enum { CFG_LOGIN_MSCHAPV2 = 1, CFG_LOGIN_MSCHAPV1 = 2, CFG_LOGIN_CHAP = 4, CFG_LOGIN_SPAP = 8, CFG_LOGIN_PAP = 16 };
 #define CFG_LOGINS_DEFAULT (CFG_LOGIN_MSCHAPV2 | CFG_LOGIN_MSCHAPV1 | CFG_LOGIN_CHAP)
 enum { CFG_MPPE_REQUEST = 0, CFG_MPPE_OFF, CFG_MPPE_REQUIRED };     /* [ppp] mppe */
 enum { CFG_MPPE_128 = 1, CFG_MPPE_56 = 2, CFG_MPPE_40 = 4 };        /* [ppp] mppe_bits, bits */

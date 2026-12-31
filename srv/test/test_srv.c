@@ -1383,6 +1383,9 @@ static void test_ppp_switches(void)
     c.mppe = CFG_MPPE_REQUEST; c.logins = CFG_LOGIN_CHAP | CFG_LOGIN_PAP;
     p = ppp_of(&c);
     CHECK_EQ_I(S.status.ppp_encryption, 0);         /* these logins make no keys */
+    c.logins = CFG_LOGIN_CHAP | CFG_LOGIN_SPAP;
+    CHECK_EQ_I((int)ppp_of(&c)->auth, (int)(PPP_AUTH_CHAP | PPP_AUTH_SPAP));
+    CHECK_EQ_I(S.status.ppp_encryption, 0);
 
     /* a console keeps its own: one login method, no encryption demanded, its name servers */
     c.service = CFG_SERVICE_DREAMCAST; c.logins = CFG_LOGINS_DEFAULT | CFG_LOGIN_PAP; c.mppe = CFG_MPPE_REQUIRED;

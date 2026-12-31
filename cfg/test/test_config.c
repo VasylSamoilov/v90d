@@ -794,7 +794,7 @@ static void worst(cfg_t *c)
     c->ppp_peer = IP(192, 168, 100, 102);
     c->dns[0] = IP(208, 167, 222, 222);
     c->dns[1] = IP(208, 167, 220, 220);
-    c->auth = CFG_AUTH_LOGIN; c->logins = CFG_LOGINS_DEFAULT | CFG_LOGIN_PAP; c->multilink = 1;
+    c->auth = CFG_AUTH_LOGIN; c->logins = CFG_LOGINS_DEFAULT | CFG_LOGIN_SPAP | CFG_LOGIN_PAP; c->multilink = 1;
     c->status_port = 65535;
     c->log_level = CFG_LOG_DEBUG;
     c->n_users = CFG_MAX_USERS;
@@ -1960,12 +1960,13 @@ static void test_ppp_keys(void)
         { "[ppp]\nuser = a b\nauth = pap\n", CFG_AUTH_LOGIN, CFG_LOGINS_DEFAULT | CFG_LOGIN_PAP, 3 },
         { "[ppp]\nlogins = chap\nauth = pap\nuser = a b\n", CFG_AUTH_LOGIN, CFG_LOGIN_CHAP, 3 },
         { "[ppp]\nauth = pap\nlogins = chap\nuser = a b\n", CFG_AUTH_LOGIN, CFG_LOGIN_CHAP, 3 },
+        { "[ppp]\nauth = login\nlogins = pap, spap\nuser = a b\n", CFG_AUTH_LOGIN, CFG_LOGIN_SPAP | CFG_LOGIN_PAP, 3 },
         { "[ppp]\nauth = chap\ncompression = off\nencryption = on\nencryption2 = off\nuser = a b\n", CFG_AUTH_LOGIN, CFG_LOGINS_DEFAULT, 0 },
         { "[ppp]\nmppc = on\ncompression = off\n", CFG_AUTH_NONE, CFG_LOGINS_DEFAULT, 2 },
         { "[ppp]\ncompression = on\ndeflate = off\n", CFG_AUTH_NONE, CFG_LOGINS_DEFAULT, 2 },
     };
     static const struct { const char *text; int line; const char *what; } bad[] = {
-        { "[ppp]\nauth = login\nlogins = chap, eap\nuser = a b\n", 3, "[ppp] logins: 'eap' is not one of: mschapv2, mschapv1, chap, pap" },
+        { "[ppp]\nauth = login\nlogins = chap, eap\nuser = a b\n", 3, "[ppp] logins: 'eap' is not one of: mschapv2, mschapv1, chap, spap, pap" },
         { "[ppp]\nlogins = chap,\n", 2, "[ppp] logins: empty list item" },
         { "[ppp]\nlogins = chap chap\n", 2, "[ppp] logins: 'chap chap' is not one of" },
         { "[ppp]\nlogins = chap, chap\n", 2, "[ppp] logins: 'chap' is listed twice" },
