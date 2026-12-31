@@ -683,6 +683,20 @@ static void no_call(void)
     computer(0);
 }
 
+static int logs(const char *what)
+{
+    const char *p = logged; int n = 0;
+    while ((p = strstr(p, what)) != NULL) { n++; p++; }
+    return n;
+}
+static int open_on(uint16_t port)
+{
+    struct sockaddr_in sa; int fd = socket(AF_INET, SOCK_STREAM, 0), r;
+    memset(&sa, 0, sizeof sa); sa.sin_family = AF_INET; sa.sin_port = htons(port); sa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    r = connect(fd, (struct sockaddr *)&sa, sizeof sa) == 0;
+    close(fd); run_ms(50);
+    return r;
+}
 static unsigned long spare_kib = 10000;
 static unsigned long spare(void) { return spare_kib; }
 /* the memory comes with the port's setting, and goes with it; without it class 2.0 is refused */
@@ -706,6 +720,56 @@ static void reserved(cfg_t c)
         CHECK(cmd("AT+FCLASS=2.0", "OK", 100)); CHECK_EQ_I(maps, had + 1);
         computer(0);
     }
+}
+
+/* A port that is switched on during a call: sersvc_waits() stands for every
+ * look at the memory while a line is in use, sersvc_reserve() for the first
+ * one with all lines on hook. */
+static void waiting(cfg_t c)
+{
+    static const char says[] = "port 1 as a serial port: TCP port ";
+    char want[100];
+    printf("  switched on during a call\n");
+    c.serial_port = c.port2.serial_port = 0; sersvc_apply(&c); sersvc_reserve(spare); run_ms(50);
+    c.port2.serial_port = tcp_port + 1; sersvc_apply(&c); sersvc_reserve(spare); run_ms(50);
+    CHECK(P[1].tcp.fd >= 0 && !P[0].mem);
+    logged[0] = 0;
+    c.serial_port = tcp_port; sersvc_apply(&c); sersvc_waits(); run_ms(50); sersvc_waits(); sersvc_apply(&c); sersvc_waits();
+    snprintf(want, sizeof want, "%s%u starts when the lines are free", says, tcp_port);
+    CHECK_EQ_I(logs(want), 1);
+    CHECK_EQ_I(S[0].status.serial.state, ST_SER_WAITING); CHECK_EQ_I(S[0].status.serial.tcp_port, tcp_port);
+    CHECK(!open_on(tcp_port) && !P[0].mem);
+    CHECK_EQ_I(S[1].status.serial.state, ST_SER_LISTENING); CHECK(open_on((uint16_t)(tcp_port + 1)));
+    /* another number while it waits, then off, then on again */
+    c.serial_port = tcp_port + 2; sersvc_apply(&c); sersvc_waits(); run_ms(50);
+    CHECK_EQ_I(S[0].status.serial.tcp_port, tcp_port + 2); CHECK_EQ_I(logs("starts when the lines are free"), 2);
+    c.serial_port = 0; sersvc_apply(&c); sersvc_waits(); run_ms(50);
+    CHECK_EQ_I(S[0].status.serial.state, ST_SER_OFF);
+    sersvc_reserve(spare); run_ms(50);
+    CHECK(!P[0].mem && P[0].tcp.fd < 0); CHECK_EQ_I(S[0].status.serial.state, ST_SER_OFF);
+    c.serial_port = tcp_port; sersvc_apply(&c); sersvc_waits(); CHECK(P[0].tcp.fd < 0);
+    /* the lines are free */
+    sersvc_reserve(spare); run_ms(50);
+    CHECK_EQ_I(S[0].status.serial.state, ST_SER_LISTENING); CHECK(P[0].mem != NULL);
+    computer(1); CHECK(cmd("ATE0", "ATE0|OK", 100)); CHECK(cmd("AT+FCLASS=2.0", "OK", 100)); computer(0);
+    /* a port that is on: another number and off work at once, and it has its memory still */
+    c.serial_port = tcp_port + 2; sersvc_apply(&c); run_ms(50);
+    CHECK_EQ_I(S[0].status.serial.state, ST_SER_LISTENING); CHECK(open_on((uint16_t)(tcp_port + 2)) && !open_on(tcp_port));
+    c.serial_port = 0; sersvc_apply(&c); run_ms(50);
+    CHECK_EQ_I(S[0].status.serial.state, ST_SER_OFF); CHECK(!open_on((uint16_t)(tcp_port + 2)));
+    c.serial_port = tcp_port; sersvc_apply(&c); run_ms(50);
+    CHECK_EQ_I(S[0].status.serial.state, ST_SER_LISTENING);
+    computer(1); CHECK(cmd("ATE0", "ATE0|OK", 100)); CHECK(cmd("AT+FCLASS=2.0", "OK", 100)); computer(0);
+    /* too little memory: it does not wait for that; off and on again, the memory is asked for anew */
+    c.serial_port = 0; sersvc_apply(&c); sersvc_reserve(spare); CHECK(!P[0].mem);
+    spare_kib = 500; logged[0] = 0;
+    c.serial_port = tcp_port; sersvc_apply(&c); sersvc_waits(); CHECK(P[0].tcp.fd < 0); sersvc_reserve(spare); run_ms(50);
+    CHECK_EQ_I(S[0].status.serial.state, ST_SER_LISTENING); CHECK_EQ_I(logs("not enough free memory"), 1);
+    computer(1); CHECK(cmd("ATE0", "ATE0|OK", 100)); CHECK(cmd("AT+FCLASS=2.0", "ERROR", 100)); computer(0);
+    spare_kib = 10000;
+    c.serial_port = 0; sersvc_apply(&c); c.serial_port = tcp_port; sersvc_apply(&c); CHECK(P[0].tcp.fd < 0);
+    sersvc_reserve(spare); run_ms(50);
+    CHECK_EQ_I(S[0].status.serial.state, ST_SER_LISTENING); CHECK(P[0].mem != NULL);
 }
 
 int main(void)
@@ -741,6 +805,7 @@ int main(void)
     refused(); slow(); overrun(); ends(); adaptive(); limits(); by_itself(); no_call();
     CHECK_EQ_I(maps, 2);
     reserved(c);
+    waiting(c);
     sersvc_stop();
     T_REPORT("class2");
 }

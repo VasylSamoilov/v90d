@@ -1223,25 +1223,22 @@ static void tun_wait(wake_t *w)
 
 static void ra_poll(uint32_t now) { ra6_poll(now); ra6_log(); }
 
-/* The memory of the serial ports' fax calls, about 90 KB each, is taken at any
- * time. That of the received faxes and of the recorder is megabytes, so it is
- * taken with every line free: the faxes' first, a full-call recording takes
- * the rest of the half they share. */
+/* the memory of the faxes and of the recorder, with every line free: the
+ * faxes' first, a full-call recording takes the rest of the half they share */
 static void memory_poll(uint32_t now)
 {
     (void)now;
-    if (fw_job.pid <= 0 && !fw_restarting) sersvc_reserve(mem_available);
-    if (all_onhook()) {
-        if (fw_job.pid <= 0 && !fw_restarting) { rec_fit(); faxsvc_apply(&live, mem_available); }
+    if (!all_onhook()) sersvc_waits();
+    else {
+        if (fw_job.pid <= 0 && !fw_restarting) { sersvc_reserve(mem_available); rec_fit(); faxsvc_apply(&live, mem_available); }
         rec_apply();
     }
     status_diag(rec_ports, diagsvc_result());
 }
 static void memory_wait(wake_t *w)
 {
-    if (fw_job.pid > 0 || fw_restarting) return;
+    if (!all_onhook() || fw_job.pid > 0 || fw_restarting) return;
     sersvc_reserve_wait(w);
-    if (!all_onhook()) return;
     faxsvc_apply_wait(w);
     if (rec_retry) wake_at(w, rec_retry_ms);
 }

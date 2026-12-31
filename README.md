@@ -572,8 +572,10 @@ calling tone and V.8 menu, and says `+FCO` for a fax or `+FDM` and `CONNECT`
 for a data call. `AT+FDR` gets each page, coded in MH or MR as the sender sent
 it, up to 14400 bit/s. Such a fax goes to the computer only: no copy is on the
 Fax page, and no fax number is needed. The class is 0 again after each call.
-The memory for it, about 100 KB for each such port, is set aside when the
-port's setting is turned on; if there was none, `AT+FCLASS=2.0` is an error.
+The memory for it, about 90 KB for each such port, is set aside when the port
+is turned on; if there was none, `AT+FCLASS=2.0` is an error. A port that is
+turned on during a call therefore starts when the lines are free; the Status
+page says so.
 The program has some nine seconds after a page to ask for the next one, or the
 sender gives up. If it takes a page too slowly, 16 KB are held for it; what
 comes after that is lost, and the page is reported as bad. Not there: sending,

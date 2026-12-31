@@ -191,7 +191,7 @@ static const char *const ser_modes[] = { "Commands", "Answering", "Online", "Onl
 
 static void serial_json(sbuf_t *b, const st_serial_t *p)
 {
-    static const char *const st[] = { "off", "closed", "listening", "connected" };
+    static const char *const st[] = { "off", "closed", "listening", "connected", "waiting" };
     int i, on = p->state == ST_SER_CONNECTED;
     j_key(b, "serial"); sb_putc(b, '{');
     j_str(b, "state", name_of(st, COUNT(st), (long)p->state), ",");
@@ -1404,9 +1404,11 @@ static void serial_section(sbuf_t *b, const status_t *s, int sel)
     if (p->state == ST_SER_OFF) return;
     sb_puts(b, sel ? "<section><h2>Line 2 &middot; Serial port<a href=/line2#serial>Settings</a></h2><table>\n" : "<section><h2>Line 1 &middot; Serial port<a href=/line#serial>Settings</a></h2><table>\n");
     h_open(b, "State");
-    if (p->state != ST_SER_CLOSED) sb_puts(b, "<i class=led></i>");
-    sb_puts(b, on ? "Connected on TCP port " : p->state == ST_SER_CLOSED ? "Cannot open TCP port " : "Waiting on TCP port ");
-    sb_u64(b, (uint64_t)p->tcp_port); h_close(b);
+    if (p->state == ST_SER_LISTENING || on) sb_puts(b, "<i class=led></i>");
+    sb_puts(b, on ? "Connected on TCP port " : p->state == ST_SER_CLOSED ? "Cannot open TCP port " : p->state == ST_SER_WAITING ? "TCP port " : "Waiting on TCP port ");
+    sb_u64(b, (uint64_t)p->tcp_port);
+    if (p->state == ST_SER_WAITING) sb_puts(b, " starts when the lines are free");
+    h_close(b);
     h_open(b, "Connected from");
     if (on) { sb_ip(b, p->host); sb_puts(b, ", for "); put_hms(b, p->since_s, 1); } else sb_puts(b, "Nobody");
     h_close(b);

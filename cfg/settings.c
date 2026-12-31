@@ -738,7 +738,7 @@ int settings_render_page_add(const cfg_t *c, int page, int saved, int add, const
 static void serial_form(sbuf_t *b, const cfg_t *c)
 {
     sb_puts(b, "<section data-pane=serial><h2>Serial port (RFC 2217)</h2><table>");
-    in_int(b, "TCP port", F_SERIAL, c->serial_port, "0 = off");
+    in_int(b, "TCP port", F_SERIAL, c->serial_port, "0 = off; turned on during a call, it starts when the lines are free");
     row_open(b, "Allowed IPs");
     in_open(b, "text", fields[F_SERALLOW].name, -1, 40, CFG_NETS_TEXT);
     sb_puts(b, " value=\""); cfg_put_nets(b, c->serial_allow); sb_puts(b, "\">");

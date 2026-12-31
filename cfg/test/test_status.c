@@ -264,6 +264,12 @@ static void test_serial(void)
     s.serial.state = ST_SER_CLOSED;
     CHECK(status_render_html(&s, html, sizeof html) > 0);
     CHECK(has(html, "Cannot open TCP port 2217"));
+    s.serial.state = ST_SER_WAITING;
+    CHECK(status_render_html(&s, html, sizeof html) > 0);
+    CHECK_EQ_I(rows(html), n);
+    CHECK(has(html, "TCP port 2217 starts when the lines are free") && !has(html, "Waiting on TCP port"));
+    CHECK(status_render_json(&s, json, sizeof json) > 0 && json_ok(json));
+    CHECK(has(json, "\"serial\":{\"state\":\"waiting\",\"tcp_port\":2217,"));
 }
 
 static void a_time(sbuf_t *b) { sb_puts(b, "Not set<br>x"); }

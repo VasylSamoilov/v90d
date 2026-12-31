@@ -1910,7 +1910,7 @@ static void test_serial_port(void)
     cfg_t c, out;
     cfg_default(&c);
     CHECK(settings_render_page(&c, SETTINGS_LINE, 0, NULL, html, sizeof html) > 0);
-    CHECK(has(html, "name=\"serial_port\""));
+    CHECK(has(html, "name=\"serial_port\"") && has(html, "0 = off; turned on during a call, it starts when the lines are free"));
     CHECK_EQ_I(apply(&c, "serial_port=2301", &out), SETTINGS_OK);
     CHECK_EQ_I(out.serial_port, 2301); CHECK_EQ_I(out.port2.serial_port, 0);
     CHECK_EQ_I(apply(&out, "port=2&serial_port=2302", &c), SETTINGS_OK);

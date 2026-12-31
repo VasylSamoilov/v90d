@@ -26,6 +26,8 @@ static struct {
     faxcall_t *fax;                     /* it, from +FCLASS=2.0 to the end of the call */
     int        retry;                   /* there was no memory: asked for again at retry_ms */
     uint32_t   retry_ms;
+    int        waits;                   /* the TCP port to open when all lines are on hook, or 0 */
+    int        told;                    /* the log says so */
 } P[PORTS];
 static const char *const NAME[PORTS] = { "port 1 as a serial port", "port 2 as a serial port" };
 
@@ -65,22 +67,43 @@ static void *memory(void *ctx, int take)
     return NULL;
 }
 
+static void set_port(int k, int port)
+{
+    P[k].waits = P[k].told = 0;
+    P[k].ask = 1;
+    comport_allow(&P[k].tcp, P[k].allow, NAME[k]);
+    if (comport_set(&P[k].tcp, port, NAME[k])) comhost_drop(&P[k].h, "the settings changed");
+}
+
 void sersvc_reserve(unsigned long (*available)(void))
 {
     size_t n = class2_memory();
     int k;
     for (k = 0; k < n_ports; k++) {
         void *p = MAP_FAILED;
-        if (!P[k].tcp.port) {
+        if (!P[k].tcp.port && !P[k].waits) {
             if (P[k].mem && !P[k].fax) { (void)munmap(P[k].mem, n); P[k].mem = NULL; }
             P[k].retry = 0;
             continue;
         }
         if (P[k].mem || (P[k].retry && (int32_t)(loop_ms - P[k].retry_ms) < 0)) continue;
         if (available() >= SPARE_KIB) p = mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_POPULATE, -1, 0);
-        if (p != MAP_FAILED) { P[k].mem = p; continue; }
-        P[k].retry = 1; P[k].retry_ms = loop_ms + RETRY_MS;
-        logf_(CFG_LOG_WARN, "%s: not enough free memory, AT+FCLASS=2.0 is an error", NAME[k]);
+        if (p != MAP_FAILED) P[k].mem = p;
+        else {
+            P[k].retry = 1; P[k].retry_ms = loop_ms + RETRY_MS;
+            logf_(CFG_LOG_WARN, "%s: not enough free memory, AT+FCLASS=2.0 is an error", NAME[k]);
+        }
+        if (P[k].waits) set_port(k, P[k].waits);
+    }
+}
+
+void sersvc_waits(void)
+{
+    int k;
+    for (k = 0; k < n_ports; k++) {
+        if (!P[k].waits || P[k].told) continue;
+        P[k].told = 1;
+        logf_(CFG_LOG_INFO, "%s: TCP port %d starts when the lines are free", NAME[k], P[k].waits);
     }
 }
 
@@ -103,10 +126,12 @@ void sersvc_apply(const cfg_t *c)
 {
     int k;
     for (k = 0; k < n_ports; k++) {
+        int port = k ? c->port2.serial_port : c->serial_port;
         P[k].ask = 1;
         memcpy(P[k].allow, k ? c->port2.serial_allow : c->serial_allow, sizeof P[k].allow);
-        comport_allow(&P[k].tcp, P[k].allow, NAME[k]);
-        if (comport_set(&P[k].tcp, k ? c->port2.serial_port : c->serial_port, NAME[k])) comhost_drop(&P[k].h, "the settings changed");
+        if (!port) P[k].retry = 0;
+        if (!port || P[k].tcp.port || P[k].mem) set_port(k, port);
+        else if (port != P[k].waits) { P[k].waits = port; P[k].told = 0; }
     }
 }
 
@@ -127,8 +152,8 @@ static void show(int k)
     static const uint8_t mode[] = { 0, 0, 0, 1, 2, 3, 4, 5 };   /* DIALOUT_* to st_serial_t.mode */
     st_serial_t *s = &S[k].status.serial;
     const comhost_t *h = &P[k].h;
-    s->state = !P[k].tcp.port ? ST_SER_OFF : h->fd >= 0 ? ST_SER_CONNECTED : P[k].tcp.fd >= 0 ? ST_SER_LISTENING : ST_SER_CLOSED;
-    s->tcp_port = P[k].tcp.port; s->host = h->peer;
+    s->state = P[k].waits ? ST_SER_WAITING : !P[k].tcp.port ? ST_SER_OFF : h->fd >= 0 ? ST_SER_CONNECTED : P[k].tcp.fd >= 0 ? ST_SER_LISTENING : ST_SER_CLOSED;
+    s->tcp_port = P[k].waits ? P[k].waits : P[k].tcp.port; s->host = h->peer;
     memcpy(s->allow, P[k].allow, sizeof s->allow);
     s->since_s = S[k].status.uptime_s - P[k].from_s;
     s->baud = h->t.baud; s->data_bits = h->t.datasize; s->parity = h->t.parity; s->stop = h->t.stopsize;

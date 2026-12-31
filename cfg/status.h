@@ -368,7 +368,8 @@ enum { ST_LOGIN_NONE = 0, ST_LOGIN_LOCAL_OK, ST_LOGIN_LOCAL_BAD, ST_LOGIN_RADIUS
 const char *status_login_text(int login);
 
 /* the port as a modem on a serial port ([line] serial_port; srv/sersvc.h) */
-enum { ST_SER_OFF = 0, ST_SER_CLOSED, ST_SER_LISTENING, ST_SER_CONNECTED };  /* CLOSED: the port could not be opened */
+enum { ST_SER_OFF = 0, ST_SER_CLOSED, ST_SER_LISTENING, ST_SER_CONNECTED,
+       ST_SER_WAITING };    /* CLOSED: the port could not be opened; WAITING: it opens when all lines are on hook */
 typedef struct {
     int       state;            /* ST_SER_* */
     int       tcp_port;

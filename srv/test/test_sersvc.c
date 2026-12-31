@@ -255,6 +255,8 @@ static void host_on(void)
 static void host_off(void) { close(host); host = -1; run_ms(50); }
 static int link_kind(void) { uint32_t a; int on; return srv_link(&S[0], &a, &on); }
 
+static unsigned long no_memory(void) { return 0; }
+
 static void test_commands(void)
 {
     char b[64]; int two; ssize_t n;
@@ -738,7 +740,7 @@ static void test_numbers(void)
     srv_set_svc_lookup(&S[0], known);
     for (mode = 0; mode < 3; mode++) {      /* off; on; on with a computer */
         c.serial_port = mode ? tcp_port : 0;
-        srv_reconfigure(&S[0], &c); sersvc_apply(&c);
+        srv_reconfigure(&S[0], &c); sersvc_apply(&c); sersvc_reserve(no_memory);
         if (mode == 2) host_on();
         for (i = 0; i < (int)(sizeof t / sizeof *t); i++) {
             int want = mode ? t[i].on : t[i].off, is;
@@ -809,7 +811,7 @@ static void test_numbers(void)
     c.service = CFG_SERVICE_SATURN; srv_reconfigure(&S[0], &c);
     CHECK_EQ_I(call_to("5550100"), LISTED_RINGS); hang_up();
     srv_set_svc_lookup(&S[0], NULL);
-    srv_reconfigure(&S[0], &was); sersvc_apply(&was);
+    srv_reconfigure(&S[0], &was); sersvc_apply(&was); sersvc_reserve(no_memory);
 }
 
 /* how dialling ends (tel_cfg.more) */
@@ -869,6 +871,7 @@ int main(void)
     sersvc_poll(0);                         /* off: nothing listens */
     CHECK(P[0].tcp.fd < 0 && P[1].tcp.fd < 0);
     sersvc_apply(&c);
+    sersvc_reserve(no_memory);              /* the ports work without it */
     CHECK(P[0].tcp.fd >= 0 && P[1].tcp.fd >= 0);
     test_commands();
     test_allowed();
@@ -886,7 +889,7 @@ int main(void)
     test_other_numbers();
     test_numbers();
     test_dialling();
-    sersvc_apply(&c);
+    sersvc_apply(&c); sersvc_reserve(no_memory);
     /* turned off: the connection closed, the listener too */
     host_on();
     c.serial_port = 0;
