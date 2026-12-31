@@ -88,6 +88,15 @@ static int http(const char *req, const char *text)
     return strstr(page, text) != NULL;
 }
 static int lines_say(const char *text) { return http("GET / HTTP/1.0\r\nHost: 127.0.0.1:8080\r\n\r\n", text); }
+/* The page says text within ms: the time, -1 = it did not. The daemon reads the
+ * state of a call's PPP once a second of line time, so the page can have it up
+ * to a second later. The requests themselves take line time too. */
+static int says_within(const char *text, int ms)
+{
+    int t;
+    for (t = 0; t <= ms && !dead; t += 50) { if (lines_say(text)) return t; go_ms(50); }
+    return -1;
+}
 static int cancel(int call)
 {
     char body[40], req[400];
@@ -177,7 +186,7 @@ int main(int argc, char **argv)
     ppp_hdlc_rx_init(&L[1].rx, PPP_HDLC_BUF); modem(&P[1], V90M_ROLE_ANSWER, V90M_MOD_V34); P[1].off = 1;
     for (i = 0; i < 6000 && !L[1].ip && !dead; i++) go();
     CHECK_EQ_I(L[1].login, 2); CHECK_EQ_I(L[1].ip, PEER2); CHECK_EQ_I(L[1].ended, 0);
-    go_ms(1000); CHECK(lines_say("Connected, called back alice"));
+    CHECK(says_within("Connected, called back alice", 5000) >= 0);
     P[1].off = 0; go_ms(1500); rung[1] = 0;
     CHECK(!lines_say("Connected, called back alice")); CHECK_EQ_I(rings(6000), -1);
 
