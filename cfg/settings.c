@@ -928,7 +928,7 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
             help = "<p><b>Receiving</b><br>Dial the <a href=/services#fax>fax number</a> from a fax machine on either line. Black and white, V.27ter, V.29 and V.17 up to 14400 bit/s, with or without error correction.</p>"
                    "<p><b>Storage</b><br>Faxes are kept in memory only: a restart or a firmware update loses them. A fax you downloaded makes room for new ones, the oldest first. One you did not is never dropped for room: when none is left, callers hear busy tone. Set a time to keep faxes to have old ones deleted.</p>"; break;
         case SETTINGS_CALLING:
-            help = "<p><b>Dial</b><br>Number: the number of line 1 or line 2, set below. From: the number shown to the called side. When a modem answers, the server is the calling modem, at V.34 at most, and serves it like a caller.</p>"
+            help = "<p><b>Dial</b><br>Number: the number of line 1 or line 2, set below. From: the number shown to the called side. When a modem answers, the server is the calling modem (V.90 and V.92 too, if on) and serves it like a caller.</p>"
                    "<p><b>Line to line</b><br>Give a line a number and the other line can dial it. The two are joined; nothing leaves the server.</p>"
                    "<p><b>Caller ID</b><br>A call from a line shows that line's number, a call of the server itself the server's number and name.</p><a href=/calls>View call log</a>"; break;
         case SETTINGS_NETWORK: help = "<p><b>Ethernet</b><br>Use DHCP for automatic addressing. A new address can change how you reach this page.</p>"; break;

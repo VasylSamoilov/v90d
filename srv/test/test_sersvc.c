@@ -121,15 +121,17 @@ static void host_read(int fd)
 static struct { int port; v90m_t *m; v90m_async_t *a; int16_t hear, say; } A = { -1, NULL, NULL, 0, 0 };
 static int  a_get(void *u) { return v90m_async_getbit(u); }
 static void a_put(void *u, int b) { v90m_async_putbit(u, b); }
+static int a_v90;                       /* the modem that answers: V.90, as the analogue modem */
 static void answers(int port)
 {
     v90m_cfg c; int err;
     A.a = v90m_async_create(&err);
     v90m_cfg_default(&c);
-    c.role = V90M_ROLE_ANSWER; c.modulations = V90M_MOD_V32BIS | V90M_MOD_V22;
+    c.role = V90M_ROLE_ANSWER; c.modulations = a_v90 ? V90M_MOD_V90 | V90M_MOD_V34 | V90M_MOD_V22 : V90M_MOD_V32BIS | V90M_MOD_V22;
     c.getbit = a_get; c.putbit = a_put; c.user = A.a;
     A.m = v90m_create(&c, &err);
     CHECK(A.m && A.a);
+    if (a_v90) CHECK_EQ_I(v90m_set_v90_sides(A.m, V90M_V90_ANALOG), V90M_OK);
     A.hear = A.say = 0; A.port = port;
 }
 static void a_hangs_up(void)
@@ -895,6 +897,15 @@ static void call_out(int k, const char *cmd)
     CHECK_EQ_I(S[k].link, SRV_LINK_HOST); CHECK_EQ_I(s->mode, 5);
     CHECK(see("CONNECT ", 45000));
     printf("    the computer saw: %s", strstr(got, "CONNECT ") ? strstr(got, "CONNECT ") : "-\n");
+    if (a_v90) {        /* CONNECT has our receive rate, +MRR the transmit rate first; the modem A has no V.42 */
+        char want[48];
+        CHECK_EQ_I(S[k].dce.line.now.modulation, V90M_CONN_V90);
+        CHECK(S[k].dce.line.now.bitrate > 33600); CHECK(S[k].dce.line.now.rx_bitrate <= 33600);
+        snprintf(want, sizeof want, "+MRR: %d,%d\r", S[k].dce.line.now.bitrate, S[k].dce.line.now.rx_bitrate);
+        CHECK(strstr(got, want) != NULL);
+        snprintf(want, sizeof want, "CONNECT %d/V90\r", S[k].dce.line.now.rx_bitrate);
+        CHECK(strstr(got, want) != NULL);
+    }
     run_ms(20); CHECK_EQ_I(s->mode, 2);
     run_ms(1000); clear();
     CHECK_EQ_I(send(host, "to the modem", 12, 0), 12);
@@ -903,7 +914,8 @@ static void call_out(int k, const char *cmd)
     for (i = 0; i < 300 && n < 12; i++) { run_ms(10); n += (int)v90m_async_read(A.a, (uint8_t *)b + n, sizeof b - 1 - (size_t)n); }
     b[n] = 0; CHECK(strstr(b, "to the modem") != NULL);
     clear(); a_hangs_up(); run_ms(1000);
-    CHECK(strstr(got, "NO CARRIER") != NULL);
+    /* before it comes what a line with no modem decodes to, zeros too */
+    CHECK(got_n >= 14 && !memcmp(got + got_n - 14, "\r\nNO CARRIER\r\n", 14));
     h = status_call(&S[k].status, 0);
     CHECK(h && h->outgoing && h->tel_result == ST_TEL_ANSWERED);
     CHECK_EQ_I(P[0].on, 0); CHECK_EQ_I(P[0].call, 0);
@@ -929,6 +941,9 @@ static void test_calls_out(void)
     /* the other port's own computer has nothing of that call */
     CHECK_EQ_I(s2->state, ST_SER_CONNECTED); CHECK_EQ_I(s2->mode, 0); CHECK_EQ_I(s2->from_host, 0); CHECK_EQ_I(s2->to_host, 0);
     call_out(0, "ATD5550101\r");
+    type("AT+MS=V92;+MR=1\r"); CHECK(see("OK", 100));
+    a_v90 = 1; call_out(1, "ATD5550102\r"); a_v90 = 0;
+    type("AT+MS=V32B;+MR=0\r"); CHECK(see("OK", 100));
 
     printf("  no answer, busy, a key, S7, the computer goes:\n");
     type("ATD5550102\r"); CHECK(see("NO ANSWER", 20000));

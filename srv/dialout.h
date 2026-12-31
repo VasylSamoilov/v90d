@@ -29,9 +29,8 @@
  * &D2 (the default) the host dropping DTR hangs up; &D0 ignores it.
  *
  * The calling modem offers what the owner's base configuration allows
- * (dce_cfg_t.modulations; dce's calling role is V.34, V.32bis, V.22bis,
- * V.22 and V.21 so far). The line is analogue at our end: an answering
- * call (ATA) cannot be V.90.
+ * (dce_cfg_t.modulations; V.90 and V.92 as the analogue modem). The line is
+ * analogue at our end: an answering call (ATA) cannot be V.90.
  *
  * A phone port with a computer on it (sersvc.h) has the same commands. D
  * there rings the phone port with that number, and is an error when the box

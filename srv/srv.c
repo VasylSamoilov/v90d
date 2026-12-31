@@ -1361,10 +1361,11 @@ static void call_modem_options(srv_t *s, dce_cfg_t *d, int bbs, int acts, int we
     d->max_tx_code = s->max_tx_code ? s->max_tx_code : -1 - 2 * c->v90_level;
     d->max_down = c->max_down; d->max_up = c->max_up;
     if (s->originate) {
-        /* what the calling side can do so far */
-        d->originate = 1;
-        d->modulations &= V90M_MOD_V34 | V90M_MOD_VFC | V90M_MOD_V32BIS | V90M_MOD_V32TERBO | V90M_MOD_V22 | V90M_MOD_V21
-                         | V90M_MOD_HST;
+        /* what the calling side can do so far. A phone port is digital up
+         * to its codec: V.90 and V.92 as the digital modem */
+        d->originate = d->v90_digital = 1;
+        d->modulations &= V90M_MOD_V92 | V90M_MOD_V90 | V90M_MOD_V34 | V90M_MOD_VFC | V90M_MOD_V32BIS | V90M_MOD_V32TERBO
+                         | V90M_MOD_V22 | V90M_MOD_V21 | V90M_MOD_HST;
     }
     if (webtv_tf) d->modulations &= ~(V90M_MOD_V90 | V90M_MOD_V92);      /* (x2 and K56flex: not offered above) */
     /* a WebTV box's modem asks V.34 for more than its own line probe

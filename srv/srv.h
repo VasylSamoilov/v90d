@@ -245,8 +245,8 @@ void    srv_set_fax(srv_t *s, faxcall_t *f);
  * call over (from its end until another call begins one) */
 int     srv_recording_done(const srv_t *s);
 /* Bench: the box calls. A modem on the port that goes off hook (it was told
- * ATA) is called at once by the library's calling modem (V.34, V.32bis,
- * V.22bis, V.22, V.21 so far), with V.42 as the originator. Takes effect with the next
+ * ATA) is called at once by the library's calling modem (V.92, V.90, V.34,
+ * V.32bis, V.22bis, V.22, V.21 so far), with V.42 as the originator. Takes effect with the next
  * call; the port takes no calls in this mode. */
 void    srv_set_originate(srv_t *s, int on);
 /* Share a heavy-call arbiter across the ports: *slot counts the calls that
