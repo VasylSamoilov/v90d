@@ -48,7 +48,7 @@ static struct {
     uint8_t out[8192]; size_t n;    /* what waits for the modem */
     int disc_seen;                  /* the server's last LCP request had option 23 */
 } L[2];
-static struct { const char *user; uint8_t disc; int multilink; unsigned mru, mrru; int bap; } K;
+static struct { const char *user; uint8_t disc; int multilink; unsigned mru, mrru; int bap, pap; } K;      /* pap: it takes no other login */
 /* bandwidth allocation, with K.bap: BACP is open; the last BAP packet that came
  * and how many; the server's Call-Status-Indications are answered */
 static struct { int open, n, status; uint8_t p[60]; } B;
@@ -116,6 +116,11 @@ static void frame(int i)
         if (d[0] == PPP_BAP_CALL_STATUS) { B.status = d[6]; put_cp(i, proto, PPP_BAP_CALL_STATUS + 1, d[1], none, 1); }
     } else if (proto == PPP_PROTO_LCP && d[0] == PPP_CONF_REQ) {
         size_t at = 4;
+        if (K.pap) {
+            while (at + 4 <= n && d[at] != 3 && d[at + 1] >= 2) at += d[at + 1];
+            if (at + 4 <= n && d[at + 2] != 0xc0) { put_cp(i, proto, PPP_CONF_NAK, d[1], (const uint8_t *)"\x03\x04\xc0\x23", 4); return; }
+            at = 4;
+        }
         put_cp(i, proto, PPP_CONF_ACK, d[1], d + 4, n - 4);
         while (at + 2 <= n && d[at] != 23 && d[at + 1] >= 2) at += d[at + 1];
         L[i].disc_seen = at + 4 <= n;
@@ -192,7 +197,7 @@ static void client_reset(void)
     for (i = 0; i < 2; i++) if (P[i].m) { v90m_destroy(P[i].m); v90m_async_destroy(P[i].a); }
     memset(P, 0, sizeof P); memset(L, 0, sizeof L); memset(keep, 0, sizeof keep);
     c_next = c_seq = 0;
-    K.user = "alice"; K.disc = 1; K.multilink = 1; K.mru = 0; K.mrru = 1500; K.bap = 0; memset(&B, 0, sizeof B);
+    K.user = "alice"; K.disc = 1; K.multilink = 1; K.mru = 0; K.mrru = 1500; K.bap = K.pap = 0; memset(&B, 0, sizeof B);
 }
 /* the modem on line p, a new one */
 static void client_modem(int p, int role, unsigned mods)

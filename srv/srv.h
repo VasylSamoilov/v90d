@@ -170,7 +170,7 @@ typedef struct srv {
     void      *login_ctx;
     void     (*mtu_fn)(void *ctx);          /* srv_set_mtu_fn */
     void      *mtu_ctx;
-    uint8_t    pkt[1500];
+    uint8_t    pkt[PPP_MAX_MRRU];
     /* octets cleared or initialised in the last srv_tick: the call object,
      * the start-up picture (the tests' measure of a sample's work) */
     size_t     work;
@@ -446,7 +446,9 @@ void        srv_stop_mods(int modulation, int conn, const dce_stop_t *k, st_mod_
  * 40, so no server sends a segment the tunnel would turn away. */
 int     srv_tun_mtu(const cfg_t *c);
 /* The MTU for the call there is: srv_tun_mtu's, or less when the client's
- * MRU is smaller, less MPPE's 4 octets in the same way. srv_tun_mtu's while
+ * MRU is smaller, less MPPE's 4 octets in the same way. With multilink these
+ * 4 fit on top of the port's MRU when the client's MRRU has room for them.
+ * The TCP MSS of the call is held to it less 40. srv_tun_mtu's while
  * no call is that far. fn is called when it may have changed: LCP has agreed
  * the MRU or is negotiated again, or the call has ended. */
 int     srv_call_mtu(const srv_t *s);

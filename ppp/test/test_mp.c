@@ -14,7 +14,7 @@
 #define E 0x40u
 
 static ppp_t S[2];
-/* inject: what CCP agrees. 1: MPPE, 2: MPPC inside MPPE, 3: Deflate */
+/* inject: what CCP agrees. 1: MPPE, 2: MPPC inside MPPE, 3: Deflate, 4: MPPC alone */
 static int up_[2], max_links, inject, took;
 static uint8_t key_s[16], key_r[16];
 
@@ -29,8 +29,9 @@ typedef struct {
     int      bap;               /* it sends option 23 */
 } peer_t;
 static peer_t peer = { 1500, 0, 0, { 3, 2, 0, 0, 0, 0, 1 }, 7, "alice", 0, 0 };
+static int naks_mrru;           /* it takes no more than 1500 as our MRRU */
 
-typedef struct { uint16_t proto; size_t n; uint8_t d[1600]; } frame_t;
+typedef struct { uint16_t proto; size_t n; uint8_t d[1700]; } frame_t;
 #define MAXF 24
 static frame_t out[MAXF];       /* what a link has sent, without its fragments */
 static int n_out;
@@ -42,9 +43,9 @@ static uint32_t c_seq;          /* the client's next number */
 
 /* fragments kept by number until their packet is whole */
 #define KEEP 4096
-static struct { uint8_t have, flags; uint16_t n; uint8_t d[1600]; } keep[KEEP];
+static struct { uint8_t have, flags; uint16_t n; uint8_t d[1700]; } keep[KEEP];
 static uint32_t c_next;
-static int c_bad, c_ip, c_ip_bad, c_last_id;
+static int c_bad, c_ip, c_ip_bad, c_last_id, c_most;     /* c_most: the longest IP packet */
 static far_t f_tx, f_rx;
 static int crypt;               /* inject, once CCP is up */
 static ppp_deflate_enc_t z_tx;
@@ -66,7 +67,7 @@ static size_t mkp(uint32_t k, uint8_t *p)
     p[4] = (uint8_t)(k >> 24); p[5] = (uint8_t)(k >> 16); p[6] = (uint8_t)(k >> 8); p[7] = (uint8_t)k;
     return n;
 }
-/* packet k with n octets instead, for as long as stamp is 1 */
+/* packet k with n octets instead, for as long as stamp is 1; 2: with octets that do not shrink */
 static int stamp;
 static size_t stamped(uint32_t k, uint8_t *p, size_t n)
 {
@@ -77,8 +78,14 @@ static size_t stamped(uint32_t k, uint8_t *p, size_t n)
 }
 static int right(const uint8_t *p, size_t n, int *id)
 {
-    static uint8_t want[1600];
+    static uint8_t want[1700];
     *id = (int)((unsigned)p[4] << 24 | (unsigned)p[5] << 16 | (unsigned)p[6] << 8 | p[7]);
+    if (stamp == 2) {                   /* the rest is made from k as well, by the sender of the packet */
+        gen_t g = { (uint32_t)*id };
+        size_t i;
+        for (i = 10; i < n; i++) if (p[i] != (uint8_t)(gen_u32(&g) >> 9)) return 0;
+        return n >= 24;
+    }
     if (stamp) return n >= 24 && n <= sizeof want && stamped((uint32_t)*id, want, n) == n && memcmp(want, p, n) == 0;
     return n >= 24 && mkp((uint32_t)*id, want) == n && memcmp(want, p, n) == 0;
 }
@@ -101,12 +108,21 @@ static void c_packet(const uint8_t *d, size_t n)
         static const uint8_t ip = 0x21;
         ppp_deflate_dec_add(&z_rx, &ip, 1, d, n);
         z_rx_seq++;
+    } else if (proto == PPP_PROTO_COMP && crypt == 4) {
+        const unsigned h = n > 2 ? (unsigned)d[0] << 8 | d[1] : 0;
+        int r = (int)n - 2;
+        if ((h & 0xfff) != (z_rx_seq++ & 0xfff)) { c_bad++; return; }
+        if (h & 0xc000) f_rx.hp = 0;
+        if (h & 0x2000) r = far_unpack(&f_rx, d + 2, n - 2, t); else memcpy(t, d + 2, n - 2);
+        if (r < 2 || t[1] != 0x21) { c_bad++; return; }
+        d = t + 2; n = (size_t)r - 2; proto = PPP_PROTO_IP;
     } else if (proto == PPP_PROTO_COMP && crypt) {
         int r = far_recv(&f_rx, d, n, t);
         if (r < 2 || t[1] != 0x21) { c_bad++; return; }
         d = t + 2; n = (size_t)r - 2; proto = PPP_PROTO_IP;
     }
     CHECK_EQ_I(proto, PPP_PROTO_IP);
+    if (n > (size_t)c_most) c_most = (int)n;
     if (!right(d, n, &id) || id <= c_last_id) c_ip_bad++;
     c_last_id = id;
     c_ip++;
@@ -126,7 +142,7 @@ static void c_whole(void)
             memcpy(t + n, keep[s % KEEP].d, keep[s % KEEP].n);
             n += keep[s % KEEP].n;
             if (keep[s % KEEP].flags & E) { got = 1; break; }
-            if (n > 1510) { c_bad++; return; }
+            if (n > (peer.mrru > 1500 ? peer.mrru : 1500) + 1) { c_bad++; return; }
         }
         if (!got) return;
         for (; c_next != s + 1; c_next++) keep[c_next % KEEP].have = 0;
@@ -190,14 +206,14 @@ static void push(int i, uint16_t proto, const uint8_t *d, size_t n)
 static void push_cp(int i, uint16_t proto, uint8_t code, uint8_t id, const uint8_t *d, size_t n)
 {
     uint8_t p[300] = { code, id, (uint8_t)((n + 4) >> 8), (uint8_t)(n + 4) };
-    memcpy(p + 4, d, n);
+    if (n) memcpy(p + 4, d, n);
     push(i, proto, p, n + 4);
 }
 
 /* one fragment from the client */
 static void frag(int i, uint32_t seq, unsigned flags, const uint8_t *d, size_t n)
 {
-    uint8_t f[1600];
+    uint8_t f[1700];
     size_t h = tx_short[i] ? 2 : 4;
 
     if (tx_short[i]) { f[0] = (uint8_t)(flags | (seq >> 8 & 15)); f[1] = (uint8_t)seq; }
@@ -253,7 +269,7 @@ static void defaults(void)
     cfg.other_link = other;
     cfg.took_over = on_over;
     cfg.mp_get = mem_get; cfg.mp_put = mem_put; mem_none = 0;
-    max_links = 2; inject = crypt = 0;
+    max_links = 2; inject = crypt = naks_mrru = 0;
     peer = (peer_t){ 1500, 0, 0, { 3, 2, 0, 0, 0, 0, 1 }, 7, "alice", 0, 0 };
 }
 
@@ -288,6 +304,12 @@ static void lcp(int i)
         n_out = 0;
         pull(i, 9999);
         tx_short[i] = 1;
+    }
+    if (naks_mrru && (f = find(P_LCP, PPP_CONF_REQ)) != NULL) {
+        static const uint8_t m[4] = { 17, 4, 0x05, 0xdc };
+        push_cp(i, P_LCP, PPP_CONF_NAK, f->d[1], m, 4);
+        n_out = 0;
+        pull(i, 9999);
     }
     f = find(P_LCP, PPP_CONF_REQ);
     CHECK(f != NULL);
@@ -331,16 +353,17 @@ static void ipcp(int i)
     push_cp(i, PPP_PROTO_IPCP, PPP_CONF_REQ, 1, a, 6);
     if (inject) {
         static const uint8_t deflate[4] = { 26, 4, 0x78, 0 };
-        uint8_t o[6] = { 18, 6, 0, 0, 0, (uint8_t)(inject == 2 ? 0x41 : 0x40) };
+        uint8_t o[6] = { 18, 6, 0, 0, 0, (uint8_t)(inject == 2 ? 0x41 : inject == 4 ? 1 : 0x40) };
         if (inject == 3) push_cp(i, PPP_PROTO_CCP, PPP_CONF_REQ, 1, deflate, 4);
         else push_cp(i, PPP_PROTO_CCP, PPP_CONF_REQ, 1, o, 6);
-        if (inject != 3) n_out = 0;     /* our request for Deflate came with IPCP's */
+        if (inject < 3) n_out = 0;      /* our request for Deflate or MPPC came with IPCP's */
         pull(i, 9999);
         CHECK((f = find(PPP_PROTO_CCP, PPP_CONF_REQ)) != NULL && find(PPP_PROTO_CCP, PPP_CONF_ACK) != NULL);
         if (f) push_cp(i, PPP_PROTO_CCP, PPP_CONF_ACK, f->d[1], f->d + 4, f->n - 4);
         far_begin(&f_tx, key_r, 16, PPP_MPPE_FORCE_NONE, f && (f->d[6] & 1));
         far_begin(&f_rx, key_s, 16, PPP_MPPE_FORCE_NONE, 0);
         f_rx.mppc = inject == 2;
+        f_tx.bare = inject == 4;
         ppp_deflate_enc_init(&z_tx, PPP_DEFLATE_RX_MAX_WBITS, NULL);
         ppp_deflate_dec_init(&z_rx, z_win, 15);
         z_tx_seq = z_rx_seq = 0;
@@ -348,7 +371,7 @@ static void ipcp(int i)
     }
     pull(i, 9999);
     CHECK_EQ_I(status(i)->ip_up, 1);
-    CHECK_EQ_I(status(i)->comp_tx, inject == 3 ? PPP_COMP_DEFLATE : inject ? PPP_COMP_MPPE : PPP_COMP_NONE);
+    CHECK_EQ_I(status(i)->comp_tx, inject == 3 ? PPP_COMP_DEFLATE : inject == 4 ? PPP_COMP_MPPC : inject ? PPP_COMP_MPPE : PPP_COMP_NONE);
     CHECK_EQ_I(status(i)->comp_rx, status(i)->comp_tx);
     CHECK_EQ_I(status(i)->counters.mppe_mppc, inject == 2 ? 3 : 0);
 }
@@ -386,7 +409,7 @@ static void pair(void)
 static void with(int what)
 {
     inject = what;
-    cfg.comp = what == 2 ? PPP_COMP_MPPC : what == 3 ? PPP_COMP_DEFLATE : 0;
+    cfg.comp = what == 2 || what == 4 ? PPP_COMP_MPPC : what == 3 ? PPP_COMP_DEFLATE : 0;
 }
 
 static void hang(int i) { ppp_lower_down(&S[i]); up_[i] = 0; }
@@ -395,9 +418,9 @@ static void hang(int i) { ppp_lower_down(&S[i]); up_[i] = 0; }
 
 static void test_options(void)
 {
-    static const uint8_t want[] = { 17, 4, 0x05, 0xdc, 19, 9, 3, 2, 0, 0, 0, 0, 9 };
+    static const uint8_t want[] = { 17, 4, 0x06, 0x4e, 19, 9, 3, 2, 0, 0, 0, 0, 9 };
     static const uint8_t ask[] = { 17, 4, 0x05, 0xdc, 18, 2, 19, 3, 0 };
-    static const uint8_t small[] = { 17, 4, 0, 20 }, big[] = { 17, 4, 0x06, 0x4e }, rej[] = { 17, 4, 0x05, 0xdc };
+    static const uint8_t small[] = { 17, 4, 0, 20 }, big[] = { 17, 4, 0x07, 0x08 }, rej[] = { 17, 4, 0x05, 0xdc };
     static uint8_t odd[] = { 19, 2 };
     frame_t *f;
     int k;
@@ -425,10 +448,10 @@ static void test_options(void)
     CHECK((f = find(P_LCP, PPP_CONF_NAK)) != NULL && memcmp(f->d + 4, rej, 4) == 0);
     CHECK((f = find(P_LCP, PPP_CONF_REJ)) != NULL && f->d[4] == 19);
     CHECK(find(P_LCP, PPP_CONF_ACK) != NULL);
-    /* Naks of the MRRU upwards: still 1500, then no more */
+    /* Naks of the MRRU upwards: still 1614, then no more */
     for (k = 0; k < 4; k++) {
         push_cp(0, P_LCP, PPP_CONF_NAK, S[0].lcp.req_id, big, 4);
-        CHECK_EQ_I(S[0].w_mrru, k < 3 ? 1500 : 0);
+        CHECK_EQ_I(S[0].w_mrru, k < 3 ? PPP_MAX_MRRU : 0);
     }
     CHECK_EQ_I(S[0].w_disc, 0);
 
@@ -509,7 +532,7 @@ static void test_join_lens(void)
  * session ends. Without it a second link is refused, and the first goes on. */
 static void test_memory(void)
 {
-    static uint8_t t[1600] = { 0x21 };
+    static uint8_t t[1700] = { 0x21 };
     uint8_t lens;
     size_t n;
     int k;
@@ -552,7 +575,7 @@ static void test_memory(void)
  * returns the time it took */
 static uint32_t down(uint32_t *id, int n, int r0, int r1)
 {
-    static uint8_t p[1600];
+    static uint8_t p[1700];
     uint32_t ms = 0;
     int sent = 0, idle = 0;
 
@@ -604,7 +627,7 @@ static void test_down(void)
  * and before the client has used it or a second has passed */
 static void test_first(void)
 {
-    static uint8_t p[1600];
+    static uint8_t p[1700];
     uint32_t id;
     int k;
 
@@ -644,14 +667,14 @@ static void test_first(void)
 
 /* ---- the client sends ---- */
 
-typedef struct { int pkt; uint32_t seq; unsigned flags; size_t n; uint8_t d[1600]; } piece_t;
+typedef struct { int pkt; uint32_t seq; unsigned flags; size_t n; uint8_t d[1700]; } piece_t;
 static piece_t q[2][4000];
 static int qn[2];
 
 /* packets first..first+n-1 cut in pieces and queued on the links */
 static void cut(gen_t *g, uint32_t first, int n, const size_t size[2], int empty)
 {
-    static uint8_t p[1600], t[1600];
+    static uint8_t p[1700], t[1700];
     uint32_t k;
 
     qn[0] = qn[1] = 0;
@@ -666,7 +689,7 @@ static void cut(gen_t *g, uint32_t first, int n, const size_t size[2], int empty
             if (l) l += 3;
             else { t[0] = 0x21; memcpy(t + 1, p, len); l = len + 1; }
         } else if (crypt) {
-            static uint8_t in[1600];
+            static uint8_t in[1700];
             in[0] = 0; in[1] = 0x21; memcpy(in + 2, p, len);
             t[0] = 0xfd;
             l = 1 + far_send(&f_tx, in, len + 2, t + 1, crypt == 2);
@@ -760,7 +783,7 @@ static void test_up(void)
  * elsewhere or over again, more than the buffer holds */
 static void test_stuck(void)
 {
-    static uint8_t t[1600];
+    static uint8_t t[1700];
     uint32_t k;
     size_t n;
     int i;
@@ -816,7 +839,7 @@ static void on_trace(void *ctx, int dir, uint32_t ms, uint16_t proto, const uint
 static void test_trace(void)
 {
     static const uint8_t ack[] = { 0x80, 0x21, 2, 7, 0, 10, 3, 6, 10, 0, 0, 1 }, echo[] = { 0xc0, 0x21, 9, 9, 0, 8, 1, 2, 3, 4 };
-    static uint8_t t[1600] = { 0x21 };
+    static uint8_t t[1700] = { 0x21 };
 
     defaults(); cfg.trace = on_trace; pair();
     n_traced = 0;
@@ -836,7 +859,7 @@ static void test_inside(void)
     static const uint8_t term[] = { 0xc0, 0x21, 5, 9, 0, 6, 0, 0 }, echo[] = { 0xc0, 0x21, 9, 9, 0, 8, 1, 2, 3, 4 };
     static const uint8_t rej[] = { 0xc0, 0x21, 8, 9, 0, 6, 0xc0, 0x21 }, in[] = { 0x3d, 0xc0, 0, 0, 9, 0x21 };
     static const uint8_t lone[] = { 0 };
-    static uint8_t t[1600];
+    static uint8_t t[1700];
     size_t n;
 
     defaults(); pair();
@@ -862,7 +885,7 @@ static void test_inside(void)
  * drops: the session goes on, encrypted or not. */
 static void test_drop(void)
 {
-    static uint8_t t[1600];
+    static uint8_t t[1700];
     int enc, turn, i;
 
     for (enc = 0; enc < 4; enc++) {
@@ -923,19 +946,19 @@ static void test_mru(void)
     static const struct { unsigned mru, mrru, second, want; int enc; } t[] = {
         { 0, 1500, 1500, 1500, 0 }, { 576, 1500, 1500, 1500, 0 }, { 128, 1500, 1500, 1500, 1 }, { 576, 1500, 1500, 1500, 2 },
         { 576, 1500, 1500, 1500, 3 }, { 0, 1000, 1000, 1000, 0 }, { 0, 1500, 700, 1500, 0 }, { 576, 1200, 1500, 1200, 0 },
-        { 576, 0, 0, 576, 0 } };
-    static uint8_t p[1600];
+        { 576, 0, 0, 576, 0 }, { 0, 1614, 1614, 1614, 0 }, { 0, 1614, 1614, 1614, 1 }, { 576, 1614, 1614, 1614, 2 }, { 0, 2000, 1614, 1614, 3 } };
+    static uint8_t p[1700];
     unsigned k;
 
     for (k = 0; k < sizeof t / sizeof t[0]; k++) {
         uint32_t id = 1, was;
-        int most = (int)t[k].want, turn;
+        int most = (int)t[k].want, ip = most - (t[k].enc == 1 || t[k].enc == 2 ? PPP_MPPE_OVERHEAD : 0), turn;
 
         defaults(); restart();
         peer.mru = t[k].mru; peer.mrru = t[k].mrru; with(t[k].enc);
         lcp(0); login(0); ipcp(0);
         CHECK_EQ_I(ppp_session_mru(&S[0]), most);
-        CHECK_EQ_I(ppp_link_mss(&S[0]), most - 40 - (t[k].enc == 1 || t[k].enc == 2 ? PPP_MPPE_OVERHEAD : 0));
+        CHECK_EQ_I(ppp_link_mss(&S[0]), (ip < 1500 ? ip : 1500) - 40);
         for (; id < 60; id++) {
             size_t n = mkp(id, p);
             int fits = (int)n + (t[k].enc == 1 || t[k].enc == 2 ? PPP_MPPE_OVERHEAD : 0) <= most;
@@ -970,6 +993,209 @@ static void test_mru(void)
     }
 }
 
+/* packet k with n octets in Deflate's fixed codes (RFC 1951 3.2.6), without
+ * the end of the flush (RFC 1979 2.1): from the 266th octet on it repeats
+ * itself after 256 */
+static size_t squeezed(uint32_t k, size_t n, uint8_t *o)
+{
+    static uint8_t p[1700];
+    size_t i, at = 0;
+    unsigned c, l, v;
+#define PUT_LOW(x, w) for (v = 0; v < (unsigned)(w); v++, at++) { if (at % 8 == 0) o[at / 8] = 0; o[at / 8] |= (uint8_t)(((unsigned)(x) >> v & 1) << at % 8); }
+#define PUT_CODE(x, w) for (v = (w); v-- > 0; at++) { if (at % 8 == 0) o[at / 8] = 0; o[at / 8] |= (uint8_t)(((unsigned)(x) >> v & 1) << at % 8); }
+    p[0] = 0x21;
+    n = 1 + stamped(k, p + 1, n);
+    PUT_LOW(0, 1); PUT_LOW(1, 2);
+    for (i = 0; i < n; ) {
+        if (i >= 1 + 10 + 256 && n - i >= 258) {
+            PUT_CODE(0xc5, 8);                          /* 258 octets */
+            PUT_CODE(15, 5); PUT_LOW(63, 6);            /* from 256 before */
+            i += 258;
+            continue;
+        }
+        c = p[i++]; l = c < 144 ? 8 : 9;
+        PUT_CODE(c < 144 ? 0x30 + c : 0x190 + c - 144, l);
+    }
+    PUT_CODE(0, 7); PUT_LOW(0, 3);
+    return (at + 7) / 8;
+}
+/* The client's packet k with n octets of IP, cut in two, the end first. The
+ * return value is how many octets the bundle puts together. */
+static size_t give(uint32_t k, size_t n, int native)
+{
+    static uint8_t t[1800], in[1700];
+    size_t l, cut;
+
+    if (crypt == 3) {
+        t[0] = 0xfd; t[1] = (uint8_t)(z_tx_seq >> 8); t[2] = (uint8_t)z_tx_seq;
+        z_tx_seq++;
+        l = 3 + squeezed(k, n, t + 3);
+        if (native) { t[0] = 0x21; l = 1 + stamped(k, t + 1, n); }
+    } else if (crypt) {
+        in[0] = 0; in[1] = 0x21; stamped(k, in + 2, n);
+        t[0] = 0xfd;
+        l = 1 + far_send(&f_tx, in, n + 2, t + 1, crypt != 1 && !native);
+    } else {
+        t[0] = 0x21; l = 1 + stamped(k, t + 1, n);
+    }
+    cut = l > 1400 ? 1036 : l / 2;
+    frag(0, c_seq + 1, E, t + cut, l - cut); frag(1, c_seq, B, t, cut);
+    c_seq += 2;
+    return l - 1;
+}
+/* An MRRU of 1614: what is agreed, and the longest packets both ways */
+static void test_mrru(void)
+{
+    static const struct { unsigned nak, want; } naks[] = { { 1500, 1500 }, { 1550, 1550 }, { 1613, 1613 }, { 1614, 1614 }, { 2000, 1614 }, { 40, 1614 } };
+    /* the client's MRRU, the longest IP packet to it without and with 4 octets more */
+    static const struct { unsigned mrru, plain, more; } far_[] = { { 1614, 1500, 1500 }, { 1504, 1500, 1500 }, { 1502, 1500, 1498 }, { 1500, 1500, 1496 }, { 4000, 1500, 1500 } };
+    static uint8_t p[1700];
+    uint32_t id, bad;
+    unsigned k;
+    int enc, i;
+
+    for (k = 0; k < sizeof naks / sizeof naks[0]; k++) {
+        const uint8_t o[4] = { 17, 4, (uint8_t)(naks[k].nak >> 8), (uint8_t)naks[k].nak };
+        frame_t *f;
+        defaults(); restart(); cfg.ctx = &S[0]; ppp_init(&S[0], &cfg); ppp_hdlc_rx_init(&dec[0], PPP_HDLC_BUF);
+        ppp_lower_up(&S[0]); pull(0, 9999); n_out = 0;
+        push_cp(0, P_LCP, PPP_CONF_NAK, S[0].lcp.req_id, o, 4); pull(0, 9999);
+        f = find(P_LCP, PPP_CONF_REQ);
+        CHECK(f != NULL); CHECK_EQ_I(S[0].w_mrru, naks[k].want);
+        for (i = 4; f && i + 4 <= (int)f->n && f->d[i] != 17; i += f->d[i + 1]) {}
+        CHECK(f && f->d[i] == 17);
+        CHECK_EQ_I(f ? f->d[i + 2] << 8 | f->d[i + 3] : 0, (int)naks[k].want);
+        CHECK_EQ_I(S[0].mru, 1500);
+    }
+    for (enc = 0; enc < 5; enc++) {
+        const int over = enc && enc != 3 ? 4 : 0;       /* the header and the two octets of the Protocol field */
+        /* from the client: put together 1614 octets are taken, one more is dropped, and the next is right */
+        defaults(); with(enc); peer.mrru = 1614; pair(); stamp = 1; c_seq = 0; id = 1;
+        for (i = 0; i < 40; i++) {
+            const size_t n = (size_t)(PPP_MAX_MRRU - over - i % 3);
+            CHECK_EQ_I(give(id++, n, 1), PPP_MAX_MRRU - i % 3); CHECK_EQ_I(s_ip, i + 1);
+            tick(200);
+        }
+        bad = S[0].cnt.rx_bad_header;
+        if (enc != 3) {
+            CHECK_EQ_I(give(id++, (size_t)(PPP_MAX_MRRU - over + 1), 1), PPP_MAX_MRRU + 1); CHECK_EQ_I(s_ip, 40); CHECK_EQ_I(S[0].cnt.rx_bad_header, bad + 1);
+        }
+        CHECK_EQ_I(s_bad, 0);
+        /* compressed: 1614 octets come out, and one more is not taken */
+        if (enc > 1) {
+            defaults(); with(enc); peer.mrru = 1614; pair(); stamp = 1; c_seq = 0; id = 1;
+            for (i = 0; i < 40; i++) { CHECK(give(id++, (size_t)(PPP_MAX_MRRU - i % 3), 0) < 900); CHECK_EQ_I(s_ip, i + 1); tick(200); }
+            bad = S[0].cnt.rx_bad_header;
+            CHECK(give(id++, PPP_MAX_MRRU + 1, 0) < 900); CHECK_EQ_I(s_ip, 40); CHECK_EQ_I(S[0].cnt.rx_bad_header, bad + 1);
+            (void)give(id++, PPP_MAX_MRRU, 0); CHECK_EQ_I(s_ip, 41); CHECK_EQ_I(s_bad, 0);
+            CHECK_EQ_I(status(0)->counters.comp_rx_errors, 0);
+        }
+        /* to the client, on one line and on two */
+        for (k = 0; k < 2 * sizeof far_ / sizeof far_[0]; k++) {
+            const int most = (int)(over ? far_[k / 2].more : far_[k / 2].plain), mppc = enc == 4;
+            defaults(); with(enc); peer.mrru = far_[k / 2].mrru; cfg.comp_rate = 1000; c_most = 0;
+            if (k & 1) pair(); else { restart(); lcp(0); login(0); ipcp(0); }
+            CHECK_EQ_I(ppp_link_mss(&S[0]), most - 40); CHECK_EQ_I(S[0].peer_mru, 1500);
+            stamp = 1;
+            for (id = 1; id < 30; id++) {
+                size_t n = (size_t)most - id % 3, j;
+                stamped(id, p, n);
+                /* octets that do not shrink */
+                stamp = 2;
+                { gen_t g = { id }; for (j = 10; j < n; j++) p[j] = (uint8_t)(gen_u32(&g) >> 9); }
+                CHECK_EQ_I(ppp_send_ip(&S[0], p, n), 0);
+                for (i = 0; i < 900; i++) { pull(0, 4); if (k & 1) pull(1, 4); tick(1); }
+                CHECK_EQ_I(c_ip, (int)id);
+            }
+            CHECK_EQ_I(c_most, most); CHECK_EQ_I(c_bad + c_ip_bad, 0);
+            /* MPPC sends a packet without its header when that would not fit */
+            CHECK_EQ_I(ppp_send_ip(&S[0], p, (size_t)(mppc ? far_[k / 2].plain : (unsigned)most) + 1), PPP_ERR_SIZE);
+            stamp = 0;
+        }
+    }
+    peer.mrru = 1500;
+}
+
+/* a packet of n octets of information in two fragments */
+static void two_parts(uint16_t proto, const uint8_t *d, size_t n)
+{
+    static uint8_t t[1800];
+    t[0] = (uint8_t)(proto >> 8); t[1] = (uint8_t)proto; memcpy(t + 2, d, n); n += 2;
+    frag(0, c_seq, B, t, n / 2); frag(1, c_seq + 1, E, t + n / 2, n - n / 2);
+    c_seq += 2;
+}
+static uint8_t long_ip[1700];
+static size_t long_n;
+static void on_long(void *ctx, const uint8_t *p, size_t n) { (void)ctx; long_n = n; memcpy(long_ip, p, n < sizeof long_ip ? n : sizeof long_ip); }
+static int long_seen;
+static void on_long_cp(void *ctx, int out_, uint32_t ms, uint16_t proto, const uint8_t *d, size_t n, size_t len)
+{
+    (void)ctx; (void)ms; (void)proto; (void)d;
+    CHECK(n <= PPP_TRACE_MAX);
+    if (!out_ && len == PPP_MAX_MRRU) long_seen++;
+}
+/* The longest packets a bundle takes that are not plain IP: control packets,
+ * a protocol that is not known, and TCP with Van Jacobson's compression */
+static void test_long(void)
+{
+    static const uint16_t protos[] = { PPP_PROTO_LCP, PPP_PROTO_IPCP, PPP_PROTO_CCP, PPP_PROTO_BACP, PPP_PROTO_BAP, 0x4021 };
+    static uint8_t p[1700], v[1700];
+    static ppp_vj_t vj;
+    gen_t g = { 5 };
+    unsigned k, code, i, size;
+    uint16_t proto;
+    size_t n;
+
+    for (k = 0; k < sizeof protos / sizeof protos[0]; k++) {
+        for (code = 1; code < 16; code++) {
+            defaults(); peer.mrru = PPP_MAX_MRRU; peer.bap = 1; cfg.link_disc = 1; cfg.trace = on_long_cp;
+            pair(); c_seq = 0; n_out = 0; long_seen = 0;
+            for (i = 0; i < sizeof p; i++) p[i] = (uint8_t)(gen_u32(&g) >> 11);
+            /* options of the longest length, so that a reader goes through all of it */
+            if (code & 1) for (i = 4; i + 1 < sizeof p; i += 255) { p[i] = (uint8_t)(200 + i / 255); p[i + 1] = 255; }
+            p[0] = (uint8_t)code; p[1] = 77; p[2] = PPP_MAX_MRRU >> 8; p[3] = PPP_MAX_MRRU & 255;
+            if (protos[k] == PPP_PROTO_LCP && code < 8) continue;       /* not in a bundle's packet (RFC 1990 section 2) */
+            two_parts(protos[k], p, PPP_MAX_MRRU);
+            /* BACP and BAP are in the trace of each link */
+            CHECK_EQ_I(long_seen, protos[k] == PPP_PROTO_BACP || protos[k] == PPP_PROTO_BAP ? 2 : protos[k] >= 0x8000);
+            pull(0, 9999); pull(1, 9999);
+            for (i = 0; (int)i < n_out; i++) CHECK(out[i].n <= 1500);
+            if (protos[k] == 0x4021) CHECK(find(P_LCP, 8) != NULL && find(P_LCP, 8)->n == 1500);
+            if (protos[k] == PPP_PROTO_LCP && code == 9) CHECK(find(P_LCP, 10) != NULL && find(P_LCP, 10)->n == 1500 && !memcmp(find(P_LCP, 10)->d + 8, p + 8, 1492));
+        }
+    }
+    /* TCP: the header is a few octets when compressed, and the IP packet that is made again has 1614 at most */
+    for (size = PPP_MAX_MRRU - 2; size <= PPP_MAX_MRRU + 2; size++) {
+        defaults(); peer.mrru = PPP_MAX_MRRU; cfg.ip_rx = on_long; pair(); c_seq = 0;
+        ppp_vj_tx_init(&vj, PPP_VJ_SLOTS, 0);
+        memset(p, 0, 40);
+        p[0] = 0x45; p[8] = 64; p[9] = 6; p[12] = p[16] = 10; p[15] = 2; p[19] = 9; p[20] = 4; p[21] = 1; p[23] = 80; p[32] = 0x50; p[33] = 0x10;
+        for (i = 40; i < sizeof p; i++) p[i] = (uint8_t)(gen_u32(&g) >> 11);
+        for (k = 0; k < 2; k++) {
+            uint32_t s = 0;
+            n = k ? size : PPP_MAX_MRRU;
+            p[2] = (uint8_t)(n >> 8); p[3] = (uint8_t)n; p[5] = (uint8_t)k; p[10] = p[11] = 0;
+            if (k) { p[26] = (PPP_MAX_MRRU - 40) >> 8; p[27] = (PPP_MAX_MRRU - 40) & 255; }
+            for (i = 0; i < 20; i += 2) s += (uint32_t)(p[i] << 8 | p[i + 1]);
+            s = (s & 0xffff) + (s >> 16); s = ~(s + (s >> 16));
+            p[10] = (uint8_t)(s >> 8); p[11] = (uint8_t)s;
+            proto = ppp_vj_compress(&vj, p, n, v, sizeof v, &n);
+            CHECK_EQ_I(proto, k ? PPP_PROTO_VJC : PPP_PROTO_VJUC); CHECK(k ? n < size - 30 : n == PPP_MAX_MRRU);
+            long_n = 0;
+            two_parts(proto, v, n);
+            n = k ? size : PPP_MAX_MRRU;
+            CHECK_EQ_I(long_n, n <= PPP_MAX_MRRU ? n : 0); CHECK(!long_n || !memcmp(long_ip, p, n));
+        }
+        CHECK_EQ_I(S[0].own.cnt.vj_errors, size > PPP_MAX_MRRU);
+    }
+    /* a client that has Naked our MRRU down to 1500 and sends more all the same */
+    defaults(); naks_mrru = 1; pair(); stamp = 1; c_seq = 0;
+    CHECK_EQ_I(S[0].w_mrru, 1500);
+    (void)give(1, 1501, 0); (void)give(2, PPP_MAX_MRRU, 0); CHECK_EQ_I(s_ip, 2);
+    (void)give(3, PPP_MAX_MRRU + 1, 0); CHECK_EQ_I(s_ip, 2); CHECK_EQ_I(s_bad, 0);
+    stamp = 0;
+}
+
 /* the end of the session ends every link; Windows 98 has its IP on the
  * first link alone */
 static void test_end(void)
@@ -996,7 +1222,7 @@ static void test_end(void)
 /* any fragments at all: nothing hangs, and nothing leaves its buffer */
 static void test_random(void)
 {
-    static uint8_t t[1600];
+    static uint8_t t[1700];
     gen_t g = { 99 };
     int i, k;
 
@@ -1020,7 +1246,7 @@ static void test_random(void)
 static void tick_one(int i, int ms) { while (ms--) ppp_tick(&S[i], 1); }
 static void test_retrain(void)
 {
-    static uint8_t t[1600];
+    static uint8_t t[1700];
     uint32_t id, w;
     size_t n;
     int i, k, ms;
@@ -1057,7 +1283,7 @@ static void test_retrain(void)
 /* packet k in two fragments, numbers seq and seq + 1: the beginning on link 1 comes gap ms after the end on link 0 */
 static void halves(uint32_t k, uint32_t seq, uint32_t gap)
 {
-    static uint8_t t[1600];
+    static uint8_t t[1700];
     size_t n;
     ONE(5 * k); CHECK(n == 1497);           /* these are 1496 octets long */
     frag(0, seq + 1, E, t + 1036, n - 1036); tick(gap);
@@ -1067,7 +1293,7 @@ static void halves(uint32_t k, uint32_t seq, uint32_t gap)
  * lost, and nothing after that, though the end of each packet still comes first. */
 static void test_late(void)
 {
-    static uint8_t t[1600];
+    static uint8_t t[1700];
     uint32_t k, seq;
     size_t n;
     const uint32_t late = PPP_MP_WAIT_MS / 100 + 5;     /* in packets, one each 100 ms */
@@ -1103,7 +1329,7 @@ static void test_late(void)
  * time at which that fragment was given up, 0 when it was in time. */
 static int load(int rate, size_t size, int stop, int *held, int *used)
 {
-    static uint8_t t[1600];
+    static uint8_t t[1700];
     uint32_t k = 1, seq = 1;
     int ms, gave = 0;
     long sent = 0;
@@ -1343,7 +1569,7 @@ static void test_bap_call(void)
     static const uint8_t isdn[] = { 1, 5, 0, 64, 1 }, quiet[] = { 1, 5, 0, 56, 4, 3, 2 }, longer[] = { 1, 7, 0, 56, 4, 9, 9, 99, 3, 1 };
     static const uint8_t delta[] = { 2, 9, 1, 3, 1, 2, 3, '2' }, bad[] = { 1, 5, 0, 56 };
     static const uint8_t wants[] = { 1, 5, 0, 56, 4, 2, 12, 1, 3, 4, 2, 7, '5', '5', '1', '2', '3', 2, 7, 2, 5, '7', '7', '8' };
-    uint8_t ip[1600], pad[] = { 1, 7, 0, 9, 1, 5, 0, 56, 4, 0, 0, 0 };
+    uint8_t ip[1700], pad[] = { 1, 7, 0, 9, 1, 5, 0, 56, 4, 0, 0, 0 };
     frame_t *f;
     int k;
 
@@ -1391,7 +1617,7 @@ static void test_bap_call(void)
 /* the order in the transmit buffer: behind the frame that is going out */
 static void test_bap_order(void)
 {
-    uint8_t ip[1600];
+    uint8_t ip[1700];
     int k, before;
     frame_t *f;
 
@@ -1438,7 +1664,7 @@ static void test_bap_status(void)
 static void test_bap_two(void)
 {
     static const uint8_t first[] = { 5, 4, 0, 1 }, second[] = { 5, 4, 0, 2 }, none[] = { 5, 4, 0, 3 };
-    uint8_t ip[1600];
+    uint8_t ip[1700];
     frame_t *f;
     int k;
     uint32_t id = 100;
@@ -1524,6 +1750,8 @@ int main(void)
     test_trace();
     test_drop();
     test_mru();
+    test_mrru();
+    test_long();
     test_end();
     test_random();
     test_bap_option();

@@ -3547,16 +3547,20 @@ static void test_tun_mss(void)
  * encrypt. The kernel then fragments a packet or tells its sender. */
 static void test_call_mtu(void)
 {
-    static const struct { int auth, mru, peer, up, want; } t[] = {
-        { CFG_AUTH_LOGIN, 1500, 1500, 1, 1496 },
-        { CFG_AUTH_LOGIN, 1500, 1500, 0, 1496 },
-        { CFG_AUTH_LOGIN, 1500, 1400, 1, 1396 },
-        { CFG_AUTH_LOGIN, 1500, 576, 1, 572 },
-        { CFG_AUTH_LOGIN, 1500, 576, 0, 1496 },          /* not agreed yet, or the call has ended */
-        { CFG_AUTH_LOGIN, 576, 1500, 1, 572 },           /* the port's own setting is the smaller */
-        { CFG_AUTH_LOGIN, 1500, 68, 1, 68 },             /* IPv4 has no smaller one (RFC 791) */
-        { CFG_AUTH_NONE, 1500, 1500, 1, 1500 },
-        { CFG_AUTH_NONE, 1500, 576, 1, 576 },
+    static const struct { int auth, mru, peer, up, want, mrru; } t[] = {
+        { CFG_AUTH_LOGIN, 1500, 1500, 1, 1496, 0 },
+        { CFG_AUTH_LOGIN, 1500, 1500, 0, 1496, 0 },
+        { CFG_AUTH_LOGIN, 1500, 1400, 1, 1396, 0 },
+        { CFG_AUTH_LOGIN, 1500, 576, 1, 572, 0 },
+        { CFG_AUTH_LOGIN, 1500, 576, 0, 1496, 0 },          /* not agreed yet, or the call has ended */
+        { CFG_AUTH_LOGIN, 576, 1500, 1, 572, 0 },           /* the port's own setting is the smaller */
+        { CFG_AUTH_LOGIN, 1500, 68, 1, 68, 0 },             /* IPv4 has no smaller one (RFC 791) */
+        { CFG_AUTH_NONE, 1500, 1500, 1, 1500, 0 },
+        { CFG_AUTH_NONE, 1500, 576, 1, 576, 0 },
+        /* multilink: MPPE's octets fit on top when the client puts together that much */
+        { CFG_AUTH_LOGIN, 1500, 1500, 1, 1500, 1614 }, { CFG_AUTH_LOGIN, 1500, 1500, 1, 1498, 1502 }, { CFG_AUTH_LOGIN, 1500, 1500, 1, 1496, 1500 },
+        { CFG_AUTH_LOGIN, 1400, 1500, 1, 1400, 1614 }, { CFG_AUTH_LOGIN, 1500, 576, 1, 1500, 1614 }, { CFG_AUTH_NONE, 1500, 1500, 1, 1500, 1614 },
+        { CFG_AUTH_LOGIN, 1500, 1500, 0, 1496, 1614 }, { CFG_AUTH_LOGIN, 1400, 1500, 1, 1400, 1500 }, { CFG_AUTH_LOGIN, 1400, 1500, 1, 1398, 1402 },
     };
     unsigned i;
     cfg_t c;
@@ -3572,6 +3576,7 @@ static void test_call_mtu(void)
         S.dce.ppp.peer_mru = (uint16_t)t[i].peer;
         S.dce.ppp.b = &S.dce.ppp.own;
         S.dce.ppp.own.link = &S.dce.ppp;
+        S.dce.ppp.own.mp.mrru = (uint16_t)t[i].mrru;
         CHECK_EQ_I(srv_call_mtu(&S), t[i].want);
     }
 }
@@ -3598,7 +3603,7 @@ static void test_mtu_event(void)
     start_modem(0, "alice", "wonderland");
     CHECK(wait_ip(40000) >= 0);
     caller_mru = 0;
-    CHECK_EQ_I(mtu_last, 572);
+    CHECK_EQ_I(mtu_last, 572); CHECK_EQ_I(S.dce.ppp.b->cfg.mss_max, 532);
     CHECK(mtu_told > 0);
     told = mtu_told;
     run_ms(3000);

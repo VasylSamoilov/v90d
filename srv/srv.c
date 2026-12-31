@@ -210,7 +210,13 @@ int srv_tun_mtu(const cfg_t *c) { return fit_mtu(c, c->mru); }
 int srv_call_mtu(const srv_t *s)
 {
     const ppp_t *p = &s->dce.ppp;
-    int peer = s->in_call && p->phase == PPP_PHASE_NETWORK && p->b->link == p ? (int)ppp_session_mru(p) : PPP_MAX_MRU;
+    const int up = s->in_call && p->phase == PPP_PHASE_NETWORK && p->b->link == p;
+    int peer = up ? (int)ppp_session_mru(p) : PPP_MAX_MRU;
+    /* a bundle takes MPPE's octets on top of the IP packet, up to its MRRU */
+    if (up && p->b->mp.mrru) {
+        peer = fit_mtu(&s->cfg, peer);
+        return peer < s->cfg.mru ? peer : s->cfg.mru;
+    }
     return fit_mtu(&s->cfg, peer < s->cfg.mru ? peer : s->cfg.mru);
 }
 
@@ -222,6 +228,10 @@ void srv_set_mtu_fn(srv_t *s, void (*fn)(void *ctx), void *ctx)
 static void ppp_phase(void *ctx, ppp_phase_t ph)
 {
     srv_t *s = ctx;
+    if (ph == PPP_PHASE_NETWORK && s->dce.ppp.b->link == &s->dce.ppp) {
+        int m = srv_call_mtu(s);
+        ppp_set_mss_max(&s->dce.ppp, m > 40 ? (unsigned)m - 40u : 0u);
+    }
     if (s->mtu_fn && (ph == PPP_PHASE_NETWORK || ph == PPP_PHASE_ESTABLISH)) s->mtu_fn(s->mtu_ctx);
 }
 

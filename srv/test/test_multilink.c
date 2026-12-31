@@ -208,11 +208,13 @@ static void test_join(unsigned m1, unsigned m2)
     call(0, m1); hang_up(0); CHECK_EQ_I(status_call(&S[0].status, 0)->ml_line, 0);
 }
 
+static void settings(void);
 /* The device of the connection has the client's MRRU from the first line on
  * and until the last one is gone, whichever that is. */
 static void test_mtu(void)
 {
     uint8_t p[1500];
+    int i;
     setup(1);
     CHECK(net[0].mtu == 1500 && net[1].mtu == 1500);
     /* a line whose own MRU is less: long packets go in fragments */
@@ -237,6 +239,17 @@ static void test_mtu(void)
     CHECK_EQ_I(net[1].mtu, 1500); CHECK_EQ_I(net[1].set, 0);
     hang_up(0); hang_up(1);
     CHECK_EQ_I(net[0].mtu, 1500); CHECK_EQ_I(net[0].set, 2); CHECK_EQ_I(net[1].set, 0);
+
+    /* on a port that may encrypt, MPPE's octets fit on top of 1500 with an MRRU of 1614 and not with 1500 */
+    for (i = 0; i < 2; i++) {
+        setup(1); C.logins = CFG_LOGIN_PAP | CFG_LOGIN_MSCHAPV2; C.mppe = CFG_MPPE_REQUEST; settings();
+        net[0].mtu = srv_call_mtu(&S[0]); CHECK_EQ_I(net[0].mtu, 1496);
+        K.mrru = i ? 1500 : PPP_MAX_MRRU; K.pap = 1;
+        call(0, V90M_MOD_V34); CHECK_EQ_I(net[0].mtu, i ? 1496 : 1500); CHECK_EQ_I(S[0].dce.ppp.b->cfg.mss_max, i ? 1456 : 1460);
+        call(1, V90M_MOD_V34); CHECK_EQ_I(status(1)->links, 2); traffic(0, 0, 20);
+        CHECK_EQ_I(net[0].mtu, i ? 1496 : 1500); CHECK_EQ_I(S[0].dce.ppp.b->cfg.mss_max, i ? 1456 : 1460);
+        hang_up(0); hang_up(1); CHECK_EQ_I(net[0].mtu, 1496);
+    }
 }
 
 static void *no_memory(size_t n) { (void)n; return NULL; }

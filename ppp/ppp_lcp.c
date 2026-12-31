@@ -82,7 +82,7 @@ static void lcp_reset(ppp_fsm_t *f)
         p->w_auth = PPP_AUTH_NONE;
     p->auth_tried = p->w_auth;
     p->loop_count = 0;
-    p->w_mrru = p->cfg.multilink ? PPP_MAX_MRU : 0;
+    p->w_mrru = p->cfg.multilink ? PPP_MAX_MRRU : 0;
     p->w_disc = p->w_mrru && p->cfg.disc_n;
     p->w_short = p->mrru_naks = 0;
     p->w_link_disc = p->link_disc_seen;
@@ -165,10 +165,11 @@ static int lcp_judge(ppp_fsm_t *f, uint8_t type, const uint8_t *val, size_t vlen
     case LCP_OPT_MRU: {
         unsigned mru = vlen == 2 ? ((unsigned)val[0] << 8) | val[1] : 0;
         if (mru >= PPP_MIN_MRU) {
-            /* a larger MRU than we can ever fill is fine: we just never
-             * send more than PPP_MAX_MRU */
-            if (mru > PPP_MAX_MRU)
-                mru = PPP_MAX_MRU;
+            /* a larger MRU or MRRU than we can ever fill is fine: we just
+             * never send more than PPP_MAX_MRU or PPP_MAX_MRRU */
+            const unsigned most = type == LCP_OPT_MRU ? PPP_MAX_MRU : PPP_MAX_MRRU;
+            if (mru > most)
+                mru = most;
             if (type == LCP_OPT_MRU)
                 p->pend_mru = (uint16_t)mru;
             else
@@ -348,7 +349,7 @@ static void lcp_recv_nak(ppp_fsm_t *f, const uint8_t *opts, size_t len)
         case LCP_OPT_MRRU:
             if (p->w_mrru && vlen == 2) {
                 unsigned v = get16(val);
-                p->w_mrru = (uint16_t)(++p->mrru_naks > 3 ? 0 : v >= PPP_MIN_MRU && v < PPP_MAX_MRU ? v : PPP_MAX_MRU);
+                p->w_mrru = (uint16_t)(++p->mrru_naks > 3 ? 0 : v >= PPP_MIN_MRU && v < PPP_MAX_MRRU ? v : PPP_MAX_MRRU);
                 p->w_disc &= p->w_mrru != 0;
                 p->w_link_disc &= p->w_mrru != 0;
             }

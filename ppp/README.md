@@ -85,10 +85,10 @@ the caller Acks governs what we send.
 
 ## Bounds
 
-- RAM per port, `ppp_t` complete: 177256 octets on ARM (32-bit, EABI)
-  and 177528 on a 64-bit host, with the window limit at 15
-  (`PPP_DEFLATE_MAX_WBITS`); `dce_t`, which holds it, is 350736 and
-  351808. The compressors of the two algorithms share a union, and so do
+- RAM per port, `ppp_t` complete: 177736 octets on ARM (32-bit, EABI)
+  and 178056 on a 64-bit host, with the window limit at 15
+  (`PPP_DEFLATE_MAX_WBITS`); `dce_t`, which holds it, is 351496 and
+  352656. The compressors of the two algorithms share a union, and so do
   the decompressors: of `ppp_t` the Deflate compressor is 146296 (the MPPC
   one, 32772, fits in it), the decompressors 8196 on ARM (MPPC's 8194;
   Deflate's is smaller, see below), and the Van Jacobson slots 4196. Multilink's
@@ -521,7 +521,7 @@ RFC 2759 / 3078 / 3079 (MS-CHAPv2 and MPPE):
 
 Off unless `cfg.multilink` is set; then every option of it is Rejected.
 
-- Our request carries the MRRU, 1500, and our endpoint discriminator, never
+- Our request carries the MRRU, 1614, and our endpoint discriminator, never
   the short sequence number option; a Nak that asks for that one gets it. In
   the peer's request an MRRU below 68 is Naked with 1500, and either number
   format and every discriminator is taken. Fragments are sent only where
@@ -537,7 +537,11 @@ Off unless `cfg.multilink` is set; then every option of it is Rejected.
   once a second link has joined, and keep it when one of the two has gone.
   Before that only a packet longer than the link's MRU has one, and goes in
   fragments.
-- The longest IP packet (`ppp_session_mru`) is the peer's MRRU as agreed on
+- An MRRU of 1614 (`PPP_MAX_MRRU`) lets an IP packet of 1500 octets go whole
+  with the 4 octets of MPPE or MPPC round it. IP packets sent are 1500 at
+  most; received ones may be longer and are passed up. A Nak with a smaller
+  MRRU is taken, and the MRU of a link stays 1500.
+- The longest packet (`ppp_session_mru`) is the peer's MRRU as agreed on
   the first link, which is the MRU of the bundle (section 5.1.1). It is the
   same before a second link joins, with it and after either has gone. A
   joining link must offer the same MRRU; when it offers another one, that

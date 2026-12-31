@@ -625,7 +625,7 @@ typedef struct {
     uint8_t  w_vj;             /* VJ asked for in our next IPCP request */
     uint8_t  pend_vj_slots, pend_vj_cid;   /* the peer's VJ option we Acked (0 slots: none) */
     ppp_vj_t vj;               /* the header compression state, both ways */
-    uint8_t  vjbuf[PPP_MAX_MRU];
+    uint8_t  vjbuf[PPP_MAX_MRRU];
     uint8_t  mssbuf[PPP_MAX_MRU];   /* a SYN being clamped (ppp_mss_clamp) */
     uint32_t our_ip, peer_ip, pend_peer_ip;
 
@@ -688,7 +688,7 @@ typedef struct {
         } d;
         ppp_mppc_dec_t m;
     } cdec;
-    uint8_t  cbuf_tx[PPP_MAX_MRU + 8], cbuf_rx[PPP_MAX_MRU + 8];
+    uint8_t  cbuf_tx[PPP_MAX_MRU + 8], cbuf_rx[PPP_MAX_MRRU + 8];
     ppp_mp_t mp;
 } ppp_bundle_t;
 
@@ -835,10 +835,13 @@ size_t ppp_output_pending(const ppp_t *p);
  * ppp_init). The owner sets it when it knows what the link is. */
 void ppp_set_comp_queue(ppp_t *p, size_t octets);
 
-/* The longest IP packet the client takes in this session, from the network
+/* The longest packet the client takes in this session, from the network
  * phase on: with multilink its MRRU, else its MRU. It is the same on each
- * link and does not change when a link joins or drops. */
+ * link and does not change when a link joins or drops. An IP packet that is
+ * encrypted is PPP_MPPE_OVERHEAD longer, and has PPP_MAX_MRU at most. */
 unsigned ppp_session_mru(const ppp_t *p);
+/* mss_max of ppp_config_t anew, when the owner knows what the call takes */
+void ppp_set_mss_max(ppp_t *p, unsigned mss);
 
 /* 1 when both links agreed on multilink with the same endpoint discriminator:
  * as far as RFC 1990 can tell, one computer on two lines */

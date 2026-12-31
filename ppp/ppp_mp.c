@@ -75,7 +75,7 @@ static void mp_deliver(ppp_bundle_t *b, const uint8_t *d, size_t n)
 
     if (n == 0)
         return;                     /* a null fragment (RFC 1990 4.1) */
-    if (n > PPP_HDLC_BUF - 2 || ppp_hdlc_parse(d, n, 1, 1, &proto, &off) != 0) {
+    if (ppp_hdlc_parse(d, n, 1, 1, &proto, &off) != 0 || n - off > PPP_MAX_MRRU) {
         b->link->cnt.rx_bad_header++;
         return;
     }
