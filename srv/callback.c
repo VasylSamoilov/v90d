@@ -57,18 +57,31 @@ static void show(int p, int state, int why)
     if (state != ST_BACK_DONE && why != ST_WHY_NOT_ASKED) say(p, callback_view(p));
 }
 
-/* the call on port p ends, or has ended, because of its callback v */
+/* the state of callback v goes to the record of its call on port p: the second
+ * call when it failed, else the first */
 static void ends(int p, const st_back_t *v)
 {
     srv_t *s = line[p];
     const uint32_t call = v->state == ST_BACK_FAILED ? v->second : v->first;
-    if (s->in_call && call == s->status.calls_total + 1u) {
+    if (call == s->status.calls_total + 1u) {      /* its record comes when the line is free */
         s->back_state = (uint8_t)v->state; s->back_why = (uint8_t)v->why; s->back_line = (uint8_t)v->line;
         snprintf(s->back_user, sizeof s->back_user, "%.*s", (int)sizeof s->back_user - 1, v->user);
     } else status_back(&s->status, call, v);
 }
 
-static void over(int p, int state, int why) { job[p].state = NONE; show(p, state, why); }
+static void over(int p, int state, int why)
+{
+    job[p].state = NONE;
+    show(p, state, why);
+    if (state == ST_BACK_GIVEN_UP || (state == ST_BACK_UNUSED && why != ST_WHY_NOT_ASKED)) ends(p, &job[p].v);
+}
+/* callback v was asked for and is not possible, and its call goes on without */
+static void without(int p, const st_back_t *v)
+{
+    st_back_t n = *v;
+    n.state = ST_BACK_UNUSED;
+    ends(p, &n);
+}
 
 static int count_of(const char *user)
 {
@@ -171,7 +184,7 @@ static int decide(void *ctx, srv_t *s, const char *user, ppp_callback_t *cb)
         /* the port's own callback goes on, so this one is only logged */
         v.state = ST_BACK_REFUSED;
         if (v.required || v.asked) say(p, &v);
-        if (v.required) ends(p, &v);
+        if (v.required) ends(p, &v); else if (v.asked) without(p, &v);
         return v.required ? -1 : 0;
     }
     j->v = v;
@@ -308,7 +321,8 @@ void callback_poll(uint32_t now_ms)
             else if (s->dce.ppp.cb.agreed) agreed(p);
             else if (s->dce.ppp.phase != PPP_PHASE_NETWORK) { over(p, ST_BACK_REFUSED, j->v.why ? j->v.why : ST_WHY_CLIENT); ends(p, &j->v); }
             else if (!j->v.asked) over(p, ST_BACK_UNUSED, ST_WHY_NOT_ASKED);
-            else over(p, j->v.why ? ST_BACK_REFUSED : ST_BACK_UNUSED, j->v.why ? j->v.why : ST_WHY_DECLINED);
+            else if (j->v.why) { over(p, ST_BACK_REFUSED, j->v.why); without(p, &j->v); }
+            else over(p, ST_BACK_UNUSED, ST_WHY_DECLINED);
         }
         if (j->state == CALLING && j->v.state == ST_BACK_LOGIN && srv_ip_up(s)) show(p, ST_BACK_UP, ST_WHY_NONE);
         if (j->state == ENDED && record(p)) {

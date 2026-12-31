@@ -2005,6 +2005,11 @@ static void test_call_source(void)
     b.calls[0].ml_line = 0; b.calls[0].back_state = ST_BACK_AGREED; b.calls[0].end = ST_END_PPP_CLOSED;
     CHECK(status_render_ports(two, 0, html, sizeof html) > 0); CHECK(has(html, "<td>callback agreed</td>") && !has(html, "closed by peer"));
     CHECK(status_render_json(&b, json, sizeof json) > 0 && json_ok(json) && has(json, "\"callback_end\":\"callback agreed\""));
+    b.calls[0].back_state = ST_BACK_GIVEN_UP; b.calls[0].back_why = ST_WHY_CANCELLED;
+    CHECK(status_render_ports(two, 0, html, sizeof html) > 0); CHECK(has(html, "<td>callback agreed</td>"));
+    b.calls[0].back_state = ST_BACK_UNUSED; b.calls[0].back_why = ST_WHY_DECLINED;
+    CHECK(status_render_ports(two, 0, html, sizeof html) > 0); CHECK(has(html, "closed by peer") && !has(html, "callback agreed") && !has(html, "the client declined"));
+    CHECK(status_render_json(&b, json, sizeof json) > 0 && json_ok(json) && !has(json, "callback_end"));
     /* a refused one, and a callback that came to nothing, with the reason */
     b.calls[0].back_state = ST_BACK_REFUSED; b.calls[0].back_why = ST_WHY_USER; b.calls[0].back_line = 2; strcpy(b.calls[0].back_user, "a<b");
     CHECK(status_render_ports(two, 0, html, sizeof html) > 0); CHECK(has(html, "<td>callback refused: already one for a&lt;b</td>"));

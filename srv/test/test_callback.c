@@ -323,7 +323,7 @@ static void test_rules(void)
         if (T[i].what < 0) CHECK(K.terminated);
         said(!T[i].words[0] ? ST_BACK_NONE : T[i].what > 0 ? ST_BACK_AGREED : T[i].words[0] == 'N' ? ST_BACK_UNUSED : ST_BACK_REFUSED, T[i].words);
         hang_up();
-        if (T[i].what <= 0) { CHECK_EQ_I(rings(8000), -1); CHECK_EQ_I(past(0)->back_state, T[i].what ? ST_BACK_REFUSED : 0); CHECK(!T[i].what || !strcmp(past(0)->back_user, "alice")); } else CHECK(rings(8000) >= 0);
+        if (T[i].what <= 0) { CHECK_EQ_I(rings(8000), -1); CHECK_EQ_I(past(0)->back_state, T[i].what ? ST_BACK_REFUSED : T[i].op == NONE_ASKED || !T[i].words[0] ? 0 : ST_BACK_UNUSED); CHECK(!T[i].what || !strcmp(past(0)->back_user, "alice")); } else CHECK(rings(8000) >= 0);
         if (t_fails != fails) printf("    (row %u)\n", (unsigned)i);
     }
 }
@@ -355,7 +355,7 @@ static void test_barred(void)
         CHECK_EQ_I(K.network, back == CFG_BACK_OPTIONAL); CHECK_EQ_I(K.cbcp, back == CFG_BACK_OPTIONAL);
         snprintf(w, sizeof w, "Callback refused: %s", why[k]); said(ST_BACK_REFUSED, w);
         CHECK(strstr(lastlog, why[k]) != NULL && strstr(lastlog, "user \"alice\"") != NULL);
-        hang_up(); go_ms(500); CHECK_EQ_I(past(0)->back_state, back == CFG_BACK_REQUIRED ? ST_BACK_REFUSED : 0); S[1].episode = 0; callsvc_line(0, 1, 0);
+        hang_up(); go_ms(500); CHECK_EQ_I(past(0)->back_state, back == CFG_BACK_REQUIRED ? ST_BACK_REFUSED : ST_BACK_UNUSED); CHECK(past(0)->back_why == view(ST_BACK_REFUSED)->why); S[1].episode = 0; callsvc_line(0, 1, 0);
     }
 }
 
@@ -398,10 +398,12 @@ static void test_limits(void)
     setup(CFG_BACK_REQUIRED, 0, "", 0); client("alice", "wonderland", -1, 0, ""); if (!call_in()) return;
     go_ms(4000); hang_up(); view(ST_BACK_WAITING); CHECK_EQ_I(callback_cancel(0), 1); CHECK_EQ_I(callback_cancel(0), 0); CHECK_EQ_I(callback_cancel(1), 0);
     said(ST_BACK_GIVEN_UP, "Callback given up: cancelled here"); CHECK_EQ_I(rings(40000), -1);
+    CHECK(past(0)->back_state == ST_BACK_GIVEN_UP && past(0)->back_why == ST_WHY_CANCELLED);
     /* the client stays on the line */
     setup(CFG_BACK_REQUIRED, 0, "", 0); client("alice", "wonderland", -1, 0, ""); if (!call_in()) return;
     go_ms(4000); { int k; for (k = 0; k < 14000 && callback_view(0)->state == ST_BACK_AGREED; k++) go(); }
-    said(ST_BACK_GIVEN_UP, "Callback given up: the client did not hang up"); hang_up();
+    said(ST_BACK_GIVEN_UP, "Callback given up: the client did not hang up"); hang_up(); go_ms(500);
+    CHECK(past(0)->back_state == ST_BACK_GIVEN_UP && past(0)->back_why == ST_WHY_STAYED);
     /* no modem answers, and a login that is refused */
     setup(CFG_BACK_REQUIRED, 0, "", 0); client("alice", "wonderland", -1, 0, ""); if (!call_in()) return;
     go_ms(4000); hang_up(); CHECK(rings(8000) >= 0); P[0].off = 1; go_ms(3000); view(ST_BACK_LOGIN); hang_up(); go_ms(3000);
