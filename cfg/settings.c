@@ -761,7 +761,7 @@ static void ppp_form(sbuf_t *b, const cfg_t *c, int open)
 
     sb_puts(b, "<input type=\"hidden\" name=\"ppp_form\" value=\"1\"><section id=login><h2>Login<a href=/users>Users</a></h2><table>\n");
     in_select(b, "Login", F_AUTH, c->auth, cfg_n_auth, t_auth, 2);
-    in_checks(b, "Methods offered", ck_login, 5, c->logins, "Asked for in this order until the client takes one. Windows 98 gets MS-CHAP v1 first. "
+    in_checks(b, "Methods offered", ck_login, 5, c->logins, "Asked in this order, the next only when the client refuses. Windows 98: MS-CHAP v1 first. "
               "SPAP protects the password no better than PAP.");
     sb_puts(b, "</table></section>\n<section id=encryption><h2>Encryption and compression</h2><table>\n");
     in_select_note(b, "Encryption<small>MPPE</small>", F_MPPE, c->mppe, cfg_n_mppe, t_mppe, 3, "Needs MS-CHAP v2 or v1.");
@@ -779,7 +779,7 @@ static void ppp_form(sbuf_t *b, const cfg_t *c, int open)
     in_int(b, "MTU (MRU)", F_MRU, c->mru, "Octets, 68 to 1500");
     in_checks(b, "Encryption keys", ck_bits, 3, c->mppe_bits,
               "Windows 98 as shipped has 40 bit only. With its Dial-Up Networking 1.4 update it may insist on 128 bit.");
-    in_checks(b, "Windows 95 login", lm, 1, c->mschap1_lm_ok == 1, "Weak, and makes no encryption keys.");
+    in_checks(b, "Windows 95 login", lm, 1, c->mschap1_lm_ok == 1, "Weak, no encryption keys. No effect with encryption required.");
     sb_puts(b, "</table></section></details>\n");
 }
 

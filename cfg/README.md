@@ -57,17 +57,17 @@ daemon's decision.
 | network | `dns1`, `dns2` | DNS servers offered in IPCP, or `none` | `9.9.9.9`, `1.1.1.1` |
 | network | `wins1`, `wins2` | WINS servers offered in IPCP, or `none` | `none` |
 | network | `nat` | `on`, `off` | `on` |
-| ppp | `auth` | `none`, `login`. `pap` and `chap` of older files mean `login`; `pap` also adds `pap` to `logins`, unless the file has that key | `none` |
-| ppp | `logins` | the login methods, out of `mschapv2`, `mschapv1`, `chap`, `spap`, `pap`: asked for in this order until the client takes one. `spap` hides the password with fixed tables, which protects it no better than `pap` | `mschapv2, mschapv1, chap` |
+| ppp | `auth` | `none`, `login`. `pap` and `chap` of older files mean `login`; `chap` means `logins` without `spap` and `pap`, unless the file has that key | `none` |
+| ppp | `logins` | the login methods, out of `mschapv2`, `mschapv1`, `chap`, `spap`, `pap`: asked for in this order, the next one only when the client refuses, or the one that the client names. `spap` hides the password with fixed tables, which protects it no better than `pap`. A console port asks for one method: `pap` if it is in the list, else `chap` | `mschapv2, mschapv1, chap, spap, pap` |
 | ppp | `mru` | 68..1500 | `1500` |
 | ppp | `echo_interval` | seconds, 0..3600, 0 = off | `30` |
-| ppp | `mppe` | MPPE encryption (RFC 3078): `request`, for a client that asks for it; `off`; `required`: a client that does not encrypt is disconnected. `required` needs `mschapv2` or `mschapv1` in `logins`, and `mschap1_lm_ok = off` | `request` |
+| ppp | `mppe` | MPPE encryption (RFC 3078): `request`, for a client that asks for it; `off`; `required`: a client that does not encrypt is disconnected. `required` needs `mschapv2` or `mschapv1` in `logins`; the other methods are then not used | `request` |
 | ppp | `mppe_bits` | the key lengths allowed, out of `128`, `56`, `40` | `128, 56, 40` |
 | ppp | `deflate`, `mppc` | `on`, `off`: PPP compression (CCP) with Deflate (RFC 1979, Linux pppd) and with MPPC (RFC 2118, Windows); independent of `v42bis` and useful together with it | `on`, `on` |
 | ppp | `give_dns` | `on`, `off`: the client gets the DNS and WINS servers | `on` |
 | ppp | `vj` | `on`, `off`: TCP/IP header compression (RFC 1144) | `on` |
 | ppp | `field_compression` | `on`, `off`: the shorter protocol, address and control fields (PFC and ACFC, RFC 1661) | `on` |
-| ppp | `mschap1_lm_ok` | `on`, `off`: accept the MS-CHAP v1 login of Windows 95, which has the LM response only. Weak, and makes no encryption keys | `off` |
+| ppp | `mschap1_lm_ok` | `on`, `off`: accept the MS-CHAP v1 login of Windows 95, which has the LM response only: it proves the first 14 characters of the password without upper or lower case. No encryption keys, and no effect with `mppe = required` | `on`; `off` in a file without this key that has `logins` or `auth = chap` |
 | ppp | `multilink` | `on`, `off`: a user may join both lines into one connection (RFC 1990). Needs `auth = login`, and `links=2` for the user or a RADIUS server's Port-Limit | `off` |
 | ppp | `encryption`, `encryption2`, `compression` | keys of older files. `compression = off` turns `deflate` and `mppc` off, unless the file has these keys; the other two are read and set aside | |
 | ppp | `user` | `NAME SECRET`, then `links=2` if wanted; up to 16 lines | none |
@@ -565,10 +565,14 @@ nat = on
 [ppp]
 # none (default) or login. login needs at least one user.
 auth = login
-# the login methods, asked for in this order until the client takes one:
-# mschapv2, mschapv1, chap (default), spap, which hides the password so that
-# anyone can recover it, and pap, which sends the password as it is
-logins = mschapv2, mschapv1, chap
+# the login methods, asked for in this order, the next one only when the
+# client refuses: mschapv2, mschapv1, chap, spap, which hides the password so
+# that anyone can recover it, and pap, which sends it as it is. Default: all
+logins = mschapv2, mschapv1, chap, spap, pap
+# the MS-CHAP v1 login of Windows 95: weak, no encryption keys, and without
+# effect with mppe = required. Default: on, but off in a file that has logins
+# and not this key
+mschap1_lm_ok = on
 mru = 1500
 # seconds between LCP echo requests, 0 = off
 echo_interval = 30

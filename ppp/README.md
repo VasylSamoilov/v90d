@@ -299,7 +299,8 @@ RFC 2759 / 3078 / 3079 (MS-CHAPv2 and MPPE):
     long either way. The vectors of RFC 2759 section 9.2 are in
     `test/test_crypto.c`.
 28. Authentication fallback. A peer that Naks our method gets its own
-    suggestion if we allow it, otherwise the strongest method left:
+    suggestion if we allow it (the strongest, if it names several),
+    otherwise the strongest method left:
     the MS-CHAP not yet tried, then CHAP-MD5, then SPAP, then PAP; never
     straight to a password that can be read. With encryption required there is no
     fallback past MS-CHAP: MPPE is keyed from it, so a refusal ends the

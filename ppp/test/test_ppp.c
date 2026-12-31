@@ -1688,6 +1688,65 @@ static void refuse_method(uint8_t code, const uint8_t *o, size_t n)
     pull();
 }
 
+/* All five methods allowed: a client that takes some of them is asked for the
+ * strongest it takes, and never for a weaker one before that, unless it names
+ * one itself. Clients that Nak with a method we do not have, with two of them
+ * in one packet, or Reject the option. */
+static void test_login_order(void)
+{
+    static const int order[5] = { 0x81, 0x80, 5, 0x27, 0x23 };      /* as method_asked gives them */
+    static const uint8_t other[] = { 3, 4, 0xc2, 0x27, 3, 4, 0xc2, 0x81 };
+    static const uint8_t pap[] = { 3, 4, 0xc0, 0x23 }, chap[] = { 3, 5, 0xc2, 0x23, 5 };
+    static const uint8_t both[] = { 3, 4, 0xc0, 0x23, 3, 8, 0xc0, 0x27, 1, 0, 0, 1, 3, 5, 0xc2, 0x23, 5 };
+    ppp_config_t c;
+    int takes, how, i;
+
+    spap_cfg(&c);
+    c.auth = PPP_AUTH_MSCHAPV2 | PPP_AUTH_MSCHAPV1 | PPP_AUTH_CHAP | PPP_AUTH_SPAP | PPP_AUTH_PAP;
+    for (how = 0; how < 3; how++) {
+        for (takes = 0; takes < 32; takes++) {              /* bit i: order[i] */
+            start(&c);
+            ppp_tick(&S, 1000);
+            pull();
+            for (i = 0; i < 5; i++) {
+                CHECK_EQ_I(method_asked(), order[i]);
+                if (takes >> i & 1) break;
+                if (how < 2) {
+                    refuse_method(PPP_CONF_NAK, other, how ? sizeof other : 4);
+                } else {
+                    size_t vl = 0;
+                    const frame_t *f = find(PPP_PROTO_LCP, PPP_CONF_REQ);
+                    const uint8_t *v = f ? opt(f, 3, &vl) : NULL;
+                    uint8_t o[8];
+                    CHECK(v != NULL && vl <= 6);
+                    if (!v || vl > 6) return;
+                    memcpy(o, v - 2, vl + 2);
+                    refuse_method(PPP_CONF_REJ, o, vl + 2);
+                }
+            }
+            if (!takes) {
+                CHECK(find(PPP_PROTO_LCP, PPP_TERM_REQ) != NULL);
+                CHECK_EQ_I(status()->end_reason, PPP_END_AUTH_REFUSED);
+            }
+        }
+    }
+    /* a client that names its method gets it at once; of several the strongest */
+    start(&c); ppp_tick(&S, 1000); pull();
+    refuse_method(PPP_CONF_NAK, chap, sizeof chap); CHECK_EQ_I(method_asked(), 5);
+    start(&c); ppp_tick(&S, 1000); pull();
+    refuse_method(PPP_CONF_NAK, pap, sizeof pap);   CHECK_EQ_I(method_asked(), 0x23);
+    start(&c); ppp_tick(&S, 1000); pull();
+    refuse_method(PPP_CONF_NAK, both, sizeof both); CHECK_EQ_I(method_asked(), 5);
+    refuse_method(PPP_CONF_NAK, both, sizeof both); CHECK_EQ_I(method_asked(), 0x27);
+    /* encryption required: MS-CHAP alone, whatever else is allowed or named */
+    c.encrypt = 1;
+    start(&c); ppp_tick(&S, 1000); pull();
+    CHECK_EQ_I(method_asked(), 0x81);
+    refuse_method(PPP_CONF_NAK, pap, sizeof pap);   CHECK_EQ_I(method_asked(), 0x80);
+    refuse_method(PPP_CONF_NAK, pap, sizeof pap);
+    CHECK_EQ_I(status()->end_reason, PPP_END_ENCRYPT_REQUIRED);
+}
+
 static int no_pass(void *ctx, const uint8_t *u, size_t ul, uint8_t *s, size_t max)
 {
     (void)ctx; (void)u; (void)s; (void)max;
@@ -3494,6 +3553,7 @@ int main(void)
     test_win98_detect();
     test_encrypt_needs_keys();
     test_pap();
+    test_login_order();
     test_spap();
     test_spap_refused();
     test_spap_damaged();

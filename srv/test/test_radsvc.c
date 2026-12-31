@@ -180,7 +180,7 @@ static void test_calls(void)
     F.secret = "testing123"; F.users = users; F.n_users = 2;
     CHECK_EQ_I(radsrv_open(&F), 0);
 
-    base_cfg(&c, CFG_AUTH_LOGIN); c.logins |= CFG_LOGIN_PAP;
+    base_cfg(&c, CFG_AUTH_LOGIN); c.logins = CFG_LOGINS_CHAP | CFG_LOGIN_PAP;
     line_init();
     srv_init(&S, &c, 77, lan_rx, NULL);
     srv_set_clock(&S, 1700000000u);
@@ -430,7 +430,7 @@ static void test_calls(void)
     {
         static const radsrv_user_t numbers[] = { { "5554444", "" } };
         int i;
-        base_cfg(&c, CFG_AUTH_LOGIN); c.logins |= CFG_LOGIN_PAP;
+        base_cfg(&c, CFG_AUTH_LOGIN); c.logins = CFG_LOGINS_CHAP | CFG_LOGIN_PAP;
         c.n_services = 1; strcpy(c.services[0].number, "5554444");
         c.services[0].mode = CFG_SVC_RADIUS;
         F.users = numbers; F.n_users = 1;
@@ -526,7 +526,7 @@ static void acct_calls(void)
     CHECK_EQ_I(radsrv_open(&F), 0);
     G.fd = radsrv_socket(&G.port);
     CHECK(G.fd >= 0);
-    base_cfg(&c, CFG_AUTH_LOGIN); c.logins |= CFG_LOGIN_PAP;
+    base_cfg(&c, CFG_AUTH_LOGIN); c.logins = CFG_LOGINS_CHAP | CFG_LOGIN_PAP;
     c.radius_acct_port = G.port;
     line_init();
     srv_init(&S, &c, 77, lan_rx, NULL); srv_init(&S2, &c, 78, lan_rx, NULL);

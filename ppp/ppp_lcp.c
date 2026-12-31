@@ -265,7 +265,7 @@ static int lcp_recv_cr(ppp_fsm_t *f, const uint8_t *opts, size_t len,
 
 /* The peer will not do the method we asked for. Pick another one we are
  * allowed to use and have not tried, or give up: authentication is not
- * optional on a dial-in server. */
+ * optional on a dial-in server. suggestion: the methods the peer named. */
 static void lcp_auth_refused(ppp_t *p, unsigned suggestion)
 {
     unsigned left = p->cfg.auth & ~(unsigned)p->auth_tried;
@@ -280,12 +280,12 @@ static void lcp_auth_refused(ppp_t *p, unsigned suggestion)
         request_close(p, PPP_END_ENCRYPT_REQUIRED);
         return;
     }
-    /* the peer's suggestion if we allow it, else the strongest left: never
-     * SPAP or PAP (a password that can be read) while CHAP-MD5 is still to be
-     * tried */
+    /* the strongest the peer named and we allow, else the strongest left:
+     * never SPAP or PAP (a password that can be read) while CHAP-MD5 is still
+     * to be tried */
     if (suggestion & left)
-        next = suggestion;
-    else if (left & PPP_AUTH_MSCHAPV1)
+        left &= suggestion;
+    if (left & PPP_AUTH_MSCHAPV1)
         next = PPP_AUTH_MSCHAPV1;
     else if (left & PPP_AUTH_MSCHAPV2)
         next = PPP_AUTH_MSCHAPV2;
@@ -309,6 +309,9 @@ static void lcp_recv_nak(ppp_fsm_t *f, const uint8_t *opts, size_t len)
     size_t pos = 0, vlen;
     uint8_t type;
     const uint8_t *val;
+    unsigned named = 0;         /* PPP_AUTH_* */
+    int refused = 0;
+    size_t i;
 
     while (ppp_fsm_next_option(opts, len, &pos, &type, &val, &vlen)) {
         switch (type) {
@@ -327,15 +330,11 @@ static void lcp_recv_nak(ppp_fsm_t *f, const uint8_t *opts, size_t len)
                 p->accm |= get32(val);
             break;
         case LCP_OPT_AUTH:
-            if (p->w_auth) {
-                unsigned sug = 0;
-                size_t i;
-                for (i = 0; i < N_AUTH_OPT; i++)
-                    if (vlen == auth_opt[i].len && memcmp(val, auth_opt[i].val, vlen) == 0)
-                        sug = auth_opt[i].auth;
-                /* anything else (EAP, say) is no suggestion we can take */
-                lcp_auth_refused(p, sug);
-            }
+            /* a value not in the table (EAP, say) is no suggestion we can take */
+            refused = 1;
+            for (i = 0; i < N_AUTH_OPT; i++)
+                if (vlen == auth_opt[i].len && memcmp(val, auth_opt[i].val, vlen) == 0)
+                    named |= auth_opt[i].auth;
             break;
         case LCP_OPT_MRRU:
             if (p->w_mrru && vlen == 2) {
@@ -360,6 +359,9 @@ static void lcp_recv_nak(ppp_fsm_t *f, const uint8_t *opts, size_t len)
             break;
         }
     }
+    /* one refusal, however many methods the packet names */
+    if (refused && p->w_auth)
+        lcp_auth_refused(p, named);
 }
 
 static void lcp_recv_rej(ppp_fsm_t *f, const uint8_t *opts, size_t len)
@@ -368,6 +370,7 @@ static void lcp_recv_rej(ppp_fsm_t *f, const uint8_t *opts, size_t len)
     size_t pos = 0, vlen;
     uint8_t type;
     const uint8_t *val;
+    int refused = 0;
 
     while (ppp_fsm_next_option(opts, len, &pos, &type, &val, &vlen)) {
         switch (type) {
@@ -384,13 +387,14 @@ static void lcp_recv_rej(ppp_fsm_t *f, const uint8_t *opts, size_t len)
              * method they do not know (MS-CHAPv2) where they should Nak.
              * The next one allowed, if any is left; authentication stays
              * mandatory, so with none left the link ends. */
-            if (p->w_auth)
-                lcp_auth_refused(p, 0);
+            refused = 1;
             break;
         default:
             break;
         }
     }
+    if (refused && p->w_auth)
+        lcp_auth_refused(p, 0);
 }
 
 
