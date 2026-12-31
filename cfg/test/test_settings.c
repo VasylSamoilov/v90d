@@ -2274,13 +2274,13 @@ static void test_fuzz(void)
 }
 
 /* the Services page: the owner's numbers, the switch, Netstalgia's list */
-static int rows_called; static size_t rows_fill;
+static int rows_called, rows_shown; static size_t rows_fill;
 static size_t fill_rows(const cfg_t *c, char *buf, size_t cap, int *shown, int *left)
 {
     size_t n = 0; static const char row[] = "<tr><td>13855961775</td><td>&quot;&quot;&quot;&quot;&quot;&quot;&quot;&quot;</td><td>raw</td><td>h:1</td></tr>\n";
     (void)c; rows_called++; *shown = 0; *left = 0;
     while (n + sizeof row - 1 <= cap && (size_t)*shown < rows_fill) { memcpy(buf + n, row, sizeof row - 1); n += sizeof row - 1; (*shown)++; }
-    *left = (int)(rows_fill - (size_t)*shown);
+    *left = (int)(rows_fill - (size_t)*shown); rows_shown = *shown;
     return n;
 }
 static void test_routes(void)
@@ -2569,6 +2569,20 @@ static void test_services_page(void)
     CHECK(n > 0 && rows_called == 1);
     CHECK(has(html, " more.</p>") && has(html, "</html>\n"));
     printf("  worst-case services page %d of %d bytes\n", n, SETTINGS_HTML_MAX);
+    /* with the most further numbers of both lines the list is shorter, and all of the rest is there */
+    {
+        cfg_t d = c;
+        const int all = rows_shown;
+        d.call_on = 1; strcpy(d.call_number[0], "444444444444444"); strcpy(d.call_number[1], "333333333333333");
+        for (i = 0; i < 2 * CFG_ALSO_MAX; i++) snprintf(d.call_also[i / CFG_ALSO_MAX][i % CFG_ALSO_MAX], CFG_SVC_NUMBER_MAX + 1, "22222222222222%d", i);
+        CHECK_EQ_I(cfg_validate(&d, err, sizeof err), CFG_OK);
+        settings_set_two_ports(1);
+        n = settings_render_page(&d, SETTINGS_SERVICES, 0, "a long error message, as long as they come, and some more of it here", html, sizeof html);
+        printf("  with the most further numbers %d of %d bytes, %d of %d rows of the list\n", n, SETTINGS_HTML_MAX, rows_shown, all);
+        CHECK(n > 0 && rows_shown > 0 && rows_shown < all);
+        CHECK(has(html, "callback: 222222222222223, 222222222222224, 222222222222225</small>") && has(html, "name=\"sname15\"") && has(html, " more.</p>") && has(html, "</html>\n"));
+        settings_set_two_ports(1);
+    }
     rows_fill = 0;
     CHECK(settings_render_page(&c, SETTINGS_SERVICES, 0, NULL, html, sizeof html) > 0);
     CHECK(has(html, "None yet.") && !has(html, " more.</p>"));
