@@ -2177,6 +2177,7 @@ static void test_back_words(void)
     /* the number: an ID, the line's own, none; a line without a number */
     v.state = ST_BACK_CALLING; v.why = 0; v.tries = 1; v.is_id = 1; back_says(&v, ST_WORDS_PAGE, "Calling back alice at ID 5551234 on line 2");
     v.number[0] = 0; v.is_id = 0; back_says(&v, ST_WORDS_PAGE, "Calling back alice at 202 on line 2");
+    { st_back_t w = v; w.state = ST_BACK_REFUSED; w.why = ST_WHY_NUMBER; w.line = 0; strcpy(w.number, "5551234"); back_says(&w, ST_WORDS_PAGE, "Callback refused: 5551234 is not the number of a line"); w.number[0] = 0; back_says(&w, ST_WORDS_ENDED, "callback refused: not the number of a line"); }
     v.line_number[0] = 0; back_says(&v, ST_WORDS_PAGE, "Calling back alice on line 2"); back_says(&v, ST_WORDS_LOG, "calling back \"alice\" on line 2");
     strcpy(v.number, "5551234"); v.state = ST_BACK_REFUSED; v.why = ST_WHY_NUMBER; back_says(&v, ST_WORDS_PAGE, "Callback refused: line 2 has no number");
     /* any octets */

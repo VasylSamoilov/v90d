@@ -489,11 +489,12 @@ static void put_why(sbuf_t *b, const st_back_t *v, int html)
 {
     const char *z = name_of(back_why, ST_WHY_COUNT, v->why);
     if (v->why == ST_WHY_NUMBER) {
-        if (!v->number[0]) z = "not the number of line %l";
-        else if (!v->line_number[0]) z = "line %l has no number";
+        if (!v->number[0]) z = v->line ? "not the number of line %l" : "not the number of a line";
+        else if (v->line && !v->line_number[0]) z = "line %l has no number";
         else {
             if (v->is_id) sb_puts(b, "ID ");
             put_octets(b, v->number, html);
+            if (!v->line) { sb_puts(b, " is not the number of a line"); return; }
             sb_puts(b, " is not the number of line "); sb_i32(b, v->line);
             sb_puts(b, " ("); put_octets(b, v->line_number, html); sb_putc(b, ')');
             return;

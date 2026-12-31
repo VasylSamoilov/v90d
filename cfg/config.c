@@ -24,7 +24,7 @@ const char *const cfg_n_onoff[2] = { "off", "on" };
 const char *const cfg_n_auth[2]  = { "none", "login" };
 const char *const cfg_n_mppe[3]  = { "request", "off", "required" };
 const char *const cfg_n_back[CFG_BACK_COUNT] = { "off", "optional", "required" };
-const char *const cfg_n_backnum[2] = { "show", "match" };
+const char *const cfg_n_backnum[CFG_BACKNUMS] = { "show", "match", "line" };
 static const char *const n_logins[] = { "mschapv2", "mschapv1", "chap", "pap" };    /* bit i: CFG_LOGIN_* */
 static const char *const n_mppe_bits[] = { "128", "56", "40" };                     /* bit i: CFG_MPPE_* */
 const int cfg_fax_speeds[CFG_FAX_SPEEDS] = { 2400, 4800, 9600, 14400 };
@@ -61,7 +61,7 @@ const cfg_names_t cfg_enums[] = {
     { cfg_n_cadence, CFG_CADENCES, "region, us, eu" }, { cfg_n_ring_hz, 2, "20, 25" },
     { cfg_n_cid, CFG_CID_FORMATS + 1, "region, off, sdmf, mdmf, etsi" },
     { cfg_n_identity, 3, "shown, private, unavailable" },
-    { cfg_n_ntp, 3, "dhcp, servers, off" }, { cfg_n_backnum, 2, "show, match" },
+    { cfg_n_ntp, 3, "dhcp, servers, off" }, { cfg_n_backnum, CFG_BACKNUMS, "show, match, line" },
 };
 
 /* the rows of cfg_keys[]: KEY(section, name, type, field, lo, hi), or
@@ -193,6 +193,8 @@ const cfg_key_t cfg_keys[] = {
     ONOFF(S_CALLING, "enabled", call_on),
     OWN(S_CALLING, "port1_number"),
     OWN(S_CALLING, "port2_number"),
+    OWN(S_CALLING, "port1_also"),
+    OWN(S_CALLING, "port2_also"),
     INT(S_CALLING, "rings", call_rings, 1, 10),
     ENUM(S_CALLING, "identity", call_identity, E_IDENTITY),
     OWN(S_CALLING, "number"),
@@ -1034,6 +1036,22 @@ static int check_own(const cfg_t *c, int k, int o, char *msg)
             return kerr(msg, k, "%s is port1_number too", z);
         return 0;
     }
+    case K_CALL_ALSO1:
+    case K_CALL_ALSO2: {
+        const int p = k - K_CALL_ALSO1;
+        for (i = 0; i < CFG_ALSO_MAX; i++) {
+            const char *z = c->call_also[p][i];
+            const size_t n = strnlen(z, sizeof c->call_also[p][i]);
+            if (!n) continue;
+            if (n < CFG_CALL_NUMBER_MIN || n > CFG_SVC_NUMBER_MAX || !all_digits(z, n) || (i && !z[-(int)sizeof c->call_also[p][i]]))
+                return kerr(msg, k, "2 to 15 digits each");
+            for (j = 0; j < 2; j++)
+                if (!strcmp(z, c->call_number[j])) return kerr(msg, k, "%s is port%d_number", z, j + 1);
+            for (j = 0; j < p * CFG_ALSO_MAX + i; j++)
+                if (!strcmp(z, c->call_also[j / CFG_ALSO_MAX][j % CFG_ALSO_MAX])) return kerr(msg, k, j / CFG_ALSO_MAX < p ? "%s is in port1_also too" : "%s is listed twice", z);
+        }
+        return 0;
+    }
     case K_CALL_FROM:
         if (!memchr(c->call_from, '\0', sizeof c->call_from) || !all_digits(c->call_from, strlen(c->call_from)))
             return kerr(msg, k, "digits only");
@@ -1642,6 +1660,29 @@ void cfg_put_numbers(sbuf_t *s, const char (*nums)[CFG_SVC_NUMBER_MAX + 1])
     for (i = 0; i < CFG_NUMS_MAX && nums[i][0]; i++) { if (i) sb_puts(s, ", "); sb_html(s, nums[i], sizeof nums[i], 0); }
 }
 
+int cfg_parse_also(const char *v, char out[CFG_ALSO_MAX][CFG_SVC_NUMBER_MAX + 1], char why[CFG_NUMS_WHY])
+{
+    char list[CFG_ALSO_MAX][CFG_SVC_NUMBER_MAX + 1];
+    int i = 0, n = 0;
+    memset(list, 0, sizeof list);
+    for (;; v++) {
+        const int first = !n;
+        if (*v == ',' || !*v) { i += n > 0; n = 0; if (!*v) break; }
+        else if (strchr(" \t-.()", *v) || (*v == '+' && first)) continue;
+        else if (*v < '0' || *v > '9' || n == CFG_SVC_NUMBER_MAX) { snprintf(why, CFG_NUMS_WHY, "2 to 15 digits each"); return -1; }
+        else if (i < CFG_ALSO_MAX) list[i][n++] = *v;
+        if (i >= CFG_ALSO_MAX && *v != ',') { snprintf(why, CFG_NUMS_WHY, "%d numbers at most", CFG_ALSO_MAX); return -1; }
+    }
+    memcpy(out, list, sizeof list);
+    return 0;
+}
+
+void cfg_put_also(sbuf_t *s, const char (*nums)[CFG_SVC_NUMBER_MAX + 1])
+{
+    int i;
+    for (i = 0; i < CFG_ALSO_MAX && nums[i][0]; i++) { if (i) sb_puts(s, ", "); sb_html(s, nums[i], sizeof nums[i], 0); }
+}
+
 int cfg_parse_ip(const char *v, uint32_t *out)
 {
     return get_ip(v, out) ? -1 : 0;
@@ -1722,6 +1763,10 @@ static int set_own(cfg_t *c, pctx_t *px, int k, int mk, int line, const char *v,
     case K_FAX_SECRET: return set_password(c->fax_post_secret, mk, "password", v, msg);
     case K_CALL_NUM1: return set_diag_word(c->call_number[0], CFG_SVC_NUMBER_MAX, mk, "number", v, msg);
     case K_CALL_NUM2: return set_diag_word(c->call_number[1], CFG_SVC_NUMBER_MAX, mk, "number", v, msg);
+    case K_CALL_ALSO1: case K_CALL_ALSO2: {
+        char why[CFG_NUMS_WHY];
+        return cfg_parse_also(v, c->call_also[k - K_CALL_ALSO1], why) ? kerr(msg, mk, "%s", why) : 0;
+    }
     case K_CALL_FROM: return set_diag_word(c->call_from, CFG_CALL_FROM_MAX, mk, "number", v, msg);
     case K_CALL_NAME: return set_diag_word(c->call_name, CFG_CALL_NAME_MAX, mk, "name", v, msg);
     case K_TIME_ZONE: return set_diag_word(c->time_zone, ZONE_MAX, mk, "rule", v, msg);
@@ -2210,11 +2255,12 @@ int cfg_write(const cfg_t *c, int with_secrets, char *buf, size_t cap)
     }
 
     if (c->call_on || c->call_number[0][0] || c->call_number[1][0] || c->call_rings != 6 || c->call_identity ||
-        c->call_from[0] || c->call_name[0]) {
+        c->call_from[0] || c->call_name[0] || c->call_also[0][0][0] || c->call_also[1][0][0]) {
         sb_puts(&s, "\n[calling]\n");
         w_value(&s, c, K_CALL_ON, 0);
         w_text(&s, K_CALL_NUM1, c->call_number[0], sizeof c->call_number[0]);
         w_text(&s, K_CALL_NUM2, c->call_number[1], sizeof c->call_number[1]);
+        for (i = 0; i < 2; i++) if (c->call_also[i][0][0]) { w_key(&s, K_CALL_ALSO1 + i); cfg_put_also(&s, c->call_also[i]); sb_putc(&s, '\n'); }
         w_values(&s, c, K_CALL_RINGS, K_CALL_IDENT, 0);
         w_text(&s, K_CALL_FROM, c->call_from, sizeof c->call_from);
         w_text(&s, K_CALL_NAME, c->call_name, sizeof c->call_name);

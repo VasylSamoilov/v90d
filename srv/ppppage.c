@@ -117,7 +117,8 @@ static const char *const outcome_class[PPPLOG_OUTCOMES] = { "ack", "nak", "rej",
 typedef struct {
     int      second;            /* 1: the call back to the client, 0: the one before it, or no callback */
     int      state, why, line;  /* ST_BACK_*, ST_WHY_* of st_call_t */
-    uint32_t other;             /* the number of the other call, 0 = none */
+    int      port;              /* of the other call */
+    uint32_t other;             /* and its number, 0 = none */
     const char *user;
 } back_t;
 
@@ -125,9 +126,9 @@ static back_t back_of(int p, uint32_t call)
 {
     const srv_t *s = S[p];
     const st_call_t *c = call_of(p, call);
-    if (call == s->status.calls_total + 1u) return (back_t){ s->back_try > 0, s->back_state, s->back_why, s->back_line, s->link_call, s->back_user };
-    if (c) return (back_t){ c->back_try > 0, c->back_state, c->back_why, c->back_line, c->link_call, c->back_user };
-    return (back_t){ 0, 0, 0, 0, 0, "" };
+    if (call == s->status.calls_total + 1u) return (back_t){ s->back_try > 0, s->back_state, s->back_why, s->back_line, s->link_port - 1, s->link_call, s->back_user };
+    if (c) return (back_t){ c->back_try > 0, c->back_state, c->back_why, c->back_line, c->link_port - 1, c->link_call, c->back_user };
+    return (back_t){ 0, 0, 0, 0, 0, 0, "" };
 }
 /* its user's name; user is the one who logged in. The record has the beginning of a long name */
 static const char *back_name(const back_t *k, const char *user) { return strncmp(user, k->user, STATUS_DIALED_MAX) ? k->user : user; }
@@ -156,7 +157,7 @@ static void back_number(sbuf_t *b, int p, uint32_t call, const back_t *k)
 {
     static const char *const src[] = { "the line's number", "RADIUS", "the client's number" };
     const st_back_t *v = callback_view(p);
-    const st_call_t *to = k->other ? call_of(p, k->other) : NULL;
+    const st_call_t *to = k->other ? call_of(k->port, k->other) : NULL;
     const char *number = to ? to->dialed : "";
     char given[PPP_CB_NUMBER_MAX + 1];
     int from = ST_BACKSRC_LINE;
@@ -172,15 +173,17 @@ static void back_number(sbuf_t *b, int p, uint32_t call, const back_t *k)
     if (!number[0]) return;
     sb_puts(b, number == v->number && v->is_id ? "calls ID " : "calls ");
     for (; *number; number++) sb_putc(b, *number >= 0x20 && *number <= 0x7e ? *number : '?');
+    if (k->line && k->line != p + 1) put(b, " on line %u", (unsigned)k->line);
     put(b, ", %s", src[from]);
 }
 
-/* "call 10", a link in a page while its log is kept */
-static void call_link(sbuf_t *b, int p, uint32_t call, int text)
+/* the other call of k: "call 10", or "line 2, call 10" when it is not on line p; a link in a page while its log is kept */
+static void call_link(sbuf_t *b, int p, const back_t *k, int text)
 {
-    const int link = !text && ppplog_count(p, call);
-    if (link) { log_ref(b, "log", p, call); sb_puts(b, "\">"); }
-    put(b, link ? "call %u</a>" : "call %u", call);
+    const int link = !text && ppplog_count(k->port, k->other);
+    if (link) { log_ref(b, "log", k->port, k->other); sb_puts(b, "\">"); }
+    if (k->port != p) put(b, "line %u, ", k->port + 1);
+    put(b, link ? "call %u</a>" : "call %u", k->other);
 }
 
 /* 1: CBCP ended with "no callback" */
@@ -225,18 +228,18 @@ static int picked_up(const st_call_t *c) { return c->tel_result == ST_TEL_ANSWER
 /* behind the note of the callback option: the other call, and how it went */
 static void other_call(sbuf_t *b, int p, const back_t *k, const char *sep, int text)
 {
-    const st_call_t *c = k->other ? call_of(p, k->other) : NULL;
+    const st_call_t *c = k->other ? call_of(k->port, k->other) : NULL;
     char t[120];
     sbuf_t w;
     if (!k->other) return;
-    if (k->second) { put(b, "%scallback agreed in ", sep); call_link(b, p, k->other, text); return; }
-    if (under_way(p, k->other) || (c && picked_up(c))) {
-        put(b, "%scalled back in ", sep); call_link(b, p, k->other, text);
+    if (k->second) { put(b, "%scallback agreed in ", sep); call_link(b, p, k, text); return; }
+    if (under_way(k->port, k->other) || (c && picked_up(c))) {
+        put(b, "%scalled back in ", sep); call_link(b, p, k, text);
         if (!c || c->back_state != ST_BACK_FAILED) return;
         sb_init(&w, t, sizeof t); back_says(&w, c->back_state, c->back_why, c->back_line, c->back_user); sb_end(&w);
         put(b, text ? "; %s" : "; %h", t);
     } else if (c && c->tel_result == ST_TEL_NO_ANSWER && k->state != ST_BACK_GIVEN_UP) {
-        put(b, "%sno answer in ", sep); call_link(b, p, k->other, text); put(b, ", try %u of %u", (unsigned)c->back_try, ST_BACK_TRIES);
+        put(b, "%sno answer in ", sep); call_link(b, p, k, text); put(b, ", try %u of %u", (unsigned)c->back_try, ST_BACK_TRIES);
     }
 }
 
@@ -417,7 +420,7 @@ static void callback_section(sbuf_t *b, int p)
     c = call_of(p, v->first);
     if (under_way(p, v->first)) sb_puts(b, ", under way");
     else if (c && c->start_time) put(b, ", ended %t", c->start_time + c->duration_s);
-    if (v->second) { put(b, "~^Called back|"); call_name(b, p, v->second); }
+    if (v->second) { put(b, "~^Called back|"); call_name(b, v->line - 1, v->second); }
     if (v->tries) put(b, "~^Try|%u of %u", v->tries, ST_BACK_TRIES);
     put(b, "~</table></section>\n");
 }

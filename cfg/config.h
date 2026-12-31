@@ -67,9 +67,10 @@
  *   callback = off            on | off: users may be called back (srv/callback.h)
  *   callback_wait = 3         seconds from the end of the first call to the
  *                             callback, 3..255; the client may ask for longer
- *   callback_number = show    show | match: a number from the client or from
- *                             RADIUS is only shown and logged, or has to be
- *                             the one of the line called on ([calling])
+ *   callback_number = show    show | match | line: a number from the client or
+ *                             from RADIUS is only shown and logged, has to be
+ *                             one of the line called on ([calling]), or picks
+ *                             the line whose number it is
  *   multilink = off           on | off: a user may join both lines into one
  *                             connection (RFC 1990)
  *   user = NAME SECRET [callback=HOW] [links=N]
@@ -415,6 +416,10 @@
  *   port2_number = ""         reach this one; empty: it cannot. Also the
  *                             number shown as the caller's. Not the number
  *                             a port answers, nor the beginning of one
+ *   port1_also = NUMBERS      up to 3 further numbers of the port, with commas,
+ *   port2_also = NUMBERS      2..15 digits: by them callback_number = match and
+ *                             line know it. Nothing here dials them. Written
+ *                             only when there are any
  *   rings = 6                 1..10: rings before nobody answered
  *   identity = shown          shown | private | unavailable
  *   number = ""               the number shown for calls of the box itself:
@@ -466,6 +471,7 @@ enum { CFG_NTP_DHCP, CFG_NTP_SERVERS, CFG_NTP_OFF };    /* cfg_t.ntp */
 #define CFG_CALL_FROM_MAX 20   /* [calling] number: CID_NUMBER_MAX of tel/cid.h */
 #define CFG_CALL_NAME_MAX 50   /* [calling] name: CID_NAME_MAX */
 #define CFG_CALL_NUMBER_MIN 2  /* the shortest port1_number and port2_number */
+#define CFG_ALSO_MAX    3      /* entries of port1_also and port2_also */
 /* what a line has of its own is the region's (CFG_TONES_*) unless it is set */
 enum { CFG_CADENCE_REGION = 0, CFG_CADENCE_US, CFG_CADENCE_EU, CFG_CADENCES };
 #define CFG_STANDBY_V_MIN 30    /* V between the wires on hook: the least the line chip is set to, */
@@ -486,11 +492,11 @@ enum { CFG_CADENCE_REGION = 0, CFG_CADENCE_US, CFG_CADENCE_EU, CFG_CADENCES };
 #define CFG_NUMS_TEXT   320    /* the longest text of one, with the NUL */
 #define CFG_NUMS_WHY    96     /* why one is refused, with the NUL */
 #define CFG_LINE_MAX    640    /* longest line, without the line end */
-#define CFG_FILE_MAX    17920  /* largest file cfg_load reads */
+#define CFG_FILE_MAX    18432  /* largest file cfg_load reads */
 #define CFG_ERR_MAX     200    /* an error buffer of this size never truncates
                                   for file names up to 60 characters */
 /* cfg_write output never exceeds these (including the NUL) */
-#define CFG_TEXT_MAX          17920  /* with secrets */
+#define CFG_TEXT_MAX          18432  /* with secrets */
 #define CFG_TEXT_REDACTED_MAX 13312  /* secrets redacted */
 
 /* return values */
@@ -625,8 +631,8 @@ typedef struct {
 enum { CFG_BACK_OFF = 0, CFG_BACK_OPTIONAL, CFG_BACK_REQUIRED, CFG_BACK_COUNT };
 extern const char *const cfg_n_back[CFG_BACK_COUNT];
 /* callback_number */
-enum { CFG_BACKNUM_SHOW = 0, CFG_BACKNUM_MATCH };
-extern const char *const cfg_n_backnum[2];
+enum { CFG_BACKNUM_SHOW = 0, CFG_BACKNUM_MATCH, CFG_BACKNUM_LINE, CFG_BACKNUMS };
+extern const char *const cfg_n_backnum[CFG_BACKNUMS];
 
 enum { CFG_DC_LIVE, CFG_DC_NET, CFG_DC_OTHER, CFG_DC_COUNT };
 extern const char *const cfg_dc_servers[CFG_DC_COUNT];
@@ -828,6 +834,7 @@ typedef struct {
     /* [calling] */
     int        call_on;
     char       call_number[2][CFG_SVC_NUMBER_MAX + 1];  /* what reaches port 1, 2; "" = nothing */
+    char       call_also[2][CFG_ALSO_MAX][CFG_SVC_NUMBER_MAX + 1];  /* their further numbers, for callback; the first "" ends them */
     int        call_rings;
     int        call_identity;   /* CID_SHOWN, CID_PRIVATE, CID_UNAVAILABLE */
     char       call_from[CFG_CALL_FROM_MAX + 1];
@@ -927,6 +934,8 @@ int cfg_parse_nets(const char *v, cfg_net_t out[CFG_NETS_MAX], char why[CFG_NETS
 int cfg_nets_have(const cfg_net_t nets[CFG_NETS_MAX], uint32_t a);
 /* a list of numbers and patterns as serial_numbers has it, the same way */
 int cfg_parse_numbers(const char *v, char out[CFG_NUMS_MAX][CFG_SVC_NUMBER_MAX + 1], char why[CFG_NUMS_WHY]);
+/* port1_also: v to out, only the digits kept; blanks, - . ( ) and a + in front may stand there */
+int cfg_parse_also(const char *v, char out[CFG_ALSO_MAX][CFG_SVC_NUMBER_MAX + 1], char why[CFG_NUMS_WHY]);
 /* 1: the port's serial port is on and answers the numbers of its list alone */
 int cfg_serial_listed(const cfg_t *c);
 /* how many numbers that list has, 0 while the serial port is off */

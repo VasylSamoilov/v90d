@@ -697,6 +697,7 @@ static void test_numbers_page_fits(void)
     strcpy(c.fax_number, "555555555555555");
     c.call_on = 1; c.service = c.port2.service = CFG_SERVICE_INTERNET;
     strcpy(c.call_number[0], "444444444444444"); strcpy(c.call_number[1], "333333333333333");
+    for (i = 0; i < 2 * CFG_ALSO_MAX; i++) memset(c.call_also[i / CFG_ALSO_MAX][i % CFG_ALSO_MAX], '1', CFG_SVC_NUMBER_MAX);
     settings_set_numbers(many_numbers); settings_set_marks(long_marks, count_begin); begun = 0;
     n = settings_render_page(&c, SETTINGS_SERVICES, 1, NULL, html, sizeof html);
     printf("  longest Dialplan page with marks %d of %d bytes\n", n, SETTINGS_HTML_MAX);
@@ -1764,11 +1765,23 @@ static void test_callback(void)
     CHECK_EQ_I(apply(&cur, "callback_number=1", &out), SETTINGS_INVALID);
     settings_set_two_ports(1);
     CHECK(settings_render_page(&cur, SETTINGS_PPP, 0, NULL, html, sizeof html) > 0);
-    CHECK(has(html, "<option value=\"show\" selected>Show only</option><option value=\"match\">Must match the line</option>") && !has(html, "has no number"));
+    CHECK(has(html, "<option value=\"show\" selected>Show only</option><option value=\"match\">Must match the line</option><option value=\"line\">Choose the line by number</option>") && !has(html, "has no number"));
     cur.callback_number = CFG_BACKNUM_MATCH;
-    CHECK(settings_render_page(&cur, SETTINGS_PPP, 0, NULL, html, sizeof html) > 0); CHECK(has(html, "Line 2 has no number, so no number matches"));
-    strcpy(cur.call_number[1], "5550102");
-    CHECK(settings_render_page(&cur, SETTINGS_PPP, 0, NULL, html, sizeof html) > 0); CHECK(!has(html, "has no number"));
+    CHECK(settings_render_page(&cur, SETTINGS_PPP, 0, NULL, html, sizeof html) > 0); CHECK(has(html, "Line 2 has no number, so none matches it"));
+    strcpy(cur.call_also[1][0], "5550102");
+    CHECK(settings_render_page(&cur, SETTINGS_PPP, 0, NULL, html, sizeof html) > 0); CHECK(!has(html, "has no number") && has(html, "goes to the line of the first call."));
+    CHECK_EQ_I(apply(&cur, "callback_number=line", &out), SETTINGS_OK); CHECK_EQ_I(out.callback_number, CFG_BACKNUM_LINE);
+    CHECK(settings_render_page(&out, SETTINGS_PPP, 0, NULL, html, sizeof html) > 0); CHECK(has(html, "<option value=\"line\" selected>") && has(html, "Without one the call goes to"));
+    /* one line: there is nothing to choose */
+    settings_set_two_ports(0);
+    CHECK(settings_render_page(&cur, SETTINGS_PPP, 0, NULL, html, sizeof html) > 0); CHECK(!has(html, "Choose the line"));
+    settings_set_two_ports(1);
+    /* the further numbers of a line */
+    CHECK_EQ_I(apply(&cur, "call_port1_also=%2B1+555-0177%2C5550178", &out), SETTINGS_OK); CHECK(!strcmp(out.call_also[0][0], "15550177") && !strcmp(out.call_also[0][1], "5550178"));
+    CHECK(settings_render_page(&out, SETTINGS_CALLING, 0, NULL, html, sizeof html) > 0); CHECK(has(html, "name=\"call_port1_also\"") && has(html, " value=\"15550177, 5550178\">") && has(html, " value=\"5550102\">"));
+    CHECK_EQ_I(apply(&out, "call_port1_also=", &out), SETTINGS_OK); CHECK(!out.call_also[0][0][0]);
+    CHECK_EQ_I(apply(&cur, "call_port1_also=5550102", &out), SETTINGS_INVALID); CHECK(strstr(err, "port2_also: 5550102 is in port1_also too") != NULL);
+    CHECK_EQ_I(apply(&cur, "call_port1_also=1%2C2x", &out), SETTINGS_INVALID); CHECK(strstr(err, "[calling] port1_also: 2 to 15 digits each") != NULL);
     CHECK(settings_render_page(&cur, SETTINGS_USERS, 0, NULL, html, sizeof html) > 0);
     CHECK(has(html, "<select name=\"back0\"><option value=\"0\" selected>Off</option><option value=\"1\">Optional</option><option value=\"2\">Required</option></select>"));
     CHECK(has(html, "<select name=\"back1\"><option value=\"0\">Off</option><option value=\"1\">Optional</option><option value=\"2\" selected>Required</option></select>"));
@@ -2348,6 +2361,10 @@ static void test_built_in_numbers(void)
     c.port2.service = CFG_SERVICE_INTERNET;
     CHECK(settings_render_page(&c, SETTINGS_SERVICES, 0, NULL, html, sizeof html) > 0);
     CHECK(has(html, "<tr id=call1><td><a href=/calling>201</a></td><td><a href=/calling>Ring line 1</a></td><td>2</td></tr>"));
+    strcpy(c.call_also[0][0], "5550101"); strcpy(c.call_also[0][1], "5550103");
+    CHECK(settings_render_page(&c, SETTINGS_SERVICES, 0, NULL, html, sizeof html) > 0);
+    CHECK(has(html, "<tr id=call1><td><a href=/calling>201</a><small class=mark>callback: 5550101, 5550103</small></td>") && has(html, "<tr id=call2><td><a href=/calling>202</a></td>"));
+    c.call_also[0][0][0] = c.call_also[0][1][0] = 0;
     c.port2.service = CFG_SERVICE_SATURN;
     CHECK(settings_render_page(&c, SETTINGS_SERVICES, 0, NULL, html, sizeof html) > 0);
     CHECK(has(html, "Ring line 2</a></td><td>off: a Saturn line is not called</td></tr>"));

@@ -28,6 +28,8 @@ void cfg_put_net(sbuf_t *s, const cfg_net_t *n);
 void cfg_put_nets(sbuf_t *s, const cfg_net_t nets[CFG_NETS_MAX]);
 /* a list of numbers and patterns (CFG_NUMS_MAX entries) likewise, safe in HTML */
 void cfg_put_numbers(sbuf_t *s, const char (*nums)[CFG_SVC_NUMBER_MAX + 1]);
+/* CFG_ALSO_MAX of them */
+void cfg_put_also(sbuf_t *s, const char (*nums)[CFG_SVC_NUMBER_MAX + 1]);
 
 static inline int cfg_is_blank(char ch) { return ch == ' ' || ch == '\t'; }
 

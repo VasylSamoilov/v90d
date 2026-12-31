@@ -1,5 +1,5 @@
 /* Callback of PPP users: a client logs in, callback is agreed (ppp.h,
- * ppp_callback_t), the first call ends, and the server calls the same line
+ * ppp_callback_t), the first call ends, and the server calls the line
  * (callsvc.h). On the second call the same user must log in again.
  *
  * Who is called back: [ppp] callback = on, and
@@ -11,12 +11,14 @@
  * An optional callback that is not possible is not offered, and the client goes
  * on. A user who must be called back and cannot be is refused.
  *
- * The line is always the one of the first call: a modem there cannot be
- * reached anywhere else. A number from RADIUS (Callback-Number, Callback-Id)
- * or from the client is only shown; with callback_number = match it must be
- * that of the line ([calling]).
+ * A number from RADIUS (Callback-Number, Callback-Id) or from the client is
+ * only shown, and the line is the one of the first call. With callback_number =
+ * match the number must be one of that line ([calling]: port1_number,
+ * port1_also). With line, on a box with two, the line whose number it is is
+ * called; without a number it is the one of the first call.
  *
- * Limits: one callback under way per user and per port, ST_BACK_TRIES tries
+ * Limits: one callback under way per user, per line of the first call and per
+ * line that is called, ST_BACK_TRIES tries
  * 30 s apart while the line is in use or nobody answers, 5 callbacks of a user
  * in 10 minutes. */
 #ifndef V90D_CALLBACK_H
@@ -28,9 +30,13 @@
 #define CALLBACK_ROUNDS    5        /* of a user in CALLBACK_SPAN_MS */
 #define CALLBACK_SPAN_MS   600000u
 
-/* The last callback of a client on port (0, 1), with its times as of now */
+/* The last callback of a client on port (0, 1), with its times as of now. The
+ * line that is called is the view's line. */
 const st_back_t *callback_view(int port);
-/* No callback of the port's any more, when it has not begun to ring: 1, or 0
+/* What line port (0, 1) has to do with a callback: it is called or waits for
+ * that, or its call has agreed on one; NULL = nothing */
+const st_back_t *callback_on(int port);
+/* No callback to line port any more, when it has not begun to ring: 1, or 0
  * when there is none */
 int  callback_cancel(int port);
 

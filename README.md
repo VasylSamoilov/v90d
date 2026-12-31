@@ -295,9 +295,13 @@ says how many seconds to wait before the call (0 to 255; the server waits at
 least the time set, 3 by default). A RADIUS server orders callback with
 Service-Type Callback-Framed, which is always required. A number from the client
 or from RADIUS (Callback-Number, Callback-Id) is not dialled: the call goes to
-the line of the first call, and the number is shown and logged. With **Callback
-number** set to **Must match the line** it has to be the number that the line
-has under Calling, else the callback is refused. A line in use or not answered
+the line of the first call, and the number is shown and logged. **Callback
+number** changes that. With **Must match the line** it has to be a number of
+that line, else the callback is refused. With **Choose the line by number** the
+line whose number it is is called, the other one too; a number of no line is
+refused, and without a number it is the line of the first call. The numbers of a
+line are on Calling: its own, and up to three under **Also known as** by which
+it is known outside. A line in use or not answered
 is tried three times, 30 seconds apart, and a user is called back at most five
 times in ten minutes. The call log names the other call of the two. With RADIUS
 accounting on each of the two is a session of its own, and the first ends with

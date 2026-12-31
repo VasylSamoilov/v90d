@@ -430,7 +430,7 @@ static void test_callback_log(void)
     static const int lost[] = { ST_WHY_OTHER_USER, ST_WHY_LOGIN, ST_WHY_NO_PPP, ST_WHY_FAULT, ST_WHY_ENDED_HERE, ST_WHY_NO_MODEM };
     static const char *const failed[] = { "another user logged in", "login refused", "PPP did not come up", "line fault", "call ended here", "no connection with a modem" };
     char file[300], page[300], user[] = "a<b&c";
-    st_call_t *c; size_t i;
+    st_call_t *c, e; size_t i;
 
     /* agreed; the callback comes later. The packets have no number, the line below the Ack has */
     first_call(SET_BY_SERVER, ST_BACK_AGREED, 0);
@@ -500,12 +500,19 @@ static void test_callback_log(void)
     cb[1].state = ST_BACK_WAITING; cb[1].first = 9; strcpy(cb[1].line_number, "202");
     BACK(9, "-", "Info, calls 202, the line's number", "Info</span> calls 202, the line&#39;s number</td>");
 
+    /* the callback was on line 1, whose calls have numbers of their own */
+    first_call("020d050135 35352d30313032 00", ST_BACK_AGREED, 0); line[1].status.calls[0].back_line = 1; line[1].status.calls[0].link_port = 1; line[1].status.calls[0].link_call = 4;
+    c = second_call(ST_TEL_ANSWERED, 1); e = *c; line[0].status.calls_total = 3; status_add_call(&line[0].status, &e); line[1].status.calls[0].link_port = 1; line[1].status.calls[0].link_call = 4;
+    add_port = 0; back_link(4, 0); add_port = 1; line[1].status.calls_total = 9;
+    BACK(9, "CBCP", "Granted, calls 555-0102 on line 1, the client's number; called back in line 1, call 4", "called back in <a href=\"/ppp/log?port=1&amp;call=4\">line 1, call 4</a></td>");
+    CHECK(ppppage_render(NULL, HTTPD_PPP_LOG, 1, 4, 0, h, sizeof h) > 0 && strstr(h, "Line 1, call 4, callback to cbtest") && strstr(h, "callback agreed in <a href=\"/ppp/log?port=2&amp;call=9\">line 2, call 9</a></td>"));
+
     /* both while they are under way */
     first_call(SET_BY_SERVER, 0, 0); line[1].status = (status_t){ .calls_total = 8 }; line[1].in_call = 1; line[1].back_state = ST_BACK_AGREED;
     cb[1].state = ST_BACK_AGREED; cb[1].first = 9; strcpy(cb[1].line_number, "202");
     BACK(9, "CBCP", "Granted, calls 202, the line's number", "calls 202, the line&#39;s number</td>");
-    first_call(SET_BY_SERVER, ST_BACK_AGREED, 0); line[1].status.calls[0].link_call = 10; back_link(10, 0);
-    line[1].in_call = 1; line[1].back_try = 1; line[1].link_call = 9; strcpy(line[1].back_user, "cbtest");
+    first_call(SET_BY_SERVER, ST_BACK_AGREED, 0); line[1].status.calls[0].link_port = 2; line[1].status.calls[0].link_call = 10; back_link(10, 0);
+    line[1].in_call = 1; line[1].back_try = 1; line[1].link_port = 2; line[1].link_call = 9; strcpy(line[1].back_user, "cbtest");
     BACK(10, "-", "Info, callback agreed in call 9", "callback agreed in <a href"); CHECK(strstr(h, "Line 2, call 10, callback to cbtest") != NULL);
     BACK(9, "CBCP", "Granted, called back in call 10", "Granted</span> called back in <a href");
     memset(line, 0, sizeof line); memset(cb, 0, sizeof cb); ppplog_init(NULL); add_port = 0;
