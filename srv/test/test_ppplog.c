@@ -78,7 +78,7 @@ static void test_text(void)
     T(0, CCP, 1, "Request: MPPC;MPPE=128/56/40 stateful", 18, 6, 0, 0, 0, 0xe1);
     T(1, CCP, 1, "Request: MPPE=128 stateless", 18, 6, 1, 0, 0, 0x40);
     T(1, CCP, 1, "Request: MPPE=none", 18, 6, 1, 0, 0, 0);
-    T(1, CCP, 4, "Reject!: Deflate=32768;Deflate draft=32768;BSD;MPPC", 26, 4, 0x78, 0, 24, 4, 0x78, 0, 21, 3, 0x2f, 18, 6, 0, 0, 0, 1);
+    T(1, CCP, 4, "Reject!: Deflate=32768;Deflate draft=32768;BSD=15 bits;MPPC", 26, 4, 0x78, 0, 24, 4, 0x78, 0, 21, 3, 0x2f, 18, 6, 0, 0, 0, 1);
     T(0, IPCP, 1, "Request: VJ=16;Client IP=0.0.0.0;DNS 1=192.0.2.1;DNS 2=0.0.0.0;WINS 1=0.0.0.0;WINS 2=0.0.0.0",
         2, 6, 0, 0x2d, 15, 1, 3, 6, 0, 0, 0, 0, 129, 6, 192, 0, 2, 1, 131, 6, 0, 0, 0, 0, 130, 6, 0, 0, 0, 0, 132, 6, 0, 0, 0, 0);
     T(0, IPCP, 1, "Request: VJ", 2, 4, 0, 0x2d);

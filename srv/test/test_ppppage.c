@@ -259,10 +259,17 @@ static void test_result(void)
     /* compressors: one is taken, the others are not; none with encryption */
     add(14, 1, 21, 0xc021, 1, 9, "0305c22381"); add(14, 0, 21, 0xc021, 2, 9, "0305c22381");
     add(14, 0, 21, 0x80fd, 1, 1, "1a047800 18047800 15032f 1206000000e1"); add(14, 1, 21, 0x80fd, 4, 1, "1a047800 18047800 15032f");
-    CHECK(row(14, "Deflate draft", "32768", "-", "Refused, by server: not with encryption") && row(14, "BSD Compress", "yes", "-", "Refused, by server: not supported"));
+    CHECK(row(14, "Deflate draft", "32768", "-", "Refused, by server: not with encryption") && row(14, "BSD Compress", "15 bits", "-", "Refused, by server: not with encryption"));
     add(14, 0, 21, 0x80fd, 1, 2, "1206000000e1"); add(14, 1, 21, 0x80fd, 3, 2, "120600000041"); add(14, 0, 21, 0x80fd, 1, 3, "120600000041"); add(14, 1, 21, 0x80fd, 2, 3, "120600000041");
     CHECK(row(14, "MPPE", "128/56/40 stateful", "128 stateless", "Changed, 128 stateful to client only; from client refused by client: CCP not supported"));
     CHECK(row(14, "MPPC", "yes", "yes", "Granted, to client only; from client refused by client: CCP not supported"));
+    /* BSD Compress alone: the server takes at most 14 bits and asks for 10 */
+    add(15, 0, 22, 0x80fd, 1, 1, "15032f"); add(15, 1, 22, 0x80fd, 3, 1, "15032e"); add(15, 0, 22, 0x80fd, 1, 2, "15032e"); add(15, 1, 22, 0x80fd, 2, 2, "15032e");
+    add(15, 1, 22, 0x80fd, 1, 1, "15032a"); add(15, 0, 22, 0x80fd, 2, 1, "15032a");
+    CHECK(row(15, "BSD Compress", "15 bits", "10 bits", "Changed, 14 bits to client, 10 bits from client"));
+    /* and next to Deflate, which the server prefers */
+    add(16, 0, 23, 0x80fd, 1, 1, "1a047800 15032f"); add(16, 1, 23, 0x80fd, 4, 1, "15032f"); add(16, 0, 23, 0x80fd, 1, 2, "1a047800"); add(16, 1, 23, 0x80fd, 2, 2, "1a047800");
+    CHECK(row(16, "BSD Compress", "15 bits", "-", "Refused, by server: another one is used"));
 }
 
 /* a negotiation as it was recorded: the client asks for encryption and compression at once and tells its version */

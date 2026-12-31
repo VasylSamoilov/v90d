@@ -43,15 +43,19 @@
 #define CHAP_ALG_MSCHAP2 0x81
 
 /* CCP codes beyond the common seven (RFC 1962 section 3) and the options
- * we know (RFC 1962 section 4, RFC 2118 section 2, RFC 1979 section 3; 24
- * is the number PPP Deflate had in its draft, still offered by pppd) */
+ * we know (RFC 1962 section 4, RFC 2118 section 2, RFC 1979 section 3, RFC
+ * 1977 section 3; 24 is the number PPP Deflate had in its draft, still
+ * offered by pppd) */
 #define CCP_RESET_REQ    14
 #define CCP_RESET_ACK    15
 #define CCP_OPT_MPPC     18
+#define CCP_OPT_BSD      21
 #define CCP_OPT_DEFLATE_DRAFT 24
 #define CCP_OPT_DEFLATE  26
 #define DEFLATE_METHOD   8   /* RFC 1979 section 3 */
 #define MPPC_BIT         1u  /* RFC 2118 section 2 */
+#define BSD_VERSION      0x20u   /* RFC 1977 section 3: version 1 in the upper three
+                                    bits, the code size in the others */
 /* RFC 3078 MPPE bits in the same option 18. We offer and accept one key
  * length, in either mode: 128-bit, or for a peer that has only shorter
  * keys the strongest of 56 and 40 it has (Windows 9x/ME without the

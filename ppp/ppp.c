@@ -598,14 +598,14 @@ void bundle_input(ppp_t *p, uint16_t proto, const uint8_t *info, size_t n)
 {
     ppp_bundle_t *b = p->b;
 
-    /* RFC 1979 section 2, "Data Expansion": with Deflate, a packet that
-     * arrives in its native form was sent that way because it did not
+    /* RFC 1979 and RFC 1977 section 2, "Data Expansion": with Deflate and
+     * BSD Compress, a packet that arrives in its native form was sent that way because it did not
      * shrink. It still went through the peer's compressor, so it goes
      * into our history and takes a sequence number: every protocol number
      * from 0x0000 to 0x3FFF except the two for compressed datagrams. The
      * Protocol field is taken in its one-octet form where it has one
-     * (RFC 1979 2.1), however it came. */
-    if (b->rx_alg == PPP_COMP_DEFLATE && !b->rx_wait && proto < 0x4000 &&
+     * (2.1 of both), however it came. */
+    if ((b->rx_alg == PPP_COMP_DEFLATE || b->rx_alg == PPP_COMP_BSD) && !b->rx_wait && proto < 0x4000 &&
         proto != PPP_PROTO_COMP && proto != 0x00fb) {
         uint8_t pf[2];
         size_t pl = 0;
@@ -613,7 +613,10 @@ void bundle_input(ppp_t *p, uint16_t proto, const uint8_t *info, size_t n)
         if (proto > 0xff)
             pf[pl++] = (uint8_t)(proto >> 8);
         pf[pl++] = (uint8_t)proto;
-        ppp_deflate_dec_add(&b->cdec.d.s, pf, pl, info, n);
+        if (b->rx_alg == PPP_COMP_BSD)
+            ppp_bsd_compress(&b->cdec.b.s, b->cdec.b.tab, pf, pl, info, n, NULL, 0);
+        else
+            ppp_deflate_dec_add(&b->cdec.d.s, pf, pl, info, n);
         b->rx_seq++;
         b->cnt.comp_rx_in += (uint32_t)n;
         b->cnt.comp_rx_out += (uint32_t)n;
@@ -674,7 +677,7 @@ void ppp_config_default(ppp_config_t *c)
     c->max_terminate = 2;
     c->max_failure = 5;
     c->echo_max_fail = 3;
-    c->comp = PPP_COMP_DEFLATE | PPP_COMP_MPPC;
+    c->comp = PPP_COMP_DEFLATE | PPP_COMP_MPPC | PPP_COMP_BSD;
 }
 
 static void fsm_setup(const ppp_config_t *c, ppp_fsm_t *f, const ppp_fsm_ops_t *ops,
@@ -722,7 +725,7 @@ void ppp_init_zeroed(ppp_t *p, const ppp_config_t *cfg)
     if (p->cfg.mru < PPP_MIN_MRU) p->cfg.mru = PPP_MIN_MRU;
     if (!p->cfg.users) p->cfg.n_users = 0;
 
-    p->cfg.comp &= PPP_COMP_DEFLATE | PPP_COMP_MPPC;
+    p->cfg.comp &= PPP_COMP_DEFLATE | PPP_COMP_MPPC | PPP_COMP_BSD;
     /* no larger than the decompressor's window (ppp_deflate.h) */
     if (p->cfg.deflate_wbits < PPP_DEFLATE_MIN_WBITS || p->cfg.deflate_wbits > PPP_DEFLATE_RX_MAX_WBITS)
         p->cfg.deflate_wbits = PPP_DEFLATE_RX_MAX_WBITS;

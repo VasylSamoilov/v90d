@@ -5,8 +5,8 @@ the session (`ppp.c`: phases, the transmit path, the public calls), LCP
 (`ppp_lcp.c`), PAP, CHAP-MD5, MS-CHAP v1 and v2 (`ppp_auth.c`), IPCP
 (`ppp_ipcp.c`), CCP (`ppp_ccp.c`), multilink (`ppp_mp.c`) and the IP data path (`ppp_data.c`),
 which share `ppp_int.h`; Van Jacobson header compression (`ppp_vj.c`); the
-two compression algorithms CCP can agree on, Deflate (`ppp_deflate.c`) and
-MPPC (`ppp_mppc.c`); and encryption: MS-CHAP v1 or v2 with the MPPE cipher
+three compression algorithms CCP can agree on, Deflate (`ppp_deflate.c`),
+MPPC (`ppp_mppc.c`) and BSD Compress (`ppp_bsd.c`); and encryption: MS-CHAP v1 or v2 with the MPPE cipher
 (`ppp_crypto.c`, `ppp_mppe.c`). Portable C99, integer only, no allocation,
 no OS calls.
 
@@ -24,7 +24,7 @@ encryption readings are near the end, under "RFC 2759 / 3078 / 3079".
 ## Sources
 
 Only these, kept in `refs/rfc/`: RFC 1962 (CCP), RFC 1979 (PPP Deflate),
-RFC 1951 (the deflate format), RFC 2118 (MPPC), RFC 1994 (CHAP), RFC 2433
+RFC 1951 (the deflate format), RFC 2118 (MPPC), RFC 1977 (BSD Compress), RFC 1994 (CHAP), RFC 2433
 (MS-CHAP v1), RFC 2759 (MS-CHAPv2), RFC 3078 (MPPE) and RFC 3079 (deriving the MPPE keys), together
 with RFC 1661 for the automaton. Other implementations were read for how they
 behave; nothing was copied from them. Python's `zlib` module is
@@ -34,9 +34,10 @@ black box in `srv/test/ns_pppd.c`, and its packet log is the source of the
 
 ## What is negotiated
 
-`ppp_config_t.comp` is a mask of `PPP_COMP_DEFLATE` and `PPP_COMP_MPPC`; 0
+`ppp_config_t.comp` is a mask of `PPP_COMP_DEFLATE`, `PPP_COMP_MPPC` and
+`PPP_COMP_BSD`; 0
 means CCP is not spoken at all and the protocol is rejected as before
-(`[ppp] deflate = off`, `mppc = off`). CCP starts when IPCP may start (after
+(`[ppp] deflate = off`, `mppc = off`, `bsd = off`). CCP starts when IPCP may start (after
 authentication) and never holds IP up: IP flows uncompressed until CCP
 opens, and again whenever it closes.
 
@@ -47,11 +48,14 @@ the caller Acks governs what we send.
 - Our request names one algorithm: Deflate (option 26) with our largest
   window first. A Nak with a smaller window is taken. A Reject of 26 moves us
   to the draft number 24, a Reject of that to MPPC (option 18, bits
-  0x00000001), a Reject of that to an empty request: CCP then opens with
+  0x00000001), a Reject of that to BSD Compress (option 21, 10 bits; a Nak
+  with 9 is taken), a Reject of that to an empty request: CCP then opens with
   nothing sent compressed towards the caller, which RFC 1962 allows.
 - In the caller's request we Ack the first option we can use in the order
-  Deflate 26, Deflate 24, MPPC, and Reject the others in the same answer
-  (pppd sends 26, 24 and BSD together and expects exactly that).
+  Deflate 26, Deflate 24, MPPC, BSD Compress, and Reject the others in the
+  same answer (pppd sends 26, 24 and BSD together and expects exactly that).
+  BSD Compress is Acked with codes of 9 to 14 bits; more is answered with a
+  Nak for 14 (pppd asks for 15).
 - Encryption changes option 18. With `cfg.encrypt` 0 (the default, and
   what the daemon uses since 0.14) encryption is given on request: a caller
   whose option 18 carries MPPE key bits (0x20 / 0x40 / 0x80), and whose
@@ -123,6 +127,13 @@ the caller Acks governs what we send.
   176432 and `sizeof(dce_t)` from 375968 to 350560. What we send is
   unaffected: the compressor uses whatever window the peer asks for, up to
   `PPP_DEFLATE_MAX_WBITS`.
+- BSD Compress takes 7 octets per code: 114688 for the 14 bits it compresses
+  with, within the Deflate compressor's space, and 7168 for the 10 bits it
+  decompresses with, within MPPC's. 12 bits from the caller would take 28672.
+  15 bits towards the caller (229376) do not fit, and gain little: 2.81
+  instead of 2.61 on HTML, 2.72 instead of 2.59 on text (packets as in the
+  table above). At 10 bits, as the caller sends: 1.46 and 1.65; at 12, 2.06
+  and 2.11.
 - Time. `ppp_deflate_compress` examines at most `effort.work` candidate
   strings for one packet (default 10000, at most 24 per position); when the
   allowance is used up the rest of the packet is coded with the first
@@ -155,7 +166,7 @@ RFC 1962 (CCP):
    pick is told. We Ack by rejecting all but one in a Configure-Reject, and
    Ack the request that then comes with one option. In our own request we
    list one algorithm at a time.
-2. Reset-Request and Reset-Ack (section 3.6) are used for both algorithms.
+2. Reset-Request and Reset-Ack (section 3.6) are used for every algorithm.
    The identifier of the Reset-Ack copies the request. A Reset-Ack that
    answers nothing is ignored.
 3. A Reset-Request that is not answered is repeated after the restart time,
@@ -285,6 +296,25 @@ RFC 2118 (MPPC):
 26. The option is four octets of supported bits, 0x00000001 for MPPC. The
     other bits are encryption (MPPE); the MPPC module itself never Acks them,
     and they are handled one layer up in `ppp_ccp.c` (see below).
+
+RFC 1977 (BSD Compress):
+
+- The packet in the dictionary is the Protocol field, in one octet where
+  that is possible, and the information (section 2.1). Codes go most
+  significant bit first and the last octet is padded with ones.
+- Every packet that is not compressed but could have been (protocols 0x0001
+  to 0x3FFF, without 0x00FB and 0x00FD) counts in the sequence number and
+  goes into the dictionary of both ends. We only send IP this way.
+- The RFC's text does not say when a full dictionary is cleared; its
+  appendix does, and since both ends have to come to the same answer when a
+  packet goes out in its native form, that is what is followed: a look at the
+  ratio every 10000 octets, clear when it is worse than at the look before or
+  below 1. In a compressed packet the code CLEAR (256) says it, and only as
+  the last code; a packet that has it anywhere else is a decode error.
+- A code that the dictionary does not have yet, or a packet that comes out
+  longer than the MRU, is a decode error: Reset-Request, as for Deflate.
+- The number of codes in one list of the dictionary is at most 256 whatever
+  the data, which bounds the time for a packet made to be slow.
 
 RFC 2759 / 3078 / 3079 (MS-CHAPv2 and MPPE):
 
@@ -611,6 +641,10 @@ the full length), `make bench` (ratios on the sample files).
   (all levels and strategies, windows 9 to 15) decoded by our decompressor.
 - `test/test_mppc.c`: vectors for each literal and copy encoding class, the
   history wrap, the count wrap at 4095, expansion, garbage.
+- `test/test_bsd.c`: hand-made code patterns, a second plain reader, the
+  clearing of the dictionary, packets in their native form, garbage. The
+  coder was also compared with the decoder of the ppp package (pppdump of
+  ppp 2.4.9): the same state after each of 3000 packets at every code size.
 - `test/test_ccp.c`: the negotiation table (pppd, old pppd, small windows,
   Windows with and without MPPE, unknown options, rejects, Naks), data both
   ways, resets, loss, renegotiation, MRU limits, the processor budget, and

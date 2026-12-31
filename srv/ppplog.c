@@ -104,7 +104,7 @@ static int make_room(log_t *g)
 
 /* PLAIN to ADDRESS take a value of exactly `keep` octets (0: of any length, and
  * it is not looked at); the others are longer or shorter as they need. */
-enum { PLAIN, ACCM, VJ, DEFLATE, ADDRESS, MPPE, LOGIN, CALLBACK, ENDPOINT };
+enum { PLAIN, ACCM, VJ, DEFLATE, BSD, ADDRESS, MPPE, LOGIN, CALLBACK, ENDPOINT };
 typedef struct {
     uint16_t proto;
     uint8_t  type, keep, kind;  /* keep: octets of the value that may be kept: they hold no text */
@@ -117,7 +117,7 @@ static const option_t options[] = {
     { PPP_PROTO_LCP, 19, 1, ENDPOINT, "Endpoint" },
     { PPP_PROTO_IPCP, 2, 4, VJ, "VJ" }, { PPP_PROTO_IPCP, 3, 4, ADDRESS, "IP" }, { PPP_PROTO_IPCP, 129, 4, ADDRESS, "DNS 1" },
     { PPP_PROTO_IPCP, 130, 4, ADDRESS, "WINS 1" }, { PPP_PROTO_IPCP, 131, 4, ADDRESS, "DNS 2" }, { PPP_PROTO_IPCP, 132, 4, ADDRESS, "WINS 2" },
-    { PPP_PROTO_CCP, 18, 4, MPPE, "MPPE" }, { PPP_PROTO_CCP, 21, 0, PLAIN, "BSD" }, { PPP_PROTO_CCP, 24, 2, DEFLATE, "Deflate draft" },
+    { PPP_PROTO_CCP, 18, 4, MPPE, "MPPE" }, { PPP_PROTO_CCP, 21, 1, BSD, "BSD" }, { PPP_PROTO_CCP, 24, 2, DEFLATE, "Deflate draft" },
     { PPP_PROTO_CCP, 26, 2, DEFLATE, "Deflate" },
 };
 
@@ -358,6 +358,7 @@ static void put_option(sbuf_t *b, const ppplog_line_t *l, uint8_t type, const ui
         break;
     case VJ: sb_u64(b, v[2] + 1u); break;
     case DEFLATE: sb_u64(b, 256u << (v[0] >> 4)); break;
+    case BSD: ppp_put(b, "%u bits", v[0] & 31u); break;
     case ENDPOINT: ppp_put(b, "%u octets", (unsigned)n - 1u); break;
     case LOGIN: sb_puts(b, login_name(v, n, pr)); break;
     case CALLBACK:
@@ -540,10 +541,10 @@ static const char *why(int port, uint32_t call, const row_t *r, const found_t *c
         const found_t a = find(port, call, 0, PPP_PROTO_LCP, 3, 0);
         return a.state != AGREED || a.n < 2 || strncmp(login_name(a.v, a.n, pr), "MS", 2) ? "it needs an MS-CHAP login" : NULL;
     }
-    if (type != 18 && type != 24 && type != 26) return "not supported";
+    if (type != 18 && type != 21 && type != 24 && type != 26) return "not supported";
     if (type != 18 && (find(port, call, 1, proto, 18, OPT18_KEYS).state != NEVER || find(port, call, 0, proto, 18, OPT18_KEYS).state != NEVER)) return "not with encryption";
     if ((type != 18 && find(port, call, 1, proto, 18, OPT18_MPPC).state == AGREED) || (type != 24 && find(port, call, 1, proto, 24, 0).state == AGREED) ||
-        (type != 26 && find(port, call, 1, proto, 26, 0).state == AGREED)) return "another one is used";
+        (type != 26 && find(port, call, 1, proto, 26, 0).state == AGREED) || (type != 21 && find(port, call, 1, proto, 21, 0).state == AGREED)) return "another one is used";
     return "turned off";
 }
 
