@@ -143,6 +143,32 @@ static long wakes(void)
     return v;
 }
 
+/* line 2's serial port is switched on while line 1 is off hook: the fax class
+ * is there for the first computer, as its memory does not wait for line 1 */
+static void fax_class(void)
+{
+    static const char f[] = "port=2&serial_port=2218", at[] = "AT+FCLASS=2.0\r";
+    static char resp[100000]; char q[600], got[400]; struct sockaddr_in sa; size_t n = 0; ssize_t r; long ms, from; int fd;
+    CHECK(L[0].hook && !L[1].hook);
+    snprintf(q, sizeof q, "POST /line2 HTTP/1.0\r\nHost: 127.0.0.1:8080\r\nOrigin: http://127.0.0.1:8080\r\n"
+             "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: %d\r\n\r\n%s", (int)sizeof f - 1, f);
+    http(q, resp, sizeof resp, &ms);
+    CHECK(strstr(resp, " 303 ") != NULL);
+    memset(&sa, 0, sizeof sa); sa.sin_family = AF_INET; sa.sin_port = htons(2218); sa.sin_addr.s_addr = htonl(0x7F000001);
+    fd = socket(AF_INET, SOCK_STREAM, 0);
+    CHECK(connect(fd, (struct sockaddr *)(void *)&sa, sizeof sa) == 0);
+    fcntl(fd, F_SETFL, O_NONBLOCK);
+    run_ms(100);
+    CHECK(write(fd, at, sizeof at - 1) == (ssize_t)sizeof at - 1);
+    for (from = now, got[0] = 0; now - from < 500 && !strstr(got, "OK\r\n") && !strstr(got, "ERROR"); run_ms(1)) {
+        /* telnet's zero octets would end the string */
+        while (n < sizeof got - 1 && (r = read(fd, got + n, 1)) == 1) if (got[n]) got[++n] = 0;
+    }
+    CHECK(strstr(got, "OK\r\n") != NULL);
+    close(fd);
+    CHECK(L[0].hook && !L[1].hook);
+}
+
 static struct result { long tone1, tone2, tone2_sleepy, again[10], web_ms; } R[2];
 
 static void start(const char *prog, const char *dir, int sleeps)
@@ -216,6 +242,9 @@ static void run(const char *prog, const char *dir, int sleeps)
     run_ms(1000);
     CHECK(L[0].blocks - b[0] >= 98);
     if (sleeps) CHECK_EQ_I(L[1].blocks - b[1], 0);
+    fax_class();
+    run_ms(2000);
+    if (sleeps) CHECK_EQ_I(L[1].p.asleep, 1);
     r->tone2_sleepy = pick_up(1, 3);
     /* the line that counted the time goes, the other stays */
     hang_up(0); run_ms(2000);

@@ -694,9 +694,10 @@ static void reserved(cfg_t c)
     for (i = 0; i < 2; i++) {
         c.serial_port = c.port2.serial_port = 0; sersvc_apply(&c); sersvc_reserve(spare);
         CHECK(!P[0].mem && !P[1].mem);
-        no_map = none[i].no_map; spare_kib = none[i].kib;
+        no_map = none[i].no_map; spare_kib = none[i].kib; logged[0] = 0;
         c.serial_port = tcp_port; sersvc_apply(&c); sersvc_reserve(spare);
         CHECK(!P[0].mem);
+        CHECK(strstr(logged, "port 1 as a serial port: not enough free memory, AT+FCLASS=2.0 is an error") != NULL);
         had = maps; sersvc_reserve(spare); CHECK_EQ_I(maps, had);       /* not every 10 ms */
         computer(1); CHECK(cmd("ATE0", "ATE0|OK", 100)); CHECK(cmd("AT+FCLASS=2.0", "ERROR", 100)); CHECK(cmd("AT+FCLASS?", "0|OK", 100));
         no_map = 0; spare_kib = 10000;
