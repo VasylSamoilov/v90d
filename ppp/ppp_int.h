@@ -205,6 +205,7 @@ void ccp_tick(ppp_bundle_t *b, uint32_t ms);
 extern const ppp_fsm_ops_t ccp_ops;
 void ccp_start(ppp_bundle_t *b);
 int ccp_repeated(ppp_bundle_t *b, const uint8_t *info, size_t n);
+int ccp_ended(const ppp_bundle_t *b, const uint8_t *info, size_t n);
 void ccp_prescan(ppp_bundle_t *b, const uint8_t *info, size_t n);
 
 /* ppp_data.c */

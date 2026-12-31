@@ -550,6 +550,8 @@ static int peer_recv_deflate(const frame_t *f)
     return r - 1;
 }
 
+static void up_login(int must, unsigned lens);
+
 static void tick(uint32_t ms)
 {
     for (uint32_t t = 0; t < ms; t += 10) ppp_tick(&S, 10);
@@ -1704,6 +1706,71 @@ static void test_comp_queue(void)
     for (i = 0; i < 5; i++)
         if (ppp_send_ip(&S, pkt, 1000) == 0) sent++;
     CHECK_EQ_I(sent, 5);
+}
+
+/* CCP packets of the server with this code in ms, looked at every second */
+static int ccp_sent(uint8_t code, uint32_t ms)
+{
+    int k = 0;
+    for (uint32_t t = 0; t < ms; t += 1000) {
+        tick(1000);
+        pull();
+        for (int i = 0; i < n_out; i++) k += out[i].proto == P_CCP && out[i].d[0] == code;
+    }
+    return k;
+}
+
+/* Windows without MPPC on our side: it rejects Deflate and ends CCP before it
+ * was Opened. Our side ends as well, and a later request starts CCP anew. */
+static void test_ended_early(void)
+{
+    static const uint8_t m[] = { OMPPC }, d[] = { O26(15) }, cut[] = { 5, 9, 0, 9 };
+    static uint8_t pkt[600];
+    ppp_config_t cfg;
+    frame_t *f;
+    int acked;
+
+    for (acked = 0; acked < 2; acked++) {
+        base_cfg(&cfg);
+        cfg.comp = PPP_COMP_DEFLATE;
+        up(&cfg);
+        CHECK(scr_new);
+        push_cp(P_CCP, PPP_CONF_REQ, 1, m, sizeof m); pull();
+        CHECK(find(P_CCP, PPP_CONF_REJ) != NULL);
+        push_cp(P_CCP, PPP_CONF_REJ, scr.d[1], scr.d + 4, scr.n - 4); pull();
+        CHECK(find(P_CCP, PPP_CONF_REQ) != NULL);
+        push(P_CCP, cut, sizeof cut); pull();               /* its Length is more than there is */
+        CHECK_EQ_I(count(P_CCP), 0);
+        push_cp(P_CCP, PPP_TERM_REQ, 9, NULL, 0); pull();
+        CHECK((f = find(P_CCP, PPP_TERM_ACK)) != NULL && f->d[1] == 9);
+        CHECK((f = find(P_CCP, PPP_TERM_REQ)) != NULL);
+        CHECK(!find(P_CCP, PPP_CONF_REQ));
+        if (acked) {
+            if (f) push_cp(P_CCP, PPP_TERM_ACK, f->d[1], NULL, 0);
+            scr_new = 0;
+            tick(40000); pull();
+            CHECK_EQ_I(count(P_CCP), 0);
+        } else {
+            scr_new = 0;
+            CHECK_EQ_I(ccp_sent(PPP_TERM_REQ, 40000), 1);   /* Max-Terminate is 2 */
+        }
+        CHECK(!scr_new);
+        CHECK_EQ_I(status()->ip_up, 1);
+        CHECK((f = server_send(pkt, 600)) != NULL && f->proto == PPP_PROTO_IP);
+        push_cp(P_CCP, PPP_CONF_REQ, 10, d, sizeof d); pull();
+        CHECK(find(P_CCP, PPP_CONF_ACK) != NULL);
+        CHECK(scr_new);
+        push_cp(P_CCP, PPP_CONF_ACK, scr.d[1], scr.d + 4, scr.n - 4); pull();
+        CHECK_EQ_I(status()->comp_tx, PPP_COMP_DEFLATE);
+    }
+
+    /* encryption required: the request goes on, and the link ends without it */
+    up_login(2, 0);
+    push_cp(P_CCP, PPP_TERM_REQ, 9, NULL, 0); pull();
+    CHECK(!find(P_CCP, PPP_TERM_REQ));
+    CHECK(ccp_sent(PPP_CONF_REQ, 7000) > 0);
+    tick(40000);
+    CHECK_EQ_I(status()->end_reason, PPP_END_ENCRYPT_REQUIRED);
 }
 
 /* ---- the peer's MRU (RFC 1661 6.1) holds for compressed packets too ---- */
@@ -4261,6 +4328,7 @@ int main(void)
     test_deflate_window();
     test_reset_queue();
     test_down_up();
+    test_ended_early();
     test_mppc_data();
     test_mppc_reset_idle();
     test_comp_queue();

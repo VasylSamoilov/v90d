@@ -693,7 +693,12 @@ void bundle_input(ppp_t *p, uint16_t proto, const uint8_t *info, size_t n)
             if (ccp_repeated(b, info, n))
                 break;
             ppp_fsm_input(&b->ccp, info, n);
-            if (b->ccp_redo) {
+            if (ccp_ended(b, info, n)) {
+                /* RFC 1661 4.1, Close and Open: our side ends too, and a
+                 * later request of the peer starts CCP anew */
+                ppp_fsm_close(&b->ccp);
+                ppp_fsm_open(&b->ccp);
+            } else if (b->ccp_redo) {
                 b->ccp_redo = 0;
                 b->ccp_switch = 0;
                 ccp_renegotiate(b);

@@ -813,6 +813,15 @@ int ccp_repeated(ppp_bundle_t *b, const uint8_t *info, size_t n)
     return 1;
 }
 
+/* 1: this packet is the peer's Terminate-Request while CCP was still being
+ * negotiated, and the connection may go on without CCP */
+int ccp_ended(const ppp_bundle_t *b, const uint8_t *info, size_t n)
+{
+    size_t len = n < 4 ? 0 : (size_t)info[2] << 8 | info[3];
+
+    return len >= 4 && len <= n && info[0] == PPP_TERM_REQ && b->ccp.state == PPP_FSM_REQ_SENT && !mppe_hold(b);
+}
+
 /* While CCP waits for the caller (encryption on request): what its first
  * request says about MPPE, before ours is built from it */
 void ccp_prescan(ppp_bundle_t *b, const uint8_t *info, size_t n)
