@@ -66,10 +66,20 @@ static size_t mkp(uint32_t k, uint8_t *p)
     p[4] = (uint8_t)(k >> 24); p[5] = (uint8_t)(k >> 16); p[6] = (uint8_t)(k >> 8); p[7] = (uint8_t)k;
     return n;
 }
+/* packet k with n octets instead, for as long as stamp is 1 */
+static int stamp;
+static size_t stamped(uint32_t k, uint8_t *p, size_t n)
+{
+    size_t i;
+    for (i = 0; i < n; i++) p[i] = (uint8_t)(k * 31 + i);
+    p[0] = 0x45; p[4] = (uint8_t)(k >> 24); p[5] = (uint8_t)(k >> 16); p[6] = (uint8_t)(k >> 8); p[7] = (uint8_t)k; p[9] = 17;
+    return n;
+}
 static int right(const uint8_t *p, size_t n, int *id)
 {
     static uint8_t want[1600];
     *id = (int)((unsigned)p[4] << 24 | (unsigned)p[5] << 16 | (unsigned)p[6] << 8 | p[7]);
+    if (stamp) return n >= 24 && n <= sizeof want && stamped((uint32_t)*id, want, n) == n && memcmp(want, p, n) == 0;
     return n >= 24 && mkp((uint32_t)*id, want) == n && memcmp(want, p, n) == 0;
 }
 
@@ -1060,6 +1070,7 @@ static void test_late(void)
     static uint8_t t[1600];
     uint32_t k, seq;
     size_t n;
+    const uint32_t late = PPP_MP_WAIT_MS / 100 + 5;     /* in packets, one each 100 ms */
     int i, ms, most;
 
     for (i = 0; i < 2; i++) {
@@ -1079,12 +1090,70 @@ static void test_late(void)
     defaults(); pair();
     for (k = 0, most = 0; k < 400; k++) {
         ONE(5 * k + 1); frag(0, 2 * k + 1, B | E, t, n);
-        if (k >= 35) { ONE(5 * k + 2); frag(1, 2 * (k - 35), B | E, t, n); }
+        if (k >= late) { ONE(5 * k + 2); frag(1, 2 * (k - late), B | E, t, n); }
         for (ms = 0; ms < 100; ms += 10) tick(10);
-        if (k > 35 && (int)(5 * k + 1) - s_last > most) most = (int)(5 * k + 1) - s_last;
+        if (k > late && (int)(5 * k + 1) - s_last > most) most = (int)(5 * k + 1) - s_last;
     }
-    CHECK(most > 0 && most <= 5 * (int)(PPP_MP_WAIT_MS / 100 + 1)); CHECK(s_ip >= 360); CHECK_EQ_I(s_bad, 0);
-    printf("  a link that stays 3.5 s behind: %d of 400 packets of the other one arrived, held up for %d ms at most\n", s_ip, most / 5 * 100);
+    CHECK(most > 0 && most <= 5 * (int)(PPP_MP_WAIT_MS / 100 + 1)); CHECK(s_ip >= 390 - (int)late); CHECK_EQ_I(s_bad, 0);
+    printf("  a link that stays %u ms behind: %d of 400 packets of the other one arrived, held up for %d ms at most\n", (unsigned)late * 100, s_ip, most / 5 * 100);
+}
+
+/* Link 0 brings packets of size octets without a pause at rate bit/s, while
+ * the fragment before them comes on link 1 only after stop ms. Returns the
+ * time at which that fragment was given up, 0 when it was in time. */
+static int load(int rate, size_t size, int stop, int *held, int *used)
+{
+    static uint8_t t[1600];
+    uint32_t k = 1, seq = 1;
+    int ms, gave = 0;
+    long sent = 0;
+    size_t n;
+
+    defaults(); pair(); *held = *used = 0; stamp = 1;
+    for (ms = 0; ms < 2 * stop; ms++) {
+        while (sent + (long)(size + 4) * 8000 <= (long)ms * rate) {
+            sent += (long)(size + 4) * 8000;
+            n = stamped(k, t + 1, size - 1) + 1; t[0] = 0x21; k++;
+            frag(0, seq, B | E, t, n); seq++;
+            if (S[0].own.mp.n > *held) *held = S[0].own.mp.n;
+            if (S[0].own.mp.used > *used) *used = S[0].own.mp.used;
+        }
+        if (ms == stop) { n = stamped(0, t + 1, size - 1) + 1; t[0] = 0x21; frag(1, 0, B | E, t, n); }
+        tick(1);
+        if (!gave && status(0)->counters.mp_lost) gave = ms + 1;
+    }
+    /* what was held up is there, in its order, but for the one fragment, and both links serve again */
+    CHECK_EQ_I(status(0)->counters.mp_lost, gave != 0); CHECK_EQ_I(s_ip, (int)k - (gave != 0)); CHECK_EQ_I(s_bad, 0);
+    for (n = 0; n < 40; n++, seq += 2) {
+        size_t m = stamped(k++, t + 1, size - 1) + 1; t[0] = 0x21; frag(0, seq + 1, E, t + m / 2, m - m / 2); tick(100); frag(1, seq, B, t, m / 2);
+    }
+    CHECK_EQ_I(status(0)->counters.mp_lost, gave != 0); CHECK_EQ_I(s_ip, (int)k - (gave != 0)); CHECK_EQ_I(s_bad, 0);
+    stamp = 0;
+    return gave;
+}
+/* the wait, the octets and the number of the fragments that are kept: which comes first */
+static void test_load(void)
+{
+    /* a renegotiation of 2.8 s, 1 s until error control repeats, its window and a whole packet at 31200 bit/s */
+    static const int stop = 2800 + 1000 + 15 * 128 * 8000 / 31200 + 1500 * 8000 / 31200;
+    static const struct { int rate; size_t size; int stop, from, to; } l[] = {
+        { 31200, 1497, stop, 0, 0 }, { 33600, 1497, stop, 0, 0 }, { 33600, 1497, 4900, 0, 0 },
+        { 31200, 1497, 6000, 5000, 5500 }, { 33600, 1497, 6000, 5000, 5500 },
+        { 48000, 1497, 6000, 3900, 4400 },              /* the octets run out */
+        { 33600, 384, 6000, 5000, 5500 }, { 33600, 300, 6000, 5000, 5500 },
+        { 33600, 128, 6000, 3900, 4200 }, { 33600, 41, 6000, 1200, 1500 } };
+    unsigned i;
+    int held, used;
+
+    for (i = 0; i < sizeof l / sizeof l[0]; i++) {
+        int gave = load(l[i].rate, l[i].size, l[i].stop, &held, &used);
+        char when[40];
+        snprintf(when, sizeof when, "given up after %d ms", gave);
+        CHECK(gave >= l[i].from && gave <= l[i].to);
+        CHECK(held <= PPP_MP_FRAGS && used <= PPP_MP_BUF);
+        printf("  %d bit/s, packets of %d, the other line stops for %d ms: %s, %d fragments and %d octets kept at most\n", l[i].rate, (int)l[i].size, l[i].stop,
+               gave ? when : "nothing lost", held, used);
+    }
 }
 
 /* the caller starts LCP again on the first link and logs in as someone else:
@@ -1448,6 +1517,7 @@ int main(void)
     test_stuck();
     test_retrain();
     test_late();
+    test_load();
     test_relogin();
     test_names();
     test_inside();

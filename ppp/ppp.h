@@ -170,12 +170,16 @@ static inline void ppp_callback_text(char out[PPP_CB_NUMBER_MAX + 1], const uint
  * are used only for a packet longer than that link's MRU. */
 #define PPP_MP_LINKS   2       /* the most links in a bundle */
 #define PPP_DISC_MAX   21      /* an endpoint discriminator: its class and up to 20 octets */
-/* Fragments that wait for others: a link of 33600 bit/s brings 4200 octets
- * a second, so about 13000 in PPP_MP_WAIT_MS, the time error control may
- * take to repeat what the other link has lost, and one packet more. */
-#define PPP_MP_WAIT_MS 3000u
-#define PPP_MP_BUF     16384
-#define PPP_MP_FRAGS   64
+/* How long a fragment is waited for, ms. The other line may stop for a rate
+ * renegotiation, as a rule for 0.4 to 2.8 s. Then error control waits about 1 s
+ * before it repeats its window of 15 frames with 128 octets, 0.5 s at
+ * 31200 bit/s, and a fragment of 1500 octets takes 0.4 s. */
+#define PPP_MP_WAIT_MS 5000u
+/* The fragments that wait meanwhile, octets: a line of 33600 bit/s brings 4200
+ * a second, 21000 in PPP_MP_WAIT_MS, and one packet more. When the octets or
+ * the number of fragments run out first, the oldest missing one is given up. */
+#define PPP_MP_BUF     24576
+#define PPP_MP_FRAGS   128
 
 /* Bandwidth allocation (RFC 2125: BACP and BAP), with ppp_config_t.link_disc.
  * A client that sends LCP option 23, the Link Discriminator, gets ours back

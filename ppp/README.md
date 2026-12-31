@@ -92,7 +92,7 @@ the caller Acks governs what we send.
   the decompressors: of `ppp_t` the Deflate compressor is 146296 (the MPPC
   one, 32772, fits in it), the decompressors 8196 on ARM (MPPC's 8194;
   Deflate's is smaller, see below), and the Van Jacobson slots 4196. Multilink's
-  fragments and their list are 16896 more, from `cfg.mp_get`, only while a
+  fragments and their list are 25600 more, from `cfg.mp_get`, only while a
   second link is joined or a lone one sends packets in parts. The window
   limit is a compile-time constant:
 
@@ -549,11 +549,11 @@ Off unless `cfg.multilink` is set; then every option of it is Rejected.
 - A packet is cut so that both links are done with what they hold at the same
   time (`ppp_set_line`); less than 64 octets are not split off, and a small
   packet goes whole. Empty fragments are never sent, but taken.
-- Received fragments are kept in the order of their numbers, 16384 octets and
-  64 of them, in memory from `cfg.mp_get` that goes back with `cfg.mp_put`
+- Received fragments are kept in the order of their numbers, 24576 octets and
+  128 of them, in memory from `cfg.mp_get` that goes back with `cfg.mp_put`
   when the session ends. A missing one is given up when every link has gone past it
-  (section 4.1), when the room is used up, or after 3 seconds; then a link
-  that has sent nothing meanwhile is not waited for until it does. Duplicates
+  (section 4.1), when the room is used up, or after 5 seconds; then a link
+  that has sent nothing meanwhile is not waited for until anything comes on it. Duplicates
   and numbers already given up are dropped; after 64 of those in a row the
   peer's new count is followed. Of LCP only echoes, Discard-Request and
   Protocol-Reject are taken out of fragments.

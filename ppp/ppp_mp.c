@@ -35,16 +35,11 @@ void mp_end(ppp_bundle_t *b)
     memset(&b->mp, 0, sizeof b->mp);
 }
 
-/* the first k fragments kept go */
-static void mp_drop(ppp_mp_t *m, unsigned k)
+/* the first k fragments kept, n octets, go */
+static void mp_drop(ppp_mp_t *m, unsigned k, size_t n)
 {
-    size_t n = 0;
-    unsigned i;
-
     if (!k)
         return;
-    for (i = 0; i < k; i++)
-        n += m->kept->frag[i].len;
     m->used = (uint16_t)(m->used - n);
     m->n = (uint8_t)(m->n - k);
     memmove(m->kept->buf, m->kept->buf + n, m->used);
@@ -98,30 +93,34 @@ static void mp_deliver(ppp_bundle_t *b, const uint8_t *d, size_t n)
 static void mp_run(ppp_bundle_t *b, int give_up)
 {
     ppp_mp_t *m = &b->mp;
+    unsigned done = 0;              /* fragments passed up or given up; they go at the end, with one move */
+    size_t at = 0;                  /* and their octets */
 
     for (;;) {
         unsigned i = 0;
-        size_t len = 0;
+        size_t len = 0;             /* octets of the i fragments after them */
         uint32_t miss, last;
 
-        while (i < m->n && m->kept->frag[i].seq == ((m->next + i) & MP_MASK)) {
-            unsigned f = m->kept->frag[i].flags, end = f & MP_END;
+        while (done + i < m->n && m->kept->frag[done + i].seq == ((m->next + i) & MP_MASK)) {
+            unsigned f = m->kept->frag[done + i].flags, end = f & MP_END;
 
             if (i == 0 ? !(f & MP_BEGIN) : (f & MP_BEGIN) != 0) {
                 /* the rest of a packet whose beginning is lost, or a
                  * packet without an end */
                 end = 1;
-                i += i == 0;
+                if (i == 0)
+                    len = m->kept->frag[done + i++].len;
             } else {
-                len += m->kept->frag[i++].len;
+                len += m->kept->frag[done + i++].len;
                 if (end) {
                     m->wait_ms = 0;
-                    mp_deliver(b, m->kept->buf, len);
+                    mp_deliver(b, m->kept->buf + at, len);
                 }
             }
             if (end) {
                 m->next = (m->next + i) & MP_MASK;
-                mp_drop(m, i);
+                done += i;
+                at += len;
                 i = 0;
                 len = 0;
             }
@@ -130,9 +129,10 @@ static void mp_run(ppp_bundle_t *b, int give_up)
          * is surely lost with it */
         miss = (m->next + i) & MP_MASK;
         last = give_up ? miss : mp_low(b);
-        if (i < m->n && (give_up || mp_ahead(last, m->kept->frag[i].seq) >= 0))
-            last = (m->kept->frag[i].seq - 1u) & MP_MASK;
+        if (done + i < m->n && (give_up || mp_ahead(last, m->kept->frag[done + i].seq) >= 0))
+            last = (m->kept->frag[done + i].seq - 1u) & MP_MASK;
         if (mp_ahead(last, miss) < 0) {
+            mp_drop(m, done, at);
             if (!m->n)
                 m->wait_ms = 0;
             return;
@@ -140,7 +140,8 @@ static void mp_run(ppp_bundle_t *b, int give_up)
         give_up = 0;
         b->cnt.mp_lost += (uint32_t)mp_ahead(last, miss) + 1u;
         ppp_vj_rx_lost(&b->vj);
-        mp_drop(m, i);
+        done += i;
+        at += len;
         m->next = (last + 1u) & MP_MASK;
         m->wait_ms = 0;
     }
