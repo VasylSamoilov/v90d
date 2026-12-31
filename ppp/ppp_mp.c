@@ -186,10 +186,12 @@ void mp_input(ppp_t *p, const uint8_t *d, size_t n)
             b->links[i]->mp_last = (seq - 1u) & MP_MASK;
     }
     m->rx_on = 1;
+    /* the link delivers, also when the number was given up already */
+    p->mp_stalled = 0;
+    if (mp_ahead(seq, p->mp_last) > 0)
+        p->mp_last = seq;
     if (off < 0)
         return;                     /* given up already */
-    p->mp_last = seq;
-    p->mp_stalled = 0;
     if (off == 0 && !m->n && flags == (MP_BEGIN | MP_END)) {
         m->next = (seq + 1u) & MP_MASK;
         mp_deliver(b, d, n);
@@ -244,7 +246,7 @@ uint32_t mp_time(ppp_t *p, uint32_t ms)
 
 /* Time passes. A packet waits for a fragment that does not come: after
  * PPP_MP_WAIT_MS it is given up, and the links that are behind hold nothing
- * up any more until they bring a number that is still wanted. */
+ * up any more until a fragment comes on them. */
 void mp_tick(ppp_bundle_t *b, uint32_t ms)
 {
     ppp_mp_t *m = &b->mp;

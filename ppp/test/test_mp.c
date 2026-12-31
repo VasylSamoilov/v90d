@@ -1044,6 +1044,49 @@ static void test_retrain(void)
     CHECK_EQ_I(s_ip, 2);
 }
 
+/* packet k in two fragments, numbers seq and seq + 1: the beginning on link 1 comes gap ms after the end on link 0 */
+static void halves(uint32_t k, uint32_t seq, uint32_t gap)
+{
+    static uint8_t t[1600];
+    size_t n;
+    ONE(5 * k); CHECK(n == 1497);           /* these are 1496 octets long */
+    frag(0, seq + 1, E, t + 1036, n - 1036); tick(gap);
+    frag(1, seq, B, t, 1036);
+}
+/* Link 1 stops for longer than it is waited for, and goes on. What it brings late is
+ * lost, and nothing after that, though the end of each packet still comes first. */
+static void test_late(void)
+{
+    static uint8_t t[1600];
+    uint32_t k, seq;
+    size_t n;
+    int i, ms, most;
+
+    for (i = 0; i < 2; i++) {
+        defaults(); peer.naks_short = i; pair();
+        for (k = 1, seq = 0; k <= 5; k++, seq += 2) { halves(k, seq, 140); CHECK_EQ_I(s_ip, (int)k); tick(900); }
+        halves(k++, seq, PPP_MP_WAIT_MS + 100); seq += 2; tick(2000);
+        CHECK_EQ_I(s_ip, 5); CHECK_EQ_I(status(0)->counters.mp_lost, 1);
+        for (; k <= 2500; k++, seq += 2) { halves(k, seq, 140); tick(100); }
+        CHECK_EQ_I(s_ip, 2499); CHECK_EQ_I(status(0)->counters.mp_lost, 1); CHECK_EQ_I(s_bad, 0);
+        /* again, and the first that comes on link 1 is one that it has brought before */
+        ONE(5 * k); frag(0, seq + 1, E, t + 1036, n - 1036); tick(PPP_MP_WAIT_MS + 100); CHECK_EQ_I(status(0)->counters.mp_lost, 2);
+        frag(1, seq - 2, B, t, 1036); CHECK_EQ_I(s_ip, 2499);
+        for (k++, seq += 2; k <= 2600; k++, seq += 2) { halves(k, seq, 140); tick(100); }
+        CHECK_EQ_I(s_ip, 2598); CHECK_EQ_I(status(0)->counters.mp_lost, 2); CHECK_EQ_I(s_bad, 0);
+    }
+    /* link 1 stays behind by more than the wait: what comes on link 0 is held up for the wait and no longer */
+    defaults(); pair();
+    for (k = 0, most = 0; k < 400; k++) {
+        ONE(5 * k + 1); frag(0, 2 * k + 1, B | E, t, n);
+        if (k >= 35) { ONE(5 * k + 2); frag(1, 2 * (k - 35), B | E, t, n); }
+        for (ms = 0; ms < 100; ms += 10) tick(10);
+        if (k > 35 && (int)(5 * k + 1) - s_last > most) most = (int)(5 * k + 1) - s_last;
+    }
+    CHECK(most > 0 && most <= 5 * (int)(PPP_MP_WAIT_MS / 100 + 1)); CHECK(s_ip >= 360); CHECK_EQ_I(s_bad, 0);
+    printf("  a link that stays 3.5 s behind: %d of 400 packets of the other one arrived, held up for %d ms at most\n", s_ip, most / 5 * 100);
+}
+
 /* the caller starts LCP again on the first link and logs in as someone else:
  * the connection has kept the address, so the new one has the other */
 static void test_relogin(void)
@@ -1397,6 +1440,7 @@ int main(void)
     test_up();
     test_stuck();
     test_retrain();
+    test_late();
     test_relogin();
     test_names();
     test_inside();
