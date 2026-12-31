@@ -85,6 +85,7 @@ static void lcp_reset(ppp_fsm_t *f)
     p->w_mrru = p->cfg.multilink ? PPP_MAX_MRU : 0;
     p->w_disc = p->w_mrru && p->cfg.disc_n;
     p->w_short = p->mrru_naks = 0;
+    p->w_link_disc = p->link_disc_seen;
 }
 
 static size_t lcp_build_cr(ppp_fsm_t *f, uint8_t *o, size_t max)
@@ -92,7 +93,7 @@ static size_t lcp_build_cr(ppp_fsm_t *f, uint8_t *o, size_t max)
     ppp_t *p = (ppp_t *)f->ctx;
     size_t n = 0, i;
 
-    (void)max;   /* at most 54 octets; the scratch area is far larger */
+    (void)max;   /* at most 58 octets; the scratch area is far larger */
     if (p->w_mru) {
         o[n++] = LCP_OPT_MRU;
         o[n++] = 4;
@@ -142,6 +143,12 @@ static size_t lcp_build_cr(ppp_fsm_t *f, uint8_t *o, size_t max)
         o[n++] = (uint8_t)(2 + p->cfg.disc_n);
         memcpy(o + n, p->cfg.disc, p->cfg.disc_n);
         n += p->cfg.disc_n;
+    }
+    if (p->w_link_disc) {
+        o[n++] = LCP_OPT_LINK_DISC;
+        o[n++] = 4;
+        o[n++] = (uint8_t)(p->cfg.link_disc >> 8);
+        o[n++] = (uint8_t)p->cfg.link_disc;
     }
     return n;
 }
@@ -214,6 +221,11 @@ static int lcp_judge(ppp_fsm_t *f, uint8_t type, const uint8_t *val, size_t vlen
         p->pend_disc_n = (uint8_t)(val[0] ? vlen : 0);
         memcpy(p->pend_disc, val, vlen);
         return PPP_CONF_ACK;
+    case LCP_OPT_LINK_DISC:
+        if (vlen != 2 || !p->link_disc_seen)
+            return PPP_CONF_REJ;
+        p->pend_link_disc = 1;
+        return PPP_CONF_ACK;
     default:
         /* includes Authentication-Protocol (we are the authenticator and
          * do not authenticate ourselves) and Quality-Protocol */
@@ -236,7 +248,7 @@ static int lcp_recv_cr(ppp_fsm_t *f, const uint8_t *opts, size_t len,
     p->pend_pfc = p->pend_acfc = 0;
     p->pend_cb = 0;
     p->pend_mrru = 0;
-    p->pend_short = p->pend_disc_n = 0;
+    p->pend_short = p->pend_disc_n = p->pend_link_disc = 0;
 
     /* Loopback detection (RFC 1661 6.4): a request carrying the magic
      * number of our own last request may be that request coming back. A
@@ -338,6 +350,7 @@ static void lcp_recv_nak(ppp_fsm_t *f, const uint8_t *opts, size_t len)
                 unsigned v = get16(val);
                 p->w_mrru = (uint16_t)(++p->mrru_naks > 3 ? 0 : v >= PPP_MIN_MRU && v < PPP_MAX_MRU ? v : PPP_MAX_MRU);
                 p->w_disc &= p->w_mrru != 0;
+                p->w_link_disc &= p->w_mrru != 0;
             }
             break;
         case LCP_OPT_SHORT:
@@ -345,6 +358,9 @@ static void lcp_recv_nak(ppp_fsm_t *f, const uint8_t *opts, size_t len)
             break;
         case LCP_OPT_DISC:
             p->w_disc = 0;
+            break;
+        case LCP_OPT_LINK_DISC:
+            p->w_link_disc = 0;
             break;
         case LCP_OPT_MAGIC:
             if (p->w_magic)
@@ -372,9 +388,10 @@ static void lcp_recv_rej(ppp_fsm_t *f, const uint8_t *opts, size_t len)
         case LCP_OPT_MAGIC: p->w_magic = 0; p->magic = 0; break;
         case LCP_OPT_PFC:   p->w_pfc = 0; break;
         case LCP_OPT_ACFC:  p->w_acfc = 0; break;
-        case LCP_OPT_MRRU:  p->w_mrru = 0; p->w_short = p->w_disc = 0; break;
+        case LCP_OPT_MRRU:  p->w_mrru = 0; p->w_short = p->w_disc = p->w_link_disc = 0; break;
         case LCP_OPT_SHORT: p->w_short = 0; break;
         case LCP_OPT_DISC:  p->w_disc = 0; break;
+        case LCP_OPT_LINK_DISC: p->w_link_disc = 0; break;
         case LCP_OPT_AUTH:
             /* the peer will not do this method: some old stacks Reject a
              * method they do not know (MS-CHAPv2) where they should Nak.
@@ -403,6 +420,7 @@ static void lcp_up(ppp_fsm_t *f)
     p->lcp.peer_mru = p->peer_mru;
     p->b->ipcp.peer_mru = p->peer_mru;
     p->b->ccp.peer_mru = p->peer_mru;
+    p->b->bacp.peer_mru = p->peer_mru;
     p->cnt.peer_mru = p->peer_mru;
     p->cnt.our_mru = p->mru;
     p->b->cnt.mss = (uint16_t)ppp_link_mss(p);
@@ -415,6 +433,7 @@ static void lcp_up(ppp_fsm_t *f)
     p->mp_mrru = p->mp_rx ? p->pend_mrru : 0;
     p->mp_rx_short = p->w_short;
     p->mp_tx_short = p->pend_short;
+    p->bap = p->mp_mrru && p->w_link_disc && p->pend_link_disc;
     p->peer_disc_n = p->pend_disc_n;
     memcpy(p->peer_disc, p->pend_disc, sizeof p->peer_disc);
 
@@ -518,6 +537,8 @@ static int lcp_ext_code(ppp_fsm_t *f, uint8_t code, uint8_t id,
         } else if (proto == PPP_PROTO_COMP) {
             /* it will not take compressed datagrams after all */
             ppp_fsm_close(&p->b->ccp);
+        } else if (proto == PPP_PROTO_BACP || proto == PPP_PROTO_BAP) {
+            ppp_fsm_protocol_rejected(&p->b->bacp);
         } else if ((proto == PPP_PROTO_PAP && p->auth_proto == PPP_AUTH_PAP) ||
                    (proto == PPP_PROTO_CHAP && is_chap(p->auth_proto))) {
             if (!p->auth_ok)

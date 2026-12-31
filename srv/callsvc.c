@@ -8,7 +8,7 @@ enum { FREE = 0, WAITING, RINGING, UP };
 
 static struct {
     srv_t      *s;
-    int         can_ring, fault;
+    int         can_ring, fault, kept;
     /* the call to this port */
     int         state;
     uint32_t    id, number;
@@ -137,9 +137,12 @@ static const char *cannot(int p, int busy_ok)
     default: break;
     }
     if (pt[p].state) return "The line is being called already.";
+    if (pt[p].kept && !busy_ok) return "The line waits for a client's second modem.";
     if (!busy_ok && (pt[p].s->tel.state != TEL_ONHOOK || pt[p].s->episode)) return "The line is in use.";
     return NULL;
 }
+void callsvc_keep(int port, int on) { pt[port].kept = on; }
+int callsvc_called(int port) { return pt[port].state != FREE; }
 const char *callsvc_cannot(int port) { return cannot(port, 0); }
 
 int callsvc_port_of(const char *number)
@@ -304,7 +307,7 @@ size_t callsvc_html(char *buf, size_t cap)
     return b.ovf ? 0 : b.len;
 }
 
-static int idle(const srv_t *s) { return s->tel.state == TEL_ONHOOK && !s->tel.hook_n && !s->episode; }
+static int idle(int p) { const srv_t *s = pt[p].s; return s->tel.state == TEL_ONHOOK && !s->tel.hook_n && !s->episode && !pt[p].kept; }
 
 void callsvc_poll(uint32_t now_ms)
 {
@@ -331,9 +334,9 @@ void callsvc_poll(uint32_t now_ms)
             if (a && !srv_wants_far(a)) { event(p, CALL_FAILED); break; }
             if ((int32_t)(now_ms - pt[p].due) < 0) break;
             if (!pt[p].can_ring || !cf.call_on || pt[p].fault) { tell_caller(p, TEL_FAR_BUSY); event(p, CALL_FAILED); break; }
-            if (idle(s) && !ringing) { ring(p); ringing |= pt[p].state == RINGING; break; }
+            if (idle(p) && !ringing) { ring(p); ringing |= pt[p].state == RINGING; break; }
             /* the port is in use, and no wait was asked for or it was long enough */
-            if ((!idle(s) && !pt[p].q.delay_ms) || now_ms - pt[p].due >= CALLSVC_WAIT_MS) {
+            if ((!idle(p) && !pt[p].q.delay_ms) || now_ms - pt[p].due >= CALLSVC_WAIT_MS) {
                 tell_caller(p, TEL_FAR_BUSY); event(p, CALL_BUSY);
             }
             break;

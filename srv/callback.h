@@ -34,6 +34,11 @@ const st_back_t *callback_view(int port);
  * when there is none */
 int  callback_cancel(int port);
 
+/* A callback on port (0, 1) is agreed and not over */
+int  callback_waits(int port);
+/* The user whose login port (0, 1) has accepted must be called back */
+int  callback_required(int port);
+
 /* after callsvc_init, with the same ports */
 void callback_init(srv_t *const *ports, int n);
 /* after callsvc_apply, whose settings it goes by */

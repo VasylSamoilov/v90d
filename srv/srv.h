@@ -106,6 +106,9 @@ typedef struct srv {
     int      (*back_fn)(void *ctx, struct srv *s, const char *user, ppp_callback_t *cb);
     int      (*back_to)(void *ctx, struct srv *s, const char *number);
     void      *back_ctx;
+    /* bandwidth allocation (srv_set_bap) */
+    void     (*bap_fn)(void *ctx, struct srv *s, const ppp_bap_request_t *q, ppp_bap_answer_t *a);
+    void      *bap_ctx;
     int        rad_service;     /* what a RADIUS accept in this call said: Service-Type, */
     char       rad_back[PPP_CB_NUMBER_MAX + 1];     /* Callback-Number, */
     char       rad_back_id[PPP_CB_NUMBER_MAX + 1];  /* and Callback-Id */
@@ -210,6 +213,9 @@ int     srv_ring(srv_t *s, const ringout_cfg *r, const char *called, const char 
  * fn as ppp_config_t.callback_cb, to as its callback_to. */
 void    srv_set_callback(srv_t *s, int (*fn)(void *ctx, srv_t *s, const char *user, ppp_callback_t *cb),
                          int (*to)(void *ctx, srv_t *s, const char *number), void *ctx);
+/* Each request of a multilink client (RFC 2125): fn as ppp_config_t.bap_cb, s
+ * the port that the connection began on. */
+void    srv_set_bap(srv_t *s, void (*fn)(void *ctx, srv_t *s, const ppp_bap_request_t *q, ppp_bap_answer_t *a), void *ctx);
 /* RINGOUT_*: what the line has to do just now, 0 when the port is not rung */
 int     srv_line(const srv_t *s);
 /* The number that reaches the other port, "" for none. A caller who dials it
@@ -369,6 +375,11 @@ enum { SRV_TO_LINE, SRV_TO_WEBTV, SRV_TO_FAX, SRV_TO_BBS, SRV_TO_OWN, SRV_TO_LIS
 void    srv_dial_of(const srv_t *s, const cfg_t *c, int port, srv_dial_t *d);
 void    srv_dial_tel(srv_dial_t *d, tel_cfg *t);
 int     srv_dial_where(const srv_dial_t *d, const char *dialed, const cfg_service_t **own);
+/* 1: a call to the whole number dialed on the port ends in a PPP login that
+ * may join the other port's connection (multilink) */
+int     srv_takes_login(const srv_t *s, const char *dialed);
+/* the port's own number, "" = any */
+const char *srv_line_number(const srv_t *s);
 /* the entry of serial_num that has the number of SRV_TO_SERIAL */
 const char *srv_dial_serial(const srv_dial_t *d, const char *dialed);
 /* SRV_PROTOWEB, with or without a 1 in front, on a port whose service is

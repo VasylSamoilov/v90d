@@ -496,8 +496,8 @@ int bundle_leave(ppp_t *p)
         memcpy(t, b, sizeof *t);
         t->link = q;
         t->cfg.ctx = q->cfg.ctx;
-        t->ipcp.ctx = t->ccp.ctx = t;
-        t->ipcp.scratch = t->ccp.scratch = t->scratch;
+        t->ipcp.ctx = t->ccp.ctx = t->bacp.ctx = t;
+        t->ipcp.scratch = t->ccp.scratch = t->bacp.scratch = t->scratch;
         if (t->rx_alg == PPP_COMP_DEFLATE)
             t->cdec.d.s.win = t->cdec.d.win;
         q->b = t;

@@ -74,6 +74,8 @@
 #define PPP_PROTO_PAP   0xc023
 #define PPP_PROTO_CHAP  0xc223
 #define PPP_PROTO_CBCP  0xc029
+#define PPP_PROTO_BACP  0xc02b
+#define PPP_PROTO_BAP   0xc02d
 
 /* link phases, RFC 1661 section 3.2 */
 typedef enum {
@@ -174,6 +176,41 @@ static inline void ppp_callback_text(char out[PPP_CB_NUMBER_MAX + 1], const uint
 #define PPP_MP_WAIT_MS 3000u
 #define PPP_MP_BUF     16384
 #define PPP_MP_FRAGS   64
+
+/* Bandwidth allocation (RFC 2125: BACP and BAP), with ppp_config_t.link_disc.
+ * A client that sends LCP option 23, the Link Discriminator, gets ours back
+ * and may open BACP. After that it asks before it adds or drops a link:
+ * bap_cb is shown each request once and says yes or no. Whether a link may go
+ * is decided here, by what was sent lately. */
+enum { PPP_BAP_CALL = 1,       /* the client wants to call */
+       PPP_BAP_CALLBACK = 3,   /* it wants to be called */
+       PPP_BAP_LINK_DROP = 5, PPP_BAP_CALL_STATUS = 7 };
+enum { PPP_BAP_ACK = 0,
+       PPP_BAP_NAK,            /* not now */
+       PPP_BAP_REJ,            /* requests of this kind are not served */
+       PPP_BAP_FULL_NAK };     /* not while the bundle has as many links as it has */
+#define PPP_BAP_NUMBER_MAX 20  /* digits of a telephone number */
+typedef struct {
+    uint8_t  type;             /* PPP_BAP_CALL and so on */
+    uint8_t  settled;          /* the answer is given already: this is only to tell */
+    uint8_t  no_number;        /* the client knows the number to call */
+    uint8_t  has_disc;
+    uint16_t disc;             /* the link to drop, by the discriminator we gave it */
+    uint8_t  status, action;   /* PPP_BAP_CALL_STATUS: 0 the link came up, else a cause of
+                                  Q.931 or 255; 1: it tries again */
+    const uint8_t *opts; size_t len;       /* for ppp_bap_number() */
+} ppp_bap_request_t;
+typedef struct {
+    uint8_t  code;             /* PPP_BAP_ACK and so on; a Nak before the call of bap_cb */
+    uint8_t  unique;           /* how many digits of number, from the right, differ from
+                                  the number that the client has called */
+    char     number[PPP_BAP_NUMBER_MAX + 1];   /* digits only: where to call */
+} ppp_bap_answer_t;
+/* The next number at which the client can be called: 1, or 0 at the end; *pos
+ * is 0 for the first. unique as in ppp_bap_answer_t; the digits before those
+ * may be missing. Of a longer number the last digits. Any octets but NUL. */
+int ppp_bap_number(const ppp_bap_request_t *q, size_t *pos, char number[PPP_BAP_NUMBER_MAX + 1],
+                   unsigned *unique);
 
 typedef struct {
     const char *name;
@@ -398,6 +435,12 @@ typedef struct {
      * when the session ends. NULL (default): no second link joins. */
     void *(*mp_get)(size_t n);
     void (*mp_put)(void *m);
+    /* bandwidth allocation, for a user who may have more than one link */
+    uint16_t link_disc;        /* this link's discriminator, unlike the other's; 0: off */
+    uint8_t  caller;           /* nonzero: our modem has called */
+    /* a request of the client (ppp_bap_request_t): fill *a, unless it is
+     * settled. ctx: of the link the bundle began with. NULL: only refusals */
+    void (*bap_cb)(void *ctx, const ppp_bap_request_t *q, ppp_bap_answer_t *a);
 } ppp_config_t;
 #define PPP_TRACE_MAX 64
 /* 1: the n octets are an LCP Identification (RFC 1570 1.1) whose text is
@@ -517,6 +560,24 @@ typedef struct {
     uint8_t  buf[PPP_MP_BUF];  /* their octets, in the order of the numbers */
 } ppp_mp_kept_t;
 
+/* Bandwidth allocation's part of a bundle */
+typedef struct {
+    uint8_t  on;               /* option 23 was agreed both ways on the first link */
+    uint32_t favored;          /* our Favored-Peer number; 0: the peer rejected the option */
+    /* the last request and its answer, for one that comes again */
+    uint8_t  type, id;
+    uint8_t  answer_n, answer[8 + PPP_BAP_NUMBER_MAX];     /* 0 octets: none */
+    uint32_t age_ms;
+    /* a Callback-Request that was accepted, and the indication of how it went */
+    uint8_t  call_open, call_id;
+    uint8_t  status, status_id;
+    uint8_t  tries;            /* transmissions left plus 1, 0 = none is under way */
+    uint32_t timer;
+    /* octets sent on all links: at the last count, and in the time before it */
+    uint32_t sample_ms, mark, sent;
+    uint8_t  links;            /* how many there were at that count */
+} ppp_bap_t;
+
 /* Multilink's part of a bundle */
 typedef struct {
     uint16_t mrru;             /* the longest packet the peer puts together, as agreed on
@@ -545,6 +606,8 @@ typedef struct {
     uint8_t      n_links;
     ppp_config_t cfg;
     ppp_fsm_t    ipcp, ccp;
+    ppp_fsm_t    bacp;         /* Initial until the client's first request */
+    ppp_bap_t    bap;
     uint8_t      scratch[256];
 
     /* the MPPE start keys and rules of the login that began the bundle, as
@@ -660,6 +723,9 @@ struct ppp {
     uint8_t  w_short, w_disc, mrru_naks;
     uint16_t pend_mrru;
     uint8_t  pend_short, pend_disc_n, pend_disc[PPP_DISC_MAX];
+    uint8_t  link_disc_seen;   /* a request of the peer in this call had option 23 */
+    uint8_t  w_link_disc, pend_link_disc;
+    uint8_t  bap;              /* option 23 agreed both ways */
     uint16_t mp_mrru;          /* the peer's MRRU, 0 = no multilink */
     uint8_t  mp_rx;            /* fragments are taken */
     uint8_t  mp_tx_short, mp_rx_short;     /* 12-bit numbers */
@@ -778,6 +844,12 @@ int ppp_login_is(const ppp_t *p, const char *name);
 /* For multilink: how fast the line sends, and how many octets wait below
  * this library, so that each link is given its part of a packet. */
 void ppp_set_line(ppp_t *p, uint32_t bit_s, size_t below);
+
+/* How the call went that a Callback-Request on p's bundle was promised
+ * (PPP_BAP_CALLBACK): 0 the link has joined, else a cause of Q.931 or 255. The
+ * client is told until it answers. Nothing is done when none was promised. */
+void ppp_bap_called(ppp_t *p, unsigned status);
+int  ppp_bacp_open(const ppp_t *p);
 
 /* New values for ppp_config_t.restart_ms (0 = 3000) and .comp_reset_ms in
  * the middle of a session, as when the line's rate changes. Nothing else

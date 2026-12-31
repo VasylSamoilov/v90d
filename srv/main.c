@@ -88,6 +88,7 @@
 #include "ppppage.h"
 #include "callsvc.h"
 #include "callback.h"
+#include "bap.h"
 #include "actsvc.h"
 #include "l2tp.h"
 #include "dnsrelay.h"
@@ -1230,6 +1231,7 @@ static const st_back_t *back_of(const status_t *s)
     return NULL;
 }
 static void back_poll(uint32_t now) { line_clocks(); callback_poll(now); }
+static void second_poll(uint32_t now) { line_clocks(); bap_poll(now); }
 static void calls_poll(uint32_t now) { line_clocks(); callsvc_poll(now); }
 
 /* the packets the kernel has for a port without a call go nowhere */
@@ -1411,7 +1413,7 @@ static void web_wait(wake_t *w) { httpd_wait(&H, w); }
  * loop_changed, since what it does depends on settings and lines that its
  * X_wait() does not compare. tells: another service whose answer a run may
  * change; 0, the first, none, since that one is asked after every run. */
-enum { SVC_APPLY, SVC_SAT, SVC_BBS, SVC_MENU, SVC_FXO, SVC_SERIAL, SVC_BACK, SVC_CALLS, SVC_TIME, SVC_L2TP, SVC_DNS, SVC_RADIUS, SVC_RA, SVC_CLAT, SVC_UPDATE, SVC_NET,
+enum { SVC_APPLY, SVC_SAT, SVC_BBS, SVC_MENU, SVC_FXO, SVC_SERIAL, SVC_BACK, SVC_BAP, SVC_CALLS, SVC_TIME, SVC_L2TP, SVC_DNS, SVC_RADIUS, SVC_RA, SVC_CLAT, SVC_UPDATE, SVC_NET,
        SVC_TUN, SVC_MEMORY, SVC_ROWS, SVC_FAX, SVC_BAND, SVC_DIAG, SVC_FW, SVC_ADDR, SVC_NTP, SVC_WEB, SVC_MARKS, SVC_REAP, SVC_COUNT };
 static const struct {
     const char *name;
@@ -1426,6 +1428,7 @@ static const struct {
     [SVC_FXO]    = { "fxo",     dialsvc_poll,  dialsvc_wait,     0, 0 },
     [SVC_SERIAL] = { "serial",  sersvc_poll,   sersvc_wait,      0, SVC_CALLS },
     [SVC_BACK]   = { "callback", back_poll,    callback_wait,    0, SVC_CALLS },
+    [SVC_BAP]    = { "bap",     second_poll,   bap_wait,         0, SVC_CALLS },
     [SVC_CALLS]  = { "calls",   calls_poll,    callsvc_wait,     0, SVC_BACK },
     [SVC_TIME]   = { "time",    time_poll,     actsvc_wait,      0, 0 },
     [SVC_L2TP]   = { "l2tp",    l2tp_poll,     l2tp_wait,        0, 0 },
@@ -1866,6 +1869,8 @@ int main(int argc, char **argv)
         callback_init(port, n_ports);
         callback_on_log(call_log);
         callback_apply();
+        bap_init(port, n_ports);
+        bap_on_log(call_log);
     }
     netsvc_apply();
     httpd_init(&H, &live, &S[0].status);

@@ -17,7 +17,7 @@ include ../libv90m.mk
 # the daemon sees the library's public header only; the tests see its internals
 DAEMON_INC := -I. -I../tel -I../dce -I../cfg -I../ppp -I../term -I../fw/drv $(LIBV90M_INC)
 INC := -I. -I../tel -I../dce -I../dce/test -I../cfg -I../test -I../ppp -I../ppp/test -I../fw/drv $(LIBV90M_DEV_INC)
-PPP_SRC := $(addprefix ../ppp/,ppp_md5.c ppp_crypto.c ppp_hdlc.c ppp_fsm.c ppp_deflate.c ppp_mppc.c ppp_mppe.c ppp_vj.c ppp.c ppp_lcp.c ppp_auth.c ppp_cbcp.c ppp_ipcp.c ppp_ccp.c ppp_data.c ppp_mp.c)
+PPP_SRC := $(addprefix ../ppp/,ppp_md5.c ppp_crypto.c ppp_hdlc.c ppp_fsm.c ppp_deflate.c ppp_mppc.c ppp_mppe.c ppp_vj.c ppp.c ppp_lcp.c ppp_auth.c ppp_cbcp.c ppp_ipcp.c ppp_ccp.c ppp_data.c ppp_mp.c ppp_bap.c)
 CFG_SRC := ../cfg/config.c ../cfg/status.c ../cfg/report.c ../cfg/rating.c ../cfg/sbuf.c ../cfg/pagetop.c ../cfg/wake.c ../cfg/zone.c
 # everything portable that goes into the daemon
 # (the modem and V.42: libv90modem)
@@ -55,7 +55,7 @@ $(OBJ_ARM)/_/%.o: ../%.c $(HDRS)
 	@mkdir -p $(@D)
 	$(ARM_CC) $(CFLAGS) $(INC) -c -o $@ $<
 
-DAEMON_SRC := main.c dialmark.c callsvc.c callback.c wideband.c ../fw/drv/rxband.c job.c ntpsvc.c faxsvc.c faxpost.c dcnowsvc.c logout.c diagjson.c diagsvc.c radius.c radsvc.c webtv.c satlink.c bbslink.c lfile.c ppplog.c ppppage.c termsvc.c dialsvc.c comhost.c sersvc.c acts.c actsvc.c l2tp.c dnsrelay.c ra6.c xlat.c clat.c update.c netsvc.c tun.c nat.c ../cfg/httpd.c ../cfg/settings.c ../cfg/firmware.c ../cfg/vpn.c ../cfg/dcprof.c $(CORE_SRC) $(TERM_SRC)
+DAEMON_SRC := main.c dialmark.c callsvc.c callback.c bap.c wideband.c ../fw/drv/rxband.c job.c ntpsvc.c faxsvc.c faxpost.c dcnowsvc.c logout.c diagjson.c diagsvc.c radius.c radsvc.c webtv.c satlink.c bbslink.c lfile.c ppplog.c ppppage.c termsvc.c dialsvc.c comhost.c sersvc.c acts.c actsvc.c l2tp.c dnsrelay.c ra6.c xlat.c clat.c update.c netsvc.c tun.c nat.c ../cfg/httpd.c ../cfg/settings.c ../cfg/firmware.c ../cfg/vpn.c ../cfg/dcprof.c $(CORE_SRC) $(TERM_SRC)
 # the firmware's version, shown on the pages: one place, fw/VERSION
 VERSION := $(shell cat ../fw/VERSION 2>/dev/null || echo dev)
 DAEMON_DEF := -DV90D_VERSION='"$(VERSION)"'
@@ -417,12 +417,12 @@ $(BUILD)/test_rfc2217: test/test_rfc2217.c rfc2217.c rfc2217.h | $(BUILD)
 	$(CC) $(CFLAGS) $(INC) -o $@ test/test_rfc2217.c rfc2217.c $(LDLIBS)
 $(BUILD)/arm_test_rfc2217: test/test_rfc2217.c rfc2217.c rfc2217.h | $(BUILD)
 	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_rfc2217.c rfc2217.c $(LDLIBS)
-$(BUILD)/test_multilink: test/test_multilink.c test/mlclient.h test/radsrv.h radsvc.c radius.c $(CORE_OBJ) $(SIM_OBJ) $(HDRS)
+$(BUILD)/test_multilink: test/test_multilink.c test/mlclient.h test/radsrv.h callsvc.c callback.c bap.c radsvc.c radius.c $(CORE_OBJ) $(SIM_OBJ) $(HDRS)
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) $(INC) -o $@ test/test_multilink.c radsvc.c radius.c $(CORE_OBJ) $(SIM_OBJ) $(LDLIBS)
-$(BUILD)/arm_test_multilink: test/test_multilink.c test/mlclient.h test/radsrv.h radsvc.c radius.c $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(HDRS)
+	$(CC) $(CFLAGS) $(INC) -o $@ test/test_multilink.c callsvc.c callback.c bap.c radsvc.c radius.c $(CORE_OBJ) $(SIM_OBJ) $(LDLIBS)
+$(BUILD)/arm_test_multilink: test/test_multilink.c test/mlclient.h test/radsrv.h callsvc.c callback.c bap.c radsvc.c radius.c $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(HDRS)
 	@mkdir -p $(BUILD)
-	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_multilink.c radsvc.c radius.c $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(LDLIBS)
+	$(ARM_CC) $(CFLAGS) $(INC) -static -o $@ test/test_multilink.c callsvc.c callback.c bap.c radsvc.c radius.c $(CORE_OBJ_ARM) $(SIM_OBJ_ARM) $(LDLIBS)
 $(BUILD)/test_calls: test/test_calls.c callsvc.c $(CORE_OBJ) $(SIM_OBJ) $(HDRS)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) $(INC) -o $@ test/test_calls.c callsvc.c $(CORE_OBJ) $(SIM_OBJ) $(LDLIBS)

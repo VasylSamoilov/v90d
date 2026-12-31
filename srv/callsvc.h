@@ -55,6 +55,11 @@ int      callsvc_port_of(const char *number);
 int      callsvc_bar(int port);
 /* May port (0, 1) be rung now: NULL, or why not */
 const char *callsvc_cannot(int port);
+/* Port (0, 1) waits for a modem that is about to dial there: it is not rung
+ * while on is 1 */
+void     callsvc_keep(int port, int on);
+/* A call to port (0, 1) is under way */
+int      callsvc_called(int port);
 /* The caller ID of the call that port (0, 1) is being called with, or was
  * last. */
 const cid_info *callsvc_caller(int port);

@@ -137,6 +137,20 @@ static void given_by(st_back_t *v, int source, const char *number)
     snprintf(v->number, sizeof v->number, "%s", number);
 }
 
+/* CFG_BACK_* of user, who has logged in on s; *radius: a RADIUS server says so */
+static int wanted(const srv_t *s, const char *user, int *radius)
+{
+    *radius = srv_login_how(s) == ST_LOGIN_RADIUS_OK && s->rad_service == 4;
+    return *radius ? CFG_BACK_REQUIRED : local(user);
+}
+
+int callback_waits(int port) { return job[port].state > OFFERED; }
+int callback_required(int port)
+{
+    int radius;
+    return cf->callback && wanted(line[port], line[port]->dce.ppp.peer_name, &radius) == CFG_BACK_REQUIRED;
+}
+
 /* a login was accepted on s (ppp_config_t.callback_cb) */
 static int decide(void *ctx, srv_t *s, const char *user, ppp_callback_t *cb)
 {
@@ -151,8 +165,7 @@ static int decide(void *ctx, srv_t *s, const char *user, ppp_callback_t *cb)
     }
     if (j->state == OFFERED) j->state = NONE;
     if (!cf->callback || s->originate) return 0;
-    radius = srv_login_how(s) == ST_LOGIN_RADIUS_OK && s->rad_service == 4;
-    want = radius ? CFG_BACK_REQUIRED : local(user);
+    want = wanted(s, user, &radius);
     if (want == CFG_BACK_OFF) return 0;
 
     memset(&v, 0, sizeof v);

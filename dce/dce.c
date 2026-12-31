@@ -57,6 +57,12 @@ static struct ppp *on_other_link(void *ctx, unsigned *max)
     return d->cfg.ppp.other_link(d->cfg.ppp.ctx, max);
 }
 
+static void on_bap(void *ctx, const ppp_bap_request_t *q, ppp_bap_answer_t *a)
+{
+    dce_t *d = (dce_t *)ctx;
+    d->cfg.ppp.bap_cb(d->cfg.ppp.ctx, q, a);
+}
+
 static void on_took_over(void *ctx, void *from)
 {
     dce_t *d = ctx, *f = from;
@@ -132,6 +138,7 @@ static void ppp_setup_(dce_t *d, int zeroed)
     pc.callback_cb = d->cfg.ppp.callback_cb ? on_callback : NULL;
     pc.callback_to = d->cfg.ppp.callback_to ? on_callback_to : NULL;
     pc.other_link = d->cfg.ppp.other_link ? on_other_link : NULL;
+    pc.bap_cb = d->cfg.ppp.bap_cb ? on_bap : NULL;
     pc.took_over = on_took_over;
     ppp_line_timers(d, &pc.restart_ms, &pc.comp_reset_ms);
     if (zeroed) ppp_init_zeroed(&d->ppp, &pc);

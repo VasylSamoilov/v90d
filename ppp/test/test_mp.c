@@ -26,8 +26,9 @@ typedef struct {
     uint8_t  disc[21]; size_t disc_n;
     const char *user;
     unsigned mru;
+    int      bap;               /* it sends option 23 */
 } peer_t;
-static peer_t peer = { 1500, 0, 0, { 3, 2, 0, 0, 0, 0, 1 }, 7, "alice", 0 };
+static peer_t peer = { 1500, 0, 0, { 3, 2, 0, 0, 0, 0, 1 }, 7, "alice", 0, 0 };
 
 typedef struct { uint16_t proto; size_t n; uint8_t d[1600]; } frame_t;
 #define MAXF 24
@@ -243,7 +244,7 @@ static void defaults(void)
     cfg.took_over = on_over;
     cfg.mp_get = mem_get; cfg.mp_put = mem_put; mem_none = 0;
     max_links = 2; inject = crypt = 0;
-    peer = (peer_t){ 1500, 0, 0, { 3, 2, 0, 0, 0, 0, 1 }, 7, "alice", 0 };
+    peer = (peer_t){ 1500, 0, 0, { 3, 2, 0, 0, 0, 0, 1 }, 7, "alice", 0, 0 };
 }
 
 /* the carrier and LCP of link i, up to the login */
@@ -255,6 +256,7 @@ static void lcp(int i)
 
     cfg.ctx = &S[i];
     cfg.peer_ip = PPP_IP4(10, 0, 0, 2 + i);
+    if (cfg.link_disc) cfg.link_disc = (uint16_t)(i + 1);
     ppp_init(&S[i], &cfg);
     up_[i] = 1;
     if (inject == 1 || inject == 2) {
@@ -286,9 +288,15 @@ static void lcp(int i)
     if (peer.shortseq) { o[n++] = 18; o[n++] = 2; }
     rx_short[i] = peer.shortseq;
     if (peer.disc_n) { o[n++] = 19; o[n++] = (uint8_t)(peer.disc_n + 2); memcpy(o + n, peer.disc, peer.disc_n); n += peer.disc_n; }
+    if (peer.bap) { o[n++] = 23; o[n++] = 4; o[n++] = 0x77; o[n++] = (uint8_t)i; }
+    n_out = 0;
     push_cp(i, P_LCP, PPP_CONF_REQ, 1, o, n);
     pull(i, 9999);
     CHECK(find(P_LCP, PPP_CONF_ACK) != NULL);
+    /* option 23 brings a second request of ours */
+    f = find(P_LCP, PPP_CONF_REQ);
+    CHECK_EQ_I(f != NULL, peer.bap && cfg.link_disc);
+    if (f) push_cp(i, P_LCP, PPP_CONF_ACK, f->d[1], f->d + 4, f->n - 4);
 }
 
 static void login(int i)
@@ -1079,6 +1087,303 @@ static void test_names(void)
     CHECK_EQ_I(status(1)->links, 2);
 }
 
+/* ---- BACP and BAP (RFC 2125) ---- */
+
+static int bap_n, bap_settled, bap_code, bap_unique, bap_type, bap_status;
+static const char *bap_number;
+static char bap_given[64];              /* the numbers of the last request, "unique:number " */
+static void on_bap(void *ctx, const ppp_bap_request_t *q, ppp_bap_answer_t *a)
+{
+    char number[PPP_BAP_NUMBER_MAX + 1];
+    size_t pos = 0;
+    unsigned u;
+    CHECK(ctx == &S[0] || ctx == &S[1]);
+    bap_n++; bap_type = q->type; bap_settled = q->settled; bap_status = q->status;
+    bap_given[0] = 0;
+    while (ppp_bap_number(q, &pos, number, &u)) snprintf(bap_given + strlen(bap_given), sizeof bap_given - strlen(bap_given), "%u:%s ", u, number);
+    if (q->settled) return;
+    a->code = (uint8_t)bap_code; a->unique = (uint8_t)bap_unique;
+    strcpy(a->number, bap_number);
+}
+static void bap_defaults(void)
+{
+    defaults();
+    cfg.link_disc = 1; cfg.bap_cb = on_bap; peer.bap = 1;
+    bap_n = 0; bap_code = PPP_BAP_ACK; bap_unique = 1; bap_number = "2";
+}
+/* what link i has sent since the last call */
+static void take(int i) { n_out = 0; pull(i, 9999); }
+/* BACP up, on a client whose first link is up */
+static uint32_t bacp_up(int i)
+{
+    static const uint8_t o[6] = { 1, 6, 0, 0, 0, 5 };
+    uint32_t v = 0;
+    frame_t *f;
+    push_cp(i, PPP_PROTO_BACP, PPP_CONF_REQ, 1, o, 6);
+    take(i);
+    f = find(PPP_PROTO_BACP, PPP_CONF_ACK);
+    CHECK(f && f->n == 10 && !memcmp(f->d + 4, o, 6));
+    f = find(PPP_PROTO_BACP, PPP_CONF_REQ);
+    CHECK(f && f->n == 10 && f->d[4] == 1 && f->d[5] == 6);
+    if (f) {
+        v = (uint32_t)f->d[6] << 24 | (uint32_t)f->d[7] << 16 | (unsigned)f->d[8] << 8 | f->d[9];
+        push_cp(i, PPP_PROTO_BACP, PPP_CONF_ACK, f->d[1], f->d + 4, 6);
+    }
+    CHECK(ppp_bacp_open(&S[i]));
+    return v;
+}
+static void bap_one(void) { restart(); lcp(0); login(0); ipcp(0); }
+/* a request on link i: the code of the answer, -1 without one; *f is the answer */
+static int bap_ask(int i, uint8_t type, uint8_t id, const uint8_t *o, size_t n, frame_t **f)
+{
+    push_cp(i, PPP_PROTO_BAP, type, id, o, n);
+    take(i);
+    *f = find(PPP_PROTO_BAP, 0);
+    if (!*f) return -1;
+    CHECK_EQ_I((*f)->d[0], type + 1);
+    CHECK_EQ_I((*f)->d[1], id);
+    CHECK_EQ_I((*f)->d[2] << 8 | (*f)->d[3], (int)(*f)->n);
+    CHECK((*f)->n >= 5);
+    return (*f)->d[4];
+}
+static const uint8_t modem[] = { 1, 5, 0, 56, 4 };
+
+static void test_bap_option(void)
+{
+    frame_t *f;
+    static const uint8_t bacp[] = { 1, 6, 0, 0, 0, 5 };
+    static uint8_t with23[] = { 17, 4, 0x05, 0xdc, 23, 4, 0, 1 }, odd[] = { 17, 4, 0x05, 0xdc, 23, 3, 0 };
+    uint8_t first[80];
+    size_t n;
+
+    /* a client without it gets the same request as from a server without it */
+    defaults(); restart(); cfg.ctx = &S[0];
+    ppp_init(&S[0], &cfg); up_[0] = 1; ppp_hdlc_rx_init(&dec[0], PPP_HDLC_BUF);
+    ppp_lower_up(&S[0]); take(0);
+    f = find(P_LCP, PPP_CONF_REQ); CHECK(f && f->n < sizeof first); if (!f) return;
+    n = f->n; memcpy(first, f->d, n);
+    push_cp(0, P_LCP, PPP_CONF_REQ, 1, with23, sizeof with23); take(0);
+    f = find(P_LCP, PPP_CONF_REJ); CHECK(f && f->n == 8 && f->d[4] == 23);
+    CHECK(find(P_LCP, PPP_CONF_REQ) == NULL);
+    bap_defaults(); cfg.ctx = &S[0];
+    ppp_init(&S[0], &cfg); ppp_hdlc_rx_init(&dec[0], PPP_HDLC_BUF);
+    ppp_lower_up(&S[0]); take(0);
+    f = find(P_LCP, PPP_CONF_REQ); CHECK(f && f->n == n && !memcmp(f->d, first, n));
+    /* a wrong length is rejected; the client has shown the option, though */
+    push_cp(0, P_LCP, PPP_CONF_REQ, 1, odd, sizeof odd); take(0);
+    f = find(P_LCP, PPP_CONF_REJ); CHECK(f && f->d[4] == 23);
+    f = find(P_LCP, PPP_CONF_REQ);
+    CHECK(f && f->n == n + 4 && f->d[1] != first[1] && f->d[n] == 23 && f->d[n + 1] == 4 && f->d[n + 2] == 0 && f->d[n + 3] == 1);
+    push_cp(0, P_LCP, PPP_CONF_REQ, 2, with23, sizeof with23); take(0);
+    CHECK(find(P_LCP, PPP_CONF_ACK) != NULL && find(P_LCP, PPP_CONF_REQ) == NULL);
+    /* rejected all the same: it is left out */
+    push_cp(0, P_LCP, PPP_CONF_REJ, S[0].lcp.req_id, with23 + 4, 4); take(0);
+    f = find(P_LCP, PPP_CONF_REQ); CHECK(f && f->n == n);
+
+    /* not agreed, or a user with one link: BACP and BAP are unknown */
+    bap_defaults(); peer.bap = 0; bap_one();
+    push_cp(0, PPP_PROTO_BACP, PPP_CONF_REQ, 1, bacp, 6); push_cp(0, PPP_PROTO_BAP, 1, 1, modem, 5); take(0);
+    CHECK_EQ_I(n_out, 2); CHECK(out[0].d[0] == 8 && out[1].d[0] == 8);
+    bap_defaults(); max_links = 1; bap_one();
+    push_cp(0, PPP_PROTO_BACP, PPP_CONF_REQ, 1, bacp, 6); take(0);
+    CHECK((f = find(P_LCP, 8)) != NULL && f->d[4] == 0xc0 && f->d[5] == 0x2b);
+    CHECK_EQ_I(bap_n, 0);
+}
+
+static void test_bacp(void)
+{
+    static const uint8_t zero[] = { 1, 6, 0, 0, 0, 0 }, ones[] = { 1, 6, 255, 255, 255, 255 }, other_opt[] = { 9, 3, 1, 1, 6, 0, 0, 0, 7 };
+    static const uint8_t nak[] = { 1, 6, 0, 0, 1, 2 };
+    frame_t *f;
+
+    bap_defaults(); bap_one();
+    CHECK_EQ_I(S[0].own.bacp.state, PPP_FSM_INITIAL);       /* nothing before the client's request */
+    CHECK(bacp_up(0) == 0xffffffffu);
+    cfg.caller = 1; bap_one(); CHECK(bacp_up(0) == 1); cfg.caller = 0;
+    bap_one();
+    push_cp(0, PPP_PROTO_BACP, PPP_CONF_REQ, 1, zero, 6); take(0);
+    f = find(PPP_PROTO_BACP, PPP_CONF_NAK); CHECK(f && f->n == 10 && f->d[4] == 1 && memcmp(f->d + 6, zero + 2, 4));
+    push_cp(0, PPP_PROTO_BACP, PPP_CONF_REQ, 2, ones, 6); take(0);
+    f = find(PPP_PROTO_BACP, PPP_CONF_NAK); CHECK(f && memcmp(f->d + 6, ones + 2, 4));
+    push_cp(0, PPP_PROTO_BACP, PPP_CONF_REQ, 3, other_opt, 9); take(0);
+    f = find(PPP_PROTO_BACP, PPP_CONF_REJ); CHECK(f && f->n == 7 && f->d[4] == 9);
+    push_cp(0, PPP_PROTO_BACP, PPP_CONF_NAK, S[0].own.bacp.req_id, nak, 6); take(0);
+    f = find(PPP_PROTO_BACP, PPP_CONF_REQ); CHECK(f && !memcmp(f->d + 4, nak, 6));
+    push_cp(0, PPP_PROTO_BACP, PPP_CONF_REJ, S[0].own.bacp.req_id, nak, 6); take(0);
+    f = find(PPP_PROTO_BACP, PPP_CONF_REQ); CHECK(f && f->n == 4);
+    /* BAP before it is open: silence */
+    CHECK_EQ_I(bap_ask(0, 1, 1, modem, 5, &f), -1); CHECK_EQ_I(n_out, 0);
+    /* and after it was closed */
+    bap_one(); (void)bacp_up(0);
+    CHECK_EQ_I(bap_ask(0, 1, 1, modem, 5, &f), PPP_BAP_ACK);
+    push_cp(0, PPP_PROTO_BACP, PPP_TERM_REQ, 9, NULL, 0); take(0);
+    CHECK(find(PPP_PROTO_BACP, PPP_TERM_ACK) != NULL);
+    CHECK_EQ_I(bap_ask(0, 1, 2, modem, 5, &f), -1);
+    CHECK_EQ_I(status(0)->ip_up, 1);
+    /* the client has no BAP after all: the link goes on */
+    bap_one(); (void)bacp_up(0);
+    { static const uint8_t r[] = { 0xc0, 0x2d, 2, 1, 0, 5, 0 }; push_cp(0, P_LCP, 8, 9, r, sizeof r); }
+    CHECK(!ppp_bacp_open(&S[0])); CHECK_EQ_I(status(0)->ip_up, 1);
+}
+
+static void test_bap_call(void)
+{
+    static const uint8_t isdn[] = { 1, 5, 0, 64, 1 }, quiet[] = { 1, 5, 0, 56, 4, 3, 2 }, longer[] = { 1, 7, 0, 56, 4, 9, 9, 99, 3, 1 };
+    static const uint8_t delta[] = { 2, 9, 1, 3, 1, 2, 3, '2' }, bad[] = { 1, 5, 0, 56 };
+    static const uint8_t wants[] = { 1, 5, 0, 56, 4, 2, 12, 1, 3, 4, 2, 7, '5', '5', '1', '2', '3', 2, 7, 2, 5, '7', '7', '8' };
+    uint8_t ip[1600], pad[] = { 1, 7, 0, 9, 1, 5, 0, 56, 4, 0, 0, 0 };
+    frame_t *f;
+    int k;
+
+    bap_defaults(); bap_one(); (void)bacp_up(0);
+    CHECK_EQ_I(bap_ask(0, 1, 1, modem, 5, &f), PPP_BAP_ACK);
+    CHECK(f && f->n == 13 && !memcmp(f->d + 5, (const uint8_t[]){ 2, 8, 1, 3, 1, 2, 3, '2' }, 8));
+    CHECK_EQ_I(bap_n, 1);
+    /* the same again: the same answer, and nobody is asked */
+    bap_code = PPP_BAP_NAK;
+    CHECK_EQ_I(bap_ask(0, 1, 1, modem, 5, &f), PPP_BAP_ACK); CHECK(f && f->n == 13); CHECK_EQ_I(bap_n, 1);
+    CHECK_EQ_I(bap_ask(0, 1, 2, modem, 5, &f), PPP_BAP_NAK); CHECK(f && f->n == 5); CHECK_EQ_I(bap_n, 2);
+    /* much later it is a new one */
+    for (k = 0; k < 95; k++) tick(1000);
+    bap_code = PPP_BAP_REJ;
+    CHECK_EQ_I(bap_ask(0, 1, 2, modem, 5, &f), PPP_BAP_REJ); CHECK_EQ_I(bap_n, 3);
+    bap_code = PPP_BAP_ACK;
+    CHECK_EQ_I(bap_ask(0, 1, 3, quiet, 7, &f), PPP_BAP_ACK); CHECK(f && f->n == 5);
+    CHECK_EQ_I(bap_ask(0, 1, 4, longer, 10, &f), PPP_BAP_ACK); CHECK(f && f->n == 13);
+    CHECK_EQ_I(bap_ask(0, 1, 5, isdn, 5, &f), PPP_BAP_NAK); CHECK(f && f->n == 5); CHECK(bap_settled);
+    /* padding behind the Length; a Length and an option that are too long */
+    push(0, PPP_PROTO_BAP, pad, sizeof pad); take(0); CHECK((f = find(PPP_PROTO_BAP, 2)) != NULL && f->d[1] == 7);
+    pad[3] = 200; pad[1] = 8; push(0, PPP_PROTO_BAP, pad, sizeof pad); take(0); CHECK_EQ_I(n_out, 0);
+    CHECK_EQ_I(bap_ask(0, 1, 9, bad, 4, &f), -1);
+    push(0, PPP_PROTO_BAP, pad, 3); push(0, PPP_PROTO_BAP, pad, 0); take(0); CHECK_EQ_I(n_out, 0);
+    /* answers that nobody asked for, and types that do not exist */
+    for (k = 0; k < 256; k++) if (k > 7 || !(k & 1)) push_cp(0, PPP_PROTO_BAP, (uint8_t)k, 50, delta, 0);
+    take(0); CHECK_EQ_I(n_out, 0);
+    /* the longest number, every octet escaped, in front of the data that waits */
+    bap_number = "12345678901234567890"; bap_unique = 20;
+    for (k = 0; k < 3; k++) CHECK_EQ_I(ppp_send_ip(&S[0], ip, mkp((uint32_t)(k + 1) * 5, ip)), 0);
+    push_cp(0, PPP_PROTO_BAP, 1, 10, modem, 5);
+    { size_t w = ppp_output_pending(&S[0]); take(0); CHECK(w > 4000); }
+    CHECK((f = find(PPP_PROTO_BAP, 2)) != NULL && f->n == 32 && !memcmp(f->d + 12, bap_number, 20));
+
+    /* a Callback-Request and its numbers */
+    CHECK_EQ_I(bap_ask(0, 3, 11, wants, sizeof wants, &f), PPP_BAP_ACK); CHECK(f && f->n == 5);
+    CHECK(!strcmp(bap_given, "4:55123 0:778 "));
+    CHECK_EQ_I(bap_ask(0, 3, 12, modem, 5, &f), PPP_BAP_ACK); CHECK(!strcmp(bap_given, ""));
+    /* no owner: refused for good */
+    cfg.bap_cb = NULL; bap_one(); (void)bacp_up(0);
+    CHECK_EQ_I(bap_ask(0, 1, 1, modem, 5, &f), PPP_BAP_REJ);
+    CHECK_EQ_I(bap_ask(0, 3, 2, modem, 5, &f), PPP_BAP_REJ);
+}
+
+/* the order in the transmit buffer: behind the frame that is going out */
+static void test_bap_order(void)
+{
+    uint8_t ip[1600];
+    int k, before;
+    frame_t *f;
+
+    bap_defaults(); bap_one(); (void)bacp_up(0);
+    bap_number = "12345678901234567890"; bap_unique = 20;
+    for (k = 0; k < 4; k++) CHECK_EQ_I(ppp_send_ip(&S[0], ip, mkp((uint32_t)k * 5, ip)), 0);
+    before = c_ip; n_out = 0;
+    pull(0, 10);
+    push_cp(0, PPP_PROTO_BAP, 1, 1, modem, 5);
+    while (!(f = find(PPP_PROTO_BAP, 2)) && ppp_output_pending(&S[0])) pull(0, 1);
+    CHECK(f != NULL && c_ip - before == 1);
+    pull(0, 9999); CHECK_EQ_I(c_ip - before, 4); CHECK_EQ_I(c_ip_bad, 0);
+}
+
+static void test_bap_status(void)
+{
+    frame_t *f;
+    static const uint8_t ok[] = { 0 }, how[] = { 6, 4, 17, 1 };
+    int k, n;
+
+    bap_defaults(); bap_one(); (void)bacp_up(0);
+    ppp_bap_called(&S[0], 0); take(0); CHECK_EQ_I(n_out, 0);        /* none was promised */
+    CHECK_EQ_I(bap_ask(0, 3, 40, modem, 5, &f), PPP_BAP_ACK);
+    ppp_bap_called(&S[0], 19); take(0);
+    f = find(PPP_PROTO_BAP, 7);
+    CHECK(f && f->n == 8 && f->d[1] == 40 && !memcmp(f->d + 4, (const uint8_t[]){ 6, 4, 19, 0 }, 4));
+    /* again until it is answered */
+    tick(2990); take(0); CHECK_EQ_I(n_out, 0);
+    tick(20); take(0); CHECK((f = find(PPP_PROTO_BAP, 7)) != NULL && f->d[1] == 40);
+    push_cp(0, PPP_PROTO_BAP, 8, 41, ok, 1); tick(3000); take(0); CHECK(find(PPP_PROTO_BAP, 7) != NULL);
+    push_cp(0, PPP_PROTO_BAP, 8, 40, ok, 1); tick(9000); take(0); CHECK_EQ_I(n_out, 0);
+    ppp_bap_called(&S[0], 0); take(0); CHECK_EQ_I(n_out, 0);        /* told once */
+    /* ten times in all */
+    CHECK_EQ_I(bap_ask(0, 3, 42, modem, 5, &f), PPP_BAP_ACK);
+    ppp_bap_called(&S[0], 255); take(0);
+    for (n = find(PPP_PROTO_BAP, 7) != NULL, k = 0; k < 30; k++) { tick(3000); take(0); n += find(PPP_PROTO_BAP, 7) != NULL; }
+    CHECK_EQ_I(n, 10);
+    /* the client's own */
+    CHECK_EQ_I(bap_ask(0, 7, 43, how, 4, &f), PPP_BAP_ACK);
+    CHECK(f && f->n == 5); CHECK(bap_type == 7 && bap_status == 17 && bap_settled);
+    CHECK_EQ_I(bap_ask(0, 7, 44, NULL, 0, &f), PPP_BAP_ACK);
+}
+
+static void test_bap_two(void)
+{
+    static const uint8_t first[] = { 5, 4, 0, 1 }, second[] = { 5, 4, 0, 2 }, none[] = { 5, 4, 0, 3 };
+    uint8_t ip[1600];
+    frame_t *f;
+    int k;
+    uint32_t id = 100;
+
+    bap_defaults(); bap_one(); (void)bacp_up(0);
+    CHECK_EQ_I(bap_ask(0, 5, 1, first, 4, &f), PPP_BAP_FULL_NAK);
+    lcp(1); login(1); CHECK_EQ_I(status(1)->links, 2);
+    CHECK_EQ_I(bap_ask(0, 1, 2, modem, 5, &f), PPP_BAP_FULL_NAK);
+    CHECK_EQ_I(bap_ask(0, 3, 3, modem, 5, &f), PPP_BAP_FULL_NAK);
+    /* idle: either may go */
+    ppp_set_line(&S[0], 33600, 0); ppp_set_line(&S[1], 33600, 0);
+    for (k = 0; k < 25; k++) { tick(1000); pull(0, 9999); pull(1, 9999); }
+    CHECK_EQ_I(bap_ask(0, 5, 4, second, 4, &f), PPP_BAP_ACK);
+    CHECK_EQ_I(bap_ask(0, 5, 5, first, 4, &f), PPP_BAP_ACK);
+    CHECK_EQ_I(bap_ask(0, 5, 6, none, 4, &f), PPP_BAP_NAK);
+    CHECK_EQ_I(bap_ask(0, 5, 7, NULL, 0, &f), PPP_BAP_NAK);
+    /* 6000 octets a second need both */
+    for (k = 0; k < 250; k++) {
+        if (k % 5 < 4) (void)ppp_send_ip(&S[0], ip, mkp(5 * id++, ip));
+        tick(200); pull(0, 9999); pull(1, 9999);
+    }
+    CHECK_EQ_I(bap_ask(0, 5, 8, second, 4, &f), PPP_BAP_NAK);
+    /* the first link goes: BACP stays open on the other, and a request that came on
+     * the first has its answer there */
+    CHECK_EQ_I(bap_ask(0, 1, 9, modem, 5, &f), PPP_BAP_FULL_NAK);
+    hang(0);
+    CHECK_EQ_I(status(1)->links, 1); CHECK(ppp_bacp_open(&S[1])); CHECK(!ppp_bacp_open(&S[0]));
+    CHECK_EQ_I(bap_ask(1, 1, 10, modem, 5, &f), PPP_BAP_ACK);
+    CHECK_EQ_I(bap_ask(1, 3, 11, modem, 5, &f), PPP_BAP_ACK);
+    ppp_bap_called(&S[1], 0); take(1); CHECK(find(PPP_PROTO_BAP, 7) != NULL);
+    push_cp(1, PPP_PROTO_BACP, PPP_CONF_REQ, 60, (const uint8_t[]){ 1, 6, 0, 0, 0, 5 }, 6); take(1);
+    CHECK(find(PPP_PROTO_BACP, PPP_CONF_REQ) != NULL && find(PPP_PROTO_BACP, PPP_CONF_ACK) != NULL);
+    /* and the port that is free again takes a new link */
+    lcp(0); login(0); CHECK_EQ_I(status(0)->links, 2);
+    CHECK_EQ_I(status(0)->phase, PPP_PHASE_NETWORK);
+}
+
+/* the trace has the numbers and not the text of a Reason */
+static uint8_t seen[64]; static size_t seen_n;
+static void on_bap_trace(void *ctx, int o, uint32_t ms, uint16_t proto, const uint8_t *p, size_t n, size_t len)
+{
+    (void)ctx; (void)ms; (void)len;
+    if (proto == PPP_PROTO_BAP && !o) { memcpy(seen, p, n); seen_n = n; }
+}
+static void test_bap_trace(void)
+{
+    static const uint8_t why[] = { 1, 5, 0, 56, 4, 4, 6, 't', 'e', 'x', 't' }, r[] = { 0, 4, 5, 'a', 'b', 'c' };
+    frame_t *f;
+    bap_defaults(); cfg.trace = on_bap_trace; bap_one(); (void)bacp_up(0);
+    CHECK_EQ_I(bap_ask(0, 1, 1, why, sizeof why, &f), PPP_BAP_ACK);
+    CHECK_EQ_I(seen_n, 9);
+    push_cp(0, PPP_PROTO_BAP, 2, 1, r, sizeof r); CHECK_EQ_I(seen_n, 5);
+    push_cp(0, PPP_PROTO_BAP, 2, 1, NULL, 0); CHECK_EQ_I(seen_n, 4);
+    push_cp(0, PPP_PROTO_BAP, 3, 1, modem, 5); CHECK_EQ_I(seen_n, 9);
+    cfg.trace = NULL;
+}
+
 int main(void)
 {
     int i;
@@ -1100,6 +1405,13 @@ int main(void)
     test_mru();
     test_end();
     test_random();
+    test_bap_option();
+    test_bacp();
+    test_bap_call();
+    test_bap_order();
+    test_bap_status();
+    test_bap_two();
+    test_bap_trace();
     restart();
     T_REPORT("test_mp");
 }

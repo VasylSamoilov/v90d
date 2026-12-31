@@ -10,12 +10,17 @@
 #include "radsvc.h"
 #include "radsrv.h"
 #include "mlclient.h"
+#include "callsvc.h"
+#include "callback.h"
+#include "bap.h"
 
 static srv_t S[2];
 static cfg_t C;
 int n_ports = 2, loop_changed;
 uint32_t loop_ms;
-static wake_t W;
+static wake_t W, w_back, w_bap, w_call;
+static char said[300];
+static void on_log(int port, const char *t) { snprintf(said, sizeof said, "%d:%s", port + 1, t); }
 static int seen;                        /* of the ports, as port_state() of the daemon */
 void logf_(int level, const char *fmt, ...) { (void)level; (void)fmt; }
 static radsrv_t F;
@@ -62,6 +67,9 @@ static void go(void)
         client_block(p);
     }
     loop_ms += 10;
+    if (wake_step(&w_back, callback_wait, loop_ms)) callback_poll(loop_ms);
+    if (wake_step(&w_bap, bap_wait, loop_ms)) bap_poll(loop_ms);
+    if (wake_step(&w_call, callsvc_wait, loop_ms)) callsvc_poll(loop_ms);
     if (!F.port) return;
     radsrv_poll(&F); radacct_poll(&G);
     for (p = k = 0; p < 2; p++) k = k << 6 | (int)S[p].tel.state << 2 | !!S[p].in_call << 1 | !!srv_ip_up(&S[p]);
@@ -101,6 +109,13 @@ static void setup(int two)
         radsvc_apply(&C);
     }
     srv_set_pair(&S[0], &S[1], (const uint8_t *)"\x02\0\0\0\0\x09", swapped);
+    {
+        srv_t *both[2] = { &S[0], &S[1] };
+        callsvc_init(both, 2); callsvc_apply(&C);
+        callback_init(both, 2); callback_apply();
+        bap_init(both, 2); bap_on_log(on_log);
+        said[0] = 0;
+    }
     go_ms(100);
 }
 
@@ -355,6 +370,74 @@ static void test_radius(void)
     radsvc_stop();
 }
 
+/* new settings for both ports and the services */
+static void settings(void)
+{
+    int i;
+    for (i = 0; i < 2; i++) { cfg_t v; cfg_for_port(&C, i, &v); srv_reconfigure(&S[i], &v); }
+    callsvc_apply(&C); callback_apply();
+}
+/* the client sends a BAP request on line p and waits for what comes back */
+static int ask(int p, int type, int id, const char *o, size_t n)
+{
+    int i, was = B.n;
+    B.p[4] = 0xff;
+    put_cp(p, PPP_PROTO_BAP, (uint8_t)type, (uint8_t)id, (const uint8_t *)o, n);
+    for (i = 0; i < 300 && B.n == was; i++) go();
+    CHECK(B.n == was + 1 && B.p[0] == type + 1 && B.p[1] == id);
+    return B.p[4];
+}
+#define LINK "\x01\x05\x00\x38\x04"
+static void first_line(void)
+{
+    K.bap = 1; call(0, V90M_MOD_V34); go_ms(1000);
+    CHECK(L[0].login == 2 && B.open); CHECK_EQ_I(status(0)->links, 1);
+}
+
+/* the client asks before its second modem dials */
+static void test_call_request(void)
+{
+    static const uint8_t same[] = { PPP_BAP_ACK, 2, 8, 1, 3, 1, 2, 3, '3' }, own[] = { PPP_BAP_ACK, 2, 14, 1, 3, 7, 2, 9, '5', '5', '5', '0', '1', '9', '9' };
+    /* a port that takes any number: the one the client has dialled */
+    setup(1); C.call_on = 1; settings(); callsvc_line(1, 1, 0); first_line();
+    CHECK_EQ_I(ask(0, PPP_BAP_CALL, 1, LINK, 5), PPP_BAP_ACK); CHECK(!memcmp(B.p + 4, same, sizeof same));
+    CHECK(!strcmp(said, "1:Call-Request of \"alice\" for line 2: Ack, the number dialled on line 1"));
+    /* our own calls stay away until it has come */
+    CHECK(callsvc_cannot(1) && strstr(callsvc_cannot(1), "waits"));
+    CHECK_EQ_I(ask(0, PPP_BAP_CALL, 1, LINK, 5), PPP_BAP_ACK);
+    call(1, V90M_MOD_V34); CHECK_EQ_I(status(0)->links, 2); traffic(0, 0, 20);
+    CHECK_EQ_I(ask(0, PPP_BAP_CALL, 2, LINK, 5), PPP_BAP_FULL_NAK);
+    CHECK_EQ_I(ask(0, PPP_BAP_LINK_DROP, 3, "\x05\x04\x00\x02", 4), PPP_BAP_ACK);
+    hang_up(1); CHECK_EQ_I(status(0)->links, 1); CHECK(callsvc_cannot(1) == NULL);
+    /* nobody comes: the line is free again after a minute, and with the call */
+    CHECK_EQ_I(ask(0, PPP_BAP_CALL, 4, LINK "\x03\x02", 7), PPP_BAP_ACK); CHECK_EQ_I(B.p[3], 5);
+    CHECK(callsvc_cannot(1) != NULL); go_ms(58000); CHECK(callsvc_cannot(1) != NULL); go_ms(3000); CHECK(callsvc_cannot(1) == NULL);
+    CHECK_EQ_I(ask(0, PPP_BAP_CALL, 5, LINK, 5), PPP_BAP_ACK); CHECK(callsvc_cannot(1) != NULL);
+    hang_up(0); CHECK(callsvc_cannot(1) == NULL);
+
+    /* the other port has a number of its own, longer or shorter than the one dialled */
+    setup(1); strcpy(C.port2.line_number, "5550199"); settings(); first_line();
+    CHECK_EQ_I(ask(0, PPP_BAP_CALL, 1, LINK, 5), PPP_BAP_ACK); CHECK(!memcmp(B.p + 4, own, sizeof own));
+    CHECK(!strcmp(said, "1:Call-Request of \"alice\" for line 2: Ack, number 5550199"));
+    setup(1); strcpy(C.port2.line_number, "19995550199"); settings(); first_line();
+    CHECK_EQ_I(ask(0, PPP_BAP_CALL, 1, LINK, 5), PPP_BAP_NAK); CHECK_EQ_I(B.p[3], 5);
+    CHECK_EQ_I(ask(0, PPP_BAP_CALL, 2, LINK "\x03\x02", 7), PPP_BAP_ACK);
+
+    /* the number is a board's there, or the line is in use, or not for PPP */
+    setup(1); strcpy(C.services[0].number, "5550123"); C.services[0].mode = CFG_SVC_RAW; strcpy(C.services[0].host, "10.0.0.9"); C.services[0].port = 23; C.n_services = 1; settings();
+    CHECK_EQ_I(srv_takes_login(&S[1], "5550123"), 0); CHECK_EQ_I(srv_takes_login(&S[1], "5550124"), 1);
+    setup(1); first_line(); P[1].off = 1; go_ms(300);
+    CHECK_EQ_I(ask(0, PPP_BAP_CALL, 1, LINK, 5), PPP_BAP_NAK); CHECK(!strcmp(said, "1:Call-Request of \"alice\" for line 2: Nak, the line is in use"));
+    P[1].off = 0;
+    setup(1); C.port2.service = CFG_SERVICE_DREAMCAST; settings(); first_line();
+    CHECK_EQ_I(ask(0, PPP_BAP_CALL, 1, LINK, 5), PPP_BAP_NAK);
+    /* a user who must be called back */
+    setup(1); first_line(); C.callback = 1; C.users[0].back = CFG_BACK_REQUIRED; settings();
+    CHECK_EQ_I(ask(0, PPP_BAP_CALL, 1, LINK, 5), PPP_BAP_REJ); CHECK(callsvc_cannot(1) == NULL || !strstr(callsvc_cannot(1), "waits"));
+    /* a user with one line, and a client without option 23 */
+    setup(0); K.bap = 1; call(0, V90M_MOD_V34); go_ms(1000); CHECK(L[0].login == 2 && !B.open);
+}
+
 int main(void)
 {
     test_join(V90M_MOD_V34, V90M_MOD_V34);
@@ -363,6 +446,7 @@ int main(void)
     test_memory();
     test_apart();
     test_again();
+    test_call_request();
     test_radius();
     F.port = 0; setup(0);
     T_REPORT("test_multilink");

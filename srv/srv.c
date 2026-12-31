@@ -532,6 +532,26 @@ int srv_dial_where(const srv_dial_t *dl, const char *dialed, const cfg_service_t
     return SRV_TO_LINE;
 }
 
+/* the settings of the port's next call */
+static const cfg_t *next_cfg(const srv_t *s) { return s->have_next ? &s->next : &s->cfg; }
+
+const char *srv_line_number(const srv_t *s) { return next_cfg(s)->line_number; }
+
+int srv_takes_login(const srv_t *s, const char *dialed)
+{
+    const cfg_t *c = next_cfg(s);
+    const cfg_service_t *own;
+    srv_dial_t dl;
+    tel_cfg t;
+    int to;
+    if (!c->multilink || c->auth == CFG_AUTH_NONE || !full_options(c, 0) || c->service == CFG_SERVICE_WEBTV) return 0;
+    srv_dial_of(s, c, 0, &dl);
+    srv_dial_tel(&dl, &t);
+    if (tel_dialed(&t, dialed) < 2) return 0;
+    to = srv_dial_where(&dl, dialed, &own);
+    return to == SRV_TO_LINE || (to == SRV_TO_OWN && (own->mode == CFG_SVC_PPP || own->mode == CFG_SVC_ARCHIVE));
+}
+
 int srv_svc_number(const srv_t *s, const char *dialed)
 {
     srv_dial_t dl;
@@ -859,6 +879,12 @@ void srv_set_callback(srv_t *s, int (*fn)(void *ctx, srv_t *s, const char *user,
 }
 static int back_check(void *ctx, const char *user, ppp_callback_t *cb) { srv_t *s = ctx; return s->back_fn(s->back_ctx, s, user, cb); }
 static int back_where(void *ctx, const char *number) { srv_t *s = ctx; return s->back_to(s->back_ctx, s, number); }
+
+void srv_set_bap(srv_t *s, void (*fn)(void *ctx, srv_t *s, const ppp_bap_request_t *q, ppp_bap_answer_t *a), void *ctx)
+{
+    s->bap_fn = fn; s->bap_ctx = ctx;
+}
+static void bap_ask(void *ctx, const ppp_bap_request_t *q, ppp_bap_answer_t *a) { srv_t *s = ctx; s->bap_fn(s->bap_ctx, s, q, a); }
 
 void srv_set_pair(srv_t *a, srv_t *b, const uint8_t mac[6], void (*swap)(void))
 {
@@ -1483,6 +1509,8 @@ static void call_ppp_options(srv_t *s, dce_cfg_t *d, int bbs)
         d->ppp.disc_n = s->disc_n; memcpy(d->ppp.disc, s->disc, s->disc_n);
         d->ppp.other_link = mate_link; d->ppp.took_over = mate_gone;
         d->ppp.mp_get = malloc; d->ppp.mp_put = free;
+        d->ppp.caller = s->originate != 0;
+        if (s->bap_fn) { d->ppp.link_disc = (uint16_t)s->line_bit; d->ppp.bap_cb = bap_ask; }
     }
     d->ppp.trace = s->ppp_trace;
 }

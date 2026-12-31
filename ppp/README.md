@@ -3,7 +3,7 @@
 HDLC framing (`ppp_hdlc.c`), the option negotiation automaton (`ppp_fsm.c`),
 the session (`ppp.c`: phases, the transmit path, the public calls), LCP
 (`ppp_lcp.c`), PAP, CHAP-MD5, MS-CHAP v1 and v2 (`ppp_auth.c`), IPCP
-(`ppp_ipcp.c`), CCP (`ppp_ccp.c`), callback (`ppp_cbcp.c`), multilink (`ppp_mp.c`) and the IP data path (`ppp_data.c`),
+(`ppp_ipcp.c`), CCP (`ppp_ccp.c`), callback (`ppp_cbcp.c`), multilink (`ppp_mp.c`), bandwidth allocation (`ppp_bap.c`) and the IP data path (`ppp_data.c`),
 which share `ppp_int.h`; Van Jacobson header compression (`ppp_vj.c`); the
 two compression algorithms CCP can agree on, Deflate (`ppp_deflate.c`) and
 MPPC (`ppp_mppc.c`); and encryption: MS-CHAP v1 or v2 with the MPPE cipher
@@ -478,7 +478,7 @@ RFC 2759 / 3078 / 3079 (MS-CHAPv2 and MPPE):
     wanted MPPE and did not get it (Windows error 742) shows its request
     in the log.
 34. A trace (`cfg.trace`, optional) of every control packet each way (any
-    protocol from 0x8000: LCP, PAP, CHAP, IPCP, CCP), never IP: the time
+    protocol from 0x8000: LCP, PAP, CHAP, IPCP, CCP, BACP, BAP), never IP: the time
     since `ppp_init`, the protocol, up to `PPP_TRACE_MAX` (64) octets from
     the Code octet, and the whole length. No password, challenge answer or
     name reaches a log: the content is given only where it is known (the
@@ -560,7 +560,34 @@ Off unless `cfg.multilink` is set; then every option of it is Rejected.
 - When a link goes, the other one carries the session on with the state it
   had. Windows 98 has its addresses on its first link only: when that one
   goes, the other one is ended.
-- No BAP or BACP (RFC 2125).
+
+## Bandwidth allocation (RFC 2125)
+
+`ppp_bap.c`, with multilink and `cfg.link_disc`. The client asks before it adds
+or drops a link; this side answers and asks for nothing itself.
+
+- LCP option 23 (Link Discriminator) is sent only to a client whose own request
+  had it, so every other client gets the same request as without this. The
+  request that has it is a second one: LCP starts again when the client's
+  option 23 arrives after ours has gone out.
+- BACP is taken when option 23 was agreed both ways on the first link and
+  `cfg.other_link` allows more than one link; else BACP and BAP are
+  Protocol-Rejected. It opens after the client's first request. Our
+  Favored-Peer is all ones where the client has called, 1 where we have, and a
+  random number with one link of each kind (4.1).
+- `cfg.bap_cb` answers Call-Request and Callback-Request; without it both are
+  Rejected. With two links up the answer is Full-Nak, and for a link type
+  other than analog Nak. A Nak never has a Link-Type option: a client may take
+  it as the wish for a new request at once.
+- Link-Drop-Query-Request is never Rejected (5.5.6): Ack when what was sent in
+  the last 10 seconds fits in three quarters of the other link's rate, Nak
+  when it does not, Full-Nak for the last link. The client ends the link.
+- `ppp_bap_called` sends Call-Status-Indication after an accepted
+  Callback-Request, with that request's identifier, until it is answered, ten
+  times at most.
+- A request with the identifier and type of the last one, within 90 seconds, is
+  a repeated one and gets the same answer again.
+- BAP goes ahead of waiting data and is never compressed or encrypted (5.5).
 
 ## Windows callers: assumed, not tested
 
@@ -625,7 +652,8 @@ the full length), `make bench` (ratios on the sample files).
   the options, who may join, equal and unequal speeds, fragments of any size,
   empty, twice, in disorder and lost, both number formats, a line that drops
   and comes back while MPPE, MPPC inside MPPE or Deflate runs, the longest
-  packet with one link and two, no memory for the fragments, and any fragments at random.
+  packet with one link and two, no memory for the fragments, and any fragments at random; and BACP and BAP:
+  each request, repeated, malformed and too early, and the status of a call.
 - `test/test_crypto.c`: the RFC 2759 and 3079 vectors (NT-Response,
   authenticator, master and session keys).
 - `test/test_mppe.c`: the RFC 3079 RC4 sample, round trips at 128/40/56-bit,
