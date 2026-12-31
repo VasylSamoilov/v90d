@@ -7,7 +7,13 @@
  * digits: the same number, if the other port answers it with PPP too, else the
  * other port's own.
  *
- * After a yes the other port is kept from the server's own calls for
+ * Or it asks to be called there. The server rings the port (callsvc.h), and the
+ * client is told how that went. A modem that answers and logs in, but does not
+ * join the connection, is hung up. The number the client gives is only shown;
+ * with callback_number = match it must be that of the line ([calling]). These
+ * calls and callbacks have one limit for each user (callback.h).
+ *
+ * After a yes to its own call the other port is kept from the server's own calls for
  * BAP_KEEP_MS, or until somebody picks up there. */
 #ifndef V90D_BAP_H
 #define V90D_BAP_H

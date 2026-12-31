@@ -36,6 +36,12 @@ int  callback_cancel(int port);
 
 /* A callback on port (0, 1) is agreed and not over */
 int  callback_waits(int port);
+/* CALLBACK_ROUNDS calls to user in CALLBACK_SPAN_MS have been counted; one more */
+int  callback_many(const char *user);
+void callback_count(const char *user);
+/* callback_number lets the client be called on port (0, 1) at number, of
+ * which the first digits may be missing */
+int  callback_fits(int port, const char *number);
 /* The user whose login port (0, 1) has accepted must be called back */
 int  callback_required(int port);
 

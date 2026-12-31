@@ -180,8 +180,8 @@ uint32_t callsvc_place(const call_req_t *q, call_event_fn fn, void *ctx)
     }
     why = p < n_pt || q->port ? cannot(p, q->delay_ms > 0) : cf.call_on ? "No line has this number." : "Calling is off.";
     if (why) {
-        /* a callback says itself why it did not go */
-        if (q->source != ST_SRC_CALLBACK) say_call(p < n_pt ? p : 0, q->port && p >= 0 && p < n_pt ? cf.call_number[p] : q->number, q, why);
+        /* callback.c and bap.c say themselves why it did not go */
+        if (q->source != ST_SRC_CALLBACK && q->source != ST_SRC_BAP) say_call(p < n_pt ? p : 0, q->port && p >= 0 && p < n_pt ? cf.call_number[p] : q->number, q, why);
         return 0;
     }
     why = "";

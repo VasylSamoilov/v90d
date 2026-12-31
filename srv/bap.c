@@ -7,11 +7,17 @@
 #include "callsvc.h"
 #include "cfg_util.h"
 
+enum { NONE = 0, CALLING, ANSWERED, JOINED };
+
 static srv_t *line[CALLSVC_PORTS];
 static int n_line;
 static struct {
     int      kept;              /* the port waits for the client's second modem */
     uint32_t until;             /* loop_ms */
+    /* the server's own call to the port, asked for by the client on the other one */
+    int      call;              /* NONE and so on */
+    uint32_t id;                /* callsvc_place's */
+    uint32_t first;             /* the client's call on the other port */
 } port[CALLSVC_PORTS];
 static void (*log_fn)(int port, const char *text);
 
@@ -84,6 +90,67 @@ static void call_request(int p, int o, const ppp_bap_request_t *q, ppp_bap_answe
     say(p, "Call-Request", t);
 }
 
+/* the call to port o has come to this: a status of Call-Status-Indication */
+static void told(int o, unsigned status, const char *text)
+{
+    srv_t *s = line[!o];
+    char t[80];
+    if (s->in_call && s->status.calls_total + 1u == port[o].first) ppp_bap_called(&s->dce.ppp, status);
+    snprintf(t, sizeof t, "second line for the client on line %d: %s", 2 - o, text);
+    if (log_fn) log_fn(o, t);
+}
+
+static void event(void *ctx, uint32_t id, int ev, uint32_t number)
+{
+    const int o = ctx == &port[1];
+    const int was = port[o].call;
+    (void)id; (void)number;
+    loop_changed = 1;
+    if (ev == CALL_RINGING) {
+        /* the call log says whom the call is for */
+        char u[41];
+        snprintf(line[o]->back_user, sizeof line[o]->back_user, "%.*s", (int)sizeof line[o]->back_user - 1, cfg_safe(line[!o]->dce.ppp.peer_name, u));
+        return;
+    }
+    if (ev == CALL_ANSWERED) { port[o].call = ANSWERED; return; }
+    port[o].call = NONE;
+    if (was == JOINED) return;
+    if (ev == CALL_BUSY) told(o, 17, "busy");               /* Q.931: user busy */
+    else if (ev == CALL_NO_ANSWER) told(o, 19, "no answer");    /* no answer from user */
+    else told(o, 255, was == ANSWERED ? "answered, but did not join" : "failed");
+}
+
+/* the client wants to be called */
+static void callback_request(int p, int o, const ppp_bap_request_t *q, ppp_bap_answer_t *a)
+{
+    static const char what[] = "Callback-Request";
+    const char *user = line[p]->dce.ppp.peer_name;
+    char number[PPP_BAP_NUMBER_MAX + 1], t[80], n[41];
+    size_t pos = 0;
+    unsigned unique;
+    int given = 0, fits = 0;
+    call_req_t r;
+    if (callsvc_bar(o)) { a->code = PPP_BAP_REJ; say(p, what, "Reject, the server does not call this line"); return; }
+    number[0] = 0;
+    while (!fits && ppp_bap_number(q, &pos, number, &unique)) { given = 1; fits = callback_fits(o, number); }
+    if (given && !fits) { a->code = PPP_BAP_REJ; say(p, what, "Reject, the number is not the line's"); return; }
+    if (port[o].kept) keep(o, 0);
+    if (in_use(o)) { say(p, what, "Nak, the line is in use"); return; }
+    if (callback_waits(o)) { say(p, what, "Nak, the line waits for a callback"); return; }
+    if (callback_many(user)) { say(p, what, "Nak, too many calls"); return; }
+    memset(&r, 0, sizeof r);
+    r.port = o + 1; r.source = ST_SRC_BAP;
+    snprintf(r.user, sizeof r.user, "%s", user);
+    port[o].id = callsvc_place(&r, event, &port[o]);
+    if (!port[o].id) { say(p, what, "Nak, the line is being called"); return; }
+    port[o].call = CALLING; port[o].first = line[p]->status.calls_total + 1u;
+    loop_changed = 1;
+    callback_count(user);
+    a->code = PPP_BAP_ACK;
+    snprintf(t, sizeof t, given ? "Ack, at %s" : "Ack", cfg_safe(number, n));
+    say(p, what, t);
+}
+
 /* a request of the client whose connection began on s (ppp_config_t.bap_cb) */
 static void asked(void *ctx, srv_t *s, const ppp_bap_request_t *q, ppp_bap_answer_t *a)
 {
@@ -92,7 +159,7 @@ static void asked(void *ctx, srv_t *s, const ppp_bap_request_t *q, ppp_bap_answe
     if (q->type == PPP_BAP_CALL_STATUS && q->status && !q->action && port[!p].kept) keep(!p, 0);
     if (q->settled) return;
     if (q->type == PPP_BAP_CALL) call_request(p, !p, q, a);
-    else a->code = PPP_BAP_REJ;
+    else callback_request(p, !p, q, a);
 }
 
 void bap_init(srv_t *const *ports, int n)
@@ -106,10 +173,22 @@ void bap_init(srv_t *const *ports, int n)
 /* nobody is awaited on port p any more */
 static int over(int p) { return line[p]->tel.state != TEL_ONHOOK || !line[!p]->in_call; }
 
+static int joined(int o)
+{
+    const ppp_t *a = &line[o]->dce.ppp, *b = &line[!o]->dce.ppp;
+    return line[o]->in_call && line[!o]->in_call && a->b && a->b == b->b;
+}
+/* the client's first call, which asked for the one to port o, goes on */
+static int first_there(int o) { return line[!o]->in_call && line[!o]->status.calls_total + 1u == port[o].first; }
+/* the modem that has answered on port o has a connection of its own */
+static int apart(int o) { return line[o]->in_call && line[o]->dce.ppp.phase == PPP_PHASE_NETWORK && !joined(o); }
+
 void bap_wait(wake_t *w)
 {
     int p;
     for (p = 0; p < n_line; p++) {
+        if (port[p].call == CALLING && !first_there(p)) wake_in(w, 0);
+        if (port[p].call == ANSWERED && !line[p]->hangup_sent && (joined(p) || apart(p) || !first_there(p))) wake_in(w, 0);
         if (!port[p].kept) continue;
         if (over(p)) wake_in(w, 0);
         else wake_at(w, port[p].until);
@@ -120,5 +199,11 @@ void bap_poll(uint32_t now_ms)
 {
     int p;
     (void)now_ms;
+    for (p = 0; p < n_line; p++) {
+        if (port[p].call == CALLING && !first_there(p)) (void)callsvc_cancel(port[p].id);
+        if (port[p].call != ANSWERED) continue;
+        if (joined(p)) { port[p].call = JOINED; told(p, 0, "joined"); }
+        else if (apart(p) || !first_there(p)) srv_hangup(line[p]);
+    }
     for (p = 0; p < n_line; p++) if (port[p].kept && (over(p) || (int32_t)(loop_ms - port[p].until) >= 0)) keep(p, 0);
 }

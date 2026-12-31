@@ -343,7 +343,7 @@ typedef struct { uint8_t have_rx, have_tx, rx[ST_BANDS], tx[ST_BANDS]; } st_live
 
 /* Who dialed a call to a line: a telephone or modem on a line, the computer
  * on a line's serial port, the server itself, or the server for a callback */
-enum { ST_SRC_NONE = 0, ST_SRC_LINE, ST_SRC_SERIAL, ST_SRC_SERVER, ST_SRC_CALLBACK, ST_SRC_COUNT };
+enum { ST_SRC_NONE = 0, ST_SRC_LINE, ST_SRC_SERIAL, ST_SRC_SERVER, ST_SRC_CALLBACK, ST_SRC_BAP, ST_SRC_COUNT };
 
 typedef struct {
     uint32_t number;        /* set by status_add_call: 1, 2, ... since start-up */

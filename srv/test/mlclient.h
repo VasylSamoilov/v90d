@@ -194,14 +194,20 @@ static void client_reset(void)
     c_next = c_seq = 0;
     K.user = "alice"; K.disc = 1; K.multilink = 1; K.mru = 0; K.mrru = 1500; K.bap = 0; memset(&B, 0, sizeof B);
 }
-/* line p goes off hook and dials */
-static void client_dial(int p, unsigned mods, const char *number)
+/* the modem on line p, a new one */
+static void client_modem(int p, int role, unsigned mods)
 {
     if (P[p].m) { v90m_destroy(P[p].m); v90m_async_destroy(P[p].a); }
     memset(&P[p], 0, sizeof P[p]); memset(&L[p], 0, sizeof L[p]);
     ppp_hdlc_rx_init(&L[p].rx, PPP_HDLC_BUF);
-    modem(&P[p], V90M_ROLE_ORIGINATE, mods);
-    L[p].digits = number; P[p].off = 1;
+    modem(&P[p], role, mods);
+    P[p].off = 1;
+}
+/* line p goes off hook and dials */
+static void client_dial(int p, unsigned mods, const char *number)
+{
+    client_modem(p, V90M_ROLE_ORIGINATE, mods);
+    L[p].digits = number;
 }
 /* an IP packet to the server, in as many pieces as there are lines up;
  * lost: the line loses the last one */

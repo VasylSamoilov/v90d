@@ -355,7 +355,7 @@ int status_render_json(const status_t *s, char *buf, size_t cap)
         /* a call the box placed, and the caller's number it sent */
         if (c->outgoing) { sb_puts(&b, ",\"outgoing\":true,\"from\":"); json_text(&b, c->from, sizeof c->from); }
         if (c->source > 0 && c->source < ST_SRC_COUNT) {
-            static const char *const src[ST_SRC_COUNT] = { "", "line", "serial", "server", "callback" };
+            static const char *const src[ST_SRC_COUNT] = { "", "line", "serial", "server", "callback", "multilink" };
             sb_puts(&b, ",\"source\":\""); sb_puts(&b, src[c->source]);
             sb_puts(&b, "\",\"source_line\":"); sb_i32(&b, c->source_line);
         }
@@ -589,7 +589,7 @@ static void put_word(sbuf_t *b, const char *z, int html)
     for (i = 0; i <= STATUS_DIALED_MAX && z[i]; i++) sb_putc(b, z[i] >= 0x20 && z[i] <= 0x7e ? z[i] : '?');
 }
 
-static const char *const src_text[] = { "", "line ", "serial port, line ", "server", "server, callback" };
+static const char *const src_text[] = { "", "line ", "serial port, line ", "server", "server, callback", "server, multilink" };
 typedef char src_text_whole[COUNT(src_text) == ST_SRC_COUNT ? 1 : -1];
 
 void status_call_words(sbuf_t *b, const char *number, int source, int line, int html)
@@ -607,7 +607,7 @@ void status_call_who(sbuf_t *b, const st_call_t *c, int port, int html)
     if (!source && port != STATUS_PORT_FXO && !c->outgoing) { source = ST_SRC_LINE; line = port; }
     if (!source && !c->dialed[0]) sb_putc(b, '-');
     status_call_words(b, c->dialed, source, line, html);
-    if (source == ST_SRC_CALLBACK && c->back_user[0]) { sb_puts(b, " to "); put_word(b, c->back_user, html); }
+    if ((source == ST_SRC_CALLBACK || source == ST_SRC_BAP) && c->back_user[0]) { sb_puts(b, " to "); put_word(b, c->back_user, html); }
     if (html && c->ml_line) { sb_puts(b, "<br><small>Multilink with line "); sb_u64(b, (unsigned)c->ml_line); sb_puts(b, "</small>"); }
 }
 

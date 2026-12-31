@@ -93,12 +93,19 @@ static void count_one(const char *user)
     count[i].n++;
 }
 
+int callback_many(const char *user)
+{
+    int i = count_of(user);
+    return i >= 0 && count[i].n >= CALLBACK_ROUNDS;
+}
+void callback_count(const char *user) { count_one(user); }
+
 /* why user cannot be called back on port p now, or ST_WHY_NONE */
 static int busy_with(int p, const char *user)
 {
-    int i = count_of(user), bar = callsvc_bar(p);
+    int i, bar = callsvc_bar(p);
     if (bar) return bar;
-    if (i >= 0 && count[i].n >= CALLBACK_ROUNDS) return ST_WHY_MANY;
+    if (callback_many(user)) return ST_WHY_MANY;
     if (job[p].state > OFFERED) return ST_WHY_LINE;
     for (i = 0; i < n_line; i++) if (job[i].state > OFFERED && !strcmp(job[i].v.user, user)) return ST_WHY_USER;
     return ST_WHY_NONE;
@@ -129,6 +136,15 @@ static int same_number(const char *given, const char *number)
 static int fits(int p, const char *given, int is_id)
 {
     return cf->callback_number != CFG_BACKNUM_MATCH || (!is_id && same_number(given, cf->call_number[p]));
+}
+
+int callback_fits(int port, const char *number)
+{
+    const char *own = cf->call_number[port];
+    size_t n = 0, k = strlen(own);
+    const char *c;
+    for (c = number; *c; c++) n += *c >= '0' && *c <= '9';
+    return cf->callback_number != CFG_BACKNUM_MATCH || same_number(number, n && n < k ? own + k - n : own);
 }
 
 static void given_by(st_back_t *v, int source, const char *number)
