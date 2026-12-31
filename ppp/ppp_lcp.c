@@ -200,6 +200,19 @@ static int lcp_judge(ppp_fsm_t *f, uint8_t type, const uint8_t *val, size_t vlen
             return PPP_CONF_REJ;
         p->pend_acfc = 1;
         return PPP_CONF_ACK;
+    case LCP_OPT_FCS:
+        if (vlen != 1)
+            return PPP_CONF_REJ;
+        if (val[0] && !(val[0] & ~(FCS_NULL | FCS_16 | FCS_32))) {
+            p->pend_fcs = val[0];
+            return PPP_CONF_ACK;
+        }
+        /* of what it names, the ones that there are; the default if none */
+        sugg[0] = val[0] & (FCS_NULL | FCS_16 | FCS_32);
+        if (!sugg[0])
+            sugg[0] = FCS_16;
+        *slen = 1;
+        return PPP_CONF_NAK;
     case LCP_OPT_PAD:
         if (vlen != 1)
             return PPP_CONF_REJ;
@@ -212,7 +225,10 @@ static int lcp_judge(ppp_fsm_t *f, uint8_t type, const uint8_t *val, size_t vlen
         /* Only together with Self-Describing-Padding. It allows us to put
          * several packets in a frame and does not oblige us to: one packet
          * goes in each. */
-        return vlen == 0 && p->pend_pad ? PPP_CONF_ACK : PPP_CONF_REJ;
+        if (vlen != 0 || !p->pend_pad)
+            return PPP_CONF_REJ;
+        p->pend_compound = 1;
+        return PPP_CONF_ACK;
     case LCP_OPT_SHORT:
         if (vlen != 0)
             return PPP_CONF_REJ;
@@ -244,7 +260,8 @@ static int lcp_recv_cr(ppp_fsm_t *f, const uint8_t *opts, size_t len,
     p->pend_mru = PPP_MAX_MRU;
     p->pend_accm = 0xffffffffu;
     p->pend_magic = 0;
-    p->pend_pfc = p->pend_acfc = p->pend_pad = 0;
+    p->pend_pfc = p->pend_acfc = p->pend_pad = p->pend_compound = 0;
+    p->pend_fcs = 0;
     p->pend_mrru = 0;
     p->pend_short = p->pend_disc_n = 0;
 
@@ -408,11 +425,13 @@ static void lcp_up(ppp_fsm_t *f)
 
     /* what the peer asked for governs what we send ... */
     p->tx_pad = p->pend_pad;
+    p->tx_compound = p->pend_compound;
     p->peer_mru = (uint16_t)(p->pend_mru - (p->tx_pad != 0));   /* the MRU counts padding too */
     p->tx_accm = p->pend_accm;
     p->peer_magic = p->pend_magic;
     p->tx_pfc = p->pend_pfc;
     p->tx_acfc = p->pend_acfc;
+    p->tx_fcs = p->pend_fcs;
     p->lcp.peer_mru = p->peer_mru;
     p->b->ipcp.peer_mru = p->peer_mru;
     p->b->ccp.peer_mru = p->peer_mru;
@@ -470,7 +489,8 @@ static void lcp_down(ppp_fsm_t *f)
     p->peer_mru = PPP_MAX_MRU;
     p->tx_accm = 0xffffffffu;
     p->peer_magic = 0;
-    p->tx_pfc = p->tx_acfc = p->rx_pfc = p->rx_acfc = p->tx_pad = 0;
+    p->tx_pfc = p->tx_acfc = p->rx_pfc = p->rx_acfc = p->tx_pad = p->tx_compound = 0;
+    p->tx_fcs = 0;
     /* Until LCP is Opened again, the octets our own ACCM leaves alone are
      * taken as they come, escaped or not, and only those it maps are
      * removed (RFC 1662 4.2). A caller that keeps sending in the map it

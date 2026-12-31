@@ -391,7 +391,7 @@ static void default_mtu(sbuf_t *b, int p, uint32_t call, int text)
     "<p><b>Request</b> wants these settings<br><b>Ack</b> agrees to all<br><b>Nak</b> knows the option, wants this value instead<br><b>Reject</b> leave the option out</p>" \
     "<p><b>MTU</b> (MRU) largest packet its sender takes, 1500 unless asked otherwise<br><b>ACCM</b> control characters that are escaped, 0 = none<br>" \
     "<b>Auth</b> login method<br><b>Magic</b> random number that shows a looped line<br><b>PFC</b> protocol field 1 octet instead of 2<br>" \
-    "<b>ACFC</b> address and control fields left out</p>" \
+    "<b>ACFC</b> address and control fields left out<br><b>FCS</b> checksum of a frame, 16-bit unless asked otherwise</p>" \
     "<p><b>VJ</b> TCP/IP header compression, number of connections<br><b>MRRU</b> largest packet over multilink<br><b>Endpoint</b> which device it is, for multilink<br>" \
     "<b>Deflate, MPPC, BSD</b> data compression<br><b>MPPE</b> encryption, key in bits</p>" \
     "<p><b>Short sequence</b> shorter numbers of the multilink packets<br><b>LQR</b> reports of the link's quality<br>" \

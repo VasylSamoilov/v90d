@@ -13,6 +13,10 @@
 #define LCP_OPT_MAGIC    5
 #define LCP_OPT_PFC      7
 #define LCP_OPT_ACFC     8
+#define LCP_OPT_FCS      9   /* FCS-Alternatives (RFC 1570 2.1), and its bits: */
+#define FCS_NULL         1u
+#define FCS_16           2u
+#define FCS_32           4u
 #define LCP_OPT_PAD      10  /* Self-Describing-Padding (RFC 1570 2.2) */
 #define LCP_OPT_COMPOUND 15  /* Compound-Frames (RFC 1570 2.4) */
 #define LCP_OPT_MRRU     17  /* Multilink's MRU (RFC 1990 5.1.1) */
@@ -78,6 +82,19 @@
 static inline uint16_t get16(const uint8_t *p)
 {
     return (uint16_t)(((unsigned)p[0] << 8) | p[1]);
+}
+
+/* With the peer's FCS-Alternatives in opts (0: none), the control and login
+ * packets towards it have the 32-bit FCS: it does not take the 16-bit one. */
+static inline int fcs_is_32(unsigned opts)
+{
+    return (opts & (FCS_16 | FCS_32)) == FCS_32;
+}
+
+/* octets that the FCS field may have on this link beyond the usual two */
+static inline size_t fcs_more(const ppp_t *p)
+{
+    return fcs_is_32(p->tx_fcs) ? 2 : 0;
 }
 
 /* encryption required: by the settings, or by this login */

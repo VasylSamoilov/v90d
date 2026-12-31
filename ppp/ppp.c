@@ -172,6 +172,20 @@ void trace_rx(ppp_t *p, uint16_t proto, const uint8_t *info, size_t n)
     trace(p, 0, proto, info, n, NULL, 0, NULL, 0);
 }
 
+/* 1: a whole IPv4 packet, or the first fragment of one, with a checksum over
+ * its data: TCP, or UDP where it is not left out */
+static int ip_has_checksum(const uint8_t *d, size_t n)
+{
+    size_t ihl;
+
+    if (n < 20 || d[0] >> 4 != 4 || get16(d + 2) != n || (get16(d + 6) & 0x1fff))
+        return 0;
+    ihl = (size_t)(d[0] & 15) * 4;
+    if (ihl < 20)
+        return 0;
+    return (d[9] == 6 && n >= ihl + 20) || (d[9] == 17 && n >= ihl + 8 && get16(d + ihl + 6));
+}
+
 /* Frame one packet into the transmit buffer. The information field is
  * h + a + b. Returns 0, or -1 if there is no room (leaving `reserve`
  * octets untouched). */
@@ -184,6 +198,8 @@ int tx_frame(ppp_t *p, uint16_t proto,
     uint8_t hdr[4];
     size_t hl = 0, n, held, pad = 0;
     uint32_t accm;
+    uint8_t fcs[4];
+    int fcs_n = 2;              /* octets of the FCS field */
 
     if (proto == PPP_PROTO_LCP) {
         /* RFC 1662 7: LCP always goes out in the default framing, so the
@@ -212,6 +228,27 @@ int tx_frame(ppp_t *p, uint16_t proto,
         }
     }
 
+    if (p->tx_fcs) {
+        /* RFC 1570 2.4: with both options in force every frame has a pad */
+        if (p->tx_compound)
+            pad = 1;
+        /* RFC 1570 2.1.2: no FCS only where the packet has a checksum of its
+         * own. With Deflate or BSD Compress a packet in its native form
+         * counts for the history too, so it keeps the FCS. With compound
+         * frames agreed, what follows the packet has no checksum. */
+        if ((p->tx_fcs & FCS_NULL) && !p->tx_compound && proto == PPP_PROTO_IP && !hn && !bn &&
+            p->b->tx_alg == PPP_COMP_NONE && ip_has_checksum(a, an)) {
+            fcs_n = 0;
+        } else if (fcs_is_32(p->tx_fcs)) {
+            uint32_t v = ppp_fcs32(PPP_FCS32_INIT, hdr, hl);
+
+            v = ppp_fcs32(ppp_fcs32(ppp_fcs32(v, h, hn), a, an), b, bn);
+            v = ~ppp_fcs32(v, &one, pad);
+            for (fcs_n = 0; fcs_n < 4; fcs_n++)     /* least significant octet first */
+                fcs[fcs_n] = (uint8_t)(v >> (8 * fcs_n));
+        }
+    }
+
     if (p->tx_head == p->tx_tail)
         p->tx_head = p->tx_tail = 0;
     held = p->tx_tail - p->tx_head;
@@ -232,7 +269,7 @@ int tx_frame(ppp_t *p, uint16_t proto,
         ppp_hdlc_tx_add(&tx, a, an);
         ppp_hdlc_tx_add(&tx, b, bn);
         ppp_hdlc_tx_add(&tx, &one, pad);
-        n = ppp_hdlc_tx_end(&tx);
+        n = fcs_n == 2 ? ppp_hdlc_tx_end(&tx) : ppp_hdlc_tx_end_with(&tx, fcs, (size_t)fcs_n);
         if (n > 0)
             break;
         /* tx.n: the size it would have had */
@@ -342,7 +379,20 @@ void tx_cp_next(ppp_t *p, uint16_t proto, uint8_t code, uint8_t id)
 void fsm_send(ppp_fsm_t *f, uint8_t code, uint8_t id,
                      const uint8_t *a, size_t an, const uint8_t *b, size_t bn)
 {
-    tx_cp((ppp_t *)f->ctx, PPP_PROTO_LCP, code, id, a, an, b, bn);
+    ppp_t *p = (ppp_t *)f->ctx;
+
+    if (code == PPP_CONF_ACK) {
+        p->acked_fcs = p->pend_fcs;
+        p->acked_compound = p->pend_compound;
+    } else if ((code == PPP_CONF_REQ || code == PPP_TERM_REQ) && fcs_is_32(p->acked_fcs)) {
+        /* RFC 1570 2.1.1: the peer may still expect the 32-bit FCS: the
+         * request goes with that one first, then again with the default */
+        p->tx_fcs = p->acked_fcs;
+        p->tx_compound = p->acked_compound;
+        tx_cp(p, PPP_PROTO_LCP, code, id, a, an, b, bn);
+        p->tx_fcs = p->tx_compound = 0;
+    }
+    tx_cp(p, PPP_PROTO_LCP, code, id, a, an, b, bn);
 }
 
 /* the same for the bundle's protocols */
@@ -564,6 +614,8 @@ static void handle_frame(ppp_t *p)
     if (proto == PPP_PROTO_LCP) {
         int was_open = p->lcp.state == PPP_FSM_OPENED;
 
+        if (n > 0 && (info[0] == PPP_CONF_REQ || info[0] == PPP_TERM_REQ))
+            p->acked_fcs = 0;       /* the peer is back at the default FCS */
         ppp_fsm_input(&p->lcp, info, n);
         if (was_open && p->lcp.state == PPP_FSM_STOPPING &&
             n > 0 && info[0] == PPP_TERM_REQ)
@@ -780,6 +832,7 @@ void ppp_lower_up(ppp_t *p)
     memset(&p->b->cnt, 0, sizeof p->b->cnt);
     p->older_ms = 0;
     p->tx_head = p->tx_tail = 0;
+    p->acked_fcs = 0;
     p->end_reason = PPP_END_NONE;
     p->pending_close = PPP_END_NONE;
     p->peer_name[0] = 0;

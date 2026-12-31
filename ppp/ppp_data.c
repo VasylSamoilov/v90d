@@ -222,7 +222,7 @@ static int send_compressed(ppp_bundle_t *b, uint16_t proto, const uint8_t *pkt, 
 {
     /* every octet escaped, header, FCS, a pad octet, flags; and the
      * uncompressed MPPC form has four octets in front of the packet */
-    size_t need = 2 * (len + 11) + 2 + PPP_TX_RESERVE;
+    size_t need = 2 * (len + 11 + fcs_more(b->link)) + 2 + PPP_TX_RESERVE;
     uint8_t h[4];
     size_t cn, sent;
     int r;

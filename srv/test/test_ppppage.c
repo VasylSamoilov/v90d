@@ -223,13 +223,15 @@ static void test_result(void)
     CHECK(strstr(h, "\n                                              MTU not sent: 1500 by default\n") != NULL);
     add(14, 1, 10, 0xc021, 1, 4, "01040240"); add(14, 0, 10, 0xc021, 2, 4, "01040240"); CHECK(row(14, "MTU (MRU)", "576", "576", "Granted, 576")); CHECK(!strstr(h, "by default"));
     /* options of the link: turned down for their reasons, one way only, and one that is not known */
-    add(14, 0, 10, 0xc021, 1, 5, "0206000a0000 0408c02500000064 0702 0802 0304c023 0d0306 1104064e 1202 0903ff");
-    add(14, 1, 10, 0xc021, 4, 5, "0408c02500000064 0702 0304c023 0d0306 1104064e 1202 0903ff");
+    add(14, 0, 10, 0xc021, 1, 5, "0206000a0000 0408c02500000064 0702 0802 0304c023 0d0306 1104064e 1202 6303ff");
+    add(14, 1, 10, 0xc021, 4, 5, "0408c02500000064 0702 0304c023 0d0306 1104064e 1202 6303ff");
     CHECK(row(14, "Link quality (LQR)", "yes", "-", "Refused, by server: not supported")); CHECK(row(14, "Callback (CBCP)", "CBCP", "-", "Refused, by server: not supported"));
-    CHECK(row(14, "Multilink (MRRU)", "1614", "-", "Refused, by server: multilink is off")); CHECK(row(14, "Option 9", "1 octets", "-", "Refused, by server: not supported"));
+    CHECK(row(14, "Multilink (MRRU)", "1614", "-", "Refused, by server: multilink is off")); CHECK(row(14, "Option 99", "1 octets", "-", "Refused, by server: not supported"));
     CHECK(row(14, "PFC", "yes", "-", "Refused, by server: turned off")); CHECK(row(14, "ACFC", "yes", "-", "No answer")); CHECK(row(14, "Login of the server", "PAP", "-", "Refused, by server: not supported"));
     add(14, 0, 10, 0xc021, 1, 6, "0206000a0000 0802"); add(14, 1, 10, 0xc021, 2, 6, "0206000a0000 0802"); CHECK(row(14, "ACFC", "yes", "-", "Granted, to client only"));
     CHECK(row(14, "ACCM", "000a0000", "-", "Granted, 000a0000 to client only"));
+    CHECK(!strstr(h, "(FCS)"));
+    add(14, 0, 10, 0xc021, 1, 6, "0206000a0000 0802 090305"); add(14, 1, 10, 0xc021, 2, 6, "0206000a0000 0802 090305"); CHECK(row(14, "Checksum (FCS)", "32-bit/none", "-", "Granted, 32-bit/none to client only"));
     add(14, 1, 10, 0xc021, 1, 7, "0802"); add(14, 0, 10, 0xc021, 4, 7, "0802"); CHECK(row(14, "ACFC", "yes", "yes", "Granted, to client only; from client refused by client"));
     /* DNS and WINS refused; header compression in the older form, one way */
     add(14, 0, 11, 0x8021, 1, 1, "0204002d 030600000000 810600000000 820600000000 830600000000 840600000000");

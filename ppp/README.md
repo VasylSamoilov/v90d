@@ -24,7 +24,7 @@ encryption readings are near the end, under "RFC 2759 / 3078 / 3079".
 ## Sources
 
 Only these, kept in `refs/rfc/`: RFC 1962 (CCP), RFC 1979 (PPP Deflate),
-RFC 1951 (the deflate format), RFC 2118 (MPPC), RFC 1977 (BSD Compress), RFC 1994 (CHAP), RFC 2433
+RFC 1951 (the deflate format), RFC 2118 (MPPC), RFC 1977 (BSD Compress), RFC 1570 and RFC 1662 (the FCS), RFC 1994 (CHAP), RFC 2433
 (MS-CHAP v1), RFC 2759 (MS-CHAPv2), RFC 3078 (MPPE) and RFC 3079 (deriving the MPPE keys), together
 with RFC 1661 for the automaton. Other implementations were read for how they
 behave; nothing was copied from them. Python's `zlib` module is
@@ -325,7 +325,9 @@ RFC 1570 (LCP extensions) and RFC 1172 (the older IPCP option):
   one more octet, a 1. The MRU counts it, so on such a link we send packets
   one octet shorter than the caller's MRU. No other frame is padded.
 - Compound-Frames (15) is Acked only together with option 10. It allows
-  several packets in a frame; we send one in each.
+  several packets in a frame; we send one in each. Where FCS-Alternatives (9)
+  is agreed as well, every frame gets the pad octet 1 (RFC 1570 2.4) and none
+  goes without an FCS.
 - Time-Remaining (code 13) is taken and not answered, as Identification is.
 - IP-Addresses (IPCP option 1) holds the caller's address and then ours. A
   request with the wrong ones, or 0, gets a Nak with both. It is Rejected
@@ -563,6 +565,28 @@ RFC 2759 / 3078 / 3079 (MS-CHAPv2 and MPPE):
     call against pppd and the kernel's slhc with it on (and one with
     `novj`).
 
+## FCS-Alternatives (RFC 1570 2.1)
+
+The caller's option 9 names the checksums it takes at the end of a frame, so
+it governs what we send. Our own request never has it: the caller always
+sends the 16-bit FCS.
+
+- Every mix of 1 (none), 2 (16-bit) and 4 (32-bit) is Acked. Other bits, or
+  0, are answered with a Nak naming those of the three that were asked, or 2;
+  a value that is not one octet long is Rejected.
+- 16-bit where the caller takes it, 32-bit where it takes that and not the
+  16-bit one. With 1 alone, frames that need a checksum have the 16-bit one.
+- No checksum only on a whole IPv4 packet or its first fragment, sent as
+  0x0021, with a TCP or a UDP checksum of its own. LCP, the login, IPCP, CCP,
+  Van Jacobson's packets, compressed and encrypted ones, fragments of
+  multilink, and with a compressor on every packet, keep theirs.
+- It holds from Opened until LCP goes down, for LCP's own packets too. While
+  the caller may still expect only the 32-bit one, a Configure-Request or
+  Terminate-Request of ours goes twice with the same identifier, first with
+  the 32-bit FCS, then with the 16-bit one (2.1.1).
+- Each link of a multilink bundle has its own.
+- A 32-bit FCS is computed in a pass of its own before the frame is escaped.
+
 ## Multilink (RFC 1990)
 
 Off unless `cfg.multilink` is set; then every option of it is Rejected.
@@ -671,6 +695,9 @@ the full length), `make bench` (ratios on the sample files).
   The same with `test/far_step.h`, a model of how Windows 98 and XP keep in
   step (one key change however many are due, a Reset-Request for every packet
   out of step), with flag packets, resets and their answers lost.
+- `test/test_ppp.c`, `test/test_hdlc.c`: also every value of option 9 with a
+  receiver that tells the FCS of each frame, damaged frames, the change back
+  to the 16-bit FCS. pppd has no option 9, so there is no run against it.
 - `test/test_mp.c`: multilink with two links and a strict scripted client:
   the options, who may join, equal and unequal speeds, fragments of any size,
   empty, twice, in disorder and lost, both number formats, a line that drops

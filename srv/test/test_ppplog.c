@@ -78,6 +78,8 @@ static void test_text(void)
     T(0, LCP, 13, "Time-Remaining", 1, 2, 3, 4, 0, 0, 1, 44, 'b', 'y', 'e');
     T(0, LCP, 1, "Request: Padding=8;Compound frames;Option 10=2 octets", 10, 3, 8, 15, 2, 10, 4, 1, 2);
     T(1, IPCP, 3, "Nak~: IP addresses=10.64.64.2, 10.64.64.1", 1, 10, 10, 64, 64, 2, 10, 64, 64, 1);
+    T(0, LCP, 1, "Request: FCS=32-bit;FCS=32-bit/16-bit/none;FCS=16-bit/none;FCS=none", 9, 3, 4, 9, 3, 7, 9, 3, 3, 9, 3, 1);
+    T(1, LCP, 3, "Nak~: FCS=16-bit;FCS=type 8;Option 9=0 octets", 9, 3, 2, 9, 3, 8, 9, 2);
     T(0, CCP, 1, "Request: MPPC;MPPE=128/56/40 stateful", 18, 6, 0, 0, 0, 0xe1);
     T(1, CCP, 1, "Request: MPPE=128 stateless", 18, 6, 1, 0, 0, 0x40);
     T(1, CCP, 1, "Request: MPPE=none", 18, 6, 1, 0, 0, 0);

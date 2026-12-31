@@ -619,8 +619,9 @@ struct ppp {
     /* LCP: what the peer's last acceptable request asked for */
     uint16_t pend_mru;
     uint32_t pend_accm, pend_magic;
-    uint8_t  pend_pfc, pend_acfc;
+    uint8_t  pend_pfc, pend_acfc, pend_fcs;
     uint8_t  pend_pad;         /* its Maximum of Self-Describing-Padding, 0 = not asked for */
+    uint8_t  pend_compound;
     uint8_t  loop_count;
     uint32_t lcp_wait_ms;      /* both MS-CHAP versions allowed: our first LCP
                                   request waits this much longer for the
@@ -629,7 +630,11 @@ struct ppp {
     uint16_t peer_mru;         /* one less than it asked for where a pad may be added */
     uint32_t tx_accm, peer_magic;
     uint8_t  tx_pfc, tx_acfc, rx_pfc, rx_acfc;
-    uint8_t  tx_pad;           /* pend_pad in force */
+    uint8_t  tx_pad, tx_compound;  /* pend_pad and pend_compound in force */
+    uint8_t  tx_fcs;           /* the checksums the peer takes (option 9), 0 = the 16-bit one */
+    uint8_t  acked_compound;   /* pend_compound as acked_fcs */
+    uint8_t  acked_fcs;        /* tx_fcs as we Acked it last, until the peer negotiates or
+                                  terminates again: it may be Opened with it when we are not */
     /* multilink: asked for in our request; in the peer's; in force */
     uint16_t w_mrru;           /* our MRRU, 0 = multilink not asked for */
     uint8_t  w_short, w_disc, mrru_naks;

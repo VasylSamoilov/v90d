@@ -1,5 +1,5 @@
 /* Fuzz target: the PPP server's receive path from the modem (ppp_input_bytes),
- * and what it sends back, from six states of a session saved once at start:
+ * and what it sends back, from eight states of a session saved once at start:
  *
  *   0  just after carrier: LCP to be negotiated
  *   1  authenticating with MS-CHAPv2 (the challenge is out)
@@ -7,8 +7,10 @@
  *   3  up, VJ, MPPC both ways
  *   4  up, VJ, MPPE (128-bit stateless keys put in by hand, as test_ccp does)
  *   5  up, VJ, MPPC inside MPPE (128-bit, stateful), self-describing padding
+ *   6  up, VJ, no compression; frames to the caller have the 32-bit FCS or none
+ *   7  as 6, and a pad in every frame (compound frames)
  *
- * The input: a state number (first octet, modulo 6), then records of
+ * The input: a state number (first octet, modulo 8), then records of
  * [kind][length, 2 octets big-endian][that many octets]:
  *   kind % 5 == 0  a frame: FF 03 and the octets (protocol first), framed
  *                  with a good FCS
@@ -27,7 +29,7 @@
 
 #define OUR_IP  PPP_IP4(10, 0, 0, 1)
 #define PEER_IP PPP_IP4(10, 0, 0, 2)
-#define STATES  6
+#define STATES  8
 
 static ppp_t S;
 static ppp_t snap[STATES];
@@ -223,6 +225,16 @@ static void setup(void)
     up(&c, 1, both, sizeof both, 1);
     expect(5, PPP_COMP_MPPE, 1);
     snap[5] = S;
+
+    base(&c, PPP_AUTH_PAP);
+    c.comp = 0;
+    up(&c, 0, both, sizeof both, 0);
+    expect(6, PPP_COMP_NONE, 1);
+    S.pend_fcs = S.tx_fcs = S.acked_fcs = 5;    /* by hand: the peer here reads the 16-bit FCS only */
+    snap[6] = S;
+    S.pend_pad = S.tx_pad = 8;
+    S.pend_compound = S.tx_compound = S.acked_compound = 1;
+    snap[7] = S;
     ready = 1;
 }
 

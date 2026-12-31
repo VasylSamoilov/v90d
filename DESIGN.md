@@ -171,7 +171,8 @@ shown as "Bell 212A". Bell 103 has no error control, as V.21.
   turns it off). Multilink (RFC 1990, `ppp_mp.c`) joins two calls of one
   client, off by default. IPv6CP is rejected. Taken where the caller asks,
   and never asked for: Self-Describing-Padding and Compound-Frames (RFC
-  1570), and IPCP's older IP-Addresses option (RFC 1172).
+  1570), the 32-bit FCS or none on what the caller receives (LCP option 9,
+  RFC 1570 2.1), and IPCP's older IP-Addresses option (RFC 1172).
 - PPP compression (CCP, RFC 1962) is in `ppp/` too, on by default
   (`[ppp] deflate`, `mppc` and `bsd`). Three algorithms written from the RFCs:
   Deflate (RFC 1979 over RFC 1951, `ppp_deflate.c`), which is what Linux
