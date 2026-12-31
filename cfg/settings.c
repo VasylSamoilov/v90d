@@ -1193,7 +1193,7 @@ int settings_render_page(const cfg_t *c, int page, int saved, const char *error,
     sb_puts(&b, "</tbody></table></div>\n");
     if (n < CFG_MAX_USERS) add_button(&b, "utpl", "urows", CFG_MAX_USERS, 0);
     else sb_puts(&b, "<p class=bottom><input type=submit class=secondary name=add value=\"Add User\" disabled data-tpl=utpl data-rows=urows data-max=16></p>");
-    sb_puts(&b, "<p class=muted>Callback to the line of the call. Optional: when the client asks for it. Required: after every login.</p>");
+    sb_puts(&b, "<p class=muted>Callback optional: when the client asks for it. Required: after every login. Which line is called: <a href=/ppp#callback>Internet / PPP</a>.</p>");
     sb_puts(&b, "<p class=muted>Links: how many lines the user may join into one connection.</p>");
     sb_puts(&b, "<noscript>To remove a user, empty its name and save.</noscript></section>\n");
     }
